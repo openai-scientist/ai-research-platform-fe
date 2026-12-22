@@ -132,6 +132,10 @@ interface DatasetVersionFields {
   row_count: number;
   storage?: "platform" | "local";
   column_names: string[];
+  /** A file's size, or a package's resource files summed (`size_bytes` of a package is its descriptor's). */
+  data_bytes?: number;
+  /** A file's columns, or a package's combined table when it combines. */
+  table_columns?: number;
   created_by_user_id: string;
   created_at: string;
   /** `"file"` (default) for single-file versions, `"package"` for Frictionless Data Package versions. */

@@ -31,6 +31,7 @@ import { type ConnectionItem, connectionProvider, isGoogleConnection } from "@/l
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
+import { versionColumnCount } from "@/lib/dataset-version-size";
 
 import {
   CONNECTION_PROVIDERS,
@@ -87,11 +88,8 @@ function versionMeta(version: DatasetVersionItem | null | undefined): string {
   if (typeof version.row_count === "number") {
     parts.push(`${count.format(version.row_count)} ${version.row_count === 1 ? "row" : "rows"}`);
   }
-  if (version.column_names.length > 0) {
-    parts.push(
-      `${count.format(version.column_names.length)} ${version.column_names.length === 1 ? "column" : "columns"}`,
-    );
-  }
+  const columns = versionColumnCount(version);
+  if (columns > 0) parts.push(`${count.format(columns)} ${columns === 1 ? "column" : "columns"}`);
   return parts.join(" · ");
 }
 

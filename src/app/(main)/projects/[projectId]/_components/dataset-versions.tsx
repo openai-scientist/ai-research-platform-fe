@@ -12,6 +12,7 @@ import { useCreateDatasetVersionMutation } from "@/hooks/use-datasets-query";
 import { isPackageVersion } from "@/lib/api/services/dataset-package-schemas";
 import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
 import { datasetFileAccept, describeDatasetFileTypes } from "@/lib/dataset-file";
+import { versionColumnCount, versionDataBytes } from "@/lib/dataset-version-size";
 
 import { CsvFileInput } from "./csv-file-input";
 import { DatasetCsvPreview } from "./dataset-csv-preview";
@@ -175,8 +176,8 @@ export function DatasetPreview({
                 {version.original_filename}
               </h2>
               <span className="text-muted-foreground tabular-nums">
-                {formatSize(version.size_bytes)} · {version.row_count.toLocaleString("en-US")} rows ·{" "}
-                {version.column_names.length.toLocaleString("en-US")} columns
+                {formatSize(versionDataBytes(version))} · {version.row_count.toLocaleString("en-US")} rows ·{" "}
+                {versionColumnCount(version).toLocaleString("en-US")} columns
               </span>
             </div>
             {maskingAvailable && (
@@ -217,7 +218,8 @@ export function DatasetPreview({
             <div className="flex flex-col gap-0.5">
               <h2 className="font-medium text-foreground text-sm">Data explorer</h2>
               <p className="text-muted-foreground text-xs tabular-nums">
-                Version {version.version_number} · {formatSize(version.size_bytes)} · preview of the first 100 rows
+                Version {version.version_number} · {formatSize(versionDataBytes(version))} · preview of the first 100
+                rows
               </p>
             </div>
             <div className="flex min-w-0 items-center gap-2 rounded-md bg-muted/70 px-2.5 py-1.5 text-sm">

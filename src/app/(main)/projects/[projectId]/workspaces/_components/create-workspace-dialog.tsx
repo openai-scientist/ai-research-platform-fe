@@ -35,6 +35,7 @@ import { useCreateWorkspaceMutation, workspacesKey } from "@/hooks/use-workspace
 import { dswAgentChat, ensureWorkspaceOpened } from "@/lib/api/services/dsw";
 import { fetchDataAsk, formatJobErrorMessage, jobErrorCode, type SealMethod } from "@/lib/api/services/fetch-data-ask";
 import { type ProjectWorkspace, WORKSPACE_KIND_INFO, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
+import { versionColumnCount } from "@/lib/dataset-version-size";
 import { ApiError } from "@/types/api";
 
 import { useDatasetVersionPreview } from "../../_components/dataset-sheet-utils";
@@ -542,7 +543,7 @@ export function CreateWorkspaceDialog({
                                   ? [
                                       `v${v.version_number}`,
                                       typeof v.row_count === "number" ? `${formatCount(v.row_count)} rows` : null,
-                                      v.column_names.length > 0 ? `${v.column_names.length} cols` : null,
+                                      versionColumnCount(v) > 0 ? `${versionColumnCount(v)} cols` : null,
                                     ]
                                       .filter(Boolean)
                                       .join(" · ")

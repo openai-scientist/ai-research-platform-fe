@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { type DatasetItem, datasetApproval } from "@/lib/api/services/fetch-datasets";
+import { versionColumnCount } from "@/lib/dataset-version-size";
 
 import type { AddDataTab, LoadWorkspaceSelection } from "./add-data-dialog";
 import { datasetDetailHref } from "./data-studio-errors";
@@ -110,7 +111,7 @@ function DatasetOption({
           </span>
           {version && (
             <span className="whitespace-normal font-normal text-muted-foreground text-xs tabular-nums">
-              {formatCount(version.row_count)} rows · {version.column_names.length} columns
+              {formatCount(version.row_count)} rows · {versionColumnCount(version)} columns
               {usedBy > 0 && ` · Used in ${usedBy} workspace${usedBy === 1 ? "" : "s"}`}
             </span>
           )}

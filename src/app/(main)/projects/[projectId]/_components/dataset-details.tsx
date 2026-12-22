@@ -72,6 +72,7 @@ import {
   type DatasetVersionItem,
   fetchDatasets,
 } from "@/lib/api/services/fetch-datasets";
+import { versionColumnCount } from "@/lib/dataset-version-size";
 import { displayDatasetName } from "@/lib/display-filename";
 import { ProjectRole } from "@/types/enums";
 
@@ -495,7 +496,13 @@ export function DatasetDetails({
                 <Dot />
                 <span>{resolvedLatest.row_count.toLocaleString("en-US")} rows</span>
                 <Dot />
-                <span>{resolvedLatest.column_names.length} columns</span>
+                {/* A multi-file dataset is analysed as its combined table: its width, not the main file's. */}
+                <span>
+                  {versionColumnCount(resolvedLatest)} columns
+                  {resolvedLatest.layout === "package" &&
+                    versionColumnCount(resolvedLatest) !== resolvedLatest.column_names.length &&
+                    " after joining"}
+                </span>
                 <Dot />
                 {latestFlow === "resolving" ? (
                   <Skeleton className="inline-block h-3.5 w-24 align-middle" />

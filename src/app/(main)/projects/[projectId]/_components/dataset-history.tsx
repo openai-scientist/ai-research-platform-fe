@@ -30,6 +30,7 @@ import {
   type PackageVersionDetailResponse,
 } from "@/lib/api/services/fetch-datasets";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
+import { versionColumnCount, versionDataBytes } from "@/lib/dataset-version-size";
 import { displayFilename } from "@/lib/display-filename";
 
 import { resolveVersionExploreAction } from "../explore/_components/explore-url";
@@ -185,8 +186,8 @@ export function DatasetHistory({
                         {source(version)}
                       </p>
                       <p className="text-muted-foreground text-xs tabular-nums">
-                        {version.row_count.toLocaleString("en-US")} rows · {version.column_names.length} columns ·{" "}
-                        {formatSize(version.size_bytes)}
+                        {version.row_count.toLocaleString("en-US")} rows · {versionColumnCount(version)} columns ·{" "}
+                        {formatSize(versionDataBytes(version))}
                       </p>
                       <VersionUploader
                         projectId={projectId}

@@ -35,6 +35,7 @@ import {
 } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
+import { versionDataBytes } from "@/lib/dataset-version-size";
 import { displayDatasetName } from "@/lib/display-filename";
 import { getInitials } from "@/lib/utils";
 import { ApiError } from "@/types/api";
@@ -517,7 +518,7 @@ export function DatasetLibrary({
                   {version ? version.row_count.toLocaleString("en-US") : "—"}
                 </TableCell>
                 <TableCell className="hidden text-muted-foreground tabular-nums md:table-cell">
-                  {version ? formatSize(version.size_bytes) : "—"}
+                  {version ? formatSize(versionDataBytes(version)) : "—"}
                 </TableCell>
                 <TableCell className="hidden text-muted-foreground tabular-nums sm:table-cell">
                   {version ? `v${version.version_number}` : "—"}

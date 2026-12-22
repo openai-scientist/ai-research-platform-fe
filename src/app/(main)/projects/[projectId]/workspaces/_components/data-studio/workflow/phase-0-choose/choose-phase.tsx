@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { useInfiniteDatasets } from "@/hooks/use-datasets-query";
 import { type DatasetItem, datasetApproval } from "@/lib/api/services/fetch-datasets";
+import { versionColumnCount } from "@/lib/dataset-version-size";
 
 import { dataSteps, StudioStepPage } from "../../../studio-steps";
 import type { LoadWorkspaceSelection } from "../../add-data-dialog";
@@ -35,9 +36,7 @@ function formatDatasetMeta(dataset: DatasetItem): string {
   if (!v) return "No version uploaded yet";
   const parts: string[] = [];
   if (typeof v.row_count === "number") parts.push(`${numFmt.format(v.row_count)} rows`);
-  if (Array.isArray(v.column_names) && v.column_names.length > 0) {
-    parts.push(`${numFmt.format(v.column_names.length)} columns`);
-  }
+  if (versionColumnCount(v) > 0) parts.push(`${numFmt.format(versionColumnCount(v))} columns`);
   const ext = v.original_filename?.split(".").pop()?.toUpperCase();
   if (ext && ext.length <= 5) parts.push(ext);
   else if (v.source_type) parts.push(v.source_type);
