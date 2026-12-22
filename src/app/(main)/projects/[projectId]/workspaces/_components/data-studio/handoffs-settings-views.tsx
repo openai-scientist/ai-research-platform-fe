@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { GlossaryTerm } from "@/components/glossary-term";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -109,6 +110,26 @@ function hasDataHandoffProduct(run: StageRun): boolean {
   });
 }
 
+const tagOf = (number: number) => `#${String(number).padStart(3, "0")}`;
+
+/** The readiness as a sentence: "Ready for exploration" rather than "READY — EXPLORATION". */
+function readinessSentence(status: string, label: string): string {
+  if (status === "exploration" || status === "analysis" || status === "confirmation") return `Ready for ${status}`;
+  return label;
+}
+
+/** The verification line in plain words: "Not clean v2: not met rerun (why); changed: …" reads
+ * "Not met yet: why". */
+export function plainVerification(text: string): string {
+  const body = text
+    .replace(/^not clean v\d+:\s*/i, "")
+    .split(/;\s*changed:/i)[0]
+    .trim();
+  const unmet = body.match(/^not met [\w-]+ \((.+)\)$/i);
+  if (unmet) return `Not met yet: ${unmet[1].charAt(0).toUpperCase()}${unmet[1].slice(1)}.`;
+  return body.charAt(0).toUpperCase() + body.slice(1);
+}
+
 function buildDswHandoffEntries(
   projectId: string,
   summary: WorkspaceSummary,
@@ -117,11 +138,15 @@ function buildDswHandoffEntries(
   const base = workspacesUrl(projectId);
   const out: DswHandoffEntry[] = [];
   const seen = new Set<string>();
+  // The stage's run and the workspace summary's run are the same run under two ids: one row per
+  // run number.
+  const seenTags = new Set<string>();
 
   for (const run of stageRunsList ?? []) {
     if (run.status !== "completed" && !hasDataHandoffProduct(run)) continue;
     if (seen.has(run.id)) continue;
     seen.add(run.id);
+    seenTags.add(tagOf(run.number));
     const primary = (run.datasets ?? []).find((d) => d.role === "primary") ?? run.datasets?.[0] ?? null;
     const datasetName = primary?.dataset_name ?? null;
     const pubLabel = datasetName
@@ -131,7 +156,7 @@ function buildDswHandoffEntries(
       id: run.id,
       workspaceId: run.workspace_id,
       runId: run.id,
-      tag: `#${String(run.number).padStart(3, "0")}`,
+      tag: tagOf(run.number),
       title: run.title || `Run #${String(run.number).padStart(3, "0")}`,
       pubLabel,
       datasetName,
@@ -146,7 +171,7 @@ function buildDswHandoffEntries(
   }
 
   for (const run of summary.runs) {
-    if (!run.handedOff || seen.has(run.run.id)) continue;
+    if (!run.handedOff || seen.has(run.run.id) || seenTags.has(run.tag)) continue;
     seen.add(run.run.id);
     const pubLabel = outputOf(summary, run.run.id) ?? "Published version";
     out.push({
@@ -727,10 +752,12 @@ export function HandoffDetailDialog({
               </div>
               <DialogDescription asChild>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
-                  <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/75 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-foreground/85">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/75 px-1.5 py-0.5 font-sans font-medium text-[11px] text-foreground/85">
                     <ShieldCheck className="size-3" aria-hidden />
-                    {readinessView.label}
-                    {allConditions.length > 0 && ` · ${metConditions}/${allConditions.length}`}
+                    <GlossaryTerm term="readiness">
+                      {readinessSentence(readinessView.status, readinessView.label)}
+                    </GlossaryTerm>
+                    {allConditions.length > 0 && ` · ${metConditions} of ${allConditions.length} checks met`}
                   </span>
                   <span>
                     {formatCount(totalRows)} × {formatCount(blueprintColumns.length || summary.columns)}
@@ -780,10 +807,18 @@ export function HandoffDetailDialog({
           <div className="flex flex-col gap-2 rounded-xl border border-border/80 bg-background/80 p-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span className="font-medium text-teal-800 dark:text-teal-300">
-                  {verification?.clean === false ? "Needs attention" : "Verified clean"}
+                <span
+                  className={
+                    verification?.clean === false
+                      ? "font-medium text-amber-800 dark:text-amber-300"
+                      : "font-medium text-teal-800 dark:text-teal-300"
+                  }
+                >
+                  {verification?.clean === false ? "Usable, with checks still open" : "Verified clean"}
                 </span>
-                <span className="truncate text-muted-foreground">{verificationDetail}</span>
+                <span className="min-w-0 text-muted-foreground">
+                  {verification?.clean === false ? plainVerification(verificationDetail) : verificationDetail}
+                </span>
               </div>
               {allConditions.length > 0 && (
                 <button
@@ -846,7 +881,9 @@ export function HandoffDetailDialog({
               {/* Holdout Split */}
               <div className="flex min-w-0 flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-foreground">Holdout split</span>
+                  <span className="font-medium text-foreground">
+                    <GlossaryTerm term="holdout">Holdout split</GlossaryTerm>
+                  </span>
                   <span className="font-mono text-[11px] font-semibold text-foreground tabular-nums">
                     {split
                       ? `${split.explorePct}% / ${100 - split.explorePct}%`
@@ -872,16 +909,23 @@ export function HandoffDetailDialog({
                   )}
                 </div>
                 <p className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                  {split
-                    ? `${formatCount(split.exploration)} exploration · ${formatCount(split.confirmation)} sealed`
-                    : "Platform holdout split"}
+                  {split ? (
+                    <>
+                      {formatCount(split.exploration)} <GlossaryTerm term="exploration">exploration</GlossaryTerm> ·{" "}
+                      {formatCount(split.confirmation)} <GlossaryTerm term="sealed">sealed</GlossaryTerm>
+                    </>
+                  ) : (
+                    "Platform holdout split"
+                  )}
                 </p>
               </div>
 
               {/* Leakage Guardrails */}
               <div className="flex min-w-0 flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-foreground">Leakage guardrails</span>
+                  <span className="font-medium text-foreground">
+                    <GlossaryTerm term="leakage">Leakage guardrails</GlossaryTerm>
+                  </span>
                   <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
                     {roleCounts.blocked > 0
                       ? `${roleCounts.blocked} blocked · ${roleCounts.allowed} allowed`
