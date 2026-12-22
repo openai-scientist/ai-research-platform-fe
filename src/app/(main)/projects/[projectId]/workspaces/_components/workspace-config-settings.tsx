@@ -1,30 +1,21 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { BookOpen, Check, Clock, Cpu, RotateCcw, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
+import { BookOpen, Check, ChevronRight, Clock, Cpu, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  invalidateWorkspaceConfig,
-  useWorkspaceConfigQuery,
-  useWorkspaceConfigVersionsQuery,
-} from "@/hooks/use-workspace-configuration";
-import {
-  type ConfigurationSetting,
-  type ConfigurationVersion,
-  workspaceConfigurationApi,
-} from "@/lib/api/services/workspace-configuration";
-import { ApiError } from "@/types/api";
+import type { ConfigurationSetting } from "@/lib/api/services/workspace-configuration";
 
-import { SettingsGroup, SettingsRow, useUnsavedWarning } from "../../_components/settings-panel";
+import { UNSET_SENTINEL, valuesEqual } from "./config-drafts-model";
+import { ConfigHistory, ConfigOriginAndReset, ConfigSaveBar } from "./config-settings-shared";
+import { useConfigDrafts } from "./use-config-drafts";
 
 export type WorkspaceConfigSection = "research" | "agent";
 
@@ -44,9 +35,6 @@ const AGENT_KEYS = new Set([
   "critic.model",
   "critic.effort",
 ]);
-
-const UNSET_SENTINEL = Symbol("unset");
-type DraftValue = unknown | typeof UNSET_SENTINEL;
 
 interface ResearchPreset {
   id: "exploratory" | "standard" | "thorough";
@@ -234,22 +222,6 @@ const SETTING_TITLE_FALLBACK: Record<string, string> = {
   "critic.effort": "Reviewer reasoning effort",
 };
 
-const dateFmt = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-});
-
-function valuesEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (Array.isArray(a) && Array.isArray(b)) {
-    return a.length === b.length && a.every((v, i) => v === b[i]);
-  }
-  return false;
-}
-
 function formatConfigValue(key: string, value: unknown): string {
   if (value === null || value === undefined || value === "") return "Auto / inherited";
   if (Array.isArray(value)) {
@@ -271,18 +243,6 @@ function formatConfigValue(key: string, value: unknown): string {
   return String(value);
 }
 
-function formatOriginLabel(origin: string): string {
-  if (origin === "workspace") return "Workspace";
-  if (origin === "project") return "Project";
-  if (origin === "platform") return "Platform";
-  return "Default";
-}
-
-function formatTimestamp(iso: string): string {
-  const parsed = Date.parse(iso);
-  return Number.isNaN(parsed) ? iso : dateFmt.format(parsed);
-}
-
 function parseNullableCount(raw: string): { ok: true; value: number | null } | { ok: false; message: string } {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: true, value: null };
@@ -294,106 +254,50 @@ function parseNullableCount(raw: string): { ok: true; value: number | null } | {
   return { ok: true, value: n };
 }
 
+const inResearch = (key: string) => RESEARCH_KEYS.has(key);
+const inAgent = (key: string) => AGENT_KEYS.has(key);
+
 export function WorkspaceConfigSettings({
   projectId,
   workspaceId,
   section,
   canWrite,
+  compactHeader = false,
 }: {
-  projectId: string;
+  /** Null for the Platform's configuration, which every project inherits (Platform Admin only). */
+  projectId: string | null;
   /** Null for the project's own configuration, which every Workspace of it inherits. */
   workspaceId: string | null;
   section: WorkspaceConfigSection;
   canWrite: boolean;
+  /** Omit duplicate top headings/descriptions when the parent already renders a section title column. */
+  compactHeader?: boolean;
 }) {
-  const queryClient = useQueryClient();
-  const configQuery = useWorkspaceConfigQuery(projectId, workspaceId, true);
-  const versionsQuery = useWorkspaceConfigVersionsQuery(projectId, workspaceId, true);
-
-  const [drafts, setDrafts] = useState<Record<string, DraftValue>>({});
-  const [textDrafts, setTextDrafts] = useState<Record<string, string>>({});
-  const [saving, setSaving] = useState(false);
-  const [rollingBackVersion, setRollingBackVersion] = useState<number | null>(null);
-
-  const allowedKeys = section === "research" ? RESEARCH_KEYS : AGENT_KEYS;
-
-  const settingsByKey = useMemo(() => {
-    const map = new Map<string, ConfigurationSetting>();
-    for (const item of configQuery.data?.settings ?? []) {
-      if (allowedKeys.has(item.key)) map.set(item.key, item);
-    }
-    return map;
-  }, [allowedKeys, configQuery.data?.settings]);
-
-  const effectiveValue = useCallback(
-    (key: string): unknown => {
-      const setting = settingsByKey.get(key);
-      if (!setting) return null;
-      if (!(key in drafts)) return setting.value;
-      const draft = drafts[key];
-      return draft === UNSET_SENTINEL ? setting.inherited : draft;
-    },
-    [drafts, settingsByKey],
-  );
-
-  const isKeyDirty = useCallback(
-    (key: string): boolean => {
-      const setting = settingsByKey.get(key);
-      if (!setting || !(key in drafts)) return false;
-      const draft = drafts[key];
-      if (draft === UNSET_SENTINEL) return setting.set_here;
-      return !valuesEqual(draft, setting.value);
-    },
-    [drafts, settingsByKey],
-  );
-
-  const dirtyKeys = useMemo(() => {
-    const out: string[] = [];
-    for (const key of settingsByKey.keys()) {
-      if (isKeyDirty(key)) out.push(key);
-    }
-    return out;
-  }, [isKeyDirty, settingsByKey]);
-
-  const isDirty = dirtyKeys.length > 0;
-  useUnsavedWarning(isDirty);
-
-  const setKeyValue = (key: string, nextValue: unknown) => {
-    const setting = settingsByKey.get(key);
-    setDrafts((current) => {
-      if (setting && valuesEqual(nextValue, setting.value)) {
-        const rest = { ...current };
-        delete rest[key];
-        return rest;
-      }
-      return { ...current, [key]: nextValue };
-    });
-  };
-
-  const markKeyReset = (key: string) => {
-    const setting = settingsByKey.get(key);
-    if (!setting) return;
-    setTextDrafts((current) => {
-      if (!(key in current)) return current;
-      const next = { ...current };
-      delete next[key];
-      return next;
-    });
-    if (!setting.set_here) {
-      setDrafts((current) => {
-        const rest = { ...current };
-        delete rest[key];
-        return rest;
-      });
-      return;
-    }
-    setDrafts((current) => ({ ...current, [key]: UNSET_SENTINEL }));
-  };
-
-  const handleDiscard = () => {
-    setDrafts({});
-    setTextDrafts({});
-  };
+  const includes = section === "research" ? inResearch : inAgent;
+  const [expectationsOpen, setExpectationsOpen] = useState(false);
+  const {
+    configQuery,
+    settingsByKey,
+    drafts,
+    setDrafts,
+    textDrafts,
+    setTextDrafts,
+    effectiveValue,
+    isKeyDirty,
+    dirtyKeys,
+    isDirty,
+    setKeyValue,
+    markKeyReset,
+    discard,
+    save,
+    saving,
+    rollback,
+    rollingBackVersion,
+    versions,
+  } = useConfigDrafts({ projectId, workspaceId, includes, canWrite });
+  let place = "project";
+  if (!projectId) place = "platform";
+  else if (workspaceId) place = "workspace";
 
   const activeResearchPresetId = useMemo(() => {
     if (section !== "research") return null;
@@ -429,95 +333,21 @@ export function WorkspaceConfigSettings({
     });
   };
 
-  const handleSave = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (!canWrite || saving || !isDirty || !configQuery.data) return;
-
-    const setPayload: Record<string, unknown> = {};
-    const unsetPayload: string[] = [];
-
-    for (const key of dirtyKeys) {
-      const draft = drafts[key];
-      if (draft === UNSET_SENTINEL) {
-        unsetPayload.push(key);
-        continue;
-      }
-      if (key === "literature.sources") {
-        const list = Array.isArray(draft) ? draft : [];
-        if (list.length === 0) {
-          toast.error("Select at least one literature source.");
-          return;
-        }
-      }
-      setPayload[key] = draft;
+  const validate = (): string | null => {
+    const sources = drafts["literature.sources"];
+    if (isKeyDirty("literature.sources") && Array.isArray(sources) && sources.length === 0) {
+      return "Select at least one literature source.";
     }
-
     // Validate independent reviewer model differs from agent model when both are set explicitly.
-    if (section === "agent") {
+    if (section === "agent" && isDirty) {
       const agentModel = effectiveValue("agent.model");
       const criticModel = effectiveValue("critic.model");
-      if (
-        typeof agentModel === "string" &&
-        agentModel.trim() &&
-        typeof criticModel === "string" &&
-        criticModel.trim() &&
-        agentModel === criticModel
-      ) {
-        toast.error("The reviewer's model must differ from the agent's model so reviews stay independent.");
-        return;
+      if (typeof agentModel === "string" && agentModel.trim() && agentModel === criticModel) {
+        return "The reviewer's model must differ from the agent's model so reviews stay independent.";
       }
     }
-
-    setSaving(true);
-    try {
-      await workspaceConfigurationApi.patch(projectId, workspaceId, {
-        version: configQuery.data.version,
-        set: setPayload,
-        unset: unsetPayload,
-      });
-      setDrafts({});
-      setTextDrafts({});
-      await invalidateWorkspaceConfig(queryClient, projectId, workspaceId);
-      const count = Object.keys(setPayload).length + unsetPayload.length;
-      toast.success("Settings saved", {
-        description: `${count} ${count === 1 ? "setting" : "settings"} updated.`,
-      });
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        await invalidateWorkspaceConfig(queryClient, projectId, workspaceId);
-      }
-      toast.error(error instanceof ApiError && error.message ? error.message : "Could not save the settings.");
-    } finally {
-      setSaving(false);
-    }
+    return null;
   };
-
-  const handleRollback = async (targetVersion: number) => {
-    if (!canWrite || saving || rollingBackVersion !== null || !configQuery.data) return;
-    setRollingBackVersion(targetVersion);
-    try {
-      await workspaceConfigurationApi.rollback(projectId, workspaceId, {
-        version: configQuery.data.version,
-        to_version: targetVersion,
-      });
-      setDrafts({});
-      setTextDrafts({});
-      await invalidateWorkspaceConfig(queryClient, projectId, workspaceId);
-      toast.success(`Restored settings to v${targetVersion}`);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        await invalidateWorkspaceConfig(queryClient, projectId, workspaceId);
-      }
-      toast.error(error instanceof ApiError && error.message ? error.message : "Could not restore settings version.");
-    } finally {
-      setRollingBackVersion(null);
-    }
-  };
-
-  const sectionVersions = useMemo<ConfigurationVersion[]>(() => {
-    const all = versionsQuery.data ?? [];
-    return all.filter((ver) => Object.keys(ver.changes).some((k) => allowedKeys.has(k)));
-  }, [allowedKeys, versionsQuery.data]);
 
   const openRuns = configQuery.data?.open_runs ?? [];
   const hasRunScopedSettings = Array.from(settingsByKey.values()).some((s) => s.applies === "run");
@@ -538,49 +368,25 @@ export function WorkspaceConfigSettings({
   if (settingsByKey.size === 0) {
     return (
       <div className="rounded-xl border border-dashed bg-muted/20 px-5 py-8 text-center text-muted-foreground text-sm">
-        No configurable settings are available for this {workspaceId ? "workspace" : "project"} yet.
+        No configurable settings are available for the {place} yet.
       </div>
     );
   }
 
-  const renderOriginAndReset = (setting: ConfigurationSetting) => {
-    const modified = isKeyDirty(setting.key);
-    const willUnset = drafts[setting.key] === UNSET_SENTINEL;
-    return (
-      <div className="flex flex-wrap items-center gap-1.5">
-        {setting.applies === "now" ? (
-          <span className="rounded bg-teal-500/10 px-1.5 py-px font-medium text-[10.5px] text-teal-800 dark:text-teal-300">
-            Takes effect now
-          </span>
-        ) : (
-          <span className="rounded bg-secondary px-1.5 py-px font-medium text-[10.5px] text-muted-foreground">
-            Next run
-          </span>
-        )}
-        <span className="rounded border border-border/80 bg-background px-1.5 py-px font-mono text-[10px] text-muted-foreground">
-          {willUnset
-            ? `Reset → ${formatOriginLabel(setting.origin === "workspace" ? "project" : setting.origin === "project" ? "platform" : setting.origin)}`
-            : formatOriginLabel(setting.origin)}
-        </span>
-        {modified && (
-          <span className="inline-flex items-center gap-1 font-medium text-[10.5px] text-amber-700 dark:text-amber-300">
-            <span className="size-1.5 rounded-full bg-amber-500" aria-hidden />
-            Edited
-          </span>
-        )}
-        {canWrite && (setting.set_here || modified) && !willUnset && (
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => markKeyReset(setting.key)}
-            className="cursor-pointer font-medium text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            Reset
-          </button>
-        )}
-      </div>
-    );
-  };
+  const renderOriginAndReset = (setting: ConfigurationSetting) => (
+    <ConfigOriginAndReset
+      setting={setting}
+      modified={isKeyDirty(setting.key)}
+      willUnset={drafts[setting.key] === UNSET_SENTINEL}
+      canWrite={canWrite}
+      saving={saving}
+      onReset={markKeyReset}
+    />
+  );
+  const hasExpectations = EXPECTATION_ROWS.some((row) => settingsByKey.has(row.key));
+  const hasDirtyExpectations = EXPECTATION_ROWS.some((row) => isKeyDirty(row.key));
+  const showExpectationsExpanded =
+    !compactHeader || expectationsOpen || activeResearchPresetId === null || hasDirtyExpectations;
 
   const literatureSourcesSetting = settingsByKey.get("literature.sources");
   const activeSources = Array.isArray(effectiveValue("literature.sources"))
@@ -602,7 +408,14 @@ export function WorkspaceConfigSettings({
   const criticEffortSetting = settingsByKey.get("critic.effort");
 
   return (
-    <form onSubmit={(e) => void handleSave(e)} noValidate className="flex flex-col gap-5">
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save(validate);
+      }}
+      noValidate
+      className="flex flex-col gap-5"
+    >
       {openRuns.length > 0 && hasRunScopedSettings && (
         <div className="flex items-start gap-2.5 rounded-xl border border-border/80 bg-muted/30 px-3.5 py-2.5 text-muted-foreground text-xs">
           <Clock className="mt-0.5 size-3.5 shrink-0 text-foreground/70" aria-hidden />
@@ -610,7 +423,7 @@ export function WorkspaceConfigSettings({
             <strong className="font-medium text-foreground">
               {openRuns.length} active {openRuns.length === 1 ? "run" : "runs"}
             </strong>{" "}
-            in this {workspaceId ? "workspace" : "project"} will keep the{" "}
+            {projectId ? `in this ${place}` : "on the platform"} will keep the{" "}
             <span className="font-medium text-foreground">Next run</span> settings they opened with. Changes marked{" "}
             <span className="font-medium text-foreground">Takes effect now</span> apply immediately.
           </p>
@@ -618,27 +431,31 @@ export function WorkspaceConfigSettings({
       )}
 
       <fieldset disabled={!canWrite || saving} className="flex min-w-0 flex-col gap-5">
-        {section === "research" && (
+        {section === "research" && hasExpectations && (
           <>
             {/* Tier 1: Research Depth Presets */}
             <section aria-label="Research depth profile" className="flex flex-col gap-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-semibold text-foreground text-sm">Research depth profile</h3>
-                  <p className="text-muted-foreground text-xs">
-                    Set how broadly and deeply the agent investigates questions and literature. Most studies keep
-                    Standard.
-                  </p>
+              {(!compactHeader || activeResearchPresetId === null) && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {!compactHeader && (
+                    <div>
+                      <h3 className="font-semibold text-foreground text-sm">Research depth profile</h3>
+                      <p className="text-muted-foreground text-xs">
+                        Set how broadly and deeply the agent investigates questions and literature. Most studies keep
+                        Standard.
+                      </p>
+                    </div>
+                  )}
+                  {activeResearchPresetId === null && (
+                    <Badge
+                      variant="outline"
+                      className="border-amber-600/30 bg-amber-500/10 font-medium text-[11px] text-amber-800 dark:border-amber-400/35 dark:text-amber-300"
+                    >
+                      Custom expectations
+                    </Badge>
+                  )}
                 </div>
-                {activeResearchPresetId === null && (
-                  <Badge
-                    variant="outline"
-                    className="border-amber-600/30 bg-amber-500/10 font-medium text-[11px] text-amber-800 dark:border-amber-400/35 dark:text-amber-300"
-                  >
-                    Custom expectations
-                  </Badge>
-                )}
-              </div>
+              )}
 
               <div className="grid gap-2.5 md:grid-cols-3">
                 {RESEARCH_PRESETS.map((preset) => {
@@ -671,7 +488,7 @@ export function WorkspaceConfigSettings({
                         </span>
                       </div>
                       <p className="text-muted-foreground text-xs leading-relaxed">{preset.description}</p>
-                      <div className="mt-auto flex flex-wrap gap-x-3 gap-y-1 border-t border-dashed border-border/70 pt-2 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                      <div className="mt-auto flex flex-wrap gap-x-3 gap-y-1 border-border/70 border-t border-dashed pt-2 font-mono text-[10.5px] text-muted-foreground tabular-nums">
                         {preset.summary.map((line) => (
                           <span key={line}>{line}</span>
                         ))}
@@ -683,278 +500,298 @@ export function WorkspaceConfigSettings({
             </section>
 
             {/* Tier 2: Research Expectations */}
-            <section aria-label="Research expectations" className="flex flex-col gap-2.5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="flex items-center gap-1.5 font-semibold text-foreground text-sm">
-                  <SlidersHorizontal className="size-3.5 text-muted-foreground" aria-hidden />
-                  Research expectations
-                </h3>
-                <span className="text-muted-foreground text-xs">
-                  Guidance for the agent, not hard stops · Leave blank to let the agent decide.
-                </span>
-              </div>
+            <Collapsible
+              open={showExpectationsExpanded}
+              onOpenChange={setExpectationsOpen}
+              className="flex flex-col gap-2.5"
+            >
+              {compactHeader ? (
+                <CollapsibleTrigger asChild>
+                  <button
+                    type="button"
+                    className="inline-flex cursor-pointer items-center gap-1.5 self-start font-medium text-muted-foreground text-xs transition-colors hover:text-foreground"
+                  >
+                    <ChevronRight
+                      className={cn("size-3.5 transition-transform", showExpectationsExpanded && "rotate-90")}
+                      aria-hidden
+                    />
+                    Fine-tune directions, full texts &amp; contrary searches
+                  </button>
+                </CollapsibleTrigger>
+              ) : (
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="flex items-center gap-1.5 font-semibold text-foreground text-sm">
+                    <SlidersHorizontal className="size-3.5 text-muted-foreground" aria-hidden />
+                    Research expectations
+                  </h3>
+                  <span className="text-muted-foreground text-xs">
+                    Guidance for the agent, not hard stops · Leave blank to let the agent decide.
+                  </span>
+                </div>
+              )}
 
-              <div className="divide-y overflow-hidden rounded-xl border bg-card">
-                {EXPECTATION_ROWS.map((row) => {
-                  const setting = settingsByKey.get(row.key);
-                  if (!setting) return null;
-                  const val = effectiveValue(row.key);
-                  const numericVal = typeof val === "number" ? val : null;
-                  const displayRaw =
-                    row.key in textDrafts ? textDrafts[row.key] : numericVal === null ? "" : String(numericVal);
-                  const copy = row.describe(numericVal);
-                  const modified = isKeyDirty(row.key);
-                  const inputId = `hsw-cfg-${row.key}`;
+              <CollapsibleContent>
+                <div className="divide-y overflow-hidden rounded-xl border bg-card">
+                  {EXPECTATION_ROWS.map((row) => {
+                    const setting = settingsByKey.get(row.key);
+                    if (!setting) return null;
+                    const val = effectiveValue(row.key);
+                    const numericVal = typeof val === "number" ? val : null;
+                    const displayRaw =
+                      row.key in textDrafts ? textDrafts[row.key] : numericVal === null ? "" : String(numericVal);
+                    const copy = row.describe(numericVal);
+                    const modified = isKeyDirty(row.key);
+                    const inputId = `hsw-cfg-${row.key}`;
 
-                  return (
-                    <div
-                      key={row.key}
-                      className={cn(
-                        "flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 transition-colors sm:flex-nowrap",
-                        modified && "bg-amber-500/[0.05]",
-                      )}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <label htmlFor={inputId} className="font-medium text-foreground text-[13px]">
-                            {setting.title || row.label}
-                          </label>
-                          {renderOriginAndReset(setting)}
+                    return (
+                      <div
+                        key={row.key}
+                        className={cn(
+                          "flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 transition-colors sm:flex-nowrap",
+                          modified && "bg-amber-500/[0.05]",
+                        )}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label htmlFor={inputId} className="font-medium text-foreground text-[13px]">
+                              {setting.title || row.label}
+                            </label>
+                            {renderOriginAndReset(setting)}
+                          </div>
+                          <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
+                            {copy.before}
+                            <span className="font-medium text-foreground">{copy.highlight}</span>
+                            {copy.after}
+                          </p>
                         </div>
-                        <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
-                          {copy.before}
-                          <span className="font-medium text-foreground">{copy.highlight}</span>
-                          {copy.after}
-                        </p>
-                      </div>
 
-                      <div className="flex shrink-0 items-center gap-2">
-                        <Input
-                          id={inputId}
-                          type="number"
-                          min={1}
-                          max={1000}
-                          step={1}
-                          value={displayRaw}
-                          placeholder={row.placeholder}
+                        <div className="flex shrink-0 items-center gap-2">
+                          <Input
+                            id={inputId}
+                            type="number"
+                            min={1}
+                            max={1000}
+                            step={1}
+                            value={displayRaw}
+                            placeholder={row.placeholder}
+                            disabled={!canWrite || saving}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setTextDrafts((curr) => ({ ...curr, [row.key]: raw }));
+                              const parsed = parseNullableCount(raw);
+                              if (parsed.ok) {
+                                setKeyValue(row.key, parsed.value);
+                              }
+                            }}
+                            onBlur={() => {
+                              const raw = textDrafts[row.key];
+                              if (raw === undefined) return;
+                              const parsed = parseNullableCount(raw);
+                              if (!parsed.ok) {
+                                toast.error(`${setting.title || row.label}: ${parsed.message}`);
+                                setTextDrafts((curr) => {
+                                  const next = { ...curr };
+                                  delete next[row.key];
+                                  return next;
+                                });
+                              }
+                            }}
+                            className={cn(
+                              "h-8 w-22 text-right font-mono text-xs tabular-nums",
+                              modified && "border-amber-500/60 focus-visible:border-amber-500",
+                            )}
+                          />
+                          <span className="w-16 font-mono text-muted-foreground text-xs">{row.unit}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+          </>
+        )}
+
+        {/* Tier 3: Literature Sources & Recency */}
+        {section === "research" && (literatureSourcesSetting ?? recentYearsSetting) && (
+          <section aria-label="Literature search scope" className="flex flex-col gap-2.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 font-semibold text-foreground text-sm">
+                <BookOpen className="size-3.5 text-muted-foreground" aria-hidden />
+                Literature search scope
+              </h3>
+              <span className="text-muted-foreground text-xs">
+                Controls which open indexes and publication window the agent &amp; reviewer query.
+              </span>
+            </div>
+
+            <div className="divide-y overflow-hidden rounded-xl border bg-card">
+              {literatureSourcesSetting && (
+                <div
+                  className={cn(
+                    "flex flex-col gap-3 px-4 py-3.5 transition-colors",
+                    isKeyDirty("literature.sources") && "bg-amber-500/[0.05]",
+                  )}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-medium text-foreground text-[13px]">{literatureSourcesSetting.title}</p>
+                      <p className="mt-0.5 text-muted-foreground text-xs">{literatureSourcesSetting.help}</p>
+                    </div>
+                    {renderOriginAndReset(literatureSourcesSetting)}
+                  </div>
+
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {LITERATURE_SOURCES.map((source) => {
+                      const checked = activeSources.includes(source.id);
+                      return (
+                        <button
+                          key={source.id}
+                          type="button"
+                          aria-pressed={checked}
                           disabled={!canWrite || saving}
-                          onChange={(e) => {
-                            const raw = e.target.value;
-                            setTextDrafts((curr) => ({ ...curr, [row.key]: raw }));
-                            const parsed = parseNullableCount(raw);
-                            if (parsed.ok) {
-                              setKeyValue(row.key, parsed.value);
-                            }
-                          }}
-                          onBlur={() => {
-                            const raw = textDrafts[row.key];
-                            if (raw === undefined) return;
-                            const parsed = parseNullableCount(raw);
-                            if (!parsed.ok) {
-                              toast.error(`${setting.title || row.label}: ${parsed.message}`);
-                              setTextDrafts((curr) => {
-                                const next = { ...curr };
-                                delete next[row.key];
-                                return next;
-                              });
+                          onClick={() => {
+                            if (checked) {
+                              if (activeSources.length <= 1) {
+                                toast.warning("Keep at least one literature source enabled.");
+                                return;
+                              }
+                              setKeyValue(
+                                "literature.sources",
+                                activeSources.filter((item) => item !== source.id),
+                              );
+                            } else {
+                              setKeyValue("literature.sources", [...activeSources, source.id]);
                             }
                           }}
                           className={cn(
-                            "h-8 w-22 text-right font-mono text-xs tabular-nums",
-                            modified && "border-amber-500/60 focus-visible:border-amber-500",
+                            "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-65",
+                            checked
+                              ? "border-teal-700/45 bg-teal-500/[0.06] dark:border-teal-400/45 dark:bg-teal-400/[0.08]"
+                              : "border-border bg-background hover:bg-muted/30",
                           )}
-                        />
-                        <span className="w-16 font-mono text-muted-foreground text-xs">{row.unit}</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-
-            {/* Tier 3: Literature Sources & Recency */}
-            {(literatureSourcesSetting ?? recentYearsSetting) && (
-              <section aria-label="Literature search scope" className="flex flex-col gap-2.5">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h3 className="flex items-center gap-1.5 font-semibold text-foreground text-sm">
-                    <BookOpen className="size-3.5 text-muted-foreground" aria-hidden />
-                    Literature search scope
-                  </h3>
-                  <span className="text-muted-foreground text-xs">
-                    Controls which open indexes and publication window the agent &amp; reviewer query.
-                  </span>
+                        >
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "mt-0.5 grid size-4 shrink-0 place-items-center rounded border transition-colors",
+                              checked
+                                ? "border-teal-700 bg-teal-700 text-white dark:border-teal-400 dark:bg-teal-400 dark:text-slate-950"
+                                : "border-input bg-background",
+                            )}
+                          >
+                            {checked && <Check className="size-3" strokeWidth={3} />}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block font-medium text-foreground text-xs">{source.label}</span>
+                            <span className="block text-[11px] text-muted-foreground leading-snug">
+                              {source.detail}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
+              )}
 
-                <div className="divide-y overflow-hidden rounded-xl border bg-card">
-                  {literatureSourcesSetting && (
-                    <div
-                      className={cn(
-                        "flex flex-col gap-3 px-4 py-3.5 transition-colors",
-                        isKeyDirty("literature.sources") && "bg-amber-500/[0.05]",
-                      )}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <p className="font-medium text-foreground text-[13px]">{literatureSourcesSetting.title}</p>
-                          <p className="mt-0.5 text-muted-foreground text-xs">{literatureSourcesSetting.help}</p>
-                        </div>
-                        {renderOriginAndReset(literatureSourcesSetting)}
-                      </div>
-
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {LITERATURE_SOURCES.map((source) => {
-                          const checked = activeSources.includes(source.id);
-                          return (
-                            <button
-                              key={source.id}
-                              type="button"
-                              aria-pressed={checked}
-                              disabled={!canWrite || saving}
-                              onClick={() => {
-                                if (checked) {
-                                  if (activeSources.length <= 1) {
-                                    toast.warning("Keep at least one literature source enabled.");
-                                    return;
-                                  }
-                                  setKeyValue(
-                                    "literature.sources",
-                                    activeSources.filter((item) => item !== source.id),
-                                  );
-                                } else {
-                                  setKeyValue("literature.sources", [...activeSources, source.id]);
-                                }
-                              }}
-                              className={cn(
-                                "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-65",
-                                checked
-                                  ? "border-teal-700/45 bg-teal-500/[0.06] dark:border-teal-400/45 dark:bg-teal-400/[0.08]"
-                                  : "border-border bg-background hover:bg-muted/30",
-                              )}
-                            >
-                              <span
-                                aria-hidden
-                                className={cn(
-                                  "mt-0.5 grid size-4 shrink-0 place-items-center rounded border transition-colors",
-                                  checked
-                                    ? "border-teal-700 bg-teal-700 text-white dark:border-teal-400 dark:bg-teal-400 dark:text-slate-950"
-                                    : "border-input bg-background",
-                                )}
-                              >
-                                {checked && <Check className="size-3" strokeWidth={3} />}
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block font-medium text-foreground text-xs">{source.label}</span>
-                                <span className="block text-[11px] text-muted-foreground leading-snug">
-                                  {source.detail}
-                                </span>
-                              </span>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
+              {recentYearsSetting && (
+                <div
+                  className={cn(
+                    "flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 transition-colors sm:flex-nowrap",
+                    isKeyDirty("literature.recent_years") && "bg-amber-500/[0.05]",
                   )}
-
-                  {recentYearsSetting && (
-                    <div
-                      className={cn(
-                        "flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 transition-colors sm:flex-nowrap",
-                        isKeyDirty("literature.recent_years") && "bg-amber-500/[0.05]",
-                      )}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <label htmlFor="hsw-cfg-recent-years" className="font-medium text-foreground text-[13px]">
-                            {recentYearsSetting.title}
-                          </label>
-                          {renderOriginAndReset(recentYearsSetting)}
-                        </div>
-                        <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
-                          {activeRecentYears === null
-                            ? "Searches include papers from any publication year. Papers cited by DOI are always read."
-                            : `Searches return papers published within the last ${activeRecentYears} ${activeRecentYears === 1 ? "year" : "years"}. Cited DOIs are still read.`}
-                        </p>
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {RECENCY_PRESETS.map((chip) => {
-                            const selected = activeRecentYears === chip.value;
-                            return (
-                              <button
-                                key={chip.label}
-                                type="button"
-                                disabled={!canWrite || saving}
-                                onClick={() => {
-                                  setTextDrafts((curr) => {
-                                    const next = { ...curr };
-                                    delete next["literature.recent_years"];
-                                    return next;
-                                  });
-                                  setKeyValue("literature.recent_years", chip.value);
-                                }}
-                                className={cn(
-                                  "cursor-pointer rounded-full border px-2.5 py-0.5 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-60",
-                                  selected
-                                    ? "border-foreground bg-foreground text-background"
-                                    : "border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground",
-                                )}
-                              >
-                                {chip.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2">
-                        <Input
-                          id="hsw-cfg-recent-years"
-                          type="number"
-                          min={1}
-                          max={1000}
-                          step={1}
-                          placeholder="Any"
-                          value={
-                            "literature.recent_years" in textDrafts
-                              ? textDrafts["literature.recent_years"]
-                              : activeRecentYears === null
-                                ? ""
-                                : String(activeRecentYears)
-                          }
-                          disabled={!canWrite || saving}
-                          onChange={(e) => {
-                            const raw = e.target.value;
-                            setTextDrafts((curr) => ({ ...curr, "literature.recent_years": raw }));
-                            const parsed = parseNullableCount(raw);
-                            if (parsed.ok) {
-                              setKeyValue("literature.recent_years", parsed.value);
-                            }
-                          }}
-                          onBlur={() => {
-                            const raw = textDrafts["literature.recent_years"];
-                            if (raw === undefined) return;
-                            const parsed = parseNullableCount(raw);
-                            if (!parsed.ok) {
-                              toast.error(`${recentYearsSetting.title}: ${parsed.message}`);
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label htmlFor="hsw-cfg-recent-years" className="font-medium text-foreground text-[13px]">
+                        {recentYearsSetting.title}
+                      </label>
+                      {renderOriginAndReset(recentYearsSetting)}
+                    </div>
+                    <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
+                      {activeRecentYears === null
+                        ? "Searches include papers from any publication year. Papers cited by DOI are always read."
+                        : `Searches return papers published within the last ${activeRecentYears} ${activeRecentYears === 1 ? "year" : "years"}. Cited DOIs are still read.`}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {RECENCY_PRESETS.map((chip) => {
+                        const selected = activeRecentYears === chip.value;
+                        return (
+                          <button
+                            key={chip.label}
+                            type="button"
+                            disabled={!canWrite || saving}
+                            onClick={() => {
                               setTextDrafts((curr) => {
                                 const next = { ...curr };
                                 delete next["literature.recent_years"];
                                 return next;
                               });
-                            }
-                          }}
-                          className={cn(
-                            "h-8 w-22 text-right font-mono text-xs tabular-nums",
-                            isKeyDirty("literature.recent_years") &&
-                              "border-amber-500/60 focus-visible:border-amber-500",
-                          )}
-                        />
-                        <span className="w-12 font-mono text-muted-foreground text-xs">years</span>
-                      </div>
+                              setKeyValue("literature.recent_years", chip.value);
+                            }}
+                            className={cn(
+                              "cursor-pointer rounded-full border px-2.5 py-0.5 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+                              selected
+                                ? "border-foreground bg-foreground text-background"
+                                : "border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground",
+                            )}
+                          >
+                            {chip.label}
+                          </button>
+                        );
+                      })}
                     </div>
-                  )}
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Input
+                      id="hsw-cfg-recent-years"
+                      type="number"
+                      min={1}
+                      max={1000}
+                      step={1}
+                      placeholder="Any"
+                      value={
+                        "literature.recent_years" in textDrafts
+                          ? textDrafts["literature.recent_years"]
+                          : activeRecentYears === null
+                            ? ""
+                            : String(activeRecentYears)
+                      }
+                      disabled={!canWrite || saving}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setTextDrafts((curr) => ({ ...curr, "literature.recent_years": raw }));
+                        const parsed = parseNullableCount(raw);
+                        if (parsed.ok) {
+                          setKeyValue("literature.recent_years", parsed.value);
+                        }
+                      }}
+                      onBlur={() => {
+                        const raw = textDrafts["literature.recent_years"];
+                        if (raw === undefined) return;
+                        const parsed = parseNullableCount(raw);
+                        if (!parsed.ok) {
+                          toast.error(`${recentYearsSetting.title}: ${parsed.message}`);
+                          setTextDrafts((curr) => {
+                            const next = { ...curr };
+                            delete next["literature.recent_years"];
+                            return next;
+                          });
+                        }
+                      }}
+                      className={cn(
+                        "h-8 w-22 text-right font-mono text-xs tabular-nums",
+                        isKeyDirty("literature.recent_years") && "border-amber-500/60 focus-visible:border-amber-500",
+                      )}
+                    />
+                    <span className="w-12 font-mono text-muted-foreground text-xs">years</span>
+                  </div>
                 </div>
-              </section>
-            )}
-          </>
+              )}
+            </div>
+          </section>
         )}
 
         {section === "agent" && (
@@ -962,11 +799,15 @@ export function WorkspaceConfigSettings({
             {/* Tier 1: Agent Autonomy Mode */}
             {agentModeSetting && (
               <section aria-label="Agent autonomy mode" className="flex flex-col gap-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-semibold text-foreground text-sm">{agentModeSetting.title}</h3>
-                    <p className="text-muted-foreground text-xs">{agentModeSetting.help}</p>
-                  </div>
+                <div
+                  className={cn("flex flex-wrap items-center gap-2", compactHeader ? "justify-end" : "justify-between")}
+                >
+                  {!compactHeader && (
+                    <div>
+                      <h3 className="font-semibold text-foreground text-sm">{agentModeSetting.title}</h3>
+                      <p className="text-muted-foreground text-xs">{agentModeSetting.help}</p>
+                    </div>
+                  )}
                   {renderOriginAndReset(agentModeSetting)}
                 </div>
 
@@ -1235,70 +1076,20 @@ export function WorkspaceConfigSettings({
       </fieldset>
 
       {/* Change history & rollback */}
-      {sectionVersions.length > 0 && (
-        <SettingsGroup title={`Change history (${sectionVersions.length})`}>
-          {sectionVersions.map((ver, index) => {
-            const relevantChanges = Object.entries(ver.changes).filter(([k]) => allowedKeys.has(k));
-            const isCurrent = index === 0 && ver.version === configQuery.data?.version;
-            return (
-              <SettingsRow
-                key={ver.version}
-                label={`v${ver.version}${isCurrent ? " · Current" : ""}`}
-                hint={formatTimestamp(ver.created_at)}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3 sm:pt-0.5">
-                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                    {relevantChanges.map(([key, diff]) => (
-                      <div key={key} className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="font-medium text-foreground">
-                          {settingsByKey.get(key)?.title ?? SETTING_TITLE_FALLBACK[key] ?? key}:
-                        </span>
-                        <span className="rounded bg-secondary px-1.5 py-px font-mono text-[11px] text-muted-foreground line-through">
-                          {formatConfigValue(key, diff.from)}
-                        </span>
-                        <span className="text-muted-foreground">→</span>
-                        <span className="rounded border border-teal-700/25 bg-teal-500/10 px-1.5 py-px font-mono text-[11px] text-teal-800 dark:text-teal-300">
-                          {formatConfigValue(key, diff.to)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  {canWrite && !isCurrent && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      disabled={saving || rollingBackVersion !== null}
-                      onClick={() => void handleRollback(ver.version)}
-                      className="shrink-0 whitespace-nowrap"
-                    >
-                      <RotateCcw data-icon="inline-start" className="size-3" />
-                      {rollingBackVersion === ver.version ? "Restoring…" : "Restore"}
-                    </Button>
-                  )}
-                </div>
-              </SettingsRow>
-            );
-          })}
-        </SettingsGroup>
-      )}
+      <ConfigHistory
+        versions={versions}
+        headVersion={configQuery.data?.version}
+        includes={includes}
+        labelOf={(key) => settingsByKey.get(key)?.title ?? SETTING_TITLE_FALLBACK[key] ?? key}
+        format={formatConfigValue}
+        canWrite={canWrite}
+        saving={saving}
+        rollingBackVersion={rollingBackVersion}
+        onRollback={(version) => void rollback(version)}
+      />
 
       {/* Sticky bottom SaveBar (matches DSW Quality rules SaveBar) */}
-      {isDirty && (
-        <div className="fade-in-0 slide-in-from-bottom-2 sticky bottom-4 z-10 flex animate-in flex-wrap items-center justify-between gap-3 rounded-xl border bg-popover p-2.5 shadow-lg duration-200 motion-reduce:animate-none sm:pl-4">
-          <p className="shrink-0 font-medium text-sm">
-            {dirtyKeys.length} unsaved {dirtyKeys.length === 1 ? "change" : "changes"}
-          </p>
-          <div className="ml-auto flex items-center gap-1.5">
-            <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={handleDiscard}>
-              Discard
-            </Button>
-            <Button type="submit" size="sm" disabled={saving}>
-              {saving ? "Saving…" : "Save changes"}
-            </Button>
-          </div>
-        </div>
-      )}
+      <ConfigSaveBar count={dirtyKeys.length} saving={saving} onDiscard={discard} />
     </form>
   );
 }

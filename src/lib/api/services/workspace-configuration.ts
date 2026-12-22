@@ -52,13 +52,20 @@ export interface ConfigurationRollback {
   to_version: number;
 }
 
-/** The configuration of a Workspace, or of the project itself when `workspaceId` is null. */
-const configBase = (projectId: string, workspaceId: string | null) =>
-  workspaceId ? `${workspacePath(projectId, workspaceId)}/configuration` : `${projectPath(projectId)}/configuration`;
+/**
+ * The configuration of a Workspace, of the project itself when `workspaceId` is null, or of the Platform
+ * when `projectId` is null too (Platform Admin only; every project inherits it).
+ */
+const configBase = (projectId: string | null, workspaceId: string | null) => {
+  if (!projectId) return "/admin/configuration";
+  return workspaceId
+    ? `${workspacePath(projectId, workspaceId)}/configuration`
+    : `${projectPath(projectId)}/configuration`;
+};
 
 export const workspaceConfigurationApi = {
   get: async (
-    projectId: string,
+    projectId: string | null,
     workspaceId: string | null,
     signal?: AbortSignal,
   ): Promise<ApiResult<ConfigurationView>> => {
@@ -69,7 +76,7 @@ export const workspaceConfigurationApi = {
   },
 
   patch: async (
-    projectId: string,
+    projectId: string | null,
     workspaceId: string | null,
     body: ConfigurationPatch,
   ): Promise<ApiResult<ConfigurationView>> => {
@@ -78,7 +85,7 @@ export const workspaceConfigurationApi = {
   },
 
   listVersions: async (
-    projectId: string,
+    projectId: string | null,
     workspaceId: string | null,
     signal?: AbortSignal,
   ): Promise<ApiResult<ConfigurationVersion[]>> => {
@@ -91,7 +98,7 @@ export const workspaceConfigurationApi = {
   },
 
   rollback: async (
-    projectId: string,
+    projectId: string | null,
     workspaceId: string | null,
     body: ConfigurationRollback,
   ): Promise<ApiResult<ConfigurationView>> => {

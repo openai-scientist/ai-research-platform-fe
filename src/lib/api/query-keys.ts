@@ -60,6 +60,7 @@ export const adminKeys = {
   audit: (params?: AuditListParams) => ["admin", "audit", params] as const,
   usage: (params?: TimeRangeParams & { q?: string }) => ["admin", "usage", params] as const,
   models: () => ["admin", "models"] as const,
+  modelCredentials: (role: string) => ["admin", "models", role, "credentials"] as const,
   providerMetrics: () => ["admin", "provider-metrics"] as const,
   settings: () => ["admin", "settings"] as const,
   integrations: () => ["admin", "integrations"] as const,

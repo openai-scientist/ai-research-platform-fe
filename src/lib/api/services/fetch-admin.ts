@@ -187,6 +187,17 @@ export interface SaveModelRequest {
   extra?: Record<string, unknown>;
 }
 
+/** One version of a role's API key: when it was saved and what ended it. The value never comes back. */
+export interface ModelCredential {
+  version: number;
+  state: "active" | "superseded" | "revoked";
+  created_by_user_id: string | null;
+  created_at: string;
+  superseded_at: string | null;
+  revoked_at: string | null;
+  revoked_by_user_id: string | null;
+}
+
 /** What a connection test sends: the form's values; a field left out is taken from the saved profile. */
 export interface TestModelRequest {
   base_url?: string;
@@ -356,6 +367,22 @@ export const fetchAdmin = {
   },
   testModel: async (role: ModelRole, data: TestModelRequest): Promise<ApiResult<ModelTestResult>> => {
     const response = await apiService.post<ApiResult<ModelTestResult>>(`/admin/models/${role}/test`, data);
+    return response.data;
+  },
+  /** Every key version of the role, newest first. */
+  getModelCredentials: async (role: ModelRole, signal?: AbortSignal): Promise<ApiResult<ModelCredential[]>> => {
+    const response = await apiService.get<ApiResult<ModelCredential[]>>(
+      `/admin/models/${role}/credentials`,
+      undefined,
+      {
+        signal,
+      },
+    );
+    return response.data;
+  },
+  /** Wipes the key in force at once: nothing starts with this role until a new one is saved. */
+  revokeModelCredential: async (role: ModelRole): Promise<ApiResult<ModelCredential>> => {
+    const response = await apiService.post<ApiResult<ModelCredential>>(`/admin/models/${role}/credentials/revoke`);
     return response.data;
   },
   getIntegrations: async (signal?: AbortSignal): Promise<ApiResult<IntegrationItem[]>> => {

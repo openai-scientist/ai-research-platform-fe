@@ -1,5 +1,6 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
+import { AgentDefaults } from "./agent-defaults";
 import { ProviderConnections } from "./provider-connections";
 import { IntegrationSettings } from "./provider-integrations";
 import { ProviderOverview } from "./provider-overview";
@@ -15,6 +16,7 @@ export function ProviderSettingsTabs() {
         <TabsTrigger value="overview">Overview</TabsTrigger>
         <TabsTrigger value="connections">Connections</TabsTrigger>
         <TabsTrigger value="tokens">Token limits</TabsTrigger>
+        <TabsTrigger value="agents">Agent defaults</TabsTrigger>
       </TabsList>
 
       <TabsContent value="overview" className="min-w-0">
@@ -27,6 +29,9 @@ export function ProviderSettingsTabs() {
       </TabsContent>
       <TabsContent value="tokens" forceMount className="flex min-w-0 flex-col gap-4 data-[state=inactive]:hidden">
         <TokenLimitsSettings />
+      </TabsContent>
+      <TabsContent value="agents" forceMount className="min-w-0 data-[state=inactive]:hidden">
+        <AgentDefaults />
       </TabsContent>
     </Tabs>
   );

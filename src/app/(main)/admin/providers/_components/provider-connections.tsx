@@ -22,6 +22,7 @@ import {
   type ModelTestOutcome,
   modelProfileVersion,
 } from "./model-card-state";
+import { ModelCredentials } from "./model-credentials";
 
 const ROLE_ICON = { stage: Bot, review: ScanEye, explore: ChartColumnBig } satisfies Record<ModelRole, typeof Bot>;
 
@@ -119,7 +120,7 @@ function ModelCard({
         onOpen={() => setOpen(true)}
       />
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-xl">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
           <DialogHeader className="flex-row items-center gap-3 text-left">
             <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <Icon className="size-5" aria-hidden="true" />
@@ -152,6 +153,7 @@ function ModelCard({
             </div>
           )}
           <ModelForm role={role} profile={profile} onSaved={() => setOpen(false)} onCancel={() => setOpen(false)} />
+          <ModelCredentials role={role} />
         </DialogContent>
       </Dialog>
     </>
