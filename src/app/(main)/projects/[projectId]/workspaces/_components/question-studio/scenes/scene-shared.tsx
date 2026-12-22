@@ -572,7 +572,7 @@ export function HswDataCardDialog({
         {/* 1. Editorial Header (matches DSW HandoffDetailDialog) */}
         <DialogHeader className="shrink-0 border-b bg-muted/25 px-6 pt-5 pb-4 pr-12 text-left">
           <div className="flex flex-wrap items-center gap-2">
-            <DialogTitle className="font-serif font-semibold text-base text-foreground">
+            <DialogTitle className="font-(family-name:--font-lora) font-normal text-[19px] text-foreground leading-snug">
               {domainLabel ? `Data Card · ${domainLabel}` : "Pinned Data Card"}
             </DialogTitle>
             <Badge

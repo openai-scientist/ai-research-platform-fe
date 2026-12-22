@@ -42,3 +42,21 @@ export const FAMILY_CARDS = [
     desc: "Discover structure without fixed claims",
   },
 ] as const;
+
+/** What a question asks for, from its own words; a question that says nothing else describes. */
+export function familyOfQuestion(text: string): (typeof FAMILY_CARDS)[number]["value"] {
+  const said = text.toLowerCase();
+  if (/\b(predict|forecast|classify|anticipate)/.test(said)) return "predict";
+  if (/\b(effect of|impact of|caus(e|es|ed|al)|lead to|leads to)\b/.test(said)) return "effect";
+  if (/\b(differ|differs|difference|differences|compare|compared|higher|lower|unlike|between groups)\b/.test(said))
+    return "compare";
+  if (/\b(associat\w*|relat\w*|correlat\w*|vary with|varies with)\b/.test(said)) return "associate";
+  return "describe";
+}
+
+/** The one column a question names in words ("customer state" for customer_state), if only one. */
+export function columnNamedIn(text: string, columns: readonly string[]): string | null {
+  const said = ` ${text.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
+  const named = columns.filter((column) => said.includes(` ${column.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `));
+  return named.length === 1 ? named[0] : null;
+}

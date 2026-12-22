@@ -184,7 +184,12 @@ export function ContextScene({
               <Skeleton className="h-3.5 w-1/2 rounded" />
             </div>
           ) : (
-            <p className="mt-1 font-heading font-semibold text-base text-foreground leading-snug">
+            <p
+              className={cn(
+                "mt-1 font-(family-name:--font-lora) font-normal text-foreground leading-snug",
+                objective.length > 160 ? "text-base" : "text-[19px]",
+              )}
+            >
               {objective || "No study objective recorded yet."}
             </p>
           )}
@@ -453,6 +458,11 @@ export function ContextScene({
                 <Badge
                   key={f.name}
                   variant="outline"
+                  title={
+                    f.name === groupCol
+                      ? "Rows with the same value stay on one side of every split. It is not the group the question compares."
+                      : undefined
+                  }
                   className={cn(
                     "h-auto min-h-6 max-w-full whitespace-normal px-2 font-mono text-[11px] font-normal [overflow-wrap:anywhere]",
                     f.name === outcomeCol
@@ -464,7 +474,7 @@ export function ContextScene({
                 >
                   {f.name}
                   {f.name === groupCol
-                    ? " · Group"
+                    ? " · Split key"
                     : f.name === timeCol
                       ? " · Time"
                       : f.name === outcomeCol
@@ -732,7 +742,7 @@ export function QuestionScene({
                   {humanizeHswKey(focusQuestion.family)}
                 </span>
               </div>
-              <p className="font-heading font-semibold text-foreground text-sm leading-snug [overflow-wrap:anywhere]">
+              <p className="font-(family-name:--font-lora) font-normal text-[17px] text-foreground leading-snug [overflow-wrap:anywhere]">
                 {focusQuestion.question || focusQuestion.title}
               </p>
               {(focusQuestion.population || focusQuestion.unit) && (
@@ -1071,7 +1081,9 @@ export function QuestionScene({
           <div className="flex flex-col gap-3.5 text-xs">
             {/* Hero question + rationale */}
             <div className="rounded-r-lg border-foreground/70 border-l-2 bg-muted/25 px-3.5 py-3">
-              <p className="font-medium text-foreground text-sm leading-relaxed">{selectedQuestion.question}</p>
+              <p className="font-(family-name:--font-lora) font-normal text-[17px] text-foreground leading-snug">
+                {selectedQuestion.question}
+              </p>
               {selectedQuestion.rationale && (
                 <p className="mt-2 border-border/60 border-t pt-2 text-muted-foreground leading-relaxed">
                   <strong className="font-medium text-foreground/85">Why it matters:</strong>{" "}

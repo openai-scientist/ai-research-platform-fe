@@ -1400,7 +1400,7 @@ export function HandoffScene({
                 {liveAgent?.working && <LiveScanBeam actor={liveAgent.actor} reducedMotion={reducedMotion} />}
                 {/* Primary question highlight */}
                 <div className="border-border/70 border-t bg-teal-500/[0.05] px-4 py-3.5 dark:bg-teal-400/[0.06]">
-                  <div className="font-semibold text-foreground text-xs leading-relaxed">
+                  <div className="font-(family-name:--font-lora) font-normal text-[17px] text-foreground leading-snug">
                     {primaryQuestion?.question || "No primary research question selected yet."}
                   </div>
                   <p className="mt-0.5 text-[11px] text-muted-foreground">

@@ -531,7 +531,7 @@ function HypothesisCard({
               </span>
               <RevisionBadge phase={clauseRev.claim ?? "idle"} />
             </div>
-            <p className="mt-0.5 font-heading text-[14px] font-semibold text-foreground leading-snug">
+            <p className="mt-0.5 font-(family-name:--font-lora) font-normal text-[17px] text-foreground leading-snug">
               <StreamingRevisedText
                 streamKey={`${workspaceId}:hyp:${idx}:claim`}
                 text={

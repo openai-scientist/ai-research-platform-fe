@@ -55,7 +55,14 @@ function ContextGhost({ slots, paused }: { slots: readonly BlueprintSlot[]; paus
       <div className="flex flex-col gap-2 border-teal-600/60 border-l-2 pl-3.5 dark:border-teal-400/60">
         <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Study objective</span>
         {objective ? (
-          <p className="font-medium text-foreground text-sm leading-snug">{objective}</p>
+          <p
+            className={cn(
+              "font-(family-name:--font-lora) font-normal text-foreground leading-snug",
+              objective.length > 160 ? "text-base" : "text-[19px]",
+            )}
+          >
+            {objective}
+          </p>
         ) : (
           <>
             <Skel paused={paused} className="h-4 w-4/5" />

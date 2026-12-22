@@ -161,7 +161,7 @@ export function HypothesisScene({
         >
           {/* Compact Claim + Sources + Variables Header */}
           <div className="flex flex-col gap-3">
-            <p className="font-medium text-foreground text-sm leading-relaxed [overflow-wrap:anywhere]">
+            <p className="font-(family-name:--font-lora) font-normal text-[17px] text-foreground leading-snug [overflow-wrap:anywhere]">
               {selected.claim}
             </p>
 

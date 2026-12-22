@@ -1088,7 +1088,7 @@ function HswHandoffDetailDialogBody({
         {/* 1. Fixed Passport Header */}
         <DialogHeader className="shrink-0 gap-2 border-b px-6 py-4 pr-12">
           <div className="flex flex-wrap items-center gap-1.5">
-            <DialogTitle className="font-serif font-semibold text-base text-foreground">
+            <DialogTitle className="font-(family-name:--font-lora) font-normal text-[19px] text-foreground leading-snug">
               {workspace.name} · Run {selectedEntry.runTag}
             </DialogTitle>
             <Badge

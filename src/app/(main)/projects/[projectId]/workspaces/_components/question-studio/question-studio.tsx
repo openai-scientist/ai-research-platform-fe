@@ -12,6 +12,7 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import {
   hswRootKey,
@@ -28,12 +29,14 @@ import { useWorkspaceAgent } from "@/hooks/use-workspace-agent";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { hswApi, type QuestionPhaseKey, type WorkspaceRunRecord } from "@/lib/api/services/hsw";
+import type { HswStudioSummary } from "@/lib/api/services/hsw/studio-summary";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 import { ApiError } from "@/types/api";
 
 import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
 import { affectTheme } from "../data-studio/affect-theme";
+import { DataStudioSkeleton } from "../data-studio/data-studio";
 import { reviews } from "../data-studio/run-adapter";
 import { RunBar } from "../data-studio/run-bar";
 import { lastProgressAt, RunProgressLine } from "../data-studio/run-progress-line";
@@ -43,6 +46,7 @@ import { derivePauseExplanation, type TimelineItem } from "../data-studio/timeli
 import { useOpenDecisions, WorkspaceTimeline } from "../data-studio/workspace-timeline";
 import { StudioLayout } from "../studio-layout";
 import { type StudioStep, StudioStepPage, StudioSteps } from "../studio-steps";
+import { useStudioLoading } from "../use-studio-loading";
 import { askScreen, questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
 import { stageUrl, workspaceUrl } from "../workspace-links";
 import { adaptHswGate } from "./hsw-gate-adapter";
@@ -132,6 +136,16 @@ const PHASE_ORDER: Array<{
     subtitle: "Review the assembled research question, hypotheses, and constraints before handing off.",
   },
 ];
+
+const LITERATURE_START_PROMPT =
+  "Review the literature for the primary question. Screen studies and extract verified evidence.";
+
+/** Whether the review of the literature has found nothing yet; unknown while the summary loads. */
+function noStudiesYet(summary: HswStudioSummary | null | undefined): boolean {
+  if (!summary) return false;
+  const { sources = [], verified_literature = [], flow = {} } = summary.evidence ?? {};
+  return sources.length === 0 && verified_literature.length === 0 && !flow.identified && !flow.found;
+}
 
 const AUTO_FINISH_RETRIES = 4;
 const AUTO_FINISH_DELAY_MS = 3000;
@@ -454,6 +468,8 @@ export function QuestionStudio({
     const order = (progressQuery.data?.hypotheses ?? []).map((h) => h.id);
     return [...new Set(ids)].map((id) => (order.includes(id) ? `H${order.indexOf(id) + 1}` : "the main question"));
   }, [studioSummaryQuery.data?.review?.readiness?.levels, progressQuery.data?.hypotheses]);
+  // Nothing is in the review yet: the next action starts it rather than continues it.
+  const startsLiterature = serverCurrentPhase === "literature" && !turnFailed && noStudiesYet(studioSummaryQuery.data);
   const bannerExplanation = useMemo(
     () =>
       pauseExplanation && critiqueStale
@@ -567,6 +583,7 @@ export function QuestionStudio({
   };
 
   const activeQueries = [phasesQuery, studioSummaryQuery];
+  const loading = useStudioLoading(phasesQuery.isPending, agent);
   const missingQueries = activeQueries.filter((query) => query.isError && !query.data);
   const galleryHref = stageUrl(project.id, "question");
   const pinnedData = progressQuery.data?.data;
@@ -669,6 +686,8 @@ export function QuestionStudio({
       editable: canWrite,
     });
   };
+
+  if (view === "run" && loading) return <DataStudioSkeleton />;
 
   return (
     <WorkspaceAskContext.Provider value={canAsk ? handleAskFocus : null}>
@@ -1020,7 +1039,9 @@ export function QuestionStudio({
                             ? rerunningCritique
                               ? "Running critique…"
                               : "Re-run critique"
-                            : `${turnFailed ? "Retry" : "Continue"} ${workingPhaseMeta.label}`
+                            : startsLiterature
+                              ? "Start literature review"
+                              : `${turnFailed ? "Retry" : "Continue"} ${workingPhaseMeta.label}`
                     }
                     disabled={Boolean(agent.busyAction) || rerunningCritique}
                     onContinue={
@@ -1037,7 +1058,9 @@ export function QuestionStudio({
                             ? () => {
                                 handleFollowAgent();
                                 void agent.sendText(
-                                  `Continue working on ${workingPhaseMeta.label} (${serverCurrentPhase}) and advance through the remaining phases until the next decision or handoff.`,
+                                  startsLiterature
+                                    ? LITERATURE_START_PROMPT
+                                    : `Continue working on ${workingPhaseMeta.label} (${serverCurrentPhase}) and advance through the remaining phases until the next decision or handoff.`,
                                 );
                               }
                             : undefined
@@ -1062,9 +1085,15 @@ export function QuestionStudio({
                   runId={currentRun.id}
                 />
                 {activeQueries.some((query) => query.isPending) ? (
-                  <p role="status" className="p-6 text-sm text-muted-foreground">
-                    Loading workspace…
-                  </p>
+                  <div role="status" aria-label="Loading this step" className="flex flex-col gap-4 py-2">
+                    <Skeleton className="h-16 w-full rounded-xl" />
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <Skeleton className="h-24 rounded-xl" />
+                      <Skeleton className="h-24 rounded-xl" />
+                      <Skeleton className="h-24 rounded-xl" />
+                    </div>
+                    <Skeleton className="h-56 w-full rounded-xl" />
+                  </div>
                 ) : missingQueries.length > 0 ? (
                   <Button
                     className="m-5"
@@ -1128,11 +1157,9 @@ export function QuestionStudio({
                         reducedMotion={reducedMotion}
                         running={turnRunning}
                         onStart={
-                          isRunWritable && !agent.busyAction && !hasWaiting
-                            ? () =>
-                                void agent.sendText(
-                                  "Review the literature for the primary question. Screen studies and extract verified evidence.",
-                                )
+                          // The pause banner above already offers the next action.
+                          isRunWritable && !agent.busyAction && !hasWaiting && !bannerExplanation
+                            ? () => void agent.sendText(LITERATURE_START_PROMPT)
                             : undefined
                         }
                       />

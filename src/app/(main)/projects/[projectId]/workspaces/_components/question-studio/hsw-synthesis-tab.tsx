@@ -755,7 +755,7 @@ export function HswSynthesis({
             </div>
 
             <div className="flex flex-col gap-2">
-              <h2 className="font-heading text-lg font-semibold text-foreground leading-snug tracking-tight">
+              <h2 className="font-(family-name:--font-lora) font-normal text-[19px] text-foreground leading-snug">
                 {stripInternalIdsFromCopy(primaryGap?.text ?? primaryCmp?.focus ?? "Synthesized evidence gap")}
               </h2>
               {primaryCmp?.differences && (

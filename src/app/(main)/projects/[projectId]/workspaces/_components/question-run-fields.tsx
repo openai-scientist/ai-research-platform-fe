@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 
-import { FAMILY_CARDS } from "./question-studio/question-families";
+import { columnNamedIn, FAMILY_CARDS, familyOfQuestion } from "./question-studio/question-families";
 import { FAMILIES_WITHOUT_DOMAIN } from "./question-studio/start-question-agent";
 
 const ROLE_META: Record<
@@ -60,7 +60,7 @@ const ROLE_META: Record<
   },
   measure: {
     label: "Measured column",
-    hint: "The metric compared between groups.",
+    hint: "The column the comparison is computed from. For a rate, such as the share of late deliveries, choose its source column and say in the question how the rate is worked out.",
     example: "churn_next_30d",
     prefersOutcome: true,
   },
@@ -157,7 +157,8 @@ export function QuestionRunFields({
     });
   };
 
-  const handleFamilyChange = (nextFamily: string) => {
+  /** The columns a family needs that are already known: the Data Card's outcome, a named group. */
+  const rolesFor = (nextFamily: string, text: string) => {
     const nextRoles: Record<string, string> = {};
     if (outcomeColumn && columns.includes(outcomeColumn)) {
       const nextCard = FAMILY_CARDS.find((card) => card.value === nextFamily);
@@ -166,8 +167,18 @@ export function QuestionRunFields({
         nextRoles[outcomeRole] = outcomeColumn;
       }
     }
-    onChange({ ...value, family: nextFamily, roles: nextRoles });
+    if (nextFamily === "compare") {
+      const group = columnNamedIn(
+        text,
+        columns.filter((column) => column !== outcomeColumn),
+      );
+      if (group) nextRoles.group = group;
+    }
+    return nextRoles;
   };
+
+  const handleFamilyChange = (nextFamily: string) =>
+    onChange({ ...value, family: nextFamily, roles: rolesFor(nextFamily, value.text) });
 
   const query = columnSearch.trim().toLowerCase();
 
@@ -218,14 +229,8 @@ export function QuestionRunFields({
                   type="button"
                   disabled={disabled}
                   onClick={() => {
-                    const nextRoles =
-                      outcomeColumn && columns.includes(outcomeColumn) ? { target: outcomeColumn } : value.roles;
-                    onChange({
-                      ...value,
-                      text: suggestion,
-                      family: outcomeColumn ? "predict" : value.family,
-                      roles: outcomeColumn ? nextRoles : value.roles,
-                    });
+                    const family = familyOfQuestion(suggestion);
+                    onChange({ ...value, text: suggestion, family, roles: rolesFor(family, suggestion) });
                   }}
                   className="rounded-lg border border-border/80 bg-muted/25 px-3 py-2 text-left text-foreground/90 text-xs leading-snug transition-colors hover:border-teal-600/40 hover:bg-teal-500/[0.05] disabled:opacity-50"
                 >

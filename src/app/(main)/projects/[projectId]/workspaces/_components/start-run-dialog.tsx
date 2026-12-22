@@ -867,7 +867,7 @@ export function StartRunDialog({
     const forbiddenReasons: Record<string, string> = {};
     for (const constraint of doc?.constraints ?? []) {
       if (constraint.kind === "forbidden_column") {
-        const why = constraint.rule?.replace(/^never use as a predictor:s*/i, "").trim();
+        const why = constraint.rule?.replace(/^never use as a predictor:\s*/i, "").trim();
         for (const col of constraint.columns ?? []) {
           if (!col?.trim()) continue;
           forbidden.add(col.trim());
