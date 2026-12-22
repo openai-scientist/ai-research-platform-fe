@@ -32,7 +32,7 @@ function weekLabel(week: string) {
 export function ExperimentActivityCard({ activity }: { readonly activity: ProjectDashboard["experimentActivity"] }) {
   return (
     <SectionCard
-      title="Experiment runs per week"
+      title="Research runs per week"
       description="Weeks start on Monday (UTC)."
       className="h-full"
       contentClassName="flex flex-1 flex-col"
@@ -58,7 +58,9 @@ export function ExperimentActivityCard({ activity }: { readonly activity: Projec
                 cursor={false}
                 content={<ChartTooltipContent labelFormatter={(value) => `Week of ${weekLabel(String(value))}`} />}
               />
-              <ChartLegend content={<ChartLegendContent />} />
+              <ChartLegend
+                content={<ChartLegendContent className="flex-wrap gap-x-4 gap-y-1 [&>div]:whitespace-nowrap" />}
+              />
               <Bar dataKey="completed" stackId="runs" fill="var(--color-completed)" maxBarSize={72} />
               <Bar dataKey="running" stackId="runs" fill="var(--color-running)" maxBarSize={72} />
               <Bar dataKey="needsReview" stackId="runs" fill="var(--color-needsReview)" maxBarSize={72} />

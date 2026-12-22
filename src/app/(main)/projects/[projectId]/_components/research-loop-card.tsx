@@ -14,13 +14,7 @@ function formatDate(value: string) {
   return value ? new Date(value).toLocaleDateString("en-US") : "";
 }
 
-export function ResearchLoopCard({
-  dashboard,
-  baseUrl,
-}: {
-  readonly dashboard: ProjectDashboard;
-  readonly baseUrl: string;
-}) {
+export function ResearchLoopCard({ dashboard }: { readonly dashboard: ProjectDashboard }) {
   const { run, latestRunBudget } = dashboard;
   const startedAt = formatDate(run.startedAt);
   const percent = latestRunBudget
@@ -41,7 +35,7 @@ export function ResearchLoopCard({
       contentClassName="flex flex-1 flex-col gap-4"
     >
       <div>
-        <p className="text-muted-foreground text-xs">Research question</p>
+        <p className="text-muted-foreground text-xs">{dashboard.questionLabel ?? "Research question"}</p>
         <p className="mt-1 line-clamp-2 font-heading text-xl leading-snug" title={dashboard.researchQuestion}>
           {dashboard.researchQuestion}
         </p>
@@ -81,7 +75,7 @@ export function ResearchLoopCard({
       </dl>
 
       <Button asChild variant="outline" size="sm" className="self-start">
-        <Link prefetch={false} href={run.href ?? `${baseUrl}/experiments`}>
+        <Link prefetch={false} href={run.href ?? dashboard.nextMoveHref ?? ""}>
           {run.href ? "Open run" : "Start a research run"}
           <ArrowRight data-icon="inline-end" />
         </Link>

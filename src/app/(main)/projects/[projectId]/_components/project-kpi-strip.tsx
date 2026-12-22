@@ -165,9 +165,9 @@ export function ProjectKpiStrip({
         )}
       >
         <KpiCell
-          href={`${baseUrl}/experiments`}
+          href={dashboard.runsHref ?? `${baseUrl}/experiments`}
           icon={FlaskConical}
-          label="Experiments"
+          label="Research runs"
           tone="bg-muted text-muted-foreground"
           value={String(stats.total)}
           badge={
@@ -213,7 +213,7 @@ export function ProjectKpiStrip({
         </KpiCell>
 
         <KpiCell
-          href={warnings[0]?.href ?? `${baseUrl}/experiments`}
+          href={warnings[0]?.href ?? `${baseUrl}/needs-you`}
           icon={TriangleAlert}
           label="Needs attention"
           tone={attentionTone(warnings.length, warningCount("Blocking"))}

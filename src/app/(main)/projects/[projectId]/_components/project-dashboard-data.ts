@@ -23,6 +23,8 @@ export type ProjectDashboard = {
   objective: string;
   datasetVersion: string;
   researchQuestion: string;
+  /** What `researchQuestion` is: a Data run has a goal, not a question. */
+  questionLabel?: string;
   activeHypothesis: {
     id: string;
     statement: string;
@@ -33,6 +35,8 @@ export type ProjectDashboard = {
   run: { id: string; startedAt: string; status?: RunStatus | null; stage?: string | null; href?: string };
   /** The newest run's budget: tokens for a pipeline run, dollars for an older one. */
   latestRunBudget?: { used: number; limit: number; unit: "tokens" | "usd" } | null;
+  /** The page that lists runs like the newest one. */
+  runsHref?: string;
   candidateHypotheses: { total: number; selected: number };
   nextMove: string;
   /** Where the next move is made; the run itself unless a new run is the move. */

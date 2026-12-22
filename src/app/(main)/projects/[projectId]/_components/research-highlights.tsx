@@ -93,14 +93,14 @@ function HighlightRow({
 }
 
 export function RecentExperimentsCard({
-  baseUrl,
+  allHref,
   experiments,
 }: {
-  readonly baseUrl: string;
+  readonly allHref: string;
   readonly experiments: ProjectDashboard["recentExperiments"];
 }) {
   return (
-    <SectionCard title="Recent experiments" action={<ViewAllLink href={`${baseUrl}/experiments`} />} className="h-full">
+    <SectionCard title="Recent runs" action={<ViewAllLink href={allHref} />} className="h-full">
       {experiments.length === 0 && <p className="text-muted-foreground text-sm">No runs yet.</p>}
       <ul className="divide-y">
         {experiments.slice(0, MAX_ITEMS).map((experiment) => (
@@ -118,10 +118,15 @@ export function RecentExperimentsCard({
 }
 
 export function WarningsCard({
+  allHref,
   baseUrl,
+  checking,
   warnings,
 }: {
+  readonly allHref: string;
   readonly baseUrl: string;
+  /** Whether a run waits for an answer is still being read, so nothing can be called on track yet. */
+  readonly checking: boolean;
   readonly warnings: ProjectDashboard["warnings"];
 }) {
   const allWarnings = [...warnings].sort(
@@ -135,10 +140,14 @@ export function WarningsCard({
     <SectionCard
       title="Needs attention"
       description={warnings.length === 0 ? undefined : `${warnings.length} to look at`}
-      action={hidden > 0 ? <ViewAllLink href={`${baseUrl}/experiments`} /> : undefined}
+      action={hidden > 0 ? <ViewAllLink href={allHref} /> : undefined}
       contentClassName="flex flex-1 flex-col"
     >
-      {sortedWarnings.length === 0 ? (
+      {sortedWarnings.length === 0 && checking ? (
+        <p role="status" className="text-muted-foreground text-sm">
+          Checking your runs…
+        </p>
+      ) : sortedWarnings.length === 0 ? (
         <div className="flex items-center gap-3">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-emerald-500/12 text-emerald-700 dark:text-emerald-300">
             <CircleCheck className="size-4" aria-hidden="true" />

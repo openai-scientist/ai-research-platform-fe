@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { RunItem } from "@/lib/api/services/fetch-runs";
+import type { StageRun } from "@/lib/api/services/stage-runs";
 import { ProjectRole, ProjectStatus, RunStatus } from "@/types/enums";
 
 import { toManagerDashboard } from "./manager-dashboard-data";
@@ -40,6 +41,72 @@ function run(id: string, status: RunStatus, extra: Partial<RunItem> = {}): RunIt
     ...extra,
   };
 }
+
+function stageRun(
+  id: string,
+  kind: string,
+  status: string,
+  startedAt: string,
+  extra: Partial<StageRun> = {},
+): StageRun {
+  return {
+    id,
+    workspace_id: `ws-${kind}`,
+    workspace: { id: `ws-${kind}`, kind, name: null },
+    number: 1,
+    title: `Title ${id}`,
+    status,
+    started_at: startedAt,
+    ...extra,
+  };
+}
+
+describe("manager dashboard with stage runs", () => {
+  const data = stageRun("s1", "data", "completed", "2026-12-01T08:00:00Z", { purpose: "Prepare the orders" });
+  const question = stageRun("s2", "question", "running", "2026-12-02T08:00:00Z", {
+    number: 3,
+    purpose: "Do late deliveries differ by state?",
+    datasets: [
+      { dataset_id: "d", dataset_name: "Orders", version_id: "v", number: 2, kind: "table", rows: 1, role: "linked" },
+    ],
+  });
+  const none = { runs: [], dataset: null };
+
+  it("counts, lists and opens the runs of the stages, newest first", () => {
+    const result = toManagerDashboard(project, none, { runs: [data, question], waitingRunIds: new Set() });
+    expect(result.experimentStats).toMatchObject({ total: 2, completed: 1, running: 1 });
+    expect(result.run).toMatchObject({ id: "Hypothesis #003", stage: "Hypothesis", status: RunStatus.Running });
+    expect(result.run.href).toBe("/projects/demo/workspaces/ws-question?runId=s2");
+    expect(result.researchQuestion).toBe("Do late deliveries differ by state?");
+    expect(result.datasetVersion).toBe("Orders v2");
+    expect(result.recentExperiments.map((item) => item.id)).toEqual(["s2", "s1"]);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("asks for the answer a run waits for", () => {
+    const result = toManagerDashboard(project, none, { runs: [question], waitingRunIds: new Set(["s2"]) });
+    expect(result.experimentStats).toMatchObject({ running: 0, needsReview: 1 });
+    expect(result.nextMove).toBe("Answer the agent");
+    expect(result.warnings[0]).toMatchObject({ title: "Decision needed", source: "Hypothesis #003" });
+  });
+
+  it("leads from a finished Data run to Hypothesis, and calls its purpose a goal", () => {
+    const result = toManagerDashboard(project, none, { runs: [data], waitingRunIds: new Set() });
+    expect(result.questionLabel).toBe("Goal");
+    expect(result.nextMoveHref).toBe("/projects/demo/hypothesis");
+  });
+
+  it("orders stage runs and research flow runs together", () => {
+    const older = run("r1", RunStatus.Completed);
+    const result = toManagerDashboard(
+      project,
+      { runs: [older], dataset: null },
+      { runs: [data], waitingRunIds: new Set() },
+    );
+    expect(result.recentExperiments.map((item) => item.id)).toEqual(["s1", "r1"]);
+    expect(result.runsHref).toBe("/projects/demo/dataset");
+  });
+});
 
 describe("manager dashboard from backend data", () => {
   it("shows no sample insights for a project without runs", () => {
@@ -105,7 +172,7 @@ describe("manager dashboard from backend data", () => {
     const result = toManagerDashboard(project, { runs: [asked, bare], dataset: null });
     expect(result.recentExperiments[0]).toMatchObject({ title: "Does retrieval practice help?" });
     expect(result.recentExperiments[0].href).toContain("run=f1f1f1f1-aaaa");
-    expect(result.recentExperiments[1].title).toBe("Run f2f2f2f2");
+    expect(result.recentExperiments[1].title).toBe("Research run #1");
   });
 
   it("puts every run state in the weekly activity, so it matches the experiment total", () => {

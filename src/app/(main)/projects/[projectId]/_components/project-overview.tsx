@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 
+import { cn } from "cn";
 import { MessageCircleQuestionMark, RotateCcw, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -13,10 +14,13 @@ import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import { workspaceKeys } from "@/lib/api/query-keys";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
+import { stageRuns } from "@/lib/api/services/stage-runs";
 import { getProjectAccess } from "@/lib/auth/project-access";
 import { ProjectStatus } from "@/types/enums";
 
 import { ProjectStatusBadge } from "../../_components/project-status-badge";
+import { useProjectInbox } from "../workspaces/_components/data-studio/use-project-inbox";
+import { stageUrl } from "../workspaces/_components/workspace-links";
 import { BudgetUsageCard } from "./budget-usage-card";
 import { ExperimentActivityCard } from "./experiment-activity-card";
 import { GettingStartedCard } from "./getting-started-card";
@@ -30,6 +34,10 @@ import { OverviewBodySkeleton } from "./workspace-skeletons";
 export function ProjectOverview({ project: initialProject }: { readonly project: ProjectItem }) {
   const projectQuery = useProjectDetailQuery(initialProject.id);
   const research = useManagerResearchQuery(initialProject.id);
+  const history = useApiQuery(["stage-history", initialProject.id], (signal) =>
+    stageRuns.history(initialProject.id, signal),
+  );
+  const inbox = useProjectInbox(initialProject.id);
   const datasets = useDatasetsQuery(initialProject.id, { limit: 100 }, { silentErrorCodes: ["DATASET_ACCESS_DENIED"] });
   const project = projectQuery.data?.data ?? initialProject;
   const access = getProjectAccess(project.my_role, project.status);
@@ -75,7 +83,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
         )}
         {canWrite && !completed && (
           <Button asChild>
-            <Link prefetch={false} href={`${baseUrl}/experiments`}>
+            <Link prefetch={false} href={stageUrl(project.id, "question")}>
               <MessageCircleQuestionMark data-icon="inline-start" />
               New research question
             </Link>
@@ -93,7 +101,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
     </div>
   );
 
-  if (research.isPending) {
+  if (research.isPending || history.isPending) {
     return (
       <div className="flex flex-col gap-6">
         {header}
@@ -101,7 +109,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
       </div>
     );
   }
-  if (!research.data) {
+  if (!research.data || !history.data) {
     return (
       <div className="flex flex-col gap-6">
         {header}
@@ -110,7 +118,11 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
             <EmptyTitle>Project overview</EmptyTitle>
           </EmptyHeader>
           <EmptyContent>
-            <Button variant="outline" onClick={() => void research.refetch()} disabled={research.isFetching}>
+            <Button
+              variant="outline"
+              onClick={() => void Promise.all([research.refetch(), history.refetch()])}
+              disabled={research.isFetching || history.isFetching}
+            >
               Reload overview
             </Button>
           </EmptyContent>
@@ -118,7 +130,13 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
       </div>
     );
   }
-  const dashboard = toManagerDashboard(project, research.data);
+  const dashboard = toManagerDashboard(project, research.data, {
+    runs: history.data.data,
+    waitingRunIds: new Set(inbox.items.filter((item) => item.kind === "decision").map((item) => item.runId)),
+  });
+  const runsHref = dashboard.runsHref ?? stageUrl(project.id, "question");
+  // Runs of the stages have no budget of their own, so there is nothing to show beside the chart.
+  const showBudget = dashboard.latestRunBudget !== null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -135,26 +153,33 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
       />
 
       <div className="grid gap-4 xl:grid-cols-3">
-        <div className="min-w-0 xl:col-span-2">
+        <div className={cn("min-w-0", showBudget ? "xl:col-span-2" : "xl:col-span-3")}>
           <ExperimentActivityCard activity={dashboard.experimentActivity} />
         </div>
-        <BudgetUsageCard
-          budgets={dashboard.budgets}
-          latestRun={dashboard.latestRunBudget}
-          live
-          settingsHref={access.canAccessSettings ? `${baseUrl}/settings?tab=spending` : undefined}
-        />
+        {showBudget && (
+          <BudgetUsageCard
+            budgets={dashboard.budgets}
+            latestRun={dashboard.latestRunBudget}
+            live
+            settingsHref={access.canAccessSettings ? `${baseUrl}/settings?tab=spending` : undefined}
+          />
+        )}
       </div>
 
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="flex min-w-0 flex-col gap-4 xl:col-span-2">
-          <ResearchLoopCard baseUrl={baseUrl} dashboard={dashboard} />
+          <ResearchLoopCard dashboard={dashboard} />
           <div className="flex-1">
-            <RecentExperimentsCard baseUrl={baseUrl} experiments={dashboard.recentExperiments} />
+            <RecentExperimentsCard allHref={runsHref} experiments={dashboard.recentExperiments} />
           </div>
         </div>
         <div className="flex min-w-0 flex-col gap-4">
-          <WarningsCard baseUrl={baseUrl} warnings={dashboard.warnings} />
+          <WarningsCard
+            allHref={runsHref}
+            baseUrl={baseUrl}
+            checking={inbox.isPending && !inbox.isError}
+            warnings={dashboard.warnings}
+          />
           {access.canViewActivity && (
             <div className="flex-1">
               <RecentActivityCard
