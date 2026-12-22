@@ -66,7 +66,7 @@ export interface CoverageSummary {
 }
 
 export interface CritiqueSummary {
-  state: "none" | "running" | "done" | "not_independent" | "stale";
+  state: "none" | "running" | "done" | "not_independent" | "stale" | "failed" | "unavailable";
   openUndecided: number;
   resolvedCount: number;
   unreproducedCount: number;
@@ -419,7 +419,7 @@ export function summarizeCritique(critique: CritiqueResponse | undefined): Criti
       totalDisagreements: 0,
     };
   }
-  const list = critique.critique.disagreements ?? [];
+  const list = critique.critique?.disagreements ?? [];
   return {
     state: critique.state,
     openUndecided: list.filter((d) => d.status === "open" && !d.resolved).length,

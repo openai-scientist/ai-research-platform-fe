@@ -249,7 +249,7 @@ describe("diagnose-model", () => {
       rejectedCount: 0,
       totalDisagreements: 3,
     });
-    expect(readDisagreementReplays(done.critique.disagreements![0]!)).toEqual({ "run-1": "reproduced" });
+    expect(readDisagreementReplays(done.critique!.disagreements![0]!)).toEqual({ "run-1": "reproduced" });
   });
 
   it("maps diagnose write & critique error codes to inline actionable alerts", () => {

@@ -642,8 +642,8 @@ export function CritiquePanel({
   const summary = summarizeCritique(critique);
   const isRunning = summary.state === "running";
   const detail = critique && critique.state !== "running" ? critique : null;
-  const disagreements = detail?.critique.disagreements ?? [];
-  const blindFindings = detail?.critique.findings ?? [];
+  const disagreements = detail?.critique?.disagreements ?? [];
+  const blindFindings = detail?.critique?.findings ?? [];
 
   const filteredEntries = useMemo(() => {
     return disagreements
@@ -799,7 +799,7 @@ export function CritiquePanel({
               v{detail.version}
             </Badge>
           )}
-          {detail?.critique.model && (
+          {detail?.critique?.model && (
             <span className="font-mono text-[11px] text-muted-foreground">{detail.critique.model}</span>
           )}
           {debateCursor && (
@@ -896,7 +896,22 @@ export function CritiquePanel({
           </p>
         )}
 
-        {!isLoading && !isError && detail && (
+        {!isLoading && !isError && detail && (detail.state === "failed" || detail.state === "unavailable") && (
+          <p
+            role="status"
+            className={cn(
+              "text-muted-foreground text-xs leading-relaxed",
+              isCard && "border-border/70 border-t px-4 py-6",
+            )}
+          >
+            {detail.state === "failed"
+              ? "The independent critique did not finish; it may run once more. "
+              : "The independent critique failed twice and will not run again for this version. "}
+            {detail.limitations[0] ? `Recorded as a limitation: ${detail.limitations[0]}.` : null}
+          </p>
+        )}
+
+        {!isLoading && !isError && detail && detail.critique && (
           <>
             {detail.state === "not_independent" && (
               <div className={cn(isCard && "border-border/70 border-t p-4")}>
@@ -904,10 +919,10 @@ export function CritiquePanel({
                   <ShieldAlert className="text-amber-700 dark:text-amber-300" />
                   <AlertTitle className="text-amber-950 dark:text-amber-100">Critique not independent</AlertTitle>
                   <AlertDescription className="text-amber-900/90 text-xs dark:text-amber-200/90">
-                    {detail.critique.reason === "same_model"
+                    {detail.critique?.reason === "same_model"
                       ? "The configured critic model matches the assistant model, so this run is logged as a limitation."
                       : "No separate critic model is configured on the server; recorded as a limitation."}
-                    {detail.critique.limitation ? ` (${detail.critique.limitation})` : ""}
+                    {detail.critique?.limitation ? ` (${detail.critique?.limitation})` : ""}
                   </AlertDescription>
                 </Alert>
               </div>
@@ -1060,9 +1075,9 @@ export function CritiquePanel({
             )}
 
             {/* Collapsible critic blind-analysis notes & summary */}
-            {(blindFindings.length > 0 || detail.critique.text) &&
+            {(blindFindings.length > 0 || detail.critique?.text) &&
               (() => {
-                const parsedSummary = detail.critique.text ? parseComparisonSummary(detail.critique.text) : null;
+                const parsedSummary = detail.critique?.text ? parseComparisonSummary(detail.critique?.text) : null;
                 return (
                   <Collapsible
                     open={blindOpen}

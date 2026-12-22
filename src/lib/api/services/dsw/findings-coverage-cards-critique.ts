@@ -134,7 +134,7 @@ export interface SandboxRunItem {
   sequence: number;
 }
 
-export type CritiqueState = "running" | "done" | "not_independent" | "stale";
+export type CritiqueState = "running" | "done" | "not_independent" | "stale" | "failed" | "unavailable";
 
 export interface CritiqueDisagreement {
   kind: "missed" | "step" | "conclusion";
@@ -163,7 +163,8 @@ export type CritiqueResponse =
       state: Exclude<CritiqueState, "running">;
       dataset_version: string | null;
       limitations: string[];
-      critique: {
+      /** Absent while a critique that failed or became unavailable is reported by its state alone. */
+      critique?: {
         state: string;
         model?: string | null;
         reason?: string;
