@@ -45,6 +45,7 @@ export async function perform<T>(action: () => Promise<T>, success?: SuccessMess
 const emptyDescriptions: Record<string, string> = {
   Runs: "Save a research question and upload a dataset, then start your first run.",
   Datasets: "Upload a CSV dataset to prepare your research.",
+  Designs: "A design plans how one hypothesis will be tested. Execution runs it once it is approved.",
   Comments: "Add a comment to start the discussion.",
 };
 

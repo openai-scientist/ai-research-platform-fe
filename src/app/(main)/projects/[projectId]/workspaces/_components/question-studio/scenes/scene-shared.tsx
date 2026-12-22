@@ -5,6 +5,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { cn } from "cn";
 import { AlertCircle, CheckCircle2, ChevronRight, Clock, Lock, ShieldCheck } from "lucide-react";
 
+import { GLOSSARY, GlossaryTerm } from "@/components/glossary-term";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -155,6 +156,7 @@ export function HswHeaderStrip({
         {isPinned ? (
           <button
             type="button"
+            title={`${GLOSSARY.dataCard} Open it to read what this run uses.`}
             onClick={onInspectDataCard}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-teal-600/30 bg-teal-500/[0.08] px-2.5 py-1 font-medium text-[11px] text-teal-800 transition-colors hover:bg-teal-500/15 dark:border-teal-400/35 dark:text-teal-300"
           >
@@ -183,7 +185,9 @@ export function HswHeaderStrip({
           className="h-6 gap-1 border-sky-600/25 bg-sky-500/[0.07] px-2.5 text-[11px] text-sky-800 dark:border-sky-400/30 dark:text-sky-300"
         >
           <ShieldCheck className="size-3 shrink-0" aria-hidden />
-          {ceilingText}
+          <GlossaryTerm term={ceilingText === "Exploration only" ? "explorationOnly" : "ceiling"}>
+            {ceilingText}
+          </GlossaryTerm>
         </Badge>
       </div>
 

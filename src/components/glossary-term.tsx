@@ -21,6 +21,7 @@ export const GLOSSARY = {
   ceiling: "The strongest kind of claim the question and the data allow: describe, association or cause.",
   sesoi: "The smallest difference that would change your decision. A smaller one is treated as no difference.",
   rival: "Another explanation that predicts a different result, tested next to the main hypothesis.",
+  pi: "The lead AI agent of a run (PI: principal investigator). It plans the work and gives you its advice at each stop.",
 } as const;
 
 export type GlossaryKey = keyof typeof GLOSSARY;

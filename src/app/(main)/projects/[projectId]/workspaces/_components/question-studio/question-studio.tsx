@@ -799,7 +799,7 @@ export function QuestionStudio({
                 title={currentRun?.title || workspace.name}
                 status={runDisplayStatus}
                 galleryHref={galleryHref}
-                backLabel="Question stage"
+                backLabel="Hypothesis"
                 agentMode={agent.mode}
                 onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
                 canWrite={isRunWritable}

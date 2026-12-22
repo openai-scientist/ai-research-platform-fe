@@ -1257,7 +1257,7 @@ export function DataStudio({
             status={runBarStatus}
             historyHref={historyHref}
             galleryHref={galleryHref}
-            backLabel="Dataset workspace"
+            backLabel="Data preparation"
             agentMode={agent.mode}
             onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
             canWrite={canWrite}

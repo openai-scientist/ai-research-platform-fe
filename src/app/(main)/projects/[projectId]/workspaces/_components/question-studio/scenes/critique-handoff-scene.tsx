@@ -170,6 +170,10 @@ function reviewCopy(text: string) {
     ),
   )
     .replace(/\bthe the\b/gi, "the")
+    .replace(
+      /\bthe challenge scored no (\d+) of what it was on\b/gi,
+      "the independent challenge gave no score to $1 of the items it reviewed",
+    )
     .replace(/\bthe record and the record\b/gi, "the records")
     .replace(/\brefuted_if\b/g, "refutation")
     .replace(/\bsesoi is null\b/gi, "no minimum effect was set")
@@ -1351,15 +1355,15 @@ export function HandoffScene({
           {review?.readiness && (
             <p role="status" className="text-sm text-muted-foreground">
               {publishedReadiness && <>Published handoff readiness: {handoffReadiness(publishedReadiness).label}. </>}
-              Current research readiness: {handoffReadiness(review.readiness).label}. Workflow check counts do not
-              determine handoff eligibility.
+              Current research readiness: {handoffReadiness(review.readiness).label}. This does not depend on how many
+              checks are open; open checks can go along as limitations.
             </p>
           )}
           {!review?.provenance.data_handoff && (
             <p className="text-sm text-muted-foreground">
-              Literature research can proceed without data. Experiment Design handoff requires a pinned Data Card. The
-              backend determines readiness; open checks may be carried forward as limitations. Use Pin Data Card above,
-              or open Context to select an accepted Data handoff.
+              Literature research can proceed without data. Experiment Design handoff requires a pinned Data Card. Open
+              checks may be carried forward as limitations. Use Pin Data Card above, or open Context to select an
+              accepted Data handoff.
               <Button variant="link" size="xs" onClick={() => onNavigate("context")}>
                 Open Context
               </Button>
@@ -1559,7 +1563,7 @@ export function HandoffScene({
                 {exitStats.openByStep.length === 0 ? (
                   <div className="flex items-center gap-2 border-border/70 border-t px-4 py-5 text-teal-800 text-xs dark:text-teal-300">
                     <Check className="size-4 shrink-0" aria-hidden />
-                    <span>All applicable workflow checks are met. Handoff readiness is determined by the backend.</span>
+                    <span>Every check that applies to this run is met.</span>
                   </div>
                 ) : (
                   <ul className="divide-y divide-border/60 border-border/70 border-t">
@@ -1572,7 +1576,9 @@ export function HandoffScene({
                         >
                           <div className="min-w-0 flex-1">
                             <div className="font-semibold text-foreground">{item.label}</div>
-                            <p className="mt-0.5 line-clamp-2 text-muted-foreground leading-snug">{item.summary}</p>
+                            <p className="mt-0.5 line-clamp-2 text-muted-foreground leading-snug">
+                              {reviewCopy(item.summary)}
+                            </p>
                           </div>
                           <div className="flex shrink-0 items-center gap-1.5">
                             <Badge

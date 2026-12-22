@@ -684,8 +684,8 @@ export function QuestionScene({
 
       {/* 1. Visual Research Flow: Signals -> Primary Question -> Linked Hypotheses */}
       <HswSection
-        ariaLabel="Research flow"
-        title="Research flow"
+        ariaLabel="From signals to hypotheses"
+        title="From signals to hypotheses"
         subtitle={`${flowSignals.length} signals · ${questions.length} ${questions.length === 1 ? "question" : "questions"} · ${hypotheses.length} ${hypotheses.length === 1 ? "hypothesis" : "hypotheses"}`}
         className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
       >

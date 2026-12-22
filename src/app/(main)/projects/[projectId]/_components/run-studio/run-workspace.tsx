@@ -1306,7 +1306,7 @@ export function RunWorkspaceHost({ projectId }: { projectId: string }) {
       });
     if (failed && !before.failed)
       toast.error(`${label} stopped`, {
-        description: compactToastLine(failure ?? "Popper could not finish this run.", 160),
+        description: compactToastLine(failure ?? "The agents could not finish this run.", 160),
         position: "bottom-right",
       });
   }, [runId, completed, failed, away, label, withPaper, failure, live]);

@@ -594,7 +594,7 @@ export function HandoffScene({
         {typeof datasheet?.intended_uses === "string" && <p>{datasheet.intended_uses}</p>}
         {typeof datasheet?.unit_of_observation === "string" && <p>{datasheet.unit_of_observation}</p>}
         <p className="text-muted-foreground">
-          The working table is unavailable for this completed run. Open Handoffs in the Dataset workspace to inspect the
+          The working table is unavailable for this completed run. Open Handoffs in Data preparation to inspect the
           published package.
         </p>
       </section>

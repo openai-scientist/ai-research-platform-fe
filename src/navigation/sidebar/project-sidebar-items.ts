@@ -48,7 +48,7 @@ export function getProjectSidebarItems(projectId: string): NavGroup[] {
         },
         {
           id: "project-data",
-          title: "Data",
+          title: "Data preparation",
           url: `${baseUrl}/dataset`,
           icon: Database,
           activeMatch: "prefix",

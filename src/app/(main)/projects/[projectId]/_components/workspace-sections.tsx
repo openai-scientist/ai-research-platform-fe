@@ -37,7 +37,8 @@ export const WORKSPACE_SECTIONS: Record<
   },
   experiments: {
     title: "Research flow",
-    description: "Start a research run and follow the evidence, decisions, and results at each stage.",
+    description:
+      "One guided run takes a question from its scope to a set of hypotheses. To work on a single stage, open it in the menu, such as Data preparation or Hypothesis.",
     readOnlyDescription: "Follow the project's research runs and read their results.",
   },
   members: {

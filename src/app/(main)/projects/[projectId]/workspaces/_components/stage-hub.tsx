@@ -1042,6 +1042,14 @@ function LatestStageRunCard({
   );
 }
 
+/** What the first run of a stage does, or what it needs before it can start. */
+const EMPTY_RUNS: Record<WorkspaceKind, string> = {
+  data: "Pick a dataset. The agent checks and cleans it with you, then publishes a Data Card.",
+  question: "Start with a question or a Data Card. The agent turns it into hypotheses you can test.",
+  design: "Pick a hypothesis that was handed over. The agent plans with you how to test it.",
+  execution: "A run needs a design that was approved and handed over. Finish one in Design first.",
+};
+
 export function StageHub({
   project,
   userId,
@@ -1290,9 +1298,7 @@ export function StageHub({
     <div className="flex flex-col gap-5">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="font-heading text-2xl font-semibold tracking-tight sm:text-3xl">
-            {kind === "data" ? "Dataset workspace" : info.label}
-          </h1>
+          <h1 className="font-heading text-2xl font-semibold tracking-tight sm:text-3xl">{info.label}</h1>
           <p className="max-w-2xl text-muted-foreground text-sm">{info.description}</p>
         </div>
         {canWrite && workspace && (
@@ -1516,9 +1522,7 @@ export function StageHub({
                   {term || filter !== "all" ? "No matching runs" : `No ${info.label.toLowerCase()} runs yet`}
                 </EmptyTitle>
                 <EmptyDescription>
-                  {term || filter !== "all"
-                    ? "Try adjusting your search query or status filter."
-                    : "Start a run to pick inputs and begin working with the stage agent."}
+                  {term || filter !== "all" ? "Try adjusting your search query or status filter." : EMPTY_RUNS[kind]}
                 </EmptyDescription>
               </EmptyHeader>
               {!term && filter === "all" && canWrite && workspace && (

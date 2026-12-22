@@ -9,9 +9,10 @@ export type WorkspaceKind = (typeof WORKSPACE_KINDS)[number];
 
 export const WORKSPACE_KIND_INFO: Record<WorkspaceKind, { label: string; stage: string; description: string }> = {
   data: {
-    label: "Data",
+    label: "Data preparation",
     stage: "Dataset",
-    description: "Check a dataset version, keep confirmation rows aside and explore it with questions.",
+    description:
+      "Check, clean and explore one dataset with the agent, then publish a Data Card for the next stages. Your files are in Datasets.",
   },
   question: {
     label: "Hypothesis",
@@ -26,7 +27,7 @@ export const WORKSPACE_KIND_INFO: Record<WorkspaceKind, { label: string; stage: 
   execution: {
     label: "Execution",
     stage: "Execution",
-    description: "Run the planned experiment and follow its results.",
+    description: "Run a design that was approved in Design, and follow its results.",
   },
 };
 

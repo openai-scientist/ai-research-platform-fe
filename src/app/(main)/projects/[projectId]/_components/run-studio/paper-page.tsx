@@ -6,6 +6,7 @@ import { cn } from "cn";
 import { FileText } from "lucide-react";
 import { motion } from "motion/react";
 
+import { APP_CONFIG } from "@/config/app-config";
 import type { Figure, PaperBlock, PaperPiece } from "@/lib/run-stream/contract";
 import type { WriteContent } from "@/lib/run-stream/run-state";
 import { signed } from "@/lib/run-stream/selectors";
@@ -306,7 +307,9 @@ export function PaperPage({ paper, figures, runLabel, writingBlockId, className 
           paper.typeset ? "mb-7 max-h-10 pb-2 opacity-100" : "max-h-0 border-transparent opacity-0",
         )}
       >
-        <span>Popper · {runLabel}</span>
+        <span>
+          {APP_CONFIG.name} · {runLabel}
+        </span>
         <span>Exploratory study · October 2026</span>
       </div>
       <h1

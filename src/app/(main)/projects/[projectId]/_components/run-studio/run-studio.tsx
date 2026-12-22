@@ -363,7 +363,7 @@ export function LiveRunCard({ session, onOpen }: { session: RunSession; onOpen(f
           <span>
             <b className="block font-semibold">The run stopped</b>
             <span className="text-muted-foreground text-xs">
-              {state.failure ?? "Popper could not finish this run."}
+              {state.failure ?? "The agents could not finish this run."}
             </span>
           </span>
         </div>

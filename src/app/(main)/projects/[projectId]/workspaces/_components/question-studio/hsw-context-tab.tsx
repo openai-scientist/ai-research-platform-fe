@@ -993,7 +993,7 @@ export function HswContextTab({
           <section className="flex flex-col gap-2">
             <div className="flex items-center justify-between text-xs">
               <span className="font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
-                Research flow · Data → Question → Hypotheses
+                Data → Question → Hypotheses
               </span>
               <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                 {flowColumns.length} signals → {questions.length}Q → {hypothesesCount}H

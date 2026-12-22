@@ -250,7 +250,7 @@ export function NowCard({
         <span className="text-muted-foreground text-xs">Stopped</span>
         <h3 className="font-semibold text-[15px]">The run stopped</h3>
         <p className="text-muted-foreground text-sm">
-          {state.failure ?? "Popper could not finish this run."} Use the stages above to look back at what was done.
+          {state.failure ?? "The agents could not finish this run."} Use the stages above to look back at what was done.
         </p>
       </div>
     );
@@ -479,7 +479,7 @@ function Rules({ state }: { state: RunState }) {
     <Collapsible className="rounded-xl bg-card ring-1 ring-foreground/10">
       <CollapsibleTrigger className="group flex w-full items-center gap-2 px-3 py-2.5 text-left font-medium text-xs outline-none">
         <ChevronRight className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
-        Rules Popper never bends
+        Rules the agents never break
         <span className="ml-auto font-mono text-[11px] text-muted-foreground">
           {checked} of {RULE_IDS.length} checked
         </span>

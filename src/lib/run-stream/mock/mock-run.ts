@@ -1329,7 +1329,7 @@ export class MockRun implements RunCommands {
                             label: "Ask for one more revision",
                             description: revised
                               ? "Already revised once in this example."
-                              : "The Reporter revises, the Skeptic scores it again, and Popper asks you again.",
+                              : "The Reporter revises, the Skeptic scores it again, and the agents ask you again.",
                             leads_to: "One more draft, then this question again",
                             confirm_label: "Send it back",
                             disabled: revised,

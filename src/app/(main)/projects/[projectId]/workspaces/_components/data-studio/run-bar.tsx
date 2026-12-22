@@ -12,13 +12,19 @@ import type { AgentMode } from "@/lib/api/services/dsw";
 import { StatusPill } from "../../../_components/run-studio/run-bits";
 import type { RunDisplay } from "./workspace-model";
 
-const HSW_REVIEW_MODE_OPTIONS: readonly { value: AgentMode; label: string }[] = [
-  { value: "guided", label: "Copilot" },
-  { value: "together", label: "Light" },
-  { value: "auto", label: "Auto" },
+type ModeOption = { value: AgentMode; label: string; description: string };
+
+const HSW_MODE_OPTIONS: readonly ModeOption[] = [
+  { value: "guided", label: "Guided", description: "Stops at every stage for your sign-off." },
+  {
+    value: "together",
+    label: "Together",
+    description: "Stops for the primary question, the hypotheses and the handoff.",
+  },
+  { value: "auto", label: "Auto", description: "Works through the stages and logs every decision for you to review." },
 ];
 
-const DSW_MODE_OPTIONS: readonly { value: AgentMode; label: string; description: string }[] = [
+const DSW_MODE_OPTIONS: readonly ModeOption[] = [
   {
     value: "guided",
     label: "Guided",
@@ -59,10 +65,8 @@ export function RunBar({
   onAgentModeChange?: (mode: AgentMode) => void;
   canWrite?: boolean;
 }) {
-  const isDsw = variant === "dsw";
-  const activeDswMode = agentMode
-    ? (DSW_MODE_OPTIONS.find((opt) => opt.value === agentMode) ?? DSW_MODE_OPTIONS[0])
-    : null;
+  const modeOptions = variant === "dsw" ? DSW_MODE_OPTIONS : HSW_MODE_OPTIONS;
+  const activeMode = modeOptions.find((opt) => opt.value === agentMode) ?? modeOptions[0];
 
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 py-0.5 sm:gap-2">
@@ -91,7 +95,7 @@ export function RunBar({
 
         {agentMode && onAgentModeChange && (
           <div className="flex items-center gap-1.5 text-xs">
-            <span className="hidden text-muted-foreground lg:inline">{isDsw ? "Mode" : "Review mode"}</span>
+            <span className="hidden text-muted-foreground lg:inline">Mode</span>
             <Select
               value={agentMode}
               disabled={!canWrite}
@@ -101,54 +105,34 @@ export function RunBar({
                 }
               }}
             >
-              {isDsw && activeDswMode ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span className="inline-flex">
-                      <SelectTrigger
-                        size="sm"
-                        aria-label={`Agent mode: ${activeDswMode.label}`}
-                        className="h-7 w-auto min-w-0 gap-1 border-transparent bg-transparent px-1.5 font-semibold text-foreground text-xs shadow-none hover:bg-muted/60"
-                      >
-                        <SelectValue>{activeDswMode.label}</SelectValue>
-                      </SelectTrigger>
-                    </span>
-                  </TooltipTrigger>
-                  <TooltipContent align="end" className="max-w-xs">
-                    <span className="font-medium">{activeDswMode.label}:</span> {activeDswMode.description}
-                  </TooltipContent>
-                </Tooltip>
-              ) : (
-                <SelectTrigger
-                  size="sm"
-                  aria-label="Review mode"
-                  className="h-7 w-auto min-w-0 gap-1 border-transparent bg-transparent px-1.5 font-semibold text-foreground text-xs shadow-none hover:bg-muted/60"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-              )}
-              <SelectContent
-                position="popper"
-                align="end"
-                className={isDsw ? "w-72 max-w-[calc(100vw-2rem)]" : undefined}
-              >
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span className="inline-flex">
+                    <SelectTrigger
+                      size="sm"
+                      aria-label={`Agent mode: ${activeMode.label}`}
+                      className="h-7 w-auto min-w-0 gap-1 border-transparent bg-transparent px-1.5 font-semibold text-foreground text-xs shadow-none hover:bg-muted/60"
+                    >
+                      <SelectValue>{activeMode.label}</SelectValue>
+                    </SelectTrigger>
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent align="end" className="max-w-xs">
+                  <span className="font-medium">{activeMode.label}:</span> {activeMode.description}
+                </TooltipContent>
+              </Tooltip>
+              <SelectContent position="popper" align="end" className="w-72 max-w-[calc(100vw-2rem)]">
                 <SelectGroup>
-                  {isDsw
-                    ? DSW_MODE_OPTIONS.map((opt) => (
-                        <SelectItem key={opt.value} value={opt.value} className="items-start py-2 text-xs">
-                          <span className="flex flex-col gap-0.5">
-                            <span className="font-medium text-foreground">{opt.label}</span>
-                            <span className="whitespace-normal text-[11px] text-muted-foreground leading-snug">
-                              {opt.description}
-                            </span>
-                          </span>
-                        </SelectItem>
-                      ))
-                    : HSW_REVIEW_MODE_OPTIONS.map((opt) => (
-                        <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                          {opt.label}
-                        </SelectItem>
-                      ))}
+                  {modeOptions.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value} className="items-start py-2 text-xs">
+                      <span className="flex flex-col gap-0.5">
+                        <span className="font-medium text-foreground">{opt.label}</span>
+                        <span className="whitespace-normal text-[11px] text-muted-foreground leading-snug">
+                          {opt.description}
+                        </span>
+                      </span>
+                    </SelectItem>
+                  ))}
                 </SelectGroup>
               </SelectContent>
             </Select>

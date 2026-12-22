@@ -117,8 +117,8 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-muted-foreground text-sm">
-          {(list.data?.length ?? 0) === 1 ? "1 design" : `${list.data?.length ?? 0} designs`}. A returned design stays
-          in the history: every design counts.
+          {designs.length > 0 &&
+            `${designs.length === 1 ? "1 design" : `${designs.length} designs`}. A design sent back for changes stays in this list.`}
         </p>
         <div className="flex flex-wrap gap-2">
           {(list.data?.length ?? 0) >= 2 && (

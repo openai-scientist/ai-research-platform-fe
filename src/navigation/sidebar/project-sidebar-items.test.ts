@@ -14,7 +14,7 @@ describe("project sidebar sections", () => {
     ).toEqual([
       { id: "project-experiments", title: "Research flow", url: "/projects/project/experiments" },
       { id: "project-explore", title: "Explore", url: "/projects/project/explore" },
-      { id: "project-data", title: "Data", url: "/projects/project/dataset" },
+      { id: "project-data", title: "Data preparation", url: "/projects/project/dataset" },
       { id: "project-hypothesis", title: "Hypothesis", url: "/projects/project/hypothesis" },
       { id: "project-design", title: "Design", url: "/projects/project/design" },
       { id: "project-execution", title: "Execution", url: "/projects/project/execution" },
