@@ -43,6 +43,7 @@ import type { WorkspaceStreamStatus } from "@/lib/api/services/dsw";
 import { ChatUserBubble } from "../../../_components/chat-primitives";
 import { DraftAnswerText } from "../../../explore/_components/explore-live-activity";
 import { StudioAgentTabs, StudioAside, useStudioPanel } from "../studio-layout";
+import { activityBadge } from "./activity-badge";
 import { AgentLiveActivity } from "./agent-live-activity";
 import { type ComposerBridge, ComposerBridgeContext } from "./composer-bridge";
 import { ComposerDecisionDock } from "./composer-decision-dock";
@@ -355,12 +356,14 @@ function deriveWorkingStatus({
   workingRole,
   streamingText,
   currentStep,
+  questionWorkflow,
 }: {
   liveSteps: readonly LiveThinkingStep[];
   entries: ActivityRows;
   workingRole: ActivityRole;
   streamingText?: string;
   currentStep?: string;
+  questionWorkflow: boolean;
 }): { line: string; badge: string } {
   const step = liveSteps.findLast((s) => s.status === "running") ?? liveSteps.at(-1) ?? null;
   const cleanStream = streamingText ? stripInternalIds(streamingText).replace(/\s+/g, " ").trim() : "";
@@ -382,22 +385,8 @@ function deriveWorkingStatus({
     line = currentStep ? `Preparing ${currentStep}…` : "Starting next step…";
   }
 
-  const probe = `${step?.label ?? ""} ${line}`;
-  let badge: string;
-  if (/\b(conclude|check|audit|critic|contradict)\b/i.test(probe)) badge = "Checking";
-  else if (/\b(review|skeptic)\b/i.test(probe)) badge = "Reviewing";
-  else if (/\b(search|catalog|candidate)\b/i.test(probe)) badge = "Searching";
-  else if (/\b(read|skill|document|guide|load)\b/i.test(probe)) badge = "Reading";
-  else if (/\b(seal|intake|ingest)\b/i.test(probe)) badge = "Intake";
-  else if (/\b(meaning|role|dictionary|context|unit)\b/i.test(probe)) badge = "Mapping";
-  else if (/\b(survey|profile)\b/i.test(probe)) badge = "Profiling";
-  else if (/\b(diagnos|finding|coverage|outlier|range)\b/i.test(probe)) badge = "Diagnosing";
-  else if (/\b(treat|clean|recipe|preview|step)\b/i.test(probe)) badge = "Cleaning";
-  else if (/\b(explor|eda|chart|feature|pattern|multiverse)\b/i.test(probe)) badge = "Exploring";
-  else if (/\b(verif|validat|compar)\b/i.test(probe)) badge = "Validating";
-  else if (/\b(handoff|timing|publish)\b/i.test(probe)) badge = "Handoff";
-  else if (cleanStream) badge = "Writing";
-  else badge = currentStep && currentStep.length > 0 ? currentStep : "Active";
+  const fallback = cleanStream ? "Writing" : currentStep;
+  const badge = activityBadge(step?.label ?? "", line, questionWorkflow) ?? fallback ?? "Active";
 
   return { line, badge };
 }
@@ -1565,6 +1554,7 @@ export function WorkspaceTimeline({
                           workingRole,
                           streamingText: streaming?.text,
                           currentStep,
+                          questionWorkflow,
                         })
                       : null;
                     return (
@@ -2020,7 +2010,7 @@ export function WorkspaceTimeline({
                     {!usingTutorChat && allPhasesDone && !isWorking && (
                       <div className="flex flex-col gap-1 rounded-xl bg-emerald-500/10 p-3 text-emerald-900 ring-1 ring-emerald-500/30 dark:text-emerald-200">
                         <b className="font-semibold text-xs">
-                          {completedCopy ? "Question stage complete" : "Data stage handed off"}
+                          {completedCopy ? "Hypothesis run complete" : "Data run handed off"}
                         </b>
                         <span className="text-xs opacity-90">
                           {completedCopy ??
