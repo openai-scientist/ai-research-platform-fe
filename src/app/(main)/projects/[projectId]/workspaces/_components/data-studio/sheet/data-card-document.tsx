@@ -200,7 +200,7 @@ function humanizeConstraintKind(kind: string): string {
 
 function verificationStatusText(clean: boolean | undefined): string {
   if (clean === true) return "Verified clean";
-  if (clean === false) return "Needs attention";
+  if (clean === false) return "Checks open";
   return "Not verified";
 }
 

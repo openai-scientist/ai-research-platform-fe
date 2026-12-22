@@ -76,7 +76,7 @@ function readinessTone(status: ReadinessStatus): string {
 
 function verificationStatusText(clean: boolean | undefined): string {
   if (clean === true) return "Verified clean";
-  if (clean === false) return "Not clean";
+  if (clean === false) return "Checks open";
   return "Not verified";
 }
 

@@ -51,7 +51,6 @@ import {
 import { recordStart } from "./run-adapter";
 import { RunBar } from "./run-bar";
 import { RunEditor, type View, viewOf } from "./run-editor";
-import { lastProgressAt, RunProgressLine } from "./run-progress-line";
 import { DataSheetCanvas } from "./sheet/data-sheet-canvas";
 import { PausedRunBanner } from "./sheet/live-agent-choreography";
 import { useDataSheetWorkspace } from "./sheet/use-data-sheet-workspace";
@@ -1250,29 +1249,6 @@ export function DataStudio({
             agentMode={agent.mode}
             onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
             canWrite={canWrite}
-            progress={
-              <RunProgressLine
-                waitingOn={
-                  completed
-                    ? "done"
-                    : openAsk || openApproval || hasPendingApproval
-                      ? "you"
-                      : criticRunning
-                        ? "review"
-                        : turnRunning || isChecking
-                          ? "agent"
-                          : "idle"
-                }
-                waitingFor={
-                  openAsk
-                    ? "answer the agent's question"
-                    : openApproval || hasPendingApproval
-                      ? "approve or decline the proposed change"
-                      : null
-                }
-                lastAt={lastProgressAt(agent.timeline.items, agent.timeline.turnStartedAtMs)}
-              />
-            }
           />
         }
         aside={

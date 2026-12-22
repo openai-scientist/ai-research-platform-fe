@@ -46,6 +46,7 @@ import { StudioAgentTabs, StudioAside, useStudioPanel } from "../studio-layout";
 import { AgentLiveActivity } from "./agent-live-activity";
 import { type ComposerBridge, ComposerBridgeContext } from "./composer-bridge";
 import { ComposerDecisionDock } from "./composer-decision-dock";
+import { lastProgressAt, RunProgressLine } from "./run-progress-line";
 import type { DockedDecisionSpec } from "./sheet/sheet-decision-panel";
 import type { SheetHoverPreview } from "./sheet/sheet-model";
 import { type StewardContext, StewardContextTab } from "./steward-context";
@@ -485,11 +486,6 @@ function StudioRoster({
                   <span className={cn("truncate font-medium text-[13px]", on ? meta.nameClass : "text-foreground")}>
                     {meta.name}
                   </span>
-                  {isYouTurn && (
-                    <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-[10px] text-amber-800 dark:text-amber-300">
-                      Your turn
-                    </span>
-                  )}
                   {isAgentWorking && (
                     <span
                       className={cn(
@@ -688,6 +684,7 @@ export function WorkspaceTimeline({
   streaming,
   turnStatus,
   pauseExplanation = null,
+  reviewRound = null,
   activeActor,
   streamStatus,
   selection,
@@ -741,6 +738,8 @@ export function WorkspaceTimeline({
   turnStatus: AgentTurnStatus;
   /** Structured explanation shown in the Now tab when the run is paused. */
   pauseExplanation?: PauseExplanation | null;
+  /** The independent review rounds used, of those the run allows. */
+  reviewRound?: { used: number; max: number } | null;
   activeActor: TimelineActor | null;
   streamStatus: WorkspaceStreamStatus;
   selection: CanvasSelection | null;
@@ -1494,7 +1493,10 @@ export function WorkspaceTimeline({
                   )}
 
                   <div className="grid grid-cols-3 gap-2">
-                    <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-background px-3 py-2.5 shadow-2xs">
+                    <div
+                      title="A step counts once everything in it is settled."
+                      className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-background px-3 py-2.5 shadow-2xs"
+                    >
                       <div>
                         <p className="truncate font-semibold text-base tabular-nums leading-tight">
                           {doneCount === undefined ? "—" : `${doneCount}/${stepCount}`}
@@ -1515,13 +1517,12 @@ export function WorkspaceTimeline({
                       <button
                         type="button"
                         onClick={nextAction}
-                        className="flex cursor-pointer flex-col justify-between rounded-xl border border-amber-500/35 bg-amber-500/[0.08] px-3 py-2.5 text-left shadow-2xs transition-colors hover:bg-amber-500/14 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:border-amber-400/30 dark:bg-amber-400/10 dark:hover:bg-amber-400/16"
+                        className="flex cursor-pointer flex-col justify-between rounded-xl border border-border/70 bg-background px-3 py-2.5 text-left shadow-2xs transition-colors hover:border-foreground/20 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        <span className="flex items-center gap-1.5 truncate font-semibold text-amber-900 text-base tabular-nums leading-tight dark:text-amber-200">
-                          <span className="size-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
+                        <span className="truncate font-semibold text-base tabular-nums leading-tight">
                           {pendingCount}
                         </span>
-                        <span className="mt-0.5 text-[11px] text-amber-800/85 dark:text-amber-300/85">Pending</span>
+                        <span className="mt-0.5 text-[11px] text-muted-foreground">Pending</span>
                       </button>
                     ) : (
                       <div className="flex flex-col justify-between rounded-xl border border-border/70 bg-background px-3 py-2.5 shadow-2xs">
@@ -1541,12 +1542,12 @@ export function WorkspaceTimeline({
                       <span className="mt-0.5 text-[11px] text-muted-foreground">Activity</span>
                     </button>
                   </div>
-                  {currentStep && doneCount !== undefined && stepCount !== undefined && doneCount < stepCount && (
-                    <p className="-mt-1 px-1 text-[11.5px] text-muted-foreground leading-relaxed">
-                      Now on <span className="font-medium text-foreground">{currentStep}</span>
-                      {savedAnswers > 0 && ` · ${savedAnswers} ${savedAnswers === 1 ? "answer" : "answers"} saved`}. A
-                      step counts once everything in it is settled.
-                    </p>
+                  {doneCount !== undefined && !runTerminalStatus && (
+                    <RunProgressLine
+                      lastAt={lastProgressAt(items, turnStartedAtMs ?? null)}
+                      savedAnswers={savedAnswers}
+                      round={reviewRound}
+                    />
                   )}
 
                   {(() => {

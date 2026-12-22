@@ -4,6 +4,7 @@ import type { CompareVersionsResult } from "@/lib/api/services/dsw";
 
 import {
   englishVerdict,
+  plainVerdict,
   splitLabel,
   viewCompare,
   viewCondition,
@@ -127,7 +128,18 @@ describe("englishVerdict", () => {
       "Clean v3 by check suite 1.2, 4 limitations remain",
     );
     expect(englishVerdict("Sạch v1 theo bộ kiểm tra s, còn 1 giới hạn")).toContain("1 limitation remains");
-    expect(englishVerdict("Chưa sạch v2: chưa đạt rebuild", ["a"])).toBe("Not clean v2: 1 condition not met");
+    expect(englishVerdict("Chưa sạch v2: chưa đạt rebuild", ["a"])).toBe(
+      "Checks still open on v2: 1 condition not met",
+    );
     expect(englishVerdict("something else")).toBeNull();
+  });
+
+  it("does not call a version with open checks unclean", () => {
+    expect(plainVerdict("Not clean v2: not met rerun (seed differs); changed: rows")).toBe(
+      "Checks still open on v2: not met rerun (seed differs)",
+    );
+    expect(plainVerdict("Clean v3 by checks 1.2, 4 limitations left")).toBe(
+      "Clean v3 by checks 1.2, 4 limitations left",
+    );
   });
 });

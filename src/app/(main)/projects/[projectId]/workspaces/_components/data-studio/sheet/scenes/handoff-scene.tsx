@@ -956,7 +956,9 @@ export function HandoffScene({
               <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
               <span>
                 {verification?.clean === false
-                  ? "This version still has unresolved data checks."
+                  ? explorationOnly
+                    ? "Fine to explore. The open data checks only hold back analysis and testing."
+                    : "This version still has unresolved data checks."
                   : `${integrityErrors.length} publication check${integrityErrors.length === 1 ? "" : "s"} need attention.`}
               </span>
             </span>

@@ -220,6 +220,9 @@ export interface WorkspaceAgentController {
 
 const DEFAULT_START_PROMPT = "Work through the data stage";
 
+/** How long an accepted answer keeps its card locked when the timeline does not catch up. */
+const ANSWER_LOCK_MS = 60_000;
+
 export function useWorkspaceAgent({
   projectId,
   workspaceId,
@@ -266,6 +269,26 @@ export function useWorkspaceAgent({
   sessionIdRef.current = sessionId ?? timeline.sessionId;
   modeRef.current = mode;
   turnStatusRef.current = timeline.turnStatus;
+
+  // An accepted answer keeps its card locked until the timeline shows it was taken: unlocked in between,
+  // the card reads as if nothing had been sent. The timeout frees it when the stream is behind.
+  const answerPending =
+    submittingCallId !== null &&
+    timeline.items.some(
+      (item) =>
+        (item.kind === "ask_question" || item.kind === "approval_request") &&
+        item.callId === submittingCallId &&
+        item.state === "open",
+    );
+  useEffect(() => {
+    if (submittingCallId === null) return;
+    if (!answerPending) {
+      setSubmittingCallId(null);
+      return;
+    }
+    const id = setTimeout(() => setSubmittingCallId(null), ANSWER_LOCK_MS);
+    return () => clearTimeout(id);
+  }, [answerPending, submittingCallId]);
 
   const scheduleInvalidate = useCallback(() => {
     clearTimeout(invalidateTimerRef.current);
@@ -602,7 +625,6 @@ export function useWorkspaceAgent({
         await dswAgentChat.decideApprovals(projectId, workspaceId, sid, [decision], runId);
       } catch (err) {
         reportError(err);
-      } finally {
         setSubmittingCallId(null);
       }
     },
@@ -645,7 +667,6 @@ export function useWorkspaceAgent({
         }
       } catch (err) {
         reportError(err);
-      } finally {
         setSubmittingCallId(null);
       }
     },

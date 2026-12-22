@@ -39,7 +39,6 @@ import { affectTheme } from "../data-studio/affect-theme";
 import { DataStudioSkeleton } from "../data-studio/data-studio";
 import { reviews } from "../data-studio/run-adapter";
 import { RunBar } from "../data-studio/run-bar";
-import { lastProgressAt, RunProgressLine } from "../data-studio/run-progress-line";
 import { FollowAgentBanner, LiveWorkstreamBanner, PausedRunBanner } from "../data-studio/sheet/live-agent-choreography";
 import { StudioComposer, useNowComposerMode } from "../data-studio/studio-composer";
 import { derivePauseExplanation, type TimelineItem } from "../data-studio/timeline-reducer";
@@ -698,7 +697,7 @@ export function QuestionStudio({
           pending={hasWaiting}
           sidebar={
             <nav aria-label="Workspace" className="flex min-h-0 w-[15.5rem] flex-1 flex-col bg-sidebar">
-              {/* Top pinned: Workspace identity + Status/Run bar + Needs you cue */}
+              {/* Top pinned: Workspace identity + Status/Run bar */}
               <div className="flex shrink-0 flex-col gap-1.5 border-b border-border/70 px-2 pt-2.5 pb-2.5">
                 <div className="flex items-center gap-2 rounded-lg px-1.5 py-1">
                   <span className="grid size-7 shrink-0 place-items-center rounded-md border border-teal-700/25 bg-teal-500/10 text-teal-800 dark:border-teal-400/30 dark:text-teal-300">
@@ -740,26 +739,6 @@ export function QuestionStudio({
                     )}
                   </div>
                 )}
-
-                {/* Slim Needs you banner (matches DSW) */}
-                {hasWaiting && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleFollowAgent();
-                      setOpenDecision((n) => n + 1);
-                    }}
-                    className="mt-0.5 flex w-full cursor-pointer items-center gap-1.5 rounded-md border border-amber-600/30 bg-amber-500/10 px-2 py-1 text-left text-amber-900 text-xs transition-colors hover:bg-amber-500/15 dark:border-amber-400/30 dark:text-amber-200"
-                  >
-                    <Flag className="size-3 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
-                    <span className="min-w-0 flex-1 truncate font-medium">
-                      {openApproval && !openAsk ? "Review approval" : (openAsk?.question ?? "Decision waiting")}
-                    </span>
-                    <span className="shrink-0 font-mono text-[10px] tabular-nums opacity-75">
-                      {Number(Boolean(openAsk)) + openApprovals.length}
-                    </span>
-                  </button>
-                )}
               </div>
 
               {/* Middle scrollable: compact foldable 7-step journey (always visible like DSW) */}
@@ -785,32 +764,6 @@ export function QuestionStudio({
                 agentMode={agent.mode}
                 onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
                 canWrite={isRunWritable}
-                progress={
-                  currentRun ? (
-                    <RunProgressLine
-                      waitingOn={
-                        currentRun.status !== "running"
-                          ? "done"
-                          : hasWaiting
-                            ? "you"
-                            : turnRunning
-                              ? agent.timeline.activeActor === "critic"
-                                ? "review"
-                                : "agent"
-                              : "idle"
-                      }
-                      waitingFor={
-                        openAsk
-                          ? "answer the agent's question"
-                          : openApproval
-                            ? "approve or decline the proposed step"
-                            : null
-                      }
-                      lastAt={lastProgressAt(agent.timeline.items, agent.timeline.turnStartedAtMs)}
-                      round={critiqueRounds}
-                    />
-                  ) : null
-                }
               />
             ) : (
               <>
@@ -836,6 +789,7 @@ export function QuestionStudio({
           aside={
             view === "run" ? (
               <WorkspaceTimeline
+                reviewRound={critiqueRounds}
                 questionWorkflow
                 agentLabel="Hypothesis agent"
                 expandedGates

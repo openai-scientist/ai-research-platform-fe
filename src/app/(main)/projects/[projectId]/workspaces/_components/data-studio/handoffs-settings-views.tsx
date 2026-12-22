@@ -125,7 +125,7 @@ function readinessSentence(status: string, label: string): string {
  * "Not met yet: why". */
 export function plainVerification(text: string): string {
   const body = text
-    .replace(/^not clean v\d+:\s*/i, "")
+    .replace(/^(?:not clean|checks still open on) v\d+:\s*/i, "")
     .split(/;\s*changed:/i)[0]
     .trim();
   const unmet = body.match(/^not met [\w-]+ \((.+)\)$/i);

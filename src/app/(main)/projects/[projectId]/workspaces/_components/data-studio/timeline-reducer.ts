@@ -10,6 +10,7 @@ import { isAgentMode, parseAskOptions } from "@/lib/api/services/dsw";
 
 import { type ProposedPaper, parseProposedPapers } from "./proposed-papers";
 import type { ComposerReason, StudioPhase } from "./studio-model";
+import { plainVerdict } from "./workflow/phase-7-verify/verify-model";
 import {
   defaultWorkflowPhase,
   deriveAllPhaseStatuses,
@@ -537,7 +538,8 @@ function describePlatformJob(
       }
       detail = formatChecksDetail(result);
     } else if (jobKind === "verify" && result) {
-      detail = asString(result.label);
+      const verdict = asString(result.label);
+      detail = verdict ? plainVerdict(verdict) : null;
     } else if (jobKind === "eda" && result) {
       const items = Array.isArray(result.items) ? result.items.length : null;
       if (items !== null) detail = `${items} ${items === 1 ? "chart" : "charts"} generated`;

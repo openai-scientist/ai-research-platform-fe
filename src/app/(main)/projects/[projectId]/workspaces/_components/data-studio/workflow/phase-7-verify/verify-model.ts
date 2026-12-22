@@ -287,6 +287,17 @@ export function viewCompare(result: CompareVersionsResult): CompareView {
 const CLEAN_LABEL = /^Sạch v(\d+) theo bộ kiểm tra (.+?), còn (\d+) giới hạn/u;
 const NOT_CLEAN_LABEL = /^Chưa sạch v(\d+)/u;
 
+/** "Not clean v2: not met rerun (why); changed: …" as "Checks still open on v2: not met rerun (why)": a
+ * published version can have open checks, and "not clean" beside "Published" reads as a contradiction. */
+export function plainVerdict(label: string): string {
+  const open = /^not clean v(\d+)/i.exec(label);
+  if (!open) return label;
+  return `Checks still open on v${open[1]}${label
+    .slice(open[0].length)
+    .split(/;\s*changed:/i)[0]
+    .trimEnd()}`;
+}
+
 /** English reading of the backend's verdict ("Sạch vN theo bộ kiểm tra X, còn K giới hạn"); null when the label is not one of its two forms. */
 export function englishVerdict(label: string, failing: readonly string[] = []): string | null {
   const clean = CLEAN_LABEL.exec(label);
@@ -297,8 +308,8 @@ export function englishVerdict(label: string, failing: readonly string[] = []): 
   const notClean = NOT_CLEAN_LABEL.exec(label);
   if (notClean) {
     return failing.length > 0
-      ? `Not clean v${notClean[1]}: ${failing.length} ${failing.length === 1 ? "condition" : "conditions"} not met`
-      : `Not clean v${notClean[1]}`;
+      ? `Checks still open on v${notClean[1]}: ${failing.length} ${failing.length === 1 ? "condition" : "conditions"} not met`
+      : `Checks still open on v${notClean[1]}`;
   }
   return null;
 }

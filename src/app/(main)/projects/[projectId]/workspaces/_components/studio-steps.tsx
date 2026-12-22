@@ -390,10 +390,13 @@ export function StudioStepPage<K extends string>({
               }))}
               actions={
                 <>
-                  <Badge variant="secondary">
-                    <StepMark status={step.status} />
-                    {statuses[step.status]}
-                  </Badge>
+                  {/* The header, the step list and the sidebar already say that a step waits on the reader. */}
+                  {step.status !== "needs_you" && (
+                    <Badge variant="secondary">
+                      <StepMark status={step.status} />
+                      {statuses[step.status]}
+                    </Badge>
+                  )}
                   {actions}
                 </>
               }

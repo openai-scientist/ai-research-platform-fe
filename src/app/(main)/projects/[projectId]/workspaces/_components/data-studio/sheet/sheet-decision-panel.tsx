@@ -101,7 +101,11 @@ function formatShortcutHint(optionCount: number): string | null {
 
 function renderOptionIndexMarker(isPicked: boolean, submitting: boolean, idx: number, pickedId: string | null) {
   if (isPicked) {
-    return submitting ? <Spinner className="size-3" /> : <Check className="size-3" aria-hidden="true" />;
+    return submitting ? (
+      <Spinner aria-label="Sending" className="size-3" />
+    ) : (
+      <Check className="size-3" aria-hidden="true" />
+    );
   }
   if (submitting && idx === 0 && !pickedId) {
     return <Spinner className="size-3" />;
@@ -782,7 +786,7 @@ export function SheetDecisionPanel({
                   Read-only access: a project writer needs to make this decision.
                 </p>
               ) : (
-                (decision.footerActions || decision.hint || shortcutHint) && (
+                [submitting, decision.footerActions, decision.hint, shortcutHint].some(Boolean) && (
                   <div
                     className={cn(
                       "flex flex-wrap items-center justify-between gap-2 pt-0.5",
@@ -790,10 +794,20 @@ export function SheetDecisionPanel({
                     )}
                   >
                     <div className="flex flex-wrap items-center gap-1.5">{decision.footerActions}</div>
-                    {(decision.hint ?? shortcutHint) && (
-                      <span className="ml-auto whitespace-nowrap text-[10.5px] text-muted-foreground">
-                        {decision.hint ?? shortcutHint}
+                    {submitting ? (
+                      <span
+                        role="status"
+                        className="ml-auto inline-flex items-center gap-1.5 font-medium text-foreground text-xs"
+                      >
+                        <Spinner aria-hidden="true" className="size-3" />
+                        Answer sent. The agent is picking it up…
                       </span>
+                    ) : (
+                      (decision.hint ?? shortcutHint) && (
+                        <span className="ml-auto whitespace-nowrap text-[10.5px] text-muted-foreground">
+                          {decision.hint ?? shortcutHint}
+                        </span>
+                      )
                     )}
                   </div>
                 )

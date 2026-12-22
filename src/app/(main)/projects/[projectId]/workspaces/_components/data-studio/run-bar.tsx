@@ -1,7 +1,5 @@
 "use client";
 
-import type { ReactNode } from "react";
-
 import Link from "next/link";
 
 import { ChevronLeft } from "lucide-react";
@@ -49,7 +47,6 @@ export function RunBar({
   agentMode,
   onAgentModeChange,
   canWrite = false,
-  progress,
 }: {
   variant?: "dsw" | "hsw";
   runLabel: string;
@@ -61,8 +58,6 @@ export function RunBar({
   agentMode?: AgentMode;
   onAgentModeChange?: (mode: AgentMode) => void;
   canWrite?: boolean;
-  /** A line under the title: what the run waits on and when it last moved. */
-  progress?: ReactNode;
 }) {
   const isDsw = variant === "dsw";
   const activeDswMode = agentMode
@@ -89,7 +84,6 @@ export function RunBar({
         <h1 className="min-w-0 shrink truncate font-medium text-[13px]">
           {runLabel} · {title}
         </h1>
-        {progress && <div className="hidden min-w-0 shrink-[2] md:block">{progress}</div>}
       </div>
 
       <div className="flex flex-wrap items-center gap-2">

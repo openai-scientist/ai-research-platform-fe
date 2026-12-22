@@ -2,11 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { cn } from "cn";
-
 import type { TimelineItem } from "./timeline-reducer";
-
-export type RunWaitingOn = "you" | "agent" | "review" | "idle" | "done";
 
 /** When the run last moved: the newest timeline entry, or the start of the turn in progress. */
 export function lastProgressAt(items: readonly TimelineItem[], turnStartedAtMs: number | null): number | null {
@@ -35,52 +31,25 @@ function useNow(intervalMs = 30_000) {
   return now;
 }
 
-const WAITING_TEXT: Record<RunWaitingOn, string> = {
-  you: "Waiting on you",
-  agent: "The agent is working",
-  review: "The independent review is reading the run",
-  idle: "Nothing is running; send a message to go on",
-  done: "Finished",
-};
-
 /**
- * One line under the run's title for long runs: who the run waits on, what for, when it last
- * moved, and which review round it is in.
+ * One quiet line under the step counts of the Now tab: when the run last moved, what is saved and
+ * which review round it is in. Who the run waits on is already said by the card above it.
  */
 export function RunProgressLine({
-  waitingOn,
-  waitingFor,
   lastAt,
+  savedAnswers,
   round,
 }: {
-  waitingOn: RunWaitingOn;
-  /** What the researcher is asked to do, when the run waits on them. */
-  waitingFor?: string | null;
-  lastAt?: number | null;
+  lastAt: number | null;
+  savedAnswers: number;
   round?: { used: number; max: number } | null;
 }) {
   const now = useNow();
-  // "The agent is working" is what the Running pill beside it already says; only the time is new.
-  let who: string | null = WAITING_TEXT[waitingOn];
-  if (waitingOn === "agent") who = null;
-  else if (waitingOn === "you" && waitingFor) who = `${WAITING_TEXT.you}: ${waitingFor}`;
   const parts = [
-    who,
-    waitingOn !== "done" && lastAt
-      ? `${waitingOn === "agent" ? "Last step" : "last step"} ${ago(Math.max(0, now - lastAt))}`
-      : null,
-    round && round.max > 0 ? `review round ${Math.min(round.used, round.max)} of ${round.max}` : null,
+    lastAt ? `Last step ${ago(Math.max(0, now - lastAt))}` : null,
+    savedAnswers > 0 ? `${savedAnswers} ${savedAnswers === 1 ? "answer" : "answers"} saved` : null,
+    round && round.used > 0 && round.max > 0 ? `Review round ${Math.min(round.used, round.max)} of ${round.max}` : null,
   ].filter(Boolean);
-  return (
-    <p
-      aria-live="polite"
-      data-waiting-on={waitingOn}
-      className={cn(
-        "min-w-0 truncate text-amber-700 text-xs dark:text-amber-300",
-        waitingOn === "you" && "font-medium",
-      )}
-    >
-      {parts.join(" · ")}
-    </p>
-  );
+  if (parts.length === 0) return null;
+  return <p className="-mt-1 px-1 text-[11.5px] text-muted-foreground">{parts.join(" · ")}</p>;
 }

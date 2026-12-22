@@ -64,7 +64,8 @@ export function WorkspaceExplorer({
 
   const base = workspacesUrl(projectId);
   const home = workspaceUrl(projectId, summary.home.id);
-  const waiting = summary.runs.filter((run) => run.state === "waiting");
+  // The open run says it waits in its header, steps and sidebar; only the others need a link here.
+  const waiting = summary.runs.filter((run) => run.state === "waiting" && run.run.id !== openRun?.run.id);
   const set = summary.setupDone;
   const targetRun = openRun ?? landingRun(summary.runs);
   const hasMultipleRuns = summary.runs.length + queued.length > 1;
