@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 
+import Link from "next/link";
+
 import { cn } from "cn";
 import {
   AlertTriangle,
@@ -49,6 +51,7 @@ import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/
 import { displayFilename } from "@/lib/display-filename";
 import { ApiError } from "@/types/api";
 
+import { stageUrl } from "../workspaces/_components/workspace-links";
 import { formatSize, timeAgo } from "./dataset-format";
 import { RESOURCE_ROLE_META, ResourceRoleBadge } from "./dataset-package-badge";
 import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
@@ -169,6 +172,7 @@ function PackageResourcePreviewGrid({
   resource,
   revealed,
   onMaskingAvailable,
+  combinedSummary,
 }: {
   projectId: string;
   datasetId: string;
@@ -176,6 +180,8 @@ function PackageResourcePreviewGrid({
   resource: PackageResource;
   revealed: boolean;
   onMaskingAvailable: (available: boolean) => void;
+  /** What the combined table is, in a sentence, for where its statistics are worked out. */
+  combinedSummary: string;
 }) {
   const [view, setView] = useState("detail");
   const access = useProjectAccess(projectId);
@@ -275,7 +281,22 @@ function PackageResourcePreviewGrid({
             <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />
           </TabsContent>
           <TabsContent value="column">
-            <DatasetPreviewColumns columns={preview.columns} />
+            <DatasetPreviewColumns
+              columns={preview.columns}
+              note={
+                <div className="flex flex-col gap-2 rounded-lg border bg-muted/25 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-muted-foreground">
+                    This dataset is studied as one combined table ({combinedSummary}). Each column&apos;s type, missing
+                    values and distinct counts are worked out on that table when a Data run opens it, not file by file.
+                  </p>
+                  <Button asChild size="sm" variant="outline" className="shrink-0">
+                    <Link prefetch={false} href={stageUrl(projectId, "data")}>
+                      Open in Data Studio
+                    </Link>
+                  </Button>
+                </div>
+              }
+            />
           </TabsContent>
         </Tabs>
       )}
@@ -563,7 +584,9 @@ export function DatasetPackageView({
               <div className="min-w-0 overflow-x-auto lg:order-2 lg:overflow-visible">
                 <p className="mb-2 font-medium text-sm">Files in this dataset</p>
                 <p className="mb-2 text-muted-foreground text-xs">
-                  Version {detail.version_number} · {formatSize(detail.size_bytes)}
+                  Version {detail.version_number} · {orderedResources.length}{" "}
+                  {orderedResources.length === 1 ? "file" : "files"},{" "}
+                  {formatSize(orderedResources.reduce((total, resource) => total + (resource.bytes ?? 0), 0))} in total
                 </p>
                 <TabsList className="w-max min-w-full justify-start lg:h-auto lg:w-full lg:flex-col lg:items-stretch lg:gap-1 lg:bg-transparent lg:p-0">
                   {orderedResources.map((resource) => (
@@ -633,6 +656,7 @@ export function DatasetPackageView({
                     resource={resource}
                     revealed={revealed}
                     onMaskingAvailable={setMaskingAvailable}
+                    combinedSummary={analysisSummary}
                   />
                 </TabsContent>
               ))}

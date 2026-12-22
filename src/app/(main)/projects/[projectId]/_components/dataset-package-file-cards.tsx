@@ -193,6 +193,21 @@ export function DatasetPackageFileCards({
     (primaryRows !== combinedRows || primaryCols !== combinedCols);
 
   const primaryEntity = useMemo(() => (primary ? inferRowEntity(primary.column_names) : null), [primary]);
+  // Before a main table is chosen, the likeliest one comes first: a file named after what each of
+  // its rows is (orders.csv whose first ID is order_id), then the inspection's suggestion, then the
+  // one with the most rows. A file such as order_items.csv also starts with order_id but holds
+  // many rows per order, so the row entity is said only for a file named after it.
+  const mainCandidates = useMemo(() => {
+    const named = (item: FileCardResource) => {
+      const entity = inferRowEntity(item.column_names);
+      const stem = cleanResourceStem(item.filename).toLowerCase();
+      return entity && new RegExp(`(^|[^a-z])${entity.plural}([^a-z]|$)`).test(stem) ? entity : null;
+    };
+    const score = (item: FileCardResource) => (named(item) ? 2 : 0) + (suggestion?.primary === item.name ? 1 : 0);
+    return [...tabularResources]
+      .map((item) => ({ item, entity: named(item) }))
+      .sort((a, b) => score(b.item) - score(a.item) || (b.item.row_count ?? 0) - (a.item.row_count ?? 0));
+  }, [tabularResources, suggestion?.primary]);
 
   if (detecting) {
     return (
@@ -354,15 +369,60 @@ export function DatasetPackageFileCards({
                 )}
               </div>
             </div>
+          ) : tabularResources.length > 0 ? (
+            <ul aria-label="Files that can be the main table" className="flex flex-col gap-2">
+              {mainCandidates.map(({ item, entity }, index) => {
+                const suggested = index === 0 && tabularResources.length > 1;
+                return (
+                  <li
+                    key={item.id}
+                    className={cn(
+                      "flex flex-col gap-2 rounded-xl border p-3 sm:flex-row sm:items-center sm:justify-between",
+                      suggested && "border-sky-500/40 bg-sky-500/[0.04]",
+                    )}
+                  >
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Sheet
+                          className="size-4 shrink-0 text-muted-foreground"
+                          strokeWidth={1.75}
+                          aria-hidden="true"
+                        />
+                        <span className="break-words font-medium text-foreground text-sm" title={item.filename}>
+                          {displayFilename(item.filename)}
+                        </span>
+                        {suggested && <Badge variant="secondary">Suggested</Badge>}
+                      </div>
+                      <span className="text-muted-foreground text-xs tabular-nums">
+                        {[
+                          entity ? `One row per ${entity.singular}` : null,
+                          formatShape(item.row_count, item.column_names.length, item.approximate),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant={suggested ? "default" : "outline"}
+                      disabled={disabled}
+                      onClick={() => onChangeRole(item.name, "primary")}
+                    >
+                      Use as main table
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
           ) : (
             <div className="rounded-xl border border-dashed p-4 text-center text-muted-foreground text-sm">
-              No tabular file selected as the main table yet. Add a CSV or Excel file to continue.
+              None of these files is a table. Add a CSV or Excel file to continue.
             </div>
           )}
         </section>
 
         {/* Step 2: Other files */}
-        {otherResources.length > 0 && (
+        {primary && otherResources.length > 0 && (
           <section aria-label="Other files" data-slot="package-other-files-step" className="flex flex-col gap-3">
             <div className="flex min-w-0 items-start gap-2.5">
               <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-primary/10 font-semibold text-primary text-xs tabular-nums">
