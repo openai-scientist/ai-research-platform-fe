@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMonitoringEvents, useMonitoringMetrics, useMonitoringServices } from "@/hooks/use-admin-monitoring-query";
 import type { MonitoringEventsParams } from "@/lib/api/services/admin-monitoring-types";
 
@@ -86,17 +85,9 @@ export function MonitoringScreen() {
         }}
         onPause={() => setPaused(!paused)}
         onRefresh={refresh}
-        onFilter={() => setFiltersOpen(true)}
-        onEvent={setEventId}
-      />
-      <Dialog open={filtersOpen && enabled} onOpenChange={setFiltersOpen}>
-        <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-3xl">
-          <DialogHeader>
-            <DialogTitle>Filter technical events</DialogTitle>
-            <DialogDescription>
-              Search logs by source, event type, service, or correlation IDs. The default window is 90 minutes.
-            </DialogDescription>
-          </DialogHeader>
+        filtersOpen={filtersOpen && enabled}
+        onFiltersOpen={setFiltersOpen}
+        filters={
           <MonitoringFilters
             services={services}
             filters={filters}
@@ -110,8 +101,9 @@ export function MonitoringScreen() {
               setFiltersOpen(false);
             }}
           />
-        </DialogContent>
-      </Dialog>
+        }
+        onEvent={setEventId}
+      />
       {eventId && enabled && <MonitoringEventDialog id={eventId} enabled={enabled} onClose={() => setEventId("")} />}
     </>
   );

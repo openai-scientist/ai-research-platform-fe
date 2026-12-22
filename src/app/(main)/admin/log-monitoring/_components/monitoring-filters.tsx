@@ -4,6 +4,7 @@ import { type FormEvent, useState } from "react";
 
 import { toast } from "sonner";
 
+import { SuggestionInput } from "@/components/suggestion-input";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -13,6 +14,8 @@ import type { LogLevel, MonitoringEventsParams, MonitoringService } from "@/lib/
 import { toTimeRange } from "../../_components/admin-api-utils";
 import { AdminTimeFilters } from "../../_components/admin-time-filters";
 import { monitoringEventTypes } from "./monitoring-event-types";
+
+const EVENT_TYPES = monitoringEventTypes.map((value) => ({ value }));
 
 const initial = {
   q: "",
@@ -83,8 +86,8 @@ export function MonitoringFilters({
   }
   return (
     <form onSubmit={apply} noValidate className="flex min-w-0 flex-col gap-3">
-      <FieldGroup className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Field>
+      <FieldGroup className="grid grid-cols-2 gap-3">
+        <Field className="col-span-2">
           <FieldLabel htmlFor="monitor-q">Search logs</FieldLabel>
           <Input
             id="monitor-q"
@@ -143,8 +146,6 @@ export function MonitoringFilters({
             </SelectContent>
           </Select>
         </Field>
-      </FieldGroup>
-      <FieldGroup className="grid gap-3 sm:grid-cols-2">
         <Field>
           <FieldLabel htmlFor="monitor-source">Source</FieldLabel>
           <Select
@@ -166,31 +167,25 @@ export function MonitoringFilters({
             </SelectContent>
           </Select>
         </Field>
-        <Field>
+        <Field className="col-span-2">
           <FieldLabel htmlFor="monitor-event-type">Event type</FieldLabel>
-          <Input
+          <SuggestionInput
             id="monitor-event-type"
-            list="monitor-event-types"
             placeholder="All event types"
             aria-describedby="monitor-event-type-hint"
             value={draft.event_type}
-            onChange={(event) => input("event_type", event.target.value)}
+            onChange={(value) => input("event_type", value)}
+            suggestions={EVENT_TYPES}
+            menuLabel="Choose an event type"
           />
-          <datalist id="monitor-event-types">
-            {monitoringEventTypes.map((eventType) => (
-              <option key={eventType} value={eventType} />
-            ))}
-          </datalist>
-          <FieldDescription id="monitor-event-type-hint">
-            Choose a suggestion or enter an exact event type, including research.run events.
-          </FieldDescription>
+          <FieldDescription id="monitor-event-type-hint">Choose one or type an exact event type.</FieldDescription>
         </Field>
       </FieldGroup>
       <details>
         <summary className="w-fit cursor-pointer rounded-sm text-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
           Correlation filters
         </summary>
-        <FieldGroup className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <FieldGroup className="mt-3 grid grid-cols-2 gap-3">
           {(["request_id", "trace_id", "project_id", "run_id"] as const).map((key) => (
             <Field key={key}>
               <FieldLabel htmlFor={`monitor-${key}`}>
@@ -201,16 +196,13 @@ export function MonitoringFilters({
           ))}
         </FieldGroup>
       </details>
-      <FieldGroup className="flex-row flex-wrap items-end gap-2">
-        <AdminTimeFilters
-          prefix="monitor"
-          placeholder="Last 90 minutes"
-          {...draft}
-          onChange={(from, to) => setDraft({ ...draft, from, to })}
-        />
-        <Button type="submit" variant="outline" disabled={busy}>
-          Apply filters
-        </Button>
+      <AdminTimeFilters
+        prefix="monitor"
+        placeholder="Last 90 minutes"
+        {...draft}
+        onChange={(from, to) => setDraft({ ...draft, from, to })}
+      />
+      <div className="flex justify-end gap-2 pt-1">
         <Button
           type="button"
           variant="ghost"
@@ -222,8 +214,10 @@ export function MonitoringFilters({
         >
           Reset
         </Button>
-        <p className="text-muted-foreground text-xs sm:ml-auto">Default window: last 90 minutes</p>
-      </FieldGroup>
+        <Button type="submit" disabled={busy}>
+          Apply filters
+        </Button>
+      </div>
     </form>
   );
 }

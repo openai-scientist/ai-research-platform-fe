@@ -4,26 +4,13 @@ import { useEffect, useMemo, useState } from "react";
 
 import Link from "next/link";
 
-import { cn } from "cn";
-import {
-  AlertTriangle,
-  Check,
-  ChevronDown,
-  Copy,
-  Eye,
-  EyeOff,
-  FileText,
-  Pencil,
-  Sheet,
-  ShieldCheck,
-  Table2,
-} from "lucide-react";
+import { AlertTriangle, ChevronDown, Eye, EyeOff, FileText, Pencil, Sheet, Table2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { DialogScrollArea } from "@/components/dialog-scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -59,7 +46,6 @@ import { DatasetPackageCombineReport } from "./dataset-package-combine-report";
 import { DatasetPackageRelations } from "./dataset-package-relations";
 import { DatasetPreviewColumns } from "./dataset-preview-columns";
 import { useDatasetProfile } from "./dataset-profile";
-import { shortHash } from "./dataset-version-integrity";
 import { ListState } from "./workspace-ui";
 
 const REDACTED = "[REDACTED]";
@@ -76,39 +62,6 @@ function MaskedCell() {
       <span aria-hidden="true">••••••</span>
       <span className="sr-only">{MASKED_LABEL}</span>
     </span>
-  );
-}
-
-function CopyableHash({ label, hash }: { label: string; hash: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="flex min-w-0 items-center gap-1 text-muted-foreground text-xs">
-      <span className="shrink-0">{label}</span>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <code className="min-w-0 cursor-default truncate font-mono">{shortHash(hash)}…</code>
-        </TooltipTrigger>
-        <TooltipContent className="max-w-[calc(100vw-2rem)] break-all font-mono">{hash}</TooltipContent>
-      </Tooltip>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
-        aria-label={copied ? `${label} copied` : `Copy ${label}`}
-        onClick={() =>
-          navigator.clipboard.writeText(hash).then(
-            () => {
-              setCopied(true);
-              window.setTimeout(() => setCopied(false), 2000);
-            },
-            () => toast.error("Couldn't copy to the clipboard."),
-          )
-        }
-      >
-        {copied ? <Check className="text-emerald-600" /> : <Copy />}
-      </Button>
-    </div>
   );
 }
 
@@ -453,8 +406,8 @@ function fallbackDetailFromVersion(version: DatasetVersionItem): PackageVersionD
  * Full Data Package version view:
  * - Relations diagram (primary center, lookups joined by key, stacks underneath)
  * - Combine report (rows each file adds, lookup misses, refusals in plain words)
- * - Resource tabs with per-resource preview grid and per-file metadata/hash
- * - Integrity hashes (package SHA-256 and per-file SHA-256/MD5) and Data Package v2 metadata
+ * - Resource tabs with per-resource preview grid
+ * - License, creators, keywords and DOI, once someone has filled them in
  */
 export function DatasetPackageView({
   dataset,
@@ -489,7 +442,6 @@ export function DatasetPackageView({
   const [selectedResourceName, setSelectedResourceName] = useState<string>("");
   const [revealed, setRevealed] = useState(false);
   const [maskingAvailable, setMaskingAvailable] = useState(false);
-  const [technicalOpen, setTechnicalOpen] = useState(false);
   // Closed until asked for, unless the files cannot be combined yet.
   const [combineOpen, setCombineOpen] = useState<boolean | null>(null);
   const [editInitialTab, setEditInitialTab] = useState<"resources" | "metadata">("resources");
@@ -723,167 +675,87 @@ export function DatasetPackageView({
         </Tabs>
       )}
 
-      {/* Collapsed Technical details: Integrity hashes + Frictionless Data Package metadata */}
-      <Collapsible open={technicalOpen} onOpenChange={setTechnicalOpen}>
-        <Card size="sm" data-slot="package-technical-details">
+      {/* What the owner wrote about the data. Hashes live in the version history. */}
+      {hasMetadata && descriptor && (
+        <Card size="sm" data-slot="package-about">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-sm">
-              <ShieldCheck className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span>Technical details</span>
-            </CardTitle>
-            <CardDescription className="text-xs">
-              Integrity hashes (SHA-256) and Frictionless package metadata for reproducibility.
-            </CardDescription>
-            <CardAction>
-              <CollapsibleTrigger asChild>
-                <Button type="button" variant="ghost" size="sm" className="h-7 whitespace-nowrap">
-                  {technicalOpen ? "Hide" : "Show"}
-                  <ChevronDown
-                    data-icon="inline-end"
-                    className={cn("transition-transform", technicalOpen && "rotate-180")}
-                  />
+            <CardTitle className="text-sm">About this dataset</CardTitle>
+            {canWrite && (
+              <CardAction>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 whitespace-nowrap"
+                  onClick={() => openPackageEditor("metadata")}
+                >
+                  <Pencil data-icon="inline-start" />
+                  Edit details
                 </Button>
-              </CollapsibleTrigger>
-            </CardAction>
+              </CardAction>
+            )}
           </CardHeader>
-
-          <CollapsibleContent>
-            <CardContent className="border-t pt-4">
-              <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-                <div className="flex min-w-0 flex-col gap-3 rounded-lg border bg-muted/15 p-3.5">
-                  <div className="flex flex-col gap-0.5">
-                    <h3 className="flex items-center gap-1.5 font-medium text-sm">
-                      <ShieldCheck className="size-4 text-muted-foreground" aria-hidden="true" />
-                      Integrity hashes
-                    </h3>
-                    <p className="text-muted-foreground text-xs">
-                      One canonical SHA-256 identifies the whole package, alongside each file&apos;s hash.
-                    </p>
-                  </div>
-                  {packageHash && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background px-3 py-2">
-                      <span className="font-medium text-xs">Package descriptor</span>
-                      <CopyableHash label="SHA-256" hash={packageHash} />
-                    </div>
-                  )}
-                  {orderedResources.length > 0 && (
-                    <ul
-                      className="flex min-w-0 flex-col divide-y rounded-lg border bg-background"
-                      aria-label="Per-file hashes"
-                    >
-                      {orderedResources.map((resource) => (
-                        <li key={resource.name} className="flex min-w-0 flex-col gap-1 px-3 py-2 text-xs">
-                          <div className="flex min-w-0 items-center justify-between gap-2">
-                            <span className="truncate font-medium" title={resource.path}>
-                              {resource.name}
-                            </span>
-                            <span className="shrink-0 text-muted-foreground tabular-nums">
-                              {resource.format.toUpperCase()} · {formatSize(resource.bytes)}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                            {resource.sha256 ? (
-                              <CopyableHash label="SHA-256" hash={resource.sha256} />
-                            ) : (
-                              <span className="text-muted-foreground">SHA-256 pending</span>
-                            )}
-                            {resource.md5 && <CopyableHash label="MD5" hash={resource.md5} />}
-                          </div>
-                        </li>
+          <CardContent>
+            <dl className="flex min-w-0 flex-col gap-3 text-sm">
+              {descriptor.title && (
+                <div className="flex flex-col gap-0.5">
+                  <dt className="text-muted-foreground text-xs">Title</dt>
+                  <dd className="break-words font-medium">{descriptor.title}</dd>
+                </div>
+              )}
+              {descriptor.description && (
+                <div className="flex flex-col gap-0.5">
+                  <dt className="text-muted-foreground text-xs">Description</dt>
+                  <dd className="whitespace-pre-wrap break-words text-sm">{descriptor.description}</dd>
+                </div>
+              )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                {descriptor.licenses.length > 0 && (
+                  <div className="flex flex-col gap-1">
+                    <dt className="text-muted-foreground text-xs">License</dt>
+                    <dd className="flex flex-wrap gap-1">
+                      {descriptor.licenses.map((lic) => (
+                        <Badge key={lic.name || lic.title} variant="outline" className="font-normal">
+                          {lic.title || lic.name}
+                        </Badge>
                       ))}
-                    </ul>
-                  )}
-                </div>
-
-                <div className="flex min-w-0 flex-col gap-3 rounded-lg border bg-muted/15 p-3.5">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex flex-col gap-0.5">
-                      <h3 className="font-medium text-sm">Package metadata</h3>
-                      <p className="text-muted-foreground text-xs">Frictionless Data Package v2 descriptor fields.</p>
-                    </div>
-                    {canWrite && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 whitespace-nowrap"
-                        onClick={() => openPackageEditor("metadata")}
-                      >
-                        <Pencil data-icon="inline-start" />
-                        Edit details
-                      </Button>
-                    )}
+                    </dd>
                   </div>
-                  {hasMetadata && descriptor ? (
-                    <dl className="flex min-w-0 flex-col gap-3 text-sm">
-                      {descriptor.title && (
-                        <div className="flex flex-col gap-0.5">
-                          <dt className="text-muted-foreground text-xs">Title</dt>
-                          <dd className="break-words font-medium">{descriptor.title}</dd>
-                        </div>
-                      )}
-                      {descriptor.description && (
-                        <div className="flex flex-col gap-0.5">
-                          <dt className="text-muted-foreground text-xs">Description</dt>
-                          <dd className="whitespace-pre-wrap break-words text-sm">{descriptor.description}</dd>
-                        </div>
-                      )}
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        {descriptor.licenses.length > 0 && (
-                          <div className="flex flex-col gap-1">
-                            <dt className="text-muted-foreground text-xs">License</dt>
-                            <dd className="flex flex-wrap gap-1">
-                              {descriptor.licenses.map((lic) => (
-                                <Badge key={lic.name || lic.title} variant="outline" className="font-normal">
-                                  {lic.title || lic.name}
-                                </Badge>
-                              ))}
-                            </dd>
-                          </div>
-                        )}
-                        {descriptor.doi && (
-                          <div className="flex flex-col gap-0.5">
-                            <dt className="text-muted-foreground text-xs">DOI</dt>
-                            <dd className="break-all font-mono text-xs">{descriptor.doi}</dd>
-                          </div>
-                        )}
-                      </div>
-                      {descriptor.contributors.length > 0 && (
-                        <div className="flex flex-col gap-1">
-                          <dt className="text-muted-foreground text-xs">Creators</dt>
-                          <dd className="flex flex-wrap gap-1.5 text-sm">
-                            {descriptor.contributors.map((person) => (
-                              <Badge key={person.title} variant="secondary" className="font-normal">
-                                {person.title}
-                              </Badge>
-                            ))}
-                          </dd>
-                        </div>
-                      )}
-                      {descriptor.keywords.length > 0 && (
-                        <div className="flex flex-col gap-1">
-                          <dt className="text-muted-foreground text-xs">Keywords</dt>
-                          <dd className="flex flex-wrap gap-1">
-                            {descriptor.keywords.map((keyword) => (
-                              <Badge key={keyword} variant="outline" className="font-normal">
-                                {keyword}
-                              </Badge>
-                            ))}
-                          </dd>
-                        </div>
-                      )}
-                    </dl>
-                  ) : (
-                    <p className="text-muted-foreground text-sm">
-                      No citation or descriptor metadata added yet.
-                      {canWrite && " Use Edit details to add a license, creators, keywords, or DOI."}
-                    </p>
-                  )}
-                </div>
+                )}
+                {descriptor.doi && (
+                  <div className="flex flex-col gap-0.5">
+                    <dt className="text-muted-foreground text-xs">DOI</dt>
+                    <dd className="break-all font-mono text-xs">{descriptor.doi}</dd>
+                  </div>
+                )}
               </div>
-            </CardContent>
-          </CollapsibleContent>
+              {descriptor.contributors.length > 0 && (
+                <div className="flex flex-col gap-1">
+                  <dt className="text-muted-foreground text-xs">Creators</dt>
+                  <dd className="flex flex-wrap gap-1.5 text-sm">
+                    {descriptor.contributors.map((person) => (
+                      <Badge key={person.title} variant="secondary" className="font-normal">
+                        {person.title}
+                      </Badge>
+                    ))}
+                  </dd>
+                </div>
+              )}
+              {descriptor.keywords.length > 0 && (
+                <div className="flex flex-col gap-1">
+                  <dt className="text-muted-foreground text-xs">Keywords</dt>
+                  <dd className="flex flex-wrap gap-1">
+                    {descriptor.keywords.map((keyword) => (
+                      <Badge key={keyword} variant="outline" className="font-normal">
+                        {keyword}
+                      </Badge>
+                    ))}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </CardContent>
         </Card>
-      </Collapsible>
+      )}
 
       {canWrite && (
         <DatasetPackageBuilderDialog

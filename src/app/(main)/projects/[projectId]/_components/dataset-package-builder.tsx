@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { SuggestionInput } from "@/components/suggestion-input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -102,7 +103,13 @@ export interface BuilderResourceRow {
   file?: File;
 }
 
-const LICENSE_SUGGESTIONS = ["CC-BY-4.0", "CC0-1.0", "MIT", "ODbL-1.0", "Apache-2.0"] as const;
+const COMMON_LICENSES = [
+  { value: "CC-BY-4.0", hint: "Creative Commons Attribution" },
+  { value: "CC0-1.0", hint: "Public domain" },
+  { value: "ODbL-1.0", hint: "Open Database License" },
+  { value: "MIT", hint: "MIT License" },
+  { value: "Apache-2.0", hint: "Apache License" },
+];
 const EMPTY_INITIAL_FILES: File[] = [];
 
 export type PackageBuilderViewMode = "auto" | "diagram" | "customize";
@@ -1621,20 +1628,16 @@ export function DatasetPackageBuilderDialog({
                     <div className="grid gap-4 sm:grid-cols-2">
                       <Field>
                         <FieldLabel htmlFor="package-meta-license">License</FieldLabel>
-                        <Input
+                        <SuggestionInput
                           id="package-meta-license"
-                          list="package-license-options"
+                          placeholder="e.g. CC-BY-4.0"
+                          suggestions={COMMON_LICENSES}
+                          menuLabel="Choose a common license"
                           value={metadata.license}
-                          onChange={(event) => setMetadata((current) => ({ ...current, license: event.target.value }))}
-                          placeholder="e.g. CC-BY-4.0, MIT, CC0-1.0"
+                          onChange={(license) => setMetadata((current) => ({ ...current, license }))}
                           disabled={busy}
                         />
-                        <datalist id="package-license-options">
-                          {LICENSE_SUGGESTIONS.map((item) => (
-                            <option key={item} value={item} />
-                          ))}
-                        </datalist>
-                        <FieldDescription>SPDX identifier or license name.</FieldDescription>
+                        <FieldDescription>Choose a common license or type another.</FieldDescription>
                       </Field>
                       <Field>
                         <FieldLabel htmlFor="package-meta-doi">DOI</FieldLabel>
