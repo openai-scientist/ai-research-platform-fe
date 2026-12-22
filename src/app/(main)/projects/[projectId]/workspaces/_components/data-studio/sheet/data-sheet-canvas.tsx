@@ -1514,6 +1514,12 @@ export function DataSheetCanvas({
                                   {h.typeTag}
                                 </span>
                                 <span className="truncate text-foreground">{h.name}</span>
+                                {/* A column joined in from another file says which one. */}
+                                {colOrigin && (
+                                  <span className="shrink-0 rounded border border-border/70 bg-background/70 px-1 font-normal text-[9.5px] text-muted-foreground">
+                                    from {shortPartName(colOrigin.partLabel)}
+                                  </span>
+                                )}
                                 {isAgentSpotlit && <AgentSpotlightBadge actor={liveChoreography.actor} compact />}
                                 {isRecentlyStamped && !isAgentSpotlit && (
                                   <Badge variant="outline" className={cn("h-4 px-1 text-[9px]", dswTone.complete)}>
