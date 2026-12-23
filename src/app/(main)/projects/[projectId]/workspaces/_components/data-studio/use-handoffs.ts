@@ -1,0 +1,162 @@
+"use client";
+
+import { useState } from "react";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+
+import { useCurrentUserQuery } from "@/hooks/use-auth-query";
+import { useProjectDetailQuery } from "@/hooks/use-projects-query";
+import { defaultStageWorkspace, fetchWorkspaces, type ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
+import { type WorkspaceLinkRecord, workspaceLinksApi } from "@/lib/api/services/hsw";
+import { getProjectAccess } from "@/lib/auth/project-access";
+
+import type { HandoffViewer } from "./handoff-link";
+
+/** The stage a handoff leaves from: Data hands to Hypothesis, Hypothesis to Design. */
+export type HandoffSourceKind = "data" | "question";
+
+export const HANDOFF_TARGETS = {
+  data: { kind: "question", name: "Hypothesis" },
+  question: { kind: "design", name: "Design" },
+} as const;
+
+export function useHandoffViewer(projectId: string): HandoffViewer & { isPending: boolean } {
+  const user = useCurrentUserQuery();
+  const project = useProjectDetailQuery(projectId);
+  const detail = project.data?.data;
+  const access = detail ? getProjectAccess(detail.my_role, detail.status) : null;
+  return {
+    userId: user.data?.user.id ?? null,
+    canManage: access?.canManage ?? false,
+    canWrite: access?.canWrite ?? false,
+    isPending: user.isPending || project.isPending,
+  };
+}
+
+export function useProjectLinks(projectId: string) {
+  return useQuery({
+    queryKey: ["project-links", projectId],
+    queryFn: ({ signal }) => workspaceLinksApi.listLinks(projectId, signal),
+    enabled: Boolean(projectId),
+    refetchInterval: 30000,
+    // Someone else may have moved the request on: opening it reads it again.
+    refetchOnMount: "always",
+  });
+}
+
+/** The workspaces a handoff may go to, the stage's default one first. */
+export function useHandoffTargets(projectId: string, sourceKind: HandoffSourceKind) {
+  const workspaces = useQuery({
+    queryKey: ["handoff-target-workspaces", projectId],
+    queryFn: ({ signal }) => fetchWorkspaces.getList(projectId, signal),
+  });
+  const items = workspaces.data?.data ?? [];
+  const { kind } = HANDOFF_TARGETS[sourceKind];
+  const first = defaultStageWorkspace(items, kind);
+  const targets: ProjectWorkspace[] = first
+    ? [
+        first,
+        ...items.filter(
+          (item) => item.kind === kind && item.id !== first.id && !item.archived_at && !item.stage_workspace_id,
+        ),
+      ]
+    : [];
+  return { targets, isSuccess: workspaces.isSuccess };
+}
+
+/** Every step of a handoff. Each toasts its own result and reads the links again, also when it fails. */
+export function useHandoffActions({
+  projectId,
+  sourceWorkspaceId,
+  sourceKind,
+  runId,
+  label,
+  viewer,
+}: {
+  projectId: string;
+  sourceWorkspaceId: string;
+  sourceKind: HandoffSourceKind;
+  runId: string;
+  /** What the toasts call the thing handed off. */
+  label: string;
+  viewer: HandoffViewer;
+}) {
+  const client = useQueryClient();
+  const [saving, setSaving] = useState(false);
+
+  const perform = async (success: string, work: () => Promise<unknown>) => {
+    if (saving) return false;
+    setSaving(true);
+    try {
+      await work();
+      toast.success(success, { description: label });
+      return true;
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : "Could not update the handoff.");
+      return false;
+    } finally {
+      await Promise.all(
+        ["project-links", "project-link", "handoff-target-workspaces"].map((key) =>
+          client.invalidateQueries({ queryKey: [key, projectId] }),
+        ),
+      );
+      setSaving(false);
+    }
+  };
+
+  const send = async (targetId: string, message: string) => {
+    const target = HANDOFF_TARGETS[sourceKind];
+    const targetWorkspaceId = targetId || (await fetchWorkspaces.create(projectId, target.kind, target.name)).data.id;
+    return (
+      await workspaceLinksApi.requestLink(projectId, {
+        source_workspace_id: sourceWorkspaceId,
+        target_workspace_id: targetWorkspaceId,
+        run_id: runId,
+        items: [],
+        message,
+        ...(sourceKind === "data"
+          ? { question_intake: { mode: "dsw" as const, documents: [], public_sources: "propose_first" as const } }
+          : {}),
+      })
+    ).data;
+  };
+
+  // The version is the one the person was looking at; the backend answers STALE when it moved on.
+  const approveLink = async (link: WorkspaceLinkRecord) => {
+    await workspaceLinksApi.decideLink(projectId, link.id, { version: link.version, decision: "approve" });
+    if (link.requested_by === viewer.userId) {
+      await workspaceLinksApi.respondLink(projectId, link.id, { accept: true });
+    }
+  };
+
+  return {
+    saving,
+    request: (targetId: string, message: string) => perform("Handoff requested", () => send(targetId, message)),
+    selfApprove: (targetId: string) =>
+      perform("Handoff approved", async () =>
+        approveLink(await send(targetId, "Approved by a Project Manager for the next stage.")),
+      ),
+    approve: (link: WorkspaceLinkRecord) => perform("Handoff approved", () => approveLink(link)),
+    decide: (
+      link: Pick<WorkspaceLinkRecord, "id" | "version">,
+      decision: "request_changes" | "reject",
+      reason: string,
+    ) =>
+      perform(decision === "reject" ? "Handoff rejected" : "Changes requested", () =>
+        workspaceLinksApi.decideLink(projectId, link.id, { version: link.version, decision, reason }),
+      ),
+    revise: (link: WorkspaceLinkRecord, message: string) =>
+      perform("Handoff sent again", () =>
+        workspaceLinksApi.reviseLink(projectId, link.id, { message: message || null }),
+      ),
+    withdraw: (link: WorkspaceLinkRecord) =>
+      perform("Handoff request withdrawn", () => workspaceLinksApi.withdrawLink(projectId, link.id)),
+    close: (link: Pick<WorkspaceLinkRecord, "id">, reason: string) =>
+      perform("Handoff request closed", () => workspaceLinksApi.withdrawLink(projectId, link.id, { reason })),
+    respond: (link: WorkspaceLinkRecord, accept: boolean) =>
+      perform(accept ? "Handoff accepted" : "Handoff declined", () =>
+        workspaceLinksApi.respondLink(projectId, link.id, { accept }),
+      ),
+  };
+}

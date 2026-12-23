@@ -12,7 +12,6 @@ import { isRunPhase } from "./workspace-model";
  * this browser (localStorage) until the API grows the matching endpoint:
  *
  * - run queue: no endpoint queues a run behind an active one.
- * - handoff approvals: a handoff is published without a project-manager approval step.
  * - run plan: no planning API; the stops come from the review mode and the estimate is a placeholder.
  * - inherited seal: seals belong to a run record, not to a workspace or a dataset.
  */
@@ -80,32 +79,6 @@ export function dequeueRun(projectId: string, id: string) {
     queueKey(projectId),
     read(queueKey(projectId), EMPTY_QUEUE).filter((item) => item.id !== id),
   );
-}
-
-// ---- Handoff approvals (MOCK) -----------------------------------------------------------------------------------
-
-export type ApprovalState = "pending" | "approved" | "rejected";
-const EMPTY_APPROVALS: Record<string, { state: ApprovalState; at: string }> = {};
-const approvalKey = (projectId: string) => `dsw-handoff-approvals:${projectId}`;
-export type HandoffApprovalRecord = { state: ApprovalState; at: string; note?: string };
-export const useHandoffApprovals = (projectId: string) =>
-  useStored<Record<string, HandoffApprovalRecord>>(approvalKey(projectId), EMPTY_APPROVALS);
-export function decideHandoff(
-  projectId: string,
-  runId: string,
-  state: Exclude<ApprovalState, "pending">,
-  note?: string,
-) {
-  const trimmed = note?.trim();
-  write(approvalKey(projectId), {
-    ...read(approvalKey(projectId), EMPTY_APPROVALS),
-    [runId]: { state, at: new Date().toISOString(), ...(trimmed ? { note: trimmed } : {}) },
-  });
-}
-export function resetHandoffDecision(projectId: string, runId: string) {
-  const current = { ...read(approvalKey(projectId), EMPTY_APPROVALS) };
-  delete current[runId];
-  write(approvalKey(projectId), current);
 }
 
 // ---- Run plan (MOCK) --------------------------------------------------------------------------------------------

@@ -57,4 +57,9 @@ export enum NotificationKind {
   DatasetPendingApproval = "dataset_pending_approval",
   DatasetApproved = "dataset_approved",
   DatasetRejected = "dataset_rejected",
+  ApprovalRequested = "approval_requested",
+  ReleaseShared = "release_shared",
+  LinkRequested = "link_requested",
+  LinkDecided = "link_decided",
+  LinkAnswered = "link_answered",
 }

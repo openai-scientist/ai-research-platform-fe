@@ -15,6 +15,7 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { isWorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 
+import { RunStarter } from "../../_components/run-starter";
 import { DataStudioSkeleton } from "./data-studio/data-studio";
 import { WorkspaceShell } from "./data-studio/workspace-shell";
 import { QuestionStudio } from "./question-studio/question-studio";
@@ -139,6 +140,11 @@ export function WorkspaceStudio({
                       #{String(item.number).padStart(3, "0")}
                     </span>
                     <p className="truncate font-medium text-foreground text-xs">{item.title}</p>
+                    <RunStarter
+                      projectId={project.id}
+                      starterId={item.started_by}
+                      className="text-muted-foreground text-xs"
+                    />
                   </div>
                   <Button asChild size="xs" className="shrink-0">
                     <Link href={`${workspaceUrl(project.id, workspace.id)}?runId=${encodeURIComponent(item.id)}`}>

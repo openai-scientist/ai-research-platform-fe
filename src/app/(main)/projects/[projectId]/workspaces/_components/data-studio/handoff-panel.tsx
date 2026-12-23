@@ -1,0 +1,363 @@
+"use client";
+
+import { useEffect, useId, useState } from "react";
+
+import { useQuery } from "@tanstack/react-query";
+import { cn } from "cn";
+import { toast } from "sonner";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { useMembersQuery } from "@/hooks/use-members-query";
+import { workspaceLinksApi } from "@/lib/api/services/hsw";
+
+import { focusTargetId, HANDOFF_STATE, HANDOFF_TONE_CLASS, handoffView, shownLink } from "./handoff-link";
+import {
+  HANDOFF_TARGETS,
+  type HandoffSourceKind,
+  useHandoffActions,
+  useHandoffTargets,
+  useHandoffViewer,
+  useProjectLinks,
+} from "./use-handoffs";
+
+const REASON_FORM = {
+  request_changes: { question: "What should change?", submit: "Request changes" },
+  reject: { question: "Why are you rejecting it?", submit: "Reject" },
+  close: { question: "Why are you closing this request?", submit: "Close request" },
+} as const;
+
+/** Where one finished run stands with one target workspace, and what the person may do about it. */
+export function HandoffPanel({
+  projectId,
+  sourceWorkspaceId,
+  sourceKind,
+  runId,
+  runCompleted,
+  label,
+  canWrite,
+  linkId,
+}: {
+  projectId: string;
+  sourceWorkspaceId: string;
+  sourceKind: HandoffSourceKind;
+  runId: string;
+  runCompleted: boolean;
+  label: string;
+  canWrite: boolean;
+  /** The request the person opened; without it the panel shows where the run stands now. */
+  linkId?: string;
+}) {
+  const fieldId = useId();
+  const person = useHandoffViewer(projectId);
+  const viewer = { ...person, canWrite: person.canWrite && canWrite };
+  const links = useProjectLinks(projectId);
+  const { targets, isSuccess } = useHandoffTargets(projectId, sourceKind);
+  const members = useMembersQuery(projectId, { limit: 100 }, { silentErrorCodes: ["ROLE_REQUIRED"] });
+  const [picked, setPicked] = useState("");
+  const [message, setMessage] = useState("");
+  // The link as it was when the reason form opened, so the decision names the version the person read.
+  const [openForm, setForm] = useState<{ decision: keyof typeof REASON_FORM; id: string; version: number } | null>(
+    null,
+  );
+  const [reason, setReason] = useState("");
+  const actions = useHandoffActions({ projectId, sourceWorkspaceId, sourceKind, runId, label, viewer });
+
+  const allLinks = links.data?.data ?? [];
+  const targetId =
+    picked ||
+    allLinks.find((item) => item.id === linkId)?.target?.workspace_id ||
+    focusTargetId(
+      allLinks,
+      runId,
+      targets.map((target) => target.id),
+    );
+  const { link, past } = shownLink(allLinks, runId, targetId, picked ? undefined : linkId);
+  const detail = useQuery({
+    queryKey: ["project-link", projectId, link?.id, link?.version],
+    queryFn: ({ signal }) => workspaceLinksApi.getLink(projectId, link?.id ?? "", signal),
+    enabled: Boolean(link),
+  });
+  const replaced = Boolean(
+    detail.data?.data.items?.some((item) => item.current_status && item.current_status !== "committed"),
+  );
+
+  useEffect(() => {
+    if (links.isError) toast.error("Could not load the handoff status.", { id: "handoff-links-error" });
+  }, [links.isError]);
+
+  if (!links.data || !isSuccess || person.isPending) {
+    return <p className="text-muted-foreground text-xs">{links.isError ? null : "Loading handoff status…"}</p>;
+  }
+  if (!runCompleted) {
+    return <p className="text-muted-foreground text-xs">Finish this run before you hand it off.</p>;
+  }
+
+  const view = handoffView(link, viewer, replaced);
+  const can = (action: (typeof view.actions)[number]) => !past && view.actions.includes(action);
+  // A reason belongs to the request it was written for: once that request moved on, its form is gone.
+  const form =
+    openForm && openForm.id === link?.id && openForm.version === link.version && can(openForm.decision)
+      ? openForm
+      : null;
+  const startForm = (decision: keyof typeof REASON_FORM) => {
+    if (!link) return;
+    setReason("");
+    setForm({ decision, id: link.id, version: link.version });
+  };
+  const state = HANDOFF_STATE[view.state];
+  const nameOf = (userId: string | null | undefined) => {
+    if (userId && userId === viewer.userId) return "you";
+    return members.data?.data.find((member) => member.user_id === userId)?.display_name ?? "a team member";
+  };
+  const decision = link?.decision;
+  const targetName = HANDOFF_TARGETS[sourceKind].name;
+
+  const notes: string[] = [];
+  if (link && view.state !== "replaced") {
+    if (view.state === "submitted") {
+      notes.push(`Requested by ${nameOf(link.requested_by)}: ${link.message ?? ""}`);
+    }
+    if (view.state === "changes_requested" || view.state === "rejected") {
+      if (decision?.reason) notes.push(`Reason: ${decision.reason}`);
+    }
+    if (view.state === "declined" && link.response?.note) notes.push(`Reason: ${link.response.note}`);
+    if (view.state === "withdrawn" && link.withdrawn) {
+      if (link.withdrawn.by) {
+        const closed = link.withdrawn.by !== link.requested_by;
+        notes.push(`${closed ? "Closed" : "Withdrawn"} by ${nameOf(link.withdrawn.by)}.`);
+      }
+      if (link.withdrawn.reason) notes.push(`Reason: ${link.withdrawn.reason}`);
+    }
+    if (view.state === "approved" || view.state === "accepted") {
+      if (view.state === "approved" && !can("accept")) {
+        notes.push(`Waiting for ${nameOf(link.requested_by)} to accept.`);
+      }
+      if (view.state === "accepted") {
+        notes.push(`Approved by ${nameOf(decision?.by)}${decision?.self_approved ? " (self-approved)" : ""}.`);
+      }
+      for (const condition of decision?.conditions ?? []) notes.push(`Condition: ${condition}`);
+    }
+  }
+  if (past) notes.push("This is an earlier request. A later one took its place.");
+  if (view.state === "replaced") notes.push("A newer version was published. Hand off the newer run instead.");
+  if (can("self_approve")) {
+    notes.push(`Approving sends this to ${targetName} now and is recorded as self-approved.`);
+  }
+
+  const submitReason = async () => {
+    if (!form) return;
+    if (!reason.trim()) {
+      toast.error("Write a reason first.");
+      return;
+    }
+    const done =
+      form.decision === "close"
+        ? await actions.close(form, reason.trim())
+        : await actions.decide(form, form.decision, reason.trim());
+    if (done) {
+      setForm(null);
+      setReason("");
+    }
+  };
+
+  const messageField = can("request") || can("revise");
+
+  return (
+    <section aria-label={`Handoff to ${targetName}`} className="flex w-full min-w-0 flex-col gap-2.5">
+      {targets.length > 1 && (
+        <Field>
+          <FieldLabel htmlFor={`${fieldId}-target`}>{targetName} workspace</FieldLabel>
+          <Select
+            value={targetId}
+            onValueChange={(value) => {
+              setPicked(value);
+              setForm(null);
+            }}
+            disabled={actions.saving}
+          >
+            <SelectTrigger id={`${fieldId}-target`} className="w-full">
+              <SelectValue placeholder="Choose a destination" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {targets.map((target) => (
+                  <SelectItem key={target.id} value={target.id}>
+                    {target.name}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
+      )}
+
+      <div className="flex flex-col gap-1">
+        <Badge variant="outline" className={cn("h-5 self-start px-1.5 text-[10.5px]", HANDOFF_TONE_CLASS[state.tone])}>
+          {state.label}
+        </Badge>
+        {notes.map((note) => (
+          <p key={note} className="wrap-break-word text-muted-foreground text-xs">
+            {note}
+          </p>
+        ))}
+      </div>
+
+      {messageField && (
+        <Field>
+          <FieldLabel htmlFor={`${fieldId}-message`}>Message to the Project Manager</FieldLabel>
+          <Textarea
+            id={`${fieldId}-message`}
+            value={message}
+            maxLength={4000}
+            placeholder={can("revise") ? "What changed? Leave empty to keep your first message." : "Why hand this on?"}
+            onChange={(event) => setMessage(event.target.value)}
+          />
+        </Field>
+      )}
+
+      {form ? (
+        <>
+          <Field>
+            <FieldLabel htmlFor={`${fieldId}-reason`}>{REASON_FORM[form.decision].question}</FieldLabel>
+            <Textarea
+              id={`${fieldId}-reason`}
+              value={reason}
+              maxLength={4000}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </Field>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" size="sm" variant="ghost" disabled={actions.saving} onClick={() => setForm(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={form.decision === "request_changes" ? "default" : "destructive"}
+              disabled={actions.saving}
+              onClick={() => void submitReason()}
+            >
+              {REASON_FORM[form.decision].submit}
+            </Button>
+          </div>
+        </>
+      ) : (
+        !past &&
+        view.actions.length > 0 && (
+          <div className="flex flex-wrap justify-end gap-2">
+            {link && can("withdraw") && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={actions.saving}
+                onClick={() => void actions.withdraw(link)}
+              >
+                Withdraw
+              </Button>
+            )}
+            {link && can("close") && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={actions.saving}
+                onClick={() => startForm("close")}
+              >
+                Close request
+              </Button>
+            )}
+            {link && can("reject") && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={actions.saving}
+                onClick={() => startForm("reject")}
+              >
+                Reject
+              </Button>
+            )}
+            {link && can("request_changes") && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={actions.saving}
+                onClick={() => startForm("request_changes")}
+              >
+                Request changes
+              </Button>
+            )}
+            {link && can("approve") && (
+              <Button type="button" size="sm" disabled={actions.saving} onClick={() => void actions.approve(link)}>
+                Approve
+              </Button>
+            )}
+            {link && can("decline") && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={actions.saving}
+                onClick={() => void actions.respond(link, false)}
+              >
+                Decline
+              </Button>
+            )}
+            {link && can("accept") && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={actions.saving}
+                onClick={() => void actions.respond(link, true)}
+              >
+                Accept
+              </Button>
+            )}
+            {link && can("revise") && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={actions.saving}
+                onClick={() => void actions.revise(link, message.trim()).then((done) => done && setMessage(""))}
+              >
+                Send again
+              </Button>
+            )}
+            {can("request") && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={actions.saving}
+                onClick={() => {
+                  if (!message.trim()) {
+                    toast.error("Write a message for the Project Manager first.");
+                    return;
+                  }
+                  void actions.request(targetId, message.trim()).then((done) => done && setMessage(""));
+                }}
+              >
+                Request handoff
+              </Button>
+            )}
+            {can("self_approve") && (
+              <Button
+                type="button"
+                size="sm"
+                disabled={actions.saving}
+                onClick={() => void actions.selfApprove(targetId)}
+              >
+                Approve handoff
+              </Button>
+            )}
+          </div>
+        )
+      )}
+    </section>
+  );
+}

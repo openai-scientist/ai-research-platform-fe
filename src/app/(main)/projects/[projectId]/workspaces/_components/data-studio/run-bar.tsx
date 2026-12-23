@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import Link from "next/link";
 
 import { ChevronLeft } from "lucide-react";
@@ -53,6 +55,7 @@ export function RunBar({
   agentMode,
   onAgentModeChange,
   canWrite = false,
+  starter,
 }: {
   variant?: "dsw" | "hsw";
   runLabel: string;
@@ -64,6 +67,8 @@ export function RunBar({
   agentMode?: AgentMode;
   onAgentModeChange?: (mode: AgentMode) => void;
   canWrite?: boolean;
+  /** Who opened the run; shown only where the bar has room. */
+  starter?: ReactNode;
 }) {
   const modeOptions = variant === "dsw" ? DSW_MODE_OPTIONS : HSW_MODE_OPTIONS;
   const activeMode = modeOptions.find((opt) => opt.value === agentMode) ?? modeOptions[0];
@@ -91,6 +96,7 @@ export function RunBar({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
+        {starter && <div className="hidden max-w-40 text-muted-foreground text-xs xl:flex">{starter}</div>}
         <StatusPill status={status} className="shrink-0" />
 
         {agentMode && onAgentModeChange && (

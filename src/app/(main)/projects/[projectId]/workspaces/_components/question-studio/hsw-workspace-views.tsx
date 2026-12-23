@@ -62,9 +62,13 @@ import {
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import { ApiError } from "@/types/api";
 
+import { RunStarter } from "../../../_components/run-starter";
 import { SettingsGroup, SettingsHeading, SettingsRow } from "../../../_components/settings-panel";
+import { HANDOFF_STATE, HANDOFF_TONE_CLASS, runHandoffState } from "../data-studio/handoff-link";
+import { HandoffPanel } from "../data-studio/handoff-panel";
+import { LoadingHandoffDialog } from "../data-studio/loading-handoff-dialog";
 import { stripInternalIdsFromCopy, summarizeQuestionRefs } from "../data-studio/timeline-reducer";
-import { decideHandoff, resetHandoffDecision, useHandoffApprovals } from "../data-studio/workspace-adapter";
+import { useHandoffTargets, useProjectLinks } from "../data-studio/use-handoffs";
 import { useStudioPanel } from "../studio-layout";
 import type { StudioStep } from "../studio-steps";
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
@@ -496,6 +500,11 @@ export function HswRunHistoryView({
                         <span className="truncate font-semibold text-foreground text-sm group-hover:text-primary">
                           {run.title}
                         </span>
+                        <RunStarter
+                          projectId={projectId}
+                          starterId={run.started_by}
+                          className="shrink-0 text-muted-foreground text-xs"
+                        />
                       </div>
                       <p className="truncate text-muted-foreground text-xs">
                         {run.purpose ||
@@ -708,13 +717,20 @@ export function HswHandoffsView({
   onNewRun?: () => void;
 }) {
   const panel = useStudioPanel();
-  const approvals = useHandoffApprovals(projectId);
+  const links = useProjectLinks(projectId);
+  const { targets } = useHandoffTargets(projectId, "question");
+  const handoffState = (id: string) =>
+    runHandoffState(
+      links.data?.data ?? [],
+      id,
+      targets.map((target) => target.id),
+    );
   const entries = useMemo(
     () => buildHswHandoffEntries({ workspaceId: workspace.id, runs, stageRunsList, handoff, progress, openRun }),
     [workspace.id, runs, stageRunsList, handoff, progress, openRun],
   );
   const publishedCount = entries.filter((e) => e.published).length;
-  const pendingCount = entries.filter((e) => (approvals[e.id]?.state ?? "pending") === "pending").length;
+  const pendingCount = entries.filter((e) => handoffState(e.id) === "submitted").length;
 
   return (
     <div className={cn("flex w-full min-w-0 flex-col gap-5", panel && "mx-auto max-w-5xl")}>
@@ -744,7 +760,7 @@ export function HswHandoffsView({
             <h2 className="font-heading font-semibold text-2xl text-foreground tracking-tight">Handoffs</h2>
             <p className="text-muted-foreground text-[13px] leading-relaxed">
               Click any Experiment Design brief to inspect its research question, hypotheses, data locks, and
-              limitations, then approve or reject it for downstream transfer.
+              limitations, then hand it on to Experiment Design.
             </p>
           </div>
           {onNewRun && (
@@ -806,17 +822,9 @@ export function HswHandoffsView({
             </TableHeader>
             <TableBody>
               {entries.map((entry) => {
-                const state = approvals[entry.id]?.state ?? "pending";
+                const status = HANDOFF_STATE[handoffState(entry.id)];
                 const isSelected = selectedId === entry.id;
-                const isPending = state === "pending";
-                const badgeClass =
-                  state === "approved"
-                    ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-300"
-                    : state === "rejected"
-                      ? "border-rose-600/30 bg-rose-500/10 text-rose-700 dark:border-rose-400/30 dark:text-rose-300"
-                      : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/30 dark:text-amber-300";
-                const dotClass =
-                  state === "approved" ? "bg-emerald-500" : state === "rejected" ? "bg-rose-500" : "bg-amber-500";
+                const isPending = status.tone === "waiting";
 
                 return (
                   <TableRow
@@ -874,9 +882,11 @@ export function HswHandoffsView({
                     </TableCell>
 
                     <TableCell className="px-4 py-3">
-                      <Badge variant="outline" className={cn("h-5 shrink-0 gap-1.5 px-1.5 text-[10px]", badgeClass)}>
-                        <span className={cn("inline-flex size-1.5 rounded-full", dotClass)} aria-hidden />
-                        {isPending ? "Waiting for approval" : state === "approved" ? "Approved" : "Rejected"}
+                      <Badge
+                        variant="outline"
+                        className={cn("h-5 shrink-0 px-1.5 text-[10px]", HANDOFF_TONE_CLASS[status.tone])}
+                      >
+                        {status.label}
                       </Badge>
                     </TableCell>
 
@@ -919,6 +929,7 @@ export function HswHandoffDetailDialog({
   doneCount,
   stepCount,
   selectedId,
+  linkId,
   canWrite,
   onSelectPhase,
 }: {
@@ -936,6 +947,8 @@ export function HswHandoffDetailDialog({
   doneCount: number;
   stepCount: number;
   selectedId: string | null;
+  /** The request opened from Needs you; without it the dialog shows where the run stands now. */
+  linkId?: string;
   canWrite: boolean;
   onSelectPhase?: (phase: QuestionPhaseKey) => void;
 }) {
@@ -957,6 +970,9 @@ export function HswHandoffDetailDialog({
       projectId={projectId}
       workspace={workspace}
       selectedEntry={selectedEntry}
+      linkId={linkId}
+      stageRunsList={stageRunsList}
+      runs={runs}
       fallbackProgress={progress}
       fallbackPhases={phases}
       fallbackCanvas={canvas}
@@ -976,6 +992,9 @@ function HswHandoffDetailDialogBody({
   projectId,
   workspace,
   selectedEntry,
+  linkId,
+  stageRunsList,
+  runs,
   fallbackProgress,
   fallbackPhases,
   fallbackCanvas,
@@ -991,6 +1010,9 @@ function HswHandoffDetailDialogBody({
   projectId: string;
   workspace: ProjectWorkspace;
   selectedEntry: HswHandoffEntry;
+  linkId?: string;
+  stageRunsList?: readonly StageRun[];
+  runs: readonly WorkspaceRunRecord[];
   fallbackProgress: QuestionProgressResponse | undefined;
   fallbackPhases: QuestionPhasesResponse | undefined;
   fallbackCanvas: QuestionCanvasResponse | undefined;
@@ -1001,7 +1023,8 @@ function HswHandoffDetailDialogBody({
   canWrite: boolean;
   onSelectPhase?: (phase: QuestionPhaseKey) => void;
 }) {
-  const approvals = useHandoffApprovals(projectId);
+  const links = useProjectLinks(projectId);
+  const { targets } = useHandoffTargets(projectId, "question");
   const [checksOpen, setChecksOpen] = useState(false);
   const [showAllLimitations, setShowAllLimitations] = useState(false);
 
@@ -1069,18 +1092,34 @@ function HswHandoffDetailDialogBody({
     ? `${workspaceUrl(projectId, selectedEntry.workspaceId)}?runId=${encodeURIComponent(selectedEntry.runId)}`
     : workspaceUrl(projectId, selectedEntry.workspaceId);
 
-  const state = approvals[selectedEntry.id]?.state ?? "pending";
-  const StateIcon = state === "approved" ? CheckCircle2 : state === "rejected" ? XCircle : Clock;
-  const approvalBadgeClass =
-    state === "approved"
-      ? "border-teal-700/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-      : state === "rejected"
-        ? "border-rose-700/30 bg-rose-500/10 text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
-        : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300";
+  const status =
+    HANDOFF_STATE[
+      runHandoffState(
+        links.data?.data ?? [],
+        selectedEntry.id,
+        targets.map((target) => target.id),
+        linkId,
+      )
+    ];
+  const StateIcon = status.tone === "done" ? CheckCircle2 : status.tone === "stopped" ? XCircle : Clock;
+  const runCompleted = [...(stageRunsList ?? []), ...runs].some(
+    (run) => run.id === selectedEntry.runId && run.status === "completed",
+  );
 
   const rolesEntries = Object.entries(pinnedData?.roles ?? {});
   const visibleLimitations = showAllLimitations ? carriedLimits : carriedLimits.slice(0, 4);
   const otherConsideredQuestions = (handoff?.considered ?? []).filter((item) => item.kind === "question" && !item.kept);
+
+  if (
+    [scopedProgress, scopedPhases, scopedCanvas, scopedEvidence, scopedHandoff, links].some((query) => query.isLoading)
+  ) {
+    return (
+      <LoadingHandoffDialog
+        title={`${workspace.name} · Run ${selectedEntry.runTag}`}
+        onClose={() => onOpenChange(false)}
+      />
+    );
+  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1107,9 +1146,12 @@ function HswHandoffDetailDialogBody({
                 v{handoff.schema_version}
               </span>
             )}
-            <Badge variant="outline" className={cn("h-5 gap-1 px-1.5 font-medium text-[10.5px]", approvalBadgeClass)}>
+            <Badge
+              variant="outline"
+              className={cn("h-5 gap-1 px-1.5 font-medium text-[10.5px]", HANDOFF_TONE_CLASS[status.tone])}
+            >
               <StateIcon className="size-3" aria-hidden />
-              {state === "pending" ? "Waiting for approval" : state === "approved" ? "Approved" : "Rejected"}
+              {status.label}
             </Badge>
           </div>
           <DialogDescription asChild>
@@ -1451,120 +1493,49 @@ function HswHandoffDetailDialogBody({
         </div>
 
         {/* 3. Sticky Footer with Step 7 link & Approval Actions */}
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t bg-muted/40 px-6 py-3.5">
-          {onSelectPhase ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="gap-1.5 text-muted-foreground hover:text-foreground"
-              onClick={() => {
-                onOpenChange(false);
-                onSelectPhase("handoff");
-              }}
-            >
-              <span>Open Step 7 brief</span>
-              <ExternalLink data-icon="inline-end" className="size-3.5" />
-            </Button>
-          ) : (
-            <Button asChild size="sm" variant="ghost" className="gap-1.5 text-muted-foreground hover:text-foreground">
-              <Link href={step7Href} onClick={() => onOpenChange(false)}>
-                <span>Open Step 7 brief</span>
-                <ExternalLink data-icon="inline-end" className="size-3.5" />
-              </Link>
-            </Button>
+        <footer className="flex shrink-0 flex-col gap-3 border-t bg-muted/40 px-6 py-3.5">
+          {selectedEntry.runId && (
+            <HandoffPanel
+              key={`${selectedEntry.id}:${linkId ?? ""}`}
+              projectId={projectId}
+              sourceWorkspaceId={selectedEntry.workspaceId}
+              sourceKind="question"
+              runId={selectedEntry.runId}
+              runCompleted={runCompleted}
+              label={`${workspace.name} ${selectedEntry.runTag}`}
+              canWrite={canWrite}
+              linkId={linkId}
+            />
           )}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)}>
-              Close
-            </Button>
-            {canWrite && state === "pending" && (
-              <>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="gap-1.5 border-rose-500/35 text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
-                  onClick={() => {
-                    decideHandoff(projectId, selectedEntry.id, "rejected");
-                    toast.success("Handoff rejected", {
-                      description: "Brief stays in this workspace. You can restore it anytime.",
-                    });
-                    onOpenChange(false);
-                  }}
-                >
-                  <XCircle data-icon="inline-start" className="size-3.5" />
-                  Reject
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="gap-1.5"
-                  onClick={() => {
-                    decideHandoff(projectId, selectedEntry.id, "approved");
-                    toast.success("Handoff approved", {
-                      description: `${workspace.name} brief is cleared for Experiment Design.`,
-                    });
-                    onOpenChange(false);
-                  }}
-                >
-                  <CheckCircle2 data-icon="inline-start" className="size-3.5" />
-                  Approve handoff
-                </Button>
-              </>
-            )}
-            {canWrite && state === "rejected" && (
-              <>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="gap-1.5"
-                  onClick={() => {
-                    resetHandoffDecision(projectId, selectedEntry.id);
-                    toast.success("Handoff restored to pending review", {
-                      description: `${workspace.name} brief is ready for approval again.`,
-                    });
-                  }}
-                >
-                  <RotateCcw data-icon="inline-start" className="size-3.5" />
-                  Restore
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  className="gap-1.5"
-                  onClick={() => {
-                    decideHandoff(projectId, selectedEntry.id, "approved");
-                    toast.success("Handoff approved", {
-                      description: `${workspace.name} brief is cleared for Experiment Design.`,
-                    });
-                    onOpenChange(false);
-                  }}
-                >
-                  <CheckCircle2 data-icon="inline-start" className="size-3.5" />
-                  Approve handoff
-                </Button>
-              </>
-            )}
-            {canWrite && state === "approved" && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            {onSelectPhase ? (
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
-                className="gap-1.5"
+                variant="ghost"
+                className="gap-1.5 text-muted-foreground hover:text-foreground"
                 onClick={() => {
-                  resetHandoffDecision(projectId, selectedEntry.id);
-                  toast.success("Handoff re-opened for review", {
-                    description: `${workspace.name} brief is back to waiting for approval.`,
-                  });
+                  onOpenChange(false);
+                  onSelectPhase("handoff");
                 }}
               >
-                <RotateCcw data-icon="inline-start" className="size-3.5" />
-                Re-open for review
+                <span>Open Step 7 brief</span>
+                <ExternalLink data-icon="inline-end" className="size-3.5" />
+              </Button>
+            ) : (
+              <Button asChild size="sm" variant="ghost" className="gap-1.5 text-muted-foreground hover:text-foreground">
+                <Link href={step7Href} onClick={() => onOpenChange(false)}>
+                  <span>Open Step 7 brief</span>
+                  <ExternalLink data-icon="inline-end" className="size-3.5" />
+                </Link>
               </Button>
             )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)}>
+                Close
+              </Button>
+            </div>
           </div>
         </footer>
       </DialogContent>

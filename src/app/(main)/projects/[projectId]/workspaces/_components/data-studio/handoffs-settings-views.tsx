@@ -48,7 +48,6 @@ import {
 } from "@/hooks/use-dsw-workflow";
 import { useWorkspaceConfigQuery } from "@/hooks/use-workspace-configuration";
 import { dswHandoff, dswStepsParamsVersions, type ParamsIntegrityBound } from "@/lib/api/services/dsw";
-import { workspaceLinksApi } from "@/lib/api/services/hsw";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import { ApiError } from "@/types/api";
 
@@ -56,20 +55,17 @@ import { SettingsGroup, SettingsHeading, SettingsRow, useUnsavedWarning } from "
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
 import { publishedVersionOf } from "./card-schema";
-import { HandoffApiApproval } from "./handoff-api-approval";
+import { HANDOFF_STATE, HANDOFF_TONE_CLASS, runHandoffState } from "./handoff-link";
+import { HandoffPanel } from "./handoff-panel";
+import { LoadingHandoffDialog } from "./loading-handoff-dialog";
 import { currentHandoffForVersion, deriveReadinessView } from "./readiness-model";
 import { setupFor } from "./run-adapter";
 import { deriveHoldoutSplit, outputOf } from "./run-history-view";
 import { dswTone } from "./studio-tone";
+import { useHandoffTargets, useProjectLinks } from "./use-handoffs";
 import type { useWorkspaceDataset } from "./use-workspace-dataset";
 import { partitionConstraints } from "./workflow/phase-8-handoff/handoff-helpers";
-import {
-  decideHandoff,
-  resetHandoffDecision,
-  useHandoffApprovals,
-  useSealCounts,
-  useSetupNotes,
-} from "./workspace-adapter";
+import { useSealCounts, useSetupNotes } from "./workspace-adapter";
 import { formatCount, runUrl, type WorkspaceSummary } from "./workspace-model";
 
 const HANDOFF_SILENT_CODES = [
@@ -222,22 +218,19 @@ export function HandoffsView({
   onNewRun?: () => void;
 }) {
   const base = workspacesUrl(projectId);
-  const approvals = useHandoffApprovals(projectId);
-  const links = useQuery({
-    queryKey: ["project-links", projectId],
-    queryFn: ({ signal }) => workspaceLinksApi.listLinks(projectId, signal),
-  });
+  const links = useProjectLinks(projectId);
+  const { targets } = useHandoffTargets(projectId, "data");
   const handoffState = (id: string) =>
-    links.data?.data?.some((link) => link.source?.run_id === id && link.status === "accepted")
-      ? "approved"
-      : approvals[id]?.state === "rejected"
-        ? "rejected"
-        : "pending";
+    runHandoffState(
+      links.data?.data ?? [],
+      id,
+      targets.map((target) => target.id),
+    );
   const entries = useMemo(
     () => buildDswHandoffEntries(projectId, summary, stageRunsList),
     [projectId, summary, stageRunsList],
   );
-  const pendingCount = entries.filter((entry) => handoffState(entry.id) === "pending").length;
+  const pendingCount = entries.filter((entry) => handoffState(entry.id) === "submitted").length;
   const activeRun = summary.runs.find((run) => run.state === "waiting" || run.state === "active");
   const datasetName = dataset?.info?.datasetName ?? null;
 
@@ -279,7 +272,7 @@ export function HandoffsView({
             <h2 className="font-heading font-semibold text-2xl text-foreground tracking-tight">Handoffs</h2>
             <p className="text-muted-foreground text-[13px] leading-relaxed">
               Click any published dataset package to inspect its datasheet, column blueprint, guardrails, and
-              limitations, then approve or reject it for downstream transfer.
+              limitations, then hand it on to the next stage.
             </p>
           </div>
           {onNewRun && (
@@ -357,15 +350,8 @@ export function HandoffsView({
               {entries.map((entry) => {
                 const state = handoffState(entry.id);
                 const isSelected = selectedId === entry.id;
-                const isPending = state === "pending";
-                const badgeClass =
-                  state === "approved"
-                    ? "border-emerald-600/30 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-300"
-                    : state === "rejected"
-                      ? "border-rose-600/30 bg-rose-500/10 text-rose-700 dark:border-rose-400/30 dark:text-rose-300"
-                      : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/30 dark:text-amber-300";
-                const dotClass =
-                  state === "approved" ? "bg-emerald-500" : state === "rejected" ? "bg-rose-500" : "bg-amber-500";
+                const status = HANDOFF_STATE[state];
+                const isPending = status.tone === "waiting";
                 return (
                   <TableRow
                     key={entry.id}
@@ -418,9 +404,11 @@ export function HandoffsView({
                     </TableCell>
 
                     <TableCell className="px-4 py-3">
-                      <Badge variant="outline" className={cn("h-5 shrink-0 gap-1.5 px-1.5 text-[10px]", badgeClass)}>
-                        <span className={cn("inline-flex size-1.5 rounded-full", dotClass)} aria-hidden />
-                        {isPending ? "Waiting for approval" : state === "approved" ? "Approved" : "Rejected"}
+                      <Badge
+                        variant="outline"
+                        className={cn("h-5 shrink-0 px-1.5 text-[10px]", HANDOFF_TONE_CLASS[status.tone])}
+                      >
+                        {status.label}
                       </Badge>
                     </TableCell>
 
@@ -521,6 +509,7 @@ export function HandoffDetailDialog({
   dataset,
   stageRunsList,
   selectedId,
+  linkId,
   canWrite,
 }: {
   open: boolean;
@@ -530,19 +519,12 @@ export function HandoffDetailDialog({
   dataset: ReturnType<typeof useWorkspaceDataset>;
   stageRunsList?: readonly StageRun[];
   selectedId: string | null;
+  /** The request opened from Needs you; without it the dialog shows where the run stands now. */
+  linkId?: string;
   canWrite: boolean;
 }) {
-  const approvals = useHandoffApprovals(projectId);
-  const links = useQuery({
-    queryKey: ["project-links", projectId],
-    queryFn: ({ signal }) => workspaceLinksApi.listLinks(projectId, signal),
-  });
-  const handoffState = (id: string) =>
-    links.data?.data?.some((link) => link.source?.run_id === id && link.status === "accepted")
-      ? "approved"
-      : approvals[id]?.state === "rejected"
-        ? "rejected"
-        : "pending";
+  const links = useProjectLinks(projectId);
+  const { targets } = useHandoffTargets(projectId, "data");
   const entries = useMemo(
     () => buildDswHandoffEntries(projectId, summary, stageRunsList),
     [projectId, summary, stageRunsList],
@@ -704,16 +686,22 @@ export function HandoffDetailDialog({
   if (!selectedEntry) {
     return null;
   }
+  if (open && [progressQuery, handoffQuery, dictionaryQuery, schemaQuery, links].some((query) => query.isLoading)) {
+    return (
+      <LoadingHandoffDialog title={selectedEntry.datasetName ?? summary.name} onClose={() => onOpenChange(false)} />
+    );
+  }
 
-  const state = handoffState(selectedEntry.id);
-  const StateIcon = state === "approved" ? CheckCircle2 : state === "rejected" ? XCircle : Clock;
-  const approvalBadgeClass =
-    state === "approved"
-      ? "border-teal-700/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-      : state === "rejected"
-        ? "border-rose-700/30 bg-rose-500/10 text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
-        : "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300";
-
+  const status =
+    HANDOFF_STATE[
+      runHandoffState(
+        links.data?.data ?? [],
+        selectedEntry.id,
+        targets.map((target) => target.id),
+        linkId,
+      )
+    ];
+  const StateIcon = status.tone === "done" ? CheckCircle2 : status.tone === "stopped" ? XCircle : Clock;
   const pubLabel = selectedEntry.pubLabel;
   const packageHref = selectedEntry.packageHref;
   const datasetName = selectedEntry.datasetName ?? dataset.info?.filename ?? dataset.info?.datasetName ?? summary.name;
@@ -754,10 +742,10 @@ export function HandoffDetailDialog({
                 </Badge>
                 <Badge
                   variant="outline"
-                  className={cn("h-5 gap-1 px-1.5 font-medium text-[10.5px]", approvalBadgeClass)}
+                  className={cn("h-5 gap-1 px-1.5 font-medium text-[10.5px]", HANDOFF_TONE_CLASS[status.tone])}
                 >
                   <StateIcon className="size-3" aria-hidden />
-                  {state === "pending" ? "Waiting for approval" : state === "approved" ? "Approved" : "Rejected"}
+                  {status.label}
                 </Badge>
               </div>
               <DialogDescription asChild>
@@ -1167,58 +1155,26 @@ export function HandoffDetailDialog({
             </Link>
           </Button>
 
+          {selectedEntry.runId && (
+            <HandoffPanel
+              key={`${selectedEntry.id}:${linkId ?? ""}`}
+              projectId={projectId}
+              sourceWorkspaceId={selectedEntry.workspaceId}
+              sourceKind="data"
+              runId={selectedEntry.runId}
+              runCompleted={Boolean(
+                stageRunsList?.some((run) => run.id === selectedEntry.runId && run.status === "completed"),
+              )}
+              label={pubLabel}
+              canWrite={canWrite}
+              linkId={linkId}
+            />
+          )}
+
           <div className="flex w-full flex-wrap items-center justify-end gap-2">
             <Button type="button" size="sm" variant="outline" className="mr-auto" onClick={() => onOpenChange(false)}>
               Close
             </Button>
-            {canWrite && selectedEntry.runId && state !== "approved" && (
-              <HandoffApiApproval
-                key={selectedEntry.id}
-                projectId={projectId}
-                workspaceId={selectedEntry.workspaceId}
-                runId={selectedEntry.runId}
-                onApproved={() => onOpenChange(false)}
-              />
-            )}
-            {canWrite && state === "pending" && (
-              <>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="gap-1.5 border-rose-500/35 text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
-                  onClick={() => {
-                    decideHandoff(projectId, selectedEntry.id, "rejected");
-                    toast.success("Handoff rejected", {
-                      description: `${pubLabel} stays in this workspace. You can restore it anytime.`,
-                    });
-                    onOpenChange(false);
-                  }}
-                >
-                  <XCircle data-icon="inline-start" className="size-3.5" />
-                  Reject
-                </Button>
-              </>
-            )}
-            {canWrite && state === "rejected" && (
-              <>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="gap-1.5"
-                  onClick={() => {
-                    resetHandoffDecision(projectId, selectedEntry.id);
-                    toast.success("Handoff restored to pending review", {
-                      description: `${pubLabel} is ready for approval again.`,
-                    });
-                  }}
-                >
-                  <RotateCcw data-icon="inline-start" className="size-3.5" />
-                  Restore
-                </Button>
-              </>
-            )}
           </div>
         </footer>
       </DialogContent>

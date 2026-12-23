@@ -11,12 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
-import {
-  ASSIGNABLE_PROJECT_ROLES,
-  type AssignableProjectRole,
-  isAssignableProjectRole,
-  PROJECT_ROLE_LABELS,
-} from "@/lib/auth/project-access";
+import { PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
 import { DATASET_FILE_TYPES, type DatasetFileType, datasetFileRejection } from "@/lib/dataset-file";
 import { ProjectRole } from "@/types/enums";
 
@@ -127,10 +122,14 @@ export function ConfirmAction({
   );
 }
 
-/** What each role a manager can hand out lets that person do. */
-export const ROLE_DESCRIPTIONS: Record<AssignableProjectRole, string> = {
+/** What each role lets that person do. */
+export const ROLE_DESCRIPTIONS: Record<ProjectRole, string> = {
+  [ProjectRole.ProjectManager]: "Manages members and settings, and approves datasets and handoffs.",
   [ProjectRole.Researcher]: "Uploads data, starts research runs and works on the results.",
 };
+
+/** The roles a Project Manager can give someone who is already a member; inviting offers fewer. */
+const MEMBER_ROLES = [ProjectRole.ProjectManager, ProjectRole.Researcher] as const;
 
 /** A role picker whose options say what the role allows; the closed trigger shows the name only. */
 export function RoleSelect({
@@ -140,8 +139,8 @@ export function RoleSelect({
   label,
   className,
 }: {
-  value: AssignableProjectRole;
-  onChange: (role: AssignableProjectRole) => void;
+  value: ProjectRole;
+  onChange: (role: ProjectRole) => void;
   disabled?: boolean;
   label: string;
   className?: string;
@@ -150,7 +149,8 @@ export function RoleSelect({
     <Select
       value={value}
       onValueChange={(role) => {
-        if (isAssignableProjectRole(role)) onChange(role);
+        const next = MEMBER_ROLES.find((item) => item === role);
+        if (next) onChange(next);
       }}
       disabled={disabled}
     >
@@ -159,7 +159,7 @@ export function RoleSelect({
       </SelectTrigger>
       <SelectContent className="max-w-72">
         <SelectGroup>
-          {ASSIGNABLE_PROJECT_ROLES.map((role) => (
+          {MEMBER_ROLES.map((role) => (
             <SelectItem key={role} value={role} className="items-start py-2">
               <span className="flex flex-col gap-0.5">
                 <span>{PROJECT_ROLE_LABELS[role]}</span>

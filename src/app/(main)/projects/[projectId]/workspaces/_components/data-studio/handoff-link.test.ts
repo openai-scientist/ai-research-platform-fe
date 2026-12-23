@@ -1,0 +1,117 @@
+import { describe, expect, it } from "vitest";
+
+import type { WorkspaceLinkRecord, WorkspaceLinkStatus } from "@/lib/api/services/hsw";
+
+import {
+  focusTargetId,
+  handoffView,
+  isMyLink,
+  isOwnOrUnknown,
+  linkForTarget,
+  runHandoffState,
+  shownLink,
+} from "./handoff-link";
+
+const researcher = { userId: "res", canManage: false, canWrite: true };
+const manager = { userId: "pm", canManage: true, canWrite: true };
+const other = { userId: "other", canManage: false, canWrite: true };
+
+const link = (status: WorkspaceLinkStatus, requestedBy = "res", target = "h1", id = status): WorkspaceLinkRecord => ({
+  id,
+  version: 1,
+  status,
+  requested_by: requestedBy,
+  source: { run_id: "run" },
+  target: { workspace_id: target },
+});
+
+describe("handoffView", () => {
+  it.each([
+    ["no link, Researcher", undefined, researcher, "none", ["request"]],
+    ["no link, Project Manager", undefined, manager, "none", ["self_approve"]],
+    ["submitted, requester", link("submitted"), researcher, "submitted", ["withdraw"]],
+    ["submitted, another Researcher", link("submitted"), other, "submitted", []],
+    ["submitted, Project Manager", link("submitted"), manager, "submitted", ["approve", "request_changes", "reject"]],
+    [
+      "own submitted, Project Manager",
+      link("submitted", "pm"),
+      manager,
+      "submitted",
+      ["approve", "request_changes", "reject"],
+    ],
+    [
+      "changes requested, requester",
+      link("changes_requested"),
+      researcher,
+      "changes_requested",
+      ["revise", "withdraw"],
+    ],
+    ["changes requested, Project Manager", link("changes_requested"), manager, "changes_requested", ["close"]],
+    ["approved, requester", link("approved"), researcher, "approved", ["accept", "decline"]],
+    ["approved, Project Manager", link("approved"), manager, "approved", ["close"]],
+    ["approved, another Researcher", link("approved"), other, "approved", []],
+    ["accepted, requester", link("accepted"), researcher, "accepted", []],
+    ["rejected, Researcher", link("rejected"), researcher, "rejected", ["request"]],
+    ["declined, another Researcher", link("declined"), other, "declined", ["request"]],
+    ["withdrawn, Project Manager", link("withdrawn"), manager, "withdrawn", ["self_approve"]],
+  ] as const)("%s", (_, current, viewer, state, actions) => {
+    expect(handoffView(current, viewer)).toEqual({ state, actions });
+  });
+
+  it("offers a reader nothing", () => {
+    expect(handoffView(undefined, { ...researcher, canWrite: false }).actions).toEqual([]);
+    expect(handoffView(link("approved"), { ...researcher, canWrite: false }).actions).toEqual([]);
+  });
+
+  it("does not count a link whose publication was replaced", () => {
+    expect(handoffView(link("accepted"), researcher, true)).toEqual({ state: "replaced", actions: [] });
+    expect(handoffView(link("approved"), researcher, true)).toEqual({ state: "replaced", actions: ["withdraw"] });
+    expect(handoffView(link("approved"), manager, true)).toEqual({ state: "replaced", actions: ["close"] });
+  });
+});
+
+describe("per target state", () => {
+  it("does not mark another Hypothesis workspace accepted", () => {
+    const links = [link("accepted", "res", "h1")];
+    expect(runHandoffState(links, "run", ["h1", "h2"])).toBe("accepted");
+    expect(linkForTarget(links, "run", "h2")).toBeUndefined();
+    expect(runHandoffState(links, "run", ["h2"])).toBe("none");
+  });
+
+  it("shows the target with an open request first, and the open link before a closed one", () => {
+    const links = [link("rejected", "res", "h2", "old" as WorkspaceLinkStatus), link("submitted", "res", "h2")];
+    expect(focusTargetId(links, "run", ["h1", "h2"])).toBe("h2");
+    expect(linkForTarget(links, "run", "h2")?.status).toBe("submitted");
+  });
+});
+
+describe("Mine", () => {
+  it("counts submitted links for a Project Manager and answers for the requester", () => {
+    expect(isMyLink(link("submitted"), manager)).toBe(true);
+    expect(isMyLink(link("submitted"), researcher)).toBe(false);
+    expect(isMyLink(link("changes_requested"), researcher)).toBe(true);
+    expect(isMyLink(link("approved"), researcher)).toBe(true);
+    expect(isMyLink(link("approved"), manager)).toBe(false);
+  });
+
+  it("treats a run with no known starter as everyone's", () => {
+    expect(isOwnOrUnknown(null, researcher)).toBe(true);
+    expect(isOwnOrUnknown("res", researcher)).toBe(true);
+    expect(isOwnOrUnknown("other", researcher)).toBe(false);
+  });
+});
+
+describe("shownLink", () => {
+  const links = [link("rejected"), link("accepted")];
+
+  it("shows the request that was opened, as history once a later one took its place", () => {
+    expect(shownLink(links, "run", "h1", "rejected")).toEqual({ link: links[0], past: true });
+    expect(runHandoffState(links, "run", ["h1"], "rejected")).toBe("rejected");
+  });
+
+  it("shows where the run stands when no request, the current one or an unknown one is named", () => {
+    for (const id of [undefined, "accepted", "gone"]) {
+      expect(shownLink(links, "run", "h1", id)).toEqual({ link: links[1], past: false });
+    }
+  });
+});

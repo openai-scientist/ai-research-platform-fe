@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import { cn } from "cn";
 
@@ -11,8 +11,9 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ProjectMemberItem } from "@/lib/api/services/fetch-members";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
-import { type AssignableProjectRole, isAssignableProjectRole } from "@/lib/auth/project-access";
+import { isAssignableProjectRole } from "@/lib/auth/project-access";
 import { getInitials } from "@/lib/utils";
+import { ProjectRole } from "@/types/enums";
 
 import { timeAgo } from "./dataset-format";
 import { MemberActions } from "./member-actions";
@@ -76,19 +77,36 @@ export function MemberRole({
   member: ProjectMemberItem;
   editable: boolean;
   disabled: boolean;
-  onChange: (role: AssignableProjectRole) => void;
+  onChange: (role: ProjectRole) => void;
 }) {
-  if (!editable || !isAssignableProjectRole(member.role)) return <RoleBadge role={member.role} />;
-  return (
+  const [promoting, setPromoting] = useState(false);
+  // A pending invitation keeps its role: as a Project Manager it could no longer be cancelled here.
+  if (!editable || member.status !== "active" || !isAssignableProjectRole(member.role))
+    return <RoleBadge role={member.role} />;
+  const select = (
     <RoleSelect
       label={`Role of ${nameOf(member)}`}
       value={member.role}
       disabled={disabled}
       className={cn("h-8 w-40 border-transparent", ROLE_CLASSNAMES[member.role])}
       onChange={(role) => {
-        if (role !== member.role) onChange(role);
+        if (role === ProjectRole.ProjectManager) setPromoting(true);
       }}
     />
+  );
+  return (
+    <>
+      {select}
+      <ConfirmDialog
+        open={promoting}
+        onOpenChange={setPromoting}
+        title={`Make ${nameOf(member)} a Project Manager?`}
+        description="They can manage members and settings and approve datasets and handoffs. You can't change their role or remove them from this page afterwards."
+        confirmLabel="Make Project Manager"
+        disabled={disabled}
+        onConfirm={() => onChange(ProjectRole.ProjectManager)}
+      />
+    </>
   );
 }
 
@@ -106,7 +124,7 @@ export function MemberRow({
   owner: boolean;
   editable: boolean;
   disabled: boolean;
-  onRoleChange: (role: AssignableProjectRole) => void;
+  onRoleChange: (role: ProjectRole) => void;
   onRemove: () => Promise<unknown>;
 }) {
   return (
@@ -143,7 +161,7 @@ export function InvitationRow({
   member: ProjectMemberItem;
   editable: boolean;
   disabled: boolean;
-  onRoleChange: (role: AssignableProjectRole) => void;
+  onRoleChange: (role: ProjectRole) => void;
   onResend: () => unknown;
   onCancel: () => unknown;
 }) {
@@ -174,7 +192,7 @@ export function InvitationActions({
 }) {
   return (
     <div className="flex items-center justify-end gap-1">
-      {member.invite_expired && (
+      {member.invite_expired && String(member.role) !== "reviewer" && (
         <Button variant="outline" size="sm" disabled={disabled} onClick={() => void onResend()}>
           Resend
         </Button>

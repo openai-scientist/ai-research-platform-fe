@@ -5,12 +5,12 @@ import { useCallback } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 
 import { dswAgentChat } from "@/lib/api/services/dsw";
-import { workspaceLinksApi } from "@/lib/api/services/hsw";
 import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 import { ApiError } from "@/types/api";
 
 import { stageUrl, withStageQuery, workspaceUrl } from "../workspace-links";
-import { useHandoffApprovals } from "./workspace-adapter";
+import { HANDOFF_STATE, isMyLink, isOpenLink, isOwnOrUnknown } from "./handoff-link";
+import { useHandoffViewer, useProjectLinks } from "./use-handoffs";
 
 const SILENT_INBOX_CODES = [
   "NO_PHASES",
@@ -31,6 +31,8 @@ export interface InboxItem {
   targetWorkspaceName?: string | null;
   runId: string;
   runTag: string;
+  /** The handoff request this row is about; a suggestion to hand off has none. */
+  linkId?: string;
   title: string;
   detail: string;
   statusLabel?: string;
@@ -39,6 +41,8 @@ export interface InboxItem {
   updatedAt?: string | null;
   href: string;
   state: "open" | "pending" | "approved" | "rejected";
+  /** Waits on this person (resolved: they took part). The "Mine" view and every counter use it. */
+  mine: boolean;
 }
 
 /** A run that is still open while its agent neither works nor waits for an answer: a person continues it. */
@@ -49,6 +53,7 @@ export interface PausedRun {
   title: string;
   startedAt: string | null;
   href: string;
+  mine: boolean;
 }
 
 function asIsoString(value: unknown): string | null {
@@ -58,16 +63,6 @@ function asIsoString(value: unknown): string | null {
 function normalizeWorkspaceKind(kind: string | null | undefined): "data" | "question" | "other" {
   if (kind === "data" || kind === "question") return kind;
   return "other";
-}
-
-function hasDataHandoffProduct(run: StageRun): boolean {
-  const products = (run.outputs as { products?: unknown } | null | undefined)?.products;
-  if (!Array.isArray(products)) return false;
-  return products.some((item) => {
-    if (!item || typeof item !== "object") return false;
-    const kind = String((item as Record<string, unknown>).kind ?? "").toLowerCase();
-    return kind.includes("handoff") || kind.includes("dataset");
-  });
 }
 
 function handoffReviewHref(projectId: string, kind: "data" | "question" | "other", workspaceId: string, runId: string) {
@@ -81,19 +76,14 @@ function handoffReviewHref(projectId: string, kind: "data" | "question" | "other
 
 /** Project-wide work is based on persisted sessions, published runs awaiting handoff review, and handoff links. */
 export function useProjectInbox(projectId: string) {
-  const approvals = useHandoffApprovals(projectId);
+  const viewer = useHandoffViewer(projectId);
   const history = useQuery({
     queryKey: ["stage-history", projectId],
     queryFn: ({ signal }) => stageRuns.history(projectId, signal),
     enabled: Boolean(projectId),
     refetchInterval: 30000,
   });
-  const links = useQuery({
-    queryKey: ["project-links", projectId],
-    queryFn: ({ signal }) => workspaceLinksApi.listLinks(projectId, signal),
-    enabled: Boolean(projectId),
-    refetchInterval: 30000,
-  });
+  const links = useProjectLinks(projectId);
   const runs = (history.data?.data ?? []).filter(
     (run) => run.status === "running" && (run.workspace.kind === "data" || run.workspace.kind === "question"),
   );
@@ -129,6 +119,7 @@ export function useProjectInbox(projectId: string) {
         title: run.title || "Untitled run",
         startedAt: run.started_at ?? null,
         href: `${workspaceUrl(projectId, run.workspace.id)}?runId=${encodeURIComponent(run.id)}`,
+        mine: isOwnOrUnknown(run.started_by, viewer),
       });
     }
     const waiting = sessions[index]?.data?.some(
@@ -152,41 +143,29 @@ export function useProjectInbox(projectId: string) {
       updatedAt: run.started_at ?? null,
       href: `${workspaceUrl(projectId, run.workspace.id)}?runId=${encodeURIComponent(run.id)}&decision=1`,
       state: "open",
+      mine: isOwnOrUnknown(run.started_by, viewer),
     });
   });
 
   const linkedRunIds = new Set<string>();
   for (const link of links.data?.data ?? []) {
     const source = link.source;
-    if (
-      !source?.workspace_id ||
-      !source.run_id ||
-      !["submitted", "approved", "accepted", "rejected", "declined"].includes(link.status)
-    )
-      continue;
+    if (!source?.workspace_id || !source.run_id) continue;
     linkedRunIds.add(source.run_id);
     const runTag = source.run_number != null ? `#${String(source.run_number).padStart(3, "0")}` : "";
-    const state =
-      link.status === "accepted" ? "approved" : ["rejected", "declined"].includes(link.status) ? "rejected" : "pending";
+    const state = link.status === "accepted" ? "approved" : isOpenLink(link) ? "pending" : "rejected";
     const sourceKind = normalizeWorkspaceKind(source.kind);
     const sourceName = source.workspace_name ?? (sourceKind === "question" ? "Hypothesis" : "Data");
-    const targetName = link.target?.workspace_name ?? (link.target?.kind === "question" ? "Hypothesis" : "destination");
-    const statusLabel =
-      link.status === "accepted"
-        ? "Accepted"
-        : ["rejected", "declined"].includes(link.status)
-          ? "Rejected"
-          : link.status === "approved"
-            ? "Ready to accept"
-            : "Pending review";
-    const title =
-      link.status === "approved"
-        ? "Accept approved handoff"
-        : state === "approved"
-          ? "Handoff accepted"
-          : state === "rejected"
-            ? "Handoff rejected"
-            : "Review workspace handoff";
+    const targetName = link.target?.workspace_name ?? "destination";
+    const title = {
+      submitted: "Review workspace handoff",
+      changes_requested: "Changes requested on a handoff",
+      approved: "Accept approved handoff",
+      accepted: "Handoff accepted",
+      rejected: "Handoff rejected",
+      declined: "Handoff declined",
+      withdrawn: "Handoff withdrawn",
+    }[link.status];
 
     items.push({
       id: `approval:${link.id}`,
@@ -196,39 +175,25 @@ export function useProjectInbox(projectId: string) {
       workspaceKind: sourceKind,
       targetWorkspaceName: targetName,
       runId: source.run_id,
+      linkId: link.id,
       runTag,
       title,
       detail: `${sourceName} → ${targetName}`,
-      statusLabel,
-      version: typeof link.version === "number" ? link.version : null,
+      statusLabel: HANDOFF_STATE[link.status].label,
       itemsCount: Array.isArray(link.items) ? link.items.length : null,
-      updatedAt: asIsoString(link.updated_at) ?? asIsoString(link.decided_at) ?? asIsoString(link.created_at),
+      updatedAt: asIsoString(link.decision?.at) ?? asIsoString(link.requested_at),
       href: handoffReviewHref(projectId, sourceKind, source.workspace_id, source.run_id),
       state,
+      mine: isMyLink(link, viewer),
     });
   }
 
-  // Include published Data and Hypothesis runs waiting for initial handoff review before a workspace link is created.
+  // A finished run nobody has handed off yet: a suggestion for the person who started it.
   for (const run of history.data?.data ?? []) {
-    if (linkedRunIds.has(run.id)) continue;
+    if (linkedRunIds.has(run.id) || run.status !== "completed") continue;
     const workspaceKind = normalizeWorkspaceKind(run.workspace.kind);
     if (workspaceKind === "other") continue;
 
-    const isDataPublished = workspaceKind === "data" && (run.status === "completed" || hasDataHandoffProduct(run));
-    const isQuestionPublished = workspaceKind === "question" && run.status === "completed";
-    if (!isDataPublished && !isQuestionPublished) continue;
-
-    const localDecision = approvals[run.id]?.state;
-    const state: InboxItem["state"] =
-      workspaceKind === "data"
-        ? localDecision === "rejected"
-          ? "rejected"
-          : "pending"
-        : localDecision === "approved"
-          ? "approved"
-          : localDecision === "rejected"
-            ? "rejected"
-            : "pending";
     const runTag = `#${String(run.number).padStart(3, "0")}`;
     const workspaceName = run.workspace.name ?? (workspaceKind === "question" ? "Hypothesis" : "Data");
     const primary = (run.datasets ?? []).find((d) => d.role === "primary") ?? run.datasets?.[0] ?? null;
@@ -238,8 +203,7 @@ export function useProjectInbox(projectId: string) {
           ? `${primary.dataset_name}${primary.number != null ? ` v${primary.number}` : ""}`
           : run.title || `Published handoff ${runTag}`
         : run.title || `Experiment Design brief ${runTag}`;
-    const targetWorkspaceName = workspaceKind === "data" ? "Hypothesis & Design" : "Experiment Design";
-    const statusLabel = state === "approved" ? "Approved" : state === "rejected" ? "Rejected" : "Waiting for approval";
+    const targetWorkspaceName = workspaceKind === "data" ? "Hypothesis" : "Design";
 
     items.push({
       id: `handoff-run:${run.id}`,
@@ -252,12 +216,13 @@ export function useProjectInbox(projectId: string) {
       runTag,
       title,
       detail: `${workspaceName} → ${targetWorkspaceName}`,
-      statusLabel,
+      statusLabel: "Ready to hand off",
       version: primary?.number ?? null,
       itemsCount: null,
       updatedAt: run.finished_at ?? run.started_at ?? null,
       href: handoffReviewHref(projectId, workspaceKind, run.workspace.id, run.id),
-      state,
+      state: "pending",
+      mine: isOwnOrUnknown(run.started_by, viewer),
     });
   }
 
@@ -268,11 +233,12 @@ export function useProjectInbox(projectId: string) {
   const isError = history.isError || links.isError;
   return {
     items,
-    open: items.filter((item) => item.state === "open" || item.state === "pending"),
+    /** What waits on this person; the sidebar counts it. */
+    open: items.filter((item) => item.mine && (item.state === "open" || item.state === "pending")),
     pausedRuns,
     /** Open runs whose agent is working or waits for an answer. */
     activeRunsCount: runs.length - pausedRuns.length,
-    isPending: history.isPending || links.isPending || sessions.some((query) => query.isPending),
+    isPending: viewer.isPending || history.isPending || links.isPending || sessions.some((query) => query.isPending),
     isFetching: history.isFetching || links.isFetching || sessions.some((query) => query.isFetching),
     isError,
     refetch,

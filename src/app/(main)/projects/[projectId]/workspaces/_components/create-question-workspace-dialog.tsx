@@ -46,6 +46,7 @@ import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { hswApi, linkAndPinDataWorkspace } from "@/lib/api/services/hsw";
 
 import { useDataWorkspaces } from "./data-studio/use-data-workspaces";
+import { useHandoffViewer } from "./data-studio/use-handoffs";
 import type { DerivedPhaseState } from "./data-studio/workflow/types";
 import { formatCount, mostUrgent, runPosition, type WorkspaceSummary } from "./data-studio/workspace-model";
 import { DialogPopoverContent } from "./dialog-popover-content";
@@ -282,6 +283,7 @@ function CreateQuestionWorkspaceDialogBody({
   const router = useRouter();
   const queryClient = useQueryClient();
   const create = useCreateWorkspaceMutation(projectId);
+  const viewer = useHandoffViewer(projectId);
   const { summaries: dataSummaries, isPending: dataLoading } = useDataWorkspaces(projectId);
 
   const dataOptions = useMemo(
@@ -336,7 +338,7 @@ function CreateQuestionWorkspaceDialogBody({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (submitting || !name.trim()) return;
+    if (submitting || viewer.isPending || !name.trim()) return;
     setSubmitting(true);
     try {
       const ws = await create.mutateAsync({ kind: "question", name: name.trim() });
@@ -351,6 +353,8 @@ function CreateQuestionWorkspaceDialogBody({
             sourceWorkspaceId: selectedDataWs.id,
             targetWorkspaceId: ws.id,
             objective: problem.trim() || null,
+            userId: viewer.userId,
+            canManage: viewer.canManage,
           });
           pinnedCard = pinRes.pinned;
           pendingLinkApproval = pinRes.pendingApproval;
@@ -410,7 +414,7 @@ function CreateQuestionWorkspaceDialogBody({
         description: ws.name,
       });
       if (pendingLinkApproval) {
-        toast.info("Data Card link requested", {
+        toast.info("Data Card not pinned yet", {
           description: pinNotice ?? "Waiting for Project Manager approval before the Data Card is pinned.",
         });
       } else if (selectedDataWs && !pinnedCard && pinNotice) {

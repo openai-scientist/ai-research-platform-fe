@@ -22,6 +22,7 @@ import { invalidateHswWorkspace } from "@/hooks/use-hsw-workflow";
 import { linkAndPinDataWorkspace } from "@/lib/api/services/hsw";
 
 import { useDataWorkspaces } from "../data-studio/use-data-workspaces";
+import { useHandoffViewer } from "../data-studio/use-handoffs";
 import { formatCount, mostUrgent, type WorkspaceSummary } from "../data-studio/workspace-model";
 
 function summarizeForPin(summary: WorkspaceSummary) {
@@ -109,6 +110,7 @@ function PinDataCardDialogBody({
 }) {
   const queryClient = useQueryClient();
   const { summaries, isPending } = useDataWorkspaces(projectId);
+  const viewer = useHandoffViewer(projectId);
 
   const options = useMemo(
     () =>
@@ -125,7 +127,7 @@ function PinDataCardDialogBody({
   const selected = options.find((o) => o.summary.home.id === effectiveSelectedId) ?? null;
 
   const handlePin = async () => {
-    if (!selected || pinning) return;
+    if (!selected || pinning || viewer.isPending) return;
     setPinning(true);
     try {
       const result = await linkAndPinDataWorkspace({
@@ -133,6 +135,8 @@ function PinDataCardDialogBody({
         sourceWorkspaceId: selected.summary.home.id,
         targetWorkspaceId: workspaceId,
         objective,
+        userId: viewer.userId,
+        canManage: viewer.canManage,
       });
       await invalidateHswWorkspace(queryClient, projectId, workspaceId);
 
@@ -143,7 +147,7 @@ function PinDataCardDialogBody({
         onClose();
         onPinned?.(selected.summary.name);
       } else if (result.pendingApproval) {
-        toast.info("Data Card link requested", {
+        toast.info("Data Card not pinned yet", {
           description: result.reason ?? "Waiting for Project Manager approval.",
         });
         onClose();

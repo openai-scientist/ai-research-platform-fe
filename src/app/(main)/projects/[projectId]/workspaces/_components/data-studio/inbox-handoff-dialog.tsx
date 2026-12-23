@@ -4,7 +4,6 @@ import { useQuery } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Skeleton } from "@/components/ui/skeleton";
 import { WorkspaceRunScopeProvider } from "@/hooks/use-data-run-scope";
 import { useHswRuns } from "@/hooks/use-hsw-workflow";
 import { useWorkspacesQuery } from "@/hooks/use-workspaces-query";
@@ -13,28 +12,11 @@ import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 
 import { HswHandoffDetailDialog } from "../question-studio/hsw-workspace-views";
 import { HandoffDetailDialog } from "./handoffs-settings-views";
+import { LoadingHandoffDialog } from "./loading-handoff-dialog";
 import { useDataWorkspaces } from "./use-data-workspaces";
 import type { InboxItem } from "./use-project-inbox";
 import { useWorkspaceDataset } from "./use-workspace-dataset";
 import type { WorkspaceSummary } from "./workspace-model";
-
-function LoadingHandoffDialog({ title, onClose }: { title: string; onClose: () => void }) {
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>Loading published handoff details…</DialogDescription>
-        </DialogHeader>
-        <div className="flex flex-col gap-3 py-2">
-          <Skeleton className="h-20 w-full rounded-xl" />
-          <Skeleton className="h-32 w-full rounded-xl" />
-          <Skeleton className="h-12 w-full rounded-xl" />
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
 
 function UnavailableHandoffDialog({ title, href, onClose }: { title: string; href: string; onClose: () => void }) {
   return (
@@ -64,6 +46,7 @@ function DataHandoffDialogLoaded({
   summary,
   stageRunsList,
   runId,
+  linkId,
   canWrite,
   onClose,
 }: {
@@ -71,6 +54,7 @@ function DataHandoffDialogLoaded({
   summary: WorkspaceSummary;
   stageRunsList: readonly StageRun[];
   runId: string;
+  linkId?: string;
   canWrite: boolean;
   onClose: () => void;
 }) {
@@ -86,6 +70,7 @@ function DataHandoffDialogLoaded({
       dataset={dataset}
       stageRunsList={stageRunsList}
       selectedId={runId}
+      linkId={linkId}
       canWrite={canWrite}
     />
   );
@@ -118,6 +103,7 @@ function DataInboxHandoffDialog({
       summary={summary}
       stageRunsList={stageRunsList}
       runId={item.runId}
+      linkId={item.linkId}
       canWrite={canWrite}
       onClose={onClose}
     />
@@ -166,6 +152,7 @@ function QuestionInboxHandoffDialog({
       doneCount={0}
       stepCount={0}
       selectedId={item.runId}
+      linkId={item.linkId}
       canWrite={canWrite}
     />
   );

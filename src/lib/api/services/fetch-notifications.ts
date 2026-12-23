@@ -15,7 +15,7 @@ export interface NotificationItem {
   /** The dataset a dataset notice is about; absent on a backend that predates approvals. */
   dataset_id?: string | null;
   dataset_name?: string | null;
-  /** The reason a manager gave when rejecting a dataset. */
+  /** A note on a decision: a manager's reason on a dataset, or a handoff's state and reason. */
   note?: string | null;
   actor_user_id: string | null;
   actor_display_name: string | null;

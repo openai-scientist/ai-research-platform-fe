@@ -56,6 +56,7 @@ import {
 import { type HswPhasesResponse, hswApi, type WorkspaceRunRecord } from "@/lib/api/services/hsw";
 import { type RunDataset, type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 
+import { RunStarter } from "../../_components/run-starter";
 import { deriveAllPhaseStatuses, WORKFLOW_PHASES } from "./data-studio/workflow/phase-status";
 import { StageManagement } from "./stage-management";
 import { StartRunDialog } from "./start-run-dialog";
@@ -469,6 +470,7 @@ function RunCard({
                 <Calendar className="size-2.5 shrink-0" aria-hidden />
                 {dateLabel(run.started_at)}
               </span>
+              <RunStarter projectId={projectId} starterId={run.started_by} />
             </div>
             <h2
               className="mt-0.5 line-clamp-1 break-words font-semibold text-foreground text-[13px] leading-snug"
@@ -640,6 +642,7 @@ function RunListRow({
         <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
           <Calendar className="size-2.5 shrink-0" aria-hidden />
           <span className="shrink-0 whitespace-nowrap">{dateLabel(run.started_at)}</span>
+          <RunStarter projectId={projectId} starterId={run.started_by} />
           {run.workspace.kind !== "question" && !primaryInput && run.purpose?.trim() && (
             <>
               <span aria-hidden>·</span>
@@ -969,6 +972,7 @@ function LatestStageRunCard({
           {status.label}
         </Badge>
         {topMetaParts.length > 0 && <span className="text-muted-foreground text-xs">{topMetaParts.join(" · ")}</span>}
+        <RunStarter projectId={projectId} starterId={run.started_by} className="text-muted-foreground text-xs" />
         <Button
           asChild
           size="sm"

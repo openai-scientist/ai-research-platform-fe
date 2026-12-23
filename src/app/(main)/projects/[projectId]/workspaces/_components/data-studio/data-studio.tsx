@@ -33,6 +33,7 @@ import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { type RunDetail, stageRuns } from "@/lib/api/services/stage-runs";
 import { ApiError } from "@/types/api";
 
+import { RunStarter } from "../../../_components/run-starter";
 import { exploreUrl } from "../../../explore/_components/explore-url";
 import { StudioLayout } from "../studio-layout";
 import { useStudioLoading } from "../use-studio-loading";
@@ -266,6 +267,7 @@ export function DataStudio({
   runDatasets,
   publishedVersionId = null,
   runPlan,
+  runStartedBy,
   researchGoal,
   goalReview,
   historyHref,
@@ -290,6 +292,7 @@ export function DataStudio({
   /** The dataset version this run published, which its Data Card describes. */
   publishedVersionId?: string | null;
   runPlan?: RunDetail["plan"];
+  runStartedBy?: RunDetail["started_by"];
   researchGoal?: string | null;
   goalReview?: RunDetail["goal_review"];
   /** The workspace's run history, where the run bar's back link goes. */
@@ -1258,6 +1261,7 @@ export function DataStudio({
             historyHref={historyHref}
             galleryHref={galleryHref}
             backLabel="Data preparation"
+            starter={runStartedBy && <RunStarter projectId={projectId} starterId={runStartedBy} />}
             agentMode={agent.mode}
             onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
             canWrite={canWrite}

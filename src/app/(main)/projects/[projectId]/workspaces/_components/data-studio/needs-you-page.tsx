@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 
 import { timeAgo } from "../../../_components/dataset-format";
@@ -35,11 +36,12 @@ import { stageUrl } from "../workspace-links";
 import { InboxHandoffDialog } from "./inbox-handoff-dialog";
 import { type InboxItem, type PausedRun, useProjectInbox } from "./use-project-inbox";
 
-type Filter = "all" | "mine" | "approvals" | "resolved";
+type Filter = "all" | "decisions" | "approvals" | "resolved";
+type Scope = "mine" | "everyone";
 
 const FILTERS: readonly { value: Filter; label: string }[] = [
   { value: "all", label: "All open" },
-  { value: "mine", label: "Run decisions" },
+  { value: "decisions", label: "Run decisions" },
   { value: "approvals", label: "Handoff approvals" },
   { value: "resolved", label: "Resolved" },
 ];
@@ -49,7 +51,7 @@ const isOpen = (item: InboxItem) => item.state === "open" || item.state === "pen
 export function pick(items: readonly InboxItem[], filter: Filter) {
   if (filter === "resolved") return items.filter((item) => !isOpen(item));
   const open = items.filter(isOpen);
-  if (filter === "mine") return open.filter((item) => item.kind === "decision");
+  if (filter === "decisions") return open.filter((item) => item.kind === "decision");
   if (filter === "approvals") return open.filter((item) => item.kind === "approval");
   return open;
 }
@@ -123,13 +125,13 @@ function PausedRuns({ runs }: { runs: readonly PausedRun[] }) {
 
 export function NeedsYouView({
   projectId,
-  items,
+  items: allItems,
   loading,
   canWrite,
   isError = false,
   isFetching = false,
   activeRunsCount = 0,
-  pausedRuns = [],
+  pausedRuns: allPausedRuns = [],
   onRefresh,
 }: {
   projectId: string;
@@ -144,6 +146,9 @@ export function NeedsYouView({
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
+  const [scope, setScope] = useState<Scope>("mine");
+  const items = useMemo(() => (scope === "mine" ? allItems.filter((item) => item.mine) : allItems), [allItems, scope]);
+  const pausedRuns = scope === "mine" ? allPausedRuns.filter((run) => run.mine) : allPausedRuns;
   const [reviewItem, setReviewItem] = useState<InboxItem | null>(null);
 
   useEffect(() => {
@@ -153,7 +158,7 @@ export function NeedsYouView({
   const counts = useMemo(
     () => ({
       all: pick(items, "all").length,
-      mine: pick(items, "mine").length,
+      decisions: pick(items, "decisions").length,
       approvals: pick(items, "approvals").length,
       resolved: pick(items, "resolved").length,
     }),
@@ -188,22 +193,22 @@ export function NeedsYouView({
   }> = [
     {
       key: "all",
-      label: "Waiting on you",
+      label: scope === "mine" ? "Waiting on you" : "Waiting on the team",
       value: counts.all,
       caption: waitingCaption,
       icon: counts.all > 0 || loading ? Flag : CheckCircle2,
       accent: loading ? "muted" : counts.all > 0 ? "amber" : "teal",
     },
     {
-      key: "mine",
+      key: "decisions",
       label: "Run decisions",
-      value: counts.mine,
+      value: counts.decisions,
       caption:
         activeRunsCount > 0
           ? `${activeRunsCount} active ${activeRunsCount === 1 ? "run" : "runs"} monitored`
           : "Agent gates paused for input",
       icon: Flag,
-      accent: counts.mine > 0 ? "amber" : "muted",
+      accent: counts.decisions > 0 ? "amber" : "muted",
     },
     {
       key: "approvals",
@@ -260,12 +265,26 @@ export function NeedsYouView({
           </p>
         </div>
 
-        {onRefresh && (
-          <Button type="button" variant="outline" size="sm" disabled={isFetching} onClick={onRefresh}>
-            <RefreshCw data-icon="inline-start" className={cn(isFetching && "animate-spin")} aria-hidden="true" />
-            Refresh
-          </Button>
-        )}
+        <div className="flex items-center gap-2">
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            spacing={0}
+            value={scope}
+            onValueChange={(value) => value && setScope(value as Scope)}
+            aria-label="Whose items to show"
+          >
+            <ToggleGroupItem value="mine">Mine</ToggleGroupItem>
+            <ToggleGroupItem value="everyone">Everyone</ToggleGroupItem>
+          </ToggleGroup>
+          {onRefresh && (
+            <Button type="button" variant="outline" size="sm" disabled={isFetching} onClick={onRefresh}>
+              <RefreshCw data-icon="inline-start" className={cn(isFetching && "animate-spin")} aria-hidden="true" />
+              Refresh
+            </Button>
+          )}
+        </div>
       </header>
 
       {/* Full-width 4-Card Summary Strip */}
@@ -376,7 +395,7 @@ export function NeedsYouView({
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead>Item</TableHead>
-              <TableHead className="hidden md:table-cell">Workspace</TableHead>
+              <TableHead className="hidden xl:table-cell">Workspace</TableHead>
               <TableHead className="hidden w-24 sm:table-cell">Run</TableHead>
               <TableHead className="w-36">Status</TableHead>
               <TableHead className="hidden w-32 lg:table-cell">Updated</TableHead>
@@ -421,7 +440,7 @@ export function NeedsYouView({
                         ? "No matching items"
                         : filter === "resolved"
                           ? "No resolved reviews yet"
-                          : filter === "mine"
+                          : filter === "decisions"
                             ? "No run decisions waiting"
                             : filter === "approvals"
                               ? "No handoff approvals waiting"
@@ -501,7 +520,7 @@ export function NeedsYouView({
 
                 return (
                   <TableRow key={item.id}>
-                    <TableCell className="whitespace-normal py-3">
+                    <TableCell className="whitespace-normal py-3 sm:min-w-56">
                       <div className="flex items-center gap-3">
                         <ItemIcon className={cn("size-4 shrink-0", iconTone)} aria-hidden="true" />
                         <div className="min-w-0">
@@ -532,7 +551,7 @@ export function NeedsYouView({
                       </div>
                     </TableCell>
 
-                    <TableCell className="hidden md:table-cell">
+                    <TableCell className="hidden xl:table-cell">
                       <div className="flex items-center gap-2 text-sm">
                         <StageIcon kind={item.workspaceKind} />
                         <span className="truncate">{item.workspaceName}</span>

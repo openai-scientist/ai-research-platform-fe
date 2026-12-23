@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AssignableProjectRole } from "@/lib/auth/project-access";
 import { ProjectRole } from "@/types/enums";
 
 import apiService from "../core";
@@ -20,20 +19,23 @@ describe("project member role request guards", () => {
     expect(apiService.post).toHaveBeenCalledWith("/projects/project/members", invite);
   });
 
-  it("rejects assigning PM before sending a request", async () => {
+  it("rejects a retired role before sending a request", async () => {
     await expect(
       fetchMembers.update("project", "member", {
-        role: ProjectRole.ProjectManager as AssignableProjectRole,
+        role: "reviewer" as ProjectRole,
       }),
     ).rejects.toMatchObject({ code: "INVALID_PROJECT_MEMBER_ROLE" });
     expect(apiService.put).not.toHaveBeenCalled();
   });
 
-  it.each([ProjectRole.Researcher] as const)("sends the project-scoped %s role unchanged", async (role) => {
-    vi.mocked(apiService.put).mockResolvedValue({ data: { success: true } } as Awaited<
-      ReturnType<typeof apiService.put>
-    >);
-    await fetchMembers.update("project", "member", { role });
-    expect(apiService.put).toHaveBeenCalledWith("/projects/project/members/member", { role });
-  });
+  it.each([ProjectRole.ProjectManager, ProjectRole.Researcher] as const)(
+    "sends the project-scoped %s role unchanged",
+    async (role) => {
+      vi.mocked(apiService.put).mockResolvedValue({ data: { success: true } } as Awaited<
+        ReturnType<typeof apiService.put>
+      >);
+      await fetchMembers.update("project", "member", { role });
+      expect(apiService.put).toHaveBeenCalledWith("/projects/project/members/member", { role });
+    },
+  );
 });

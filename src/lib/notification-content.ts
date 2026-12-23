@@ -1,8 +1,31 @@
-import { CircleDollarSign, Flag, MessageSquare, PlugZap, ShieldCheck, ShieldX, UserPlus, Workflow } from "lucide-react";
+import {
+  ArrowRightLeft,
+  CircleDollarSign,
+  Flag,
+  MessageSquare,
+  PackageOpen,
+  PlugZap,
+  ShieldCheck,
+  ShieldX,
+  UserPlus,
+  Workflow,
+} from "lucide-react";
 
 import type { NotificationItem } from "@/lib/api/services/fetch-notifications";
 import { researchRunUrl } from "@/lib/research-workspace";
 import { NotificationKind } from "@/types/enums";
+
+/** The note reads "approved", "changes requested: why" or "rejected: why". */
+function handoffDecision(note: string | null | undefined) {
+  const [state, ...rest] = (note ?? "").split(": ");
+  const outcome = {
+    approved: "was approved",
+    "changes requested": "was sent back for changes",
+    rejected: "was rejected",
+  }[state];
+  if (!outcome) return "has a decision.";
+  return rest.length ? `${outcome}: ${rest.join(": ")}` : `${outcome}.`;
+}
 
 export function getNotificationContent(notification: NotificationItem) {
   const project = notification.project_name;
@@ -16,6 +39,9 @@ export function getNotificationContent(notification: NotificationItem) {
     ? `${projectHref}/datasets/${encodeURIComponent(notification.dataset_id)}`
     : `${projectHref}/datasets`;
   const named = notification.dataset_name ? `“${notification.dataset_name}”` : null;
+
+  // A handoff has no page of its own; it is decided and answered from the Needs you list.
+  const handoffHref = `${projectHref}/needs-you`;
 
   switch (notification.kind) {
     case NotificationKind.BudgetWarning:
@@ -90,6 +116,42 @@ export function getNotificationContent(notification: NotificationItem) {
         icon: ShieldX,
         text: `Your dataset${named ? ` ${named}` : ""} in ${project} was not approved${notification.note ? `: ${notification.note}` : "."}`,
         href: datasetHref,
+      };
+    case NotificationKind.LinkRequested:
+      return {
+        icon: ArrowRightLeft,
+        text: `${actor ?? "A member"} asked for a handoff in ${project} to be approved${notification.note ? `: ${notification.note}` : "."}`,
+        href: handoffHref,
+      };
+    case NotificationKind.LinkDecided:
+      return {
+        icon: ArrowRightLeft,
+        text: `Your handoff request in ${project} ${handoffDecision(notification.note)}`,
+        href: handoffHref,
+      };
+    case NotificationKind.LinkAnswered: {
+      const answer =
+        notification.note === "accepted to run"
+          ? "accepted"
+          : notification.note === "not run"
+            ? "declined"
+            : "answered";
+      return {
+        icon: ArrowRightLeft,
+        text: `${actor ?? "A member"} ${answer} an approved handoff in ${project}.`,
+        href: handoffHref,
+      };
+    }
+    case NotificationKind.ApprovalRequested:
+      return { icon: ShieldCheck, text: `A request in ${project} waits for your approval.`, href: projectHref };
+    case NotificationKind.ReleaseShared:
+      // The recipient may not be a member of the project, so the link cannot lead into it.
+      return {
+        icon: PackageOpen,
+        text: actor
+          ? `${actor} shared a release of ${project} with you.`
+          : `A release of ${project} was shared with you.`,
+        href: "/projects",
       };
     case NotificationKind.RunCommented:
       return {

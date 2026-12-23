@@ -30,7 +30,7 @@ export function WorkspaceShell({
   workspace: ProjectWorkspace;
   run: Pick<
     RunDetail,
-    "id" | "number" | "title" | "status" | "purpose" | "goal_review" | "datasets" | "plan" | "outputs"
+    "id" | "number" | "title" | "status" | "purpose" | "goal_review" | "datasets" | "plan" | "outputs" | "started_by"
   >;
 }) {
   const stageHref = stageUrl(project.id, "data");
@@ -55,6 +55,7 @@ export function WorkspaceShell({
           runDatasets={run.datasets}
           publishedVersionId={publishedVersionOf(run)}
           runPlan={run.plan}
+          runStartedBy={run.started_by}
           researchGoal={run.purpose}
           goalReview={run.status === "running" ? run.goal_review : null}
           historyHref={stageHref}

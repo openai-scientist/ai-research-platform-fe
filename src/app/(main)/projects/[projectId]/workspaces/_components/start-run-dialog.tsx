@@ -215,8 +215,8 @@ function resolveHandoffMeta(link: WorkspaceLinkRecord, sourceRun?: StageRun): Ha
   const primaryDataset = sourceRun?.datasets?.find((d) => d.role === "primary") ?? sourceRun?.datasets?.[0] ?? null;
   const runTitle = sourceRun?.title?.trim() || primaryDataset?.dataset_name?.trim() || null;
   const title = runTitle ?? link.source?.workspace_name?.trim() ?? "Data workspace";
-  // `link.version` counts revisions of the handoff, not versions of the data: say so, and say nothing for the first.
-  const versionLabel = link.version > 1 ? `Data Card · revised ${link.version - 1}×` : "Data Card";
+  // `link.version` counts every step of the request (sent, approved, accepted), not versions of the data.
+  const versionLabel = "Data Card";
 
   const datasetParts: string[] = [];
   if (primaryDataset?.dataset_name?.trim() && primaryDataset.dataset_name.trim() !== title) {

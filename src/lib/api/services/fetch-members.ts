@@ -1,6 +1,6 @@
 import { type AssignableProjectRole, isAssignableProjectRole } from "@/lib/auth/project-access";
-import type { ProjectRole } from "@/lib/auth/types";
 import { ApiError, type ApiResult } from "@/types/api";
+import { ProjectRole } from "@/types/enums";
 
 import apiService from "../core";
 import { projectPath } from "../request";
@@ -32,7 +32,7 @@ export interface MemberListParams extends ListParams {
 }
 
 export interface UpdateMemberRequest {
-  role: AssignableProjectRole;
+  role: ProjectRole;
 }
 
 export type MemberListResponse = ApiResult<ProjectMemberItem[]>;
@@ -51,9 +51,10 @@ export type InviteCandidatesResponse = ApiResult<InviteCandidate[]>;
 
 const membersPath = (projectId: string) => `${projectPath(projectId)}/members`;
 
-function requireAssignableRole(role: string) {
-  if (!isAssignableProjectRole(role)) {
-    throw new ApiError(400, "INVALID_PROJECT_MEMBER_ROLE", "Members can only be assigned Researcher or Reviewer.");
+/** The roles a member can be changed to; inviting offers fewer. */
+function requireMemberRole(role: string) {
+  if (role !== ProjectRole.ProjectManager && !isAssignableProjectRole(role)) {
+    throw new ApiError(400, "INVALID_PROJECT_MEMBER_ROLE", "Choose Project Manager or Researcher.");
   }
 }
 
@@ -85,7 +86,7 @@ export const fetchMembers = {
     return response.data;
   },
   update: async (projectId: string, membershipId: string, data: UpdateMemberRequest): Promise<MemberDetailResponse> => {
-    requireAssignableRole(data.role);
+    requireMemberRole(data.role);
     const response = await apiService.put<MemberDetailResponse>(
       `${membersPath(projectId)}/${encodeURIComponent(membershipId)}`,
       data,

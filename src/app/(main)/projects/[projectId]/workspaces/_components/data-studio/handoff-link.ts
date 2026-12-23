@@ -1,0 +1,130 @@
+import type { WorkspaceLinkRecord, WorkspaceLinkStatus } from "@/lib/api/services/hsw";
+
+/** Who is looking. `canManage` marks a Project Manager, `canWrite` anyone who contributes. */
+export interface HandoffViewer {
+  userId: string | null;
+  canManage: boolean;
+  canWrite: boolean;
+}
+
+export type HandoffAction =
+  | "request"
+  | "self_approve"
+  | "approve"
+  | "request_changes"
+  | "reject"
+  | "withdraw"
+  | "close"
+  | "revise"
+  | "accept"
+  | "decline";
+
+export type HandoffState = WorkspaceLinkStatus | "none" | "replaced";
+
+export const HANDOFF_STATE: Record<HandoffState, { label: string; tone: "waiting" | "done" | "stopped" }> = {
+  none: { label: "Not requested", tone: "waiting" },
+  submitted: { label: "Waiting for Project Manager", tone: "waiting" },
+  changes_requested: { label: "Changes requested", tone: "waiting" },
+  approved: { label: "Waiting to accept", tone: "waiting" },
+  accepted: { label: "Accepted", tone: "done" },
+  rejected: { label: "Rejected", tone: "stopped" },
+  declined: { label: "Declined", tone: "stopped" },
+  withdrawn: { label: "Withdrawn", tone: "stopped" },
+  replaced: { label: "Publication replaced", tone: "stopped" },
+};
+
+export const HANDOFF_TONE_CLASS = {
+  waiting: "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/30 dark:text-amber-300",
+  done: "border-emerald-600/30 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-300",
+  stopped: "border-rose-600/30 bg-rose-500/10 text-rose-700 dark:border-rose-400/30 dark:text-rose-300",
+} as const;
+
+export const isOpenLink = (link: Pick<WorkspaceLinkRecord, "status">) =>
+  link.status === "submitted" || link.status === "changes_requested" || link.status === "approved";
+
+/** The link that says where one run stands with one target: the open one, else the accepted one, else the latest. */
+export function linkForTarget(links: readonly WorkspaceLinkRecord[], runId: string, targetId: string) {
+  const found = links.filter((link) => link.source?.run_id === runId && link.target?.workspace_id === targetId);
+  return found.find(isOpenLink) ?? found.find((link) => link.status === "accepted") ?? found[0];
+}
+
+/**
+ * The request a person opened by name (from Needs you), else where the run stands now. `past`: a later request
+ * took its place, so it is shown as history and nothing can be done from it.
+ */
+export function shownLink(
+  links: readonly WorkspaceLinkRecord[],
+  runId: string,
+  targetId: string,
+  linkId?: string,
+): { link: WorkspaceLinkRecord | undefined; past: boolean } {
+  const current = linkForTarget(links, runId, targetId);
+  const named = linkId ? links.find((link) => link.id === linkId && link.target?.workspace_id === targetId) : undefined;
+  return { link: named ?? current, past: Boolean(named && named.id !== current?.id) };
+}
+
+/** The target to show first: one with an open request, else the default (first) workspace. */
+export function focusTargetId(links: readonly WorkspaceLinkRecord[], runId: string, targetIds: readonly string[]) {
+  const open = targetIds.find((id) => {
+    const link = linkForTarget(links, runId, id);
+    return link && isOpenLink(link);
+  });
+  return open ?? targetIds[0] ?? "";
+}
+
+export function runHandoffState(
+  links: readonly WorkspaceLinkRecord[],
+  runId: string,
+  targetIds: readonly string[],
+  linkId?: string,
+): HandoffState {
+  const named = linkId ? links.find((link) => link.id === linkId) : undefined;
+  if (named) return named.status;
+  return linkForTarget(links, runId, focusTargetId(links, runId, targetIds))?.status ?? "none";
+}
+
+/**
+ * What one member sees of one finished run and one target workspace. `replaced`: the publication the link names
+ * has a newer version, so the link no longer stands for this handoff.
+ */
+export function handoffView(
+  link: Pick<WorkspaceLinkRecord, "status" | "requested_by"> | undefined,
+  viewer: HandoffViewer,
+  replaced = false,
+): { state: HandoffState; actions: HandoffAction[] } {
+  const mine = Boolean(viewer.userId) && link?.requested_by === viewer.userId;
+  const allow = (state: HandoffState, actions: HandoffAction[]) => ({
+    state,
+    actions: viewer.canWrite ? actions : [],
+  });
+
+  // A request whose sender left would stay open for good and block a new one: a manager may close it.
+  const others: HandoffAction[] = viewer.canManage ? ["close"] : [];
+
+  if (link && replaced) return allow("replaced", isOpenLink(link) ? (mine ? ["withdraw"] : others) : []);
+
+  switch (link?.status) {
+    case "submitted":
+      if (viewer.canManage) return allow("submitted", ["approve", "request_changes", "reject"]);
+      return allow("submitted", mine ? ["withdraw"] : []);
+    case "changes_requested":
+      return allow("changes_requested", mine ? ["revise", "withdraw"] : others);
+    case "approved":
+      return allow("approved", mine ? ["accept", "decline"] : others);
+    case "accepted":
+      return allow("accepted", []);
+    default:
+      return allow(link?.status ?? "none", [viewer.canManage ? "self_approve" : "request"]);
+  }
+}
+
+/** A run or request with no known person behind it counts as everyone's. */
+export const isOwnOrUnknown = (personId: string | null | undefined, viewer: Pick<HandoffViewer, "userId">) =>
+  !personId || personId === viewer.userId;
+
+/** Whether an open link waits on this member (a closed one: whether they took part in it). */
+export function isMyLink(link: WorkspaceLinkRecord, viewer: Pick<HandoffViewer, "userId" | "canManage">) {
+  if (link.status === "submitted") return viewer.canManage;
+  if (link.status === "changes_requested" || link.status === "approved") return link.requested_by === viewer.userId;
+  return link.requested_by === viewer.userId || link.decision?.by === viewer.userId;
+}

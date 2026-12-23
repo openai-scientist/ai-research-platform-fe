@@ -34,6 +34,7 @@ import { useMembersQuery } from "@/hooks/use-members-query";
 import { designKeys } from "@/lib/api/query-keys";
 import { type Assignment, type DesignListItem, fetchDesign } from "@/lib/api/services/fetch-design";
 
+import { RunStarter } from "../run-starter";
 import { PulseDot } from "../run-studio/run-bits";
 import { ListState, type WorkspaceProps } from "../workspace-ui";
 import { AssignDialog, CompareDialog } from "./design-history";
@@ -147,7 +148,9 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
         title="Designs"
         retry={list.refetch}
       />
-      {latest && <LatestDesign design={latest} href={`/projects/${project.id}/design/${latest.id}`} />}
+      {latest && (
+        <LatestDesign projectId={project.id} design={latest} href={`/projects/${project.id}/design/${latest.id}`} />
+      )}
       {[...groups.entries()].map(([key, group]) => (
         <section key={key} className="flex flex-col gap-2.5">
           <header className="flex flex-wrap items-end gap-x-3 gap-y-1">
@@ -168,7 +171,12 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
           </header>
           <ol className="flex flex-col divide-y overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
             {group.designs.map((design) => (
-              <DesignRow key={design.id} design={design} href={`/projects/${project.id}/design/${design.id}`} />
+              <DesignRow
+                key={design.id}
+                projectId={project.id}
+                design={design}
+                href={`/projects/${project.id}/design/${design.id}`}
+              />
             ))}
           </ol>
         </section>
@@ -269,7 +277,7 @@ function facts(design: DesignListItem): string {
 }
 
 /** The design that needs attention first, shown the way Research flow shows its latest run. */
-function LatestDesign({ design, href }: { design: DesignListItem; href: string }) {
+function LatestDesign({ projectId, design, href }: { projectId: string; design: DesignListItem; href: string }) {
   const stages = stagesOf(design);
   const current = stages.findIndex((s) => s.state !== "done");
   const at = current === -1 ? stages.length - 1 : current;
@@ -281,6 +289,12 @@ function LatestDesign({ design, href }: { design: DesignListItem; href: string }
         <span className="text-muted-foreground text-xs">
           {QUESTION_TYPES[design.question_type].label} · v{design.version}
         </span>
+        <RunStarter
+          projectId={projectId}
+          starterId={design.created_by}
+          verb="Created"
+          className="text-muted-foreground text-xs"
+        />
         <Button asChild size="sm" variant="outline" className="ml-auto">
           <Link href={href}>
             Open design
@@ -318,7 +332,7 @@ function LatestDesign({ design, href }: { design: DesignListItem; href: string }
 }
 
 /** One design as a row, the way Research flow lists its past runs. */
-function DesignRow({ design, href }: { design: DesignListItem; href: string }) {
+function DesignRow({ projectId, design, href }: { projectId: string; design: DesignListItem; href: string }) {
   const stages = stagesOf(design);
   return (
     <li>
@@ -332,7 +346,10 @@ function DesignRow({ design, href }: { design: DesignListItem; href: string }) {
         <span className="justify-self-end sm:justify-self-start">
           <StatusChip status={design.status} />
         </span>
-        <span className="min-w-0 truncate text-muted-foreground text-sm max-sm:col-span-2">{facts(design)}</span>
+        <span className="flex min-w-0 flex-col gap-0.5 text-muted-foreground text-sm max-sm:col-span-2">
+          <span className="truncate">{facts(design)}</span>
+          <RunStarter projectId={projectId} starterId={design.created_by} verb="Created" className="text-xs" />
+        </span>
         <span
           className="flex gap-1 max-sm:hidden"
           role="img"

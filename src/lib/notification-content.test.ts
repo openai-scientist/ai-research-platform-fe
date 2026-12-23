@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+
+import type { NotificationItem } from "@/lib/api/services/fetch-notifications";
+import { getNotificationContent } from "@/lib/notification-content";
+import { getNotificationQueryFilters } from "@/lib/realtime/notification-queries";
+import { NotificationKind } from "@/types/enums";
+
+const notice = (kind: NotificationKind, note: string | null = null): NotificationItem => ({
+  id: "n",
+  kind,
+  project_id: "p",
+  project_name: "Study",
+  run_id: null,
+  note,
+  actor_user_id: "u",
+  actor_display_name: "Ada",
+  created_at: "2026-01-01T00:00:00Z",
+  read_at: null,
+});
+
+describe("notification content", () => {
+  it.each(Object.values(NotificationKind))("words and routes %s", (kind) => {
+    const content = getNotificationContent(notice(kind));
+    expect(content.text).toBeTruthy();
+    expect(content.href.startsWith("/projects")).toBe(true);
+    expect(getNotificationQueryFilters(notice(kind))).toBeDefined();
+  });
+
+  it.each([
+    ["approved", "Your handoff request in Study was approved."],
+    ["changes requested: Add limits", "Your handoff request in Study was sent back for changes: Add limits"],
+    ["rejected: Wrong data: again", "Your handoff request in Study was rejected: Wrong data: again"],
+    [null, "Your handoff request in Study has a decision."],
+  ])("says how a handoff was decided: %s", (note, text) => {
+    expect(getNotificationContent(notice(NotificationKind.LinkDecided, note)).text).toBe(text);
+  });
+
+  it.each([
+    ["accepted to run", "Ada accepted an approved handoff in Study."],
+    ["not run", "Ada declined an approved handoff in Study."],
+  ])("says how a handoff was answered: %s", (note, text) => {
+    expect(getNotificationContent(notice(NotificationKind.LinkAnswered, note)).text).toBe(text);
+  });
+
+  it("opens the Needs you page for handoffs", () => {
+    expect(getNotificationContent(notice(NotificationKind.LinkRequested)).href).toBe("/projects/p/needs-you");
+  });
+});

@@ -33,6 +33,7 @@ import type { HswStudioSummary } from "@/lib/api/services/hsw/studio-summary";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 import { ApiError } from "@/types/api";
 
+import { RunStarter } from "../../../_components/run-starter";
 import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
 import { affectTheme } from "../data-studio/affect-theme";
@@ -800,6 +801,9 @@ export function QuestionStudio({
                 status={runDisplayStatus}
                 galleryHref={galleryHref}
                 backLabel="Hypothesis"
+                starter={
+                  currentRun?.started_by && <RunStarter projectId={project.id} starterId={currentRun.started_by} />
+                }
                 agentMode={agent.mode}
                 onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
                 canWrite={isRunWritable}

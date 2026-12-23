@@ -18,7 +18,7 @@ import {
 import { useProjectAccess } from "@/hooks/use-project-access";
 import { projectKeys } from "@/lib/api/query-keys";
 import { fetchMembers, type MemberListParams, type ProjectMemberItem } from "@/lib/api/services/fetch-members";
-import { type AssignableProjectRole, canManageProjectMember, PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
+import { canManageProjectMember, PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
 import { ProjectRole, ProjectStatus } from "@/types/enums";
 
 import { InviteMemberDialog } from "./invite-member-dialog";
@@ -92,7 +92,7 @@ export function MembersSection({
   const filtered = Boolean(q) || role !== "all";
   const editable = (member: ProjectMemberItem) => writable && canManageProjectMember(project, member);
 
-  const changeRole = (member: ProjectMemberItem, next: AssignableProjectRole) =>
+  const changeRole = (member: ProjectMemberItem, next: ProjectRole) =>
     void perform(() => update.mutateAsync({ membershipId: member.id, role: next }), {
       title: `Role changed to ${PROJECT_ROLE_LABELS[next]}`,
       description: nameOf(member),

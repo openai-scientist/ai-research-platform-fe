@@ -45,6 +45,7 @@ import { useWorkspaceStream } from "@/hooks/use-workspace-stream";
 import { designKeys } from "@/lib/api/query-keys";
 import { type AskScreen, type Decisions, type Design, fetchDesign } from "@/lib/api/services/fetch-design";
 
+import { RunStarter } from "../run-starter";
 import { PulseDot } from "../run-studio/run-bits";
 import type { WorkspaceProps } from "../workspace-ui";
 import { DesignAside, designRecords, workingActors } from "./design-aside";
@@ -630,6 +631,12 @@ function DesignWorkspace({
             {design.question.text}
           </p>
           <span className="ml-auto flex shrink-0 items-center gap-2">
+            <RunStarter
+              projectId={projectId}
+              starterId={design.created_by}
+              verb="Created"
+              className="max-w-40 text-muted-foreground text-xs max-xl:hidden"
+            />
             {editable && protocol && (
               <Button size="sm" variant="outline" onClick={() => setDecisionsOpen(true)}>
                 <SlidersHorizontal data-icon="inline-start" />
