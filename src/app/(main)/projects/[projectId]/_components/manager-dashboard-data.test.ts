@@ -119,6 +119,16 @@ describe("manager dashboard with stage runs", () => {
     expect(result.nextMoveHref).toBe("/projects/demo/hypothesis");
   });
 
+  it.each(["design", "question", "execution"])("names no dataset for a %s run that has none", (kind) => {
+    const stageRun = { ...data, workspace: { ...data.workspace, kind }, datasets: [] };
+    const result = toManagerDashboard(
+      project,
+      { runs: [], dataset: null },
+      { runs: [stageRun], waitingRunIds: new Set() },
+    );
+    expect(result.datasetVersion).toBeNull();
+  });
+
   it("orders stage runs and research flow runs together", () => {
     const older = run("r1", RunStatus.Completed);
     const result = toManagerDashboard(

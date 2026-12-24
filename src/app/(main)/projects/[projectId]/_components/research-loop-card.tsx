@@ -21,7 +21,7 @@ export function ResearchLoopCard({ dashboard }: { readonly dashboard: ProjectDas
     ? Math.min(100, Math.round((latestRunBudget.used / latestRunBudget.limit) * 100))
     : null;
   const facts = [
-    { label: "Dataset", value: dashboard.datasetVersion },
+    ...(dashboard.datasetVersion ? [{ label: "Dataset", value: dashboard.datasetVersion, href: undefined }] : []),
     { label: "Next move", value: dashboard.nextMove, href: dashboard.nextMoveHref },
     // A stopped or finished run has no open stage, and a dash would only look like missing data.
     ...(run.stage ? [{ label: "Stage", value: run.stage, href: undefined }] : []),

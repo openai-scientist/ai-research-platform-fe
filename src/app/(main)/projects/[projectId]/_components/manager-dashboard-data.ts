@@ -247,7 +247,8 @@ export function toManagerDashboard(
   return {
     live: true,
     objective: project.objective ?? project.description ?? "No objective provided.",
-    datasetVersion: latest?.datasetVersion ?? "No dataset selected",
+    // A run with no dataset in the history (a Design run reads what its designs pinned) says nothing here.
+    datasetVersion: latest ? latest.datasetVersion : "No dataset selected",
     researchQuestion: latest?.question ?? "No research problem yet.",
     questionLabel: latest?.kind && latest.kind !== "question" ? "Goal" : "Research question",
     activeHypothesis: {

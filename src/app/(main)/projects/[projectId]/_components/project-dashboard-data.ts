@@ -21,7 +21,8 @@ export type ProjectDashboard = {
   live?: boolean;
   sampleInsights?: boolean;
   objective: string;
-  datasetVersion: string;
+  /** Null when it is not known what the current run reads: nothing is shown then. */
+  datasetVersion: string | null;
   researchQuestion: string;
   /** What `researchQuestion` is: a Data run has a goal, not a question. */
   questionLabel?: string;
