@@ -80,7 +80,7 @@ export async function startQuestionAgent(
     );
   const existing = assistants.at(-1);
   const session =
-    existing ?? (await dswAgentChat.openSession(projectId, workspaceId, { mode: null, role: "assistant" }, runId)).data;
+    existing ?? (await dswAgentChat.openSession(projectId, workspaceId, { role: "assistant" }, runId)).data;
   await saveQuestionRunStep(
     setup,
     "agent",

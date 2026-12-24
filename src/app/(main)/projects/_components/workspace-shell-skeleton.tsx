@@ -32,7 +32,7 @@ const NAV_GROUPS = [
   {
     id: "research",
     label: true,
-    items: ["research-flow", "data", "question", "design", "execution", "all-workspaces"],
+    items: ["data", "question", "design", "execution", "all-workspaces"],
   },
   { id: "library", label: true, items: ["datasets", "connections", "documents"] },
 ];

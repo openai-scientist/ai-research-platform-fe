@@ -8,46 +8,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-import { NumberRow } from "../../../projects/[projectId]/_components/settings-kit";
-import {
-  describeTokens,
-  type FormValues,
-  fieldId,
-  type NumberKey,
-  normalizeDomain,
-  numberSpec,
-} from "./platform-settings-model";
-
-export interface PaneProps {
-  form: FormValues;
-  problems: Record<string, string>;
-  setNumber(key: NumberKey, value: string): void;
-  report(key: string): void;
-}
-
-/** One numeric setting as a settings row. Tokens show their readable form first, under the label. */
-export function SpecRow({ field, form, problems, setNumber, report }: PaneProps & { field: NumberKey }) {
-  const spec = numberSpec(field);
-  const value = form.numbers[field];
-  const readable = spec.tokens ? describeTokens(value) : null;
-  return (
-    <NumberRow
-      id={fieldId(field)}
-      label={spec.label}
-      hint={
-        <>
-          {readable && <span className="mr-1 font-medium text-foreground tabular-nums">{readable}.</span>}
-          {spec.hint}
-        </>
-      }
-      unit={spec.unit}
-      value={value}
-      invalid={field in problems}
-      onChange={(next) => setNumber(field, next)}
-      onBlur={() => report(field)}
-    />
-  );
-}
+import { normalizeDomain } from "./platform-settings-model";
 
 /** A list of sign-up domains: Enter or a comma adds, the chip's button removes. */
 export function DomainsInput({

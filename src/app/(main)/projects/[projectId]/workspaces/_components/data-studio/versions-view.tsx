@@ -136,7 +136,7 @@ export function VersionDetailAside({
   asideTab?: VersionAsideTab;
   onAsideTabChange?: (tab: VersionAsideTab) => void;
 }) {
-  const nodes = buildLineage(summary, dataset.versions, dataset.usage);
+  const nodes = buildLineage(summary, dataset.versions);
   const defaultSelected =
     nodes.find((node) => node.latest && node.kind !== "pending") ?? nodes.find((n) => n.kind !== "pending") ?? null;
   const node: LineageNode | null = nodes.find((n) => n.id === selectedId) ?? defaultSelected;
@@ -415,7 +415,7 @@ export function VersionsView({
 }) {
   const base = workspacesUrl(projectRefOf(projectId));
   const panel = useStudioPanel();
-  const nodes = buildLineage(summary, dataset.versions, dataset.usage);
+  const nodes = buildLineage(summary, dataset.versions);
   const defaultSelected =
     nodes.find((node) => node.latest && node.kind !== "pending") ?? nodes.find((n) => n.kind !== "pending") ?? null;
   const selectedNode = nodes.find((node) => node.id === selectedId) ?? defaultSelected;

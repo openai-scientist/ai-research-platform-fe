@@ -31,6 +31,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
+import { sendKeepingDraft } from "@/lib/runs/answer-gate";
 
 import { ChatComposerToolbar } from "../../../_components/chat-primitives";
 import { useComposerBridge } from "./composer-bridge";
@@ -102,7 +103,8 @@ export function StudioComposer({
   error: StudioInlineError | null;
   onErrorAction: (action: StudioErrorAction) => void;
   onUploadDataset?: () => void;
-  onSubmit: (text: string, attachedContext: string | null) => void;
+  /** Resolve false when nothing was sent, and the text is put back. */
+  onSubmit: (text: string, attachedContext: string | null) => unknown;
   onStop: () => void;
   draftRequest?: { text: string; id: number };
   /** Compact inline pills rendered in the composer toolbar (e.g. involvement mode, seal status). */
@@ -123,7 +125,13 @@ export function StudioComposer({
   const effectiveCanQueue = canQueueWhileRunning && mode !== "ask";
   const inputDisabled = blocked || (setupChat && (!canWrite || blockedByError)) || (running && !effectiveCanQueue);
   bridge.current = {
-    submit: (text) => onSubmit(text, attach && mode !== "answer" ? context : null),
+    submit: (text) =>
+      void sendKeepingDraft(
+        () => onSubmit(text, attach && mode !== "answer" ? context : null),
+        () => {
+          if (!aui.composer().getState().text.trim()) aui.composer().setText(text);
+        },
+      ),
     stop: mode === "ask" ? () => undefined : onStop,
     canQueue: effectiveCanQueue,
     disabled: inputDisabled,

@@ -10,7 +10,6 @@ import {
   Settings,
   Telescope,
   Users,
-  Workflow,
 } from "lucide-react";
 
 import { projectRefOf } from "@/lib/projects/project-ref";
@@ -33,14 +32,6 @@ export function getProjectSidebarItems(projectId: string): NavGroup[] {
       id: PROJECT_RESEARCH_GROUP_ID,
       label: "RESEARCH",
       items: [
-        // The route keeps its old name so existing links still work.
-        {
-          id: "project-experiments",
-          title: "Research flow",
-          url: `${baseUrl}/experiments`,
-          icon: Workflow,
-          activeMatch: "prefix",
-        },
         {
           id: "project-explore",
           title: "Explore",

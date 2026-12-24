@@ -124,11 +124,6 @@ export function listedDesignUrl(
   return short ?? designUrl(project, design.id, run?.id);
 }
 
-/** A research run opens in its workspace in the research flow. */
-export function researchRunUrl(project: ProjectRef, runId: string): string {
-  return projectUrl(project, `/experiments?run=${encodeURIComponent(runId)}`);
-}
-
 /** Append query parameters to an address whether or not it already has a query string. */
 export function withStageQuery(baseHref: string, params: Record<string, string | null | undefined>): string {
   const entries = Object.entries(params).filter((entry): entry is [string, string] => Boolean(entry[1]));

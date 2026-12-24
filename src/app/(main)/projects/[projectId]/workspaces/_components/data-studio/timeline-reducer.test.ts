@@ -198,12 +198,10 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
         turn_id: "turn-1",
         role: "assistant",
         model: "stage-model",
-        mode: "together",
         text: "Work through the data stage",
       }),
     );
     expect(state.turnStatus).toBe("working");
-    expect(state.mode).toBe("together");
     expect(state.items).toHaveLength(1);
     expect(state.items[0]).toMatchObject({ kind: "user_message", text: "Work through the data stage" });
 
@@ -564,14 +562,13 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
     expect(state.chooseArtifacts.choices[0].chosen).toBe("openml:31");
   });
 
-  it("handles data-change approvals with impact previews, guided predictions, critic objects, and phase transitions", () => {
+  it("handles data-change approvals with impact previews, critic objects, and phase transitions", () => {
     let state = INITIAL_TIMELINE_STATE;
     state = reduceStudyRecord(
       state,
       makeRecord(1, "session.mode_changed", { session_id: "sess-9", from: "together", to: "guided" }),
     );
     expect(state.sessionId).toBe("sess-9");
-    expect(state.mode).toBe("guided");
 
     // Data-change approval with preview metrics
     state = reduceStudyRecord(
@@ -581,7 +578,6 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
         tool: "data_approve_step",
         why: "Convert two cc values to cu in",
         reason: "approval",
-        question: "What do you expect to happen?",
         arguments: { step_id: "s-42" },
         preview: {
           rows_changed: { n: 2 },
@@ -593,7 +589,6 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
       }),
     );
     const approval = state.items.find((i) => i.kind === "approval_request") as ApprovalRequestItem;
-    expect(approval.needsPrediction).toBe(true);
     expect(approval.artifactPhase).toBe("treat");
     expect(approval.preview?.metrics).toContainEqual({ label: "Cells changed", value: "2" });
     expect(approval.preview?.metrics).toContainEqual({ label: "Learns from data", value: "No (row-local)" });
@@ -816,5 +811,22 @@ describe("data.pre_seal_view", () => {
     const note = state.items.at(-1);
     expect(note).toMatchObject({ kind: "decision_note", tone: "warning", title: "Outcome seen before the seal" });
     expect(note && "detail" in note ? note.detail : "").toContain("churn was shown to 2 people");
+  });
+});
+
+describe("the platform's own turns", () => {
+  it("do not show their text as something the person wrote", () => {
+    const text = "[platform] The turn before was cut off, not finished. Go on from where it stopped.";
+    const records = [
+      makeRecord(1, "turn.started", { turn_id: "t1", role: "assistant", text }),
+      makeRecord(2, "user.message.queued", { text }),
+      makeRecord(3, "user.message.delivered", { text }),
+      makeRecord(4, "turn.started", { turn_id: "t2", role: "assistant", text: "Check the age column" }),
+    ];
+    const state = records.reduce(reduceStudyRecord, INITIAL_TIMELINE_STATE);
+    expect(state.turnStatus).toBe("working");
+    expect(state.items.filter((item) => item.kind === "user_message")).toMatchObject([
+      { text: "Check the age column" },
+    ]);
   });
 });

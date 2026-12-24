@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { packageVersionDetailQueryKey } from "@/hooks/use-dataset-packages";
-import { useDatasetVersionUsageQuery, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
+import { useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
 import {
   formatPackageVersionLabel,
   getPackageFileCount,
@@ -37,7 +37,7 @@ import { resolveVersionExploreAction } from "../explore/_components/explore-url"
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { formatSize, timeAgo } from "./dataset-format";
 import { PackageBadge } from "./dataset-package-badge";
-import { VersionHash, VersionRuns, VersionUploader } from "./dataset-version-integrity";
+import { VersionHash, VersionUploader } from "./dataset-version-integrity";
 import { LoadMore } from "./workspace-ui";
 
 /** What changed from the version before: rows gained or lost, columns added or dropped. */
@@ -90,8 +90,6 @@ export function DatasetHistory({
   const queryClient = useQueryClient();
   const query = useInfiniteDatasetVersions(projectId, dataset.id, { enabled: open });
   const versions = query.versions;
-  const usage = useDatasetVersionUsageQuery(projectId, dataset.id, { enabled: open });
-  const usageOf = (id: string) => usage.data?.data.find((item) => item.version_id === id);
   const latestId = dataset.latest_version?.id;
 
   return (
@@ -195,7 +193,6 @@ export function DatasetHistory({
                         createdAt={version.created_at}
                       />
                       <VersionHash hash={version.package_sha256 ?? version.sha256} />
-                      <VersionRuns projectId={projectId} usage={usageOf(version.id)} />
                       {delta.length > 0 && (
                         <ul className="mt-0.5 flex flex-wrap gap-1" aria-label="Changes from the version before">
                           {delta.map((item) => (

@@ -44,7 +44,6 @@ const session: AgentSessionItem = {
   role: "assistant",
   status: "idle",
   turn_id: null,
-  mode: "guided",
 };
 const timeout = new ApiError(0, "TIMEOUT", "Timed out");
 beforeEach(() => vi.clearAllMocks());
@@ -144,7 +143,7 @@ describe("HSW setup recovery", () => {
     vi.mocked(dswAgentChat.openSession).mockResolvedValue({ data: session } as never);
     vi.mocked(dswAgentChat.sendTurn).mockResolvedValue({ data: { turn_id: "t" } } as never);
     await startQuestionAgent("p", "ws", "run-b", { run, saved: {} }, vi.fn());
-    expect(dswAgentChat.openSession).toHaveBeenCalledWith("p", "ws", { mode: null, role: "assistant" }, "run-b");
+    expect(dswAgentChat.openSession).toHaveBeenCalledWith("p", "ws", { role: "assistant" }, "run-b");
     vi.mocked(dswAgentChat.listSessions).mockResolvedValue([{ ...session, id: "oldest" }, session]);
     await startQuestionAgent("p", "ws", "run-b", { run, saved: {} }, vi.fn());
     expect(dswAgentChat.sendTurn).toHaveBeenLastCalledWith("p", "ws", "newest", expect.any(String), "run-b");

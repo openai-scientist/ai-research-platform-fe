@@ -199,59 +199,6 @@ function SettingsBody() {
   );
 }
 
-/** The research flow: the topic composer, then earlier runs. */
-export function ExperimentsSkeleton() {
-  return (
-    <SkeletonStatus label="Loading research flow" className="flex flex-col gap-6">
-      <SectionHeader section="experiments" />
-      <div className="flex min-w-0 flex-col gap-5">
-        <div className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
-          <div className="flex flex-col gap-5 p-5 md:p-6">
-            <Skeleton className="h-3.5 w-32" />
-            <Skeleton className="h-7 w-3/4" />
-            <div className="grid gap-5 md:grid-cols-2">
-              <Skeleton className="h-16 w-full" />
-              <Skeleton className="h-16 w-full" />
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-              <Skeleton className="h-3.5 w-64 max-w-full" />
-              <Skeleton className="h-9 w-40" />
-            </div>
-          </div>
-          <div className="flex flex-col gap-3.5 border-t bg-muted/45 px-5 py-4.5 md:px-6">
-            <Skeleton className="h-3 w-28" />
-            <div className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
-              {keys(3).map((key) => (
-                <div key={key} className="grid grid-cols-[22px_minmax(0,1fr)] gap-2.5">
-                  <Skeleton className="size-[22px] rounded-full" />
-                  <div className="flex flex-col gap-1.5">
-                    <Skeleton className="h-4 w-1/2" />
-                    <Skeleton className="h-3 w-full" />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-        <Skeleton className="h-5 w-24" />
-        <div className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
-          {keys(3).map((key) => (
-            <div key={key} className="flex items-center gap-4 border-b px-4.5 py-3.5 last:border-0">
-              <Skeleton className="h-4 w-16" />
-              <Skeleton className="h-5 w-20 rounded-full" />
-              <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                <Skeleton className="h-4 w-1/2" />
-                <Skeleton className="h-3 w-1/3" />
-              </div>
-              <Skeleton className="hidden h-3 w-20 md:block" />
-            </div>
-          ))}
-        </div>
-      </div>
-    </SkeletonStatus>
-  );
-}
-
 const BODIES: Record<string, ReactNode> = {
   datasets: <DatasetsBody />,
   settings: <SettingsBody />,
@@ -260,7 +207,6 @@ const BODIES: Record<string, ReactNode> = {
 /** One section of the project, under its real heading. */
 export function SectionSkeleton({ section }: { section: string | undefined }) {
   const known = section !== undefined && Object.hasOwn(WORKSPACE_SECTIONS, section);
-  if (section === "experiments") return <ExperimentsSkeleton />;
   const header = known ? <SectionHeader section={section} /> : <Skeleton className="h-9 w-48" />;
   const label = known ? `Loading ${WORKSPACE_SECTIONS[section].title.toLowerCase()}` : "Loading page";
 

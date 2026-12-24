@@ -19,7 +19,6 @@ export const workspaceKeys = {
   preferenceLists: (id: string) => ["projects", "detail", id, "notification-preferences"] as const,
   activity: (id: string) => ["projects", "detail", id, "activity"] as const,
   spending: (id: string) => ["projects", "detail", id, "spending"] as const,
-  platformLimits: (id: string) => ["projects", "detail", id, "platform-limits"] as const,
   usage: (id: string, month?: string) => ["projects", "detail", id, "spending", "usage", month] as const,
   preferences: (id: string, userId: string) => ["projects", "detail", id, "notification-preferences", userId] as const,
 };
@@ -29,7 +28,6 @@ export const projectKeys = {
   list: (params?: ProjectListParams) => ["projects", "list", params] as const,
   details: () => ["projects", "detail"] as const,
   detail: (id: string) => ["projects", "detail", id] as const,
-  managerResearch: (id: string) => ["projects", "detail", id, "manager-research"] as const,
   memberLists: (id: string) => ["projects", "detail", id, "members"] as const,
   members: (id: string, params?: ListParams) => ["projects", "detail", id, "members", params] as const,
   fileLists: (id: string) => ["projects", "detail", id, "files"] as const,

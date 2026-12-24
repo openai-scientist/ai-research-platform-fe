@@ -1,4 +1,4 @@
-import type { DatasetVersionItem, DatasetVersionUsage } from "@/lib/api/services/fetch-datasets";
+import type { DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
 
 import type { WorkspaceSummary } from "./workspace-model";
 
@@ -26,15 +26,11 @@ const count = new Intl.NumberFormat("en-US");
 /**
  * The dataset lineage of a workspace: raw → intake → published versions.
  *
- * Backend gap: there is no lineage endpoint. Raw versions are real dataset versions (sha256, size, usage); the intake
+ * Backend gap: there is no lineage endpoint. Raw versions are real dataset versions (sha256, size); the intake
  * node is the workspace's own setup; each published node is a run that reached Handoff, and the pending node is the
  * run still working. Numbers follow that order, not a backend version number.
  */
-export function buildLineage(
-  summary: WorkspaceSummary,
-  versions: readonly DatasetVersionItem[],
-  usage: readonly DatasetVersionUsage[],
-): LineageNode[] {
+export function buildLineage(summary: WorkspaceSummary, versions: readonly DatasetVersionItem[]): LineageNode[] {
   const nodes: LineageNode[] = [];
   const oldestFirst = [...versions].sort((a, b) => a.version_number - b.version_number);
   const usedIn = summary.versionId ? oldestFirst.filter((v) => v.id === summary.versionId) : [];
@@ -55,7 +51,7 @@ export function buildLineage(
       change: previous
         ? `${count.format(version.row_count - previous.row_count)} rows vs v${previous.version_number}`
         : "First version",
-      usedBy: usage.find((u) => u.version_id === version.id)?.runs.map((run) => run.label ?? run.id) ?? [],
+      usedBy: version.id === summary.versionId ? summary.runs.map((run) => `Run ${run.tag}`) : [],
     });
     void index;
   });

@@ -14,7 +14,7 @@ import {
 
 import type { NotificationItem } from "@/lib/api/services/fetch-notifications";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { projectUrl, researchRunUrl } from "@/lib/projects/project-url";
+import { projectUrl } from "@/lib/projects/project-url";
 import { NotificationKind } from "@/types/enums";
 
 /** The note reads "approved", "changes requested: why" or "rejected: why". */
@@ -33,17 +33,14 @@ export function getNotificationContent(notification: NotificationItem) {
   const project = notification.project_name;
   const actor = notification.actor_display_name;
   const projectHref = projectUrl(projectRefOf(notification.project_id));
-  const runHref = notification.run_id
-    ? researchRunUrl(projectRefOf(notification.project_id), notification.run_id)
-    : `${projectHref}/experiments`;
 
   const datasetHref = notification.dataset_id
     ? `${projectHref}/datasets/${encodeURIComponent(notification.dataset_id)}`
     : `${projectHref}/datasets`;
   const named = notification.dataset_name ? `“${notification.dataset_name}”` : null;
 
-  // A handoff has no page of its own; it is decided and answered from the Needs you list.
-  const handoffHref = `${projectHref}/needs-you`;
+  // What waits for a person has no page of its own; it is decided and answered from the Needs you list.
+  const needsYouHref = `${projectHref}/needs-you`;
 
   switch (notification.kind) {
     case NotificationKind.BudgetWarning:
@@ -96,11 +93,11 @@ export function getNotificationContent(notification: NotificationItem) {
       return {
         icon: Workflow,
         text: `A research run in ${project} needs your decision.`,
-        href: runHref,
+        href: needsYouHref,
       };
     case NotificationKind.RunFinished:
       // Finished also includes failed and budget-exceeded runs; do not imply success.
-      return { icon: Flag, text: `A run in ${project} has finished.`, href: runHref };
+      return { icon: Flag, text: `A run in ${project} has finished.`, href: projectHref };
     case NotificationKind.DatasetPendingApproval:
       return {
         icon: ShieldCheck,
@@ -123,13 +120,13 @@ export function getNotificationContent(notification: NotificationItem) {
       return {
         icon: ArrowRightLeft,
         text: `${actor ?? "A member"} asked for a handoff in ${project} to be approved${notification.note ? `: ${notification.note}` : "."}`,
-        href: handoffHref,
+        href: needsYouHref,
       };
     case NotificationKind.LinkDecided:
       return {
         icon: ArrowRightLeft,
         text: `Your handoff request in ${project} ${handoffDecision(notification.note)}`,
-        href: handoffHref,
+        href: needsYouHref,
       };
     case NotificationKind.LinkAnswered: {
       const answer =
@@ -141,14 +138,14 @@ export function getNotificationContent(notification: NotificationItem) {
       return {
         icon: ArrowRightLeft,
         text: `${actor ?? "A member"} ${answer} an approved handoff in ${project}.`,
-        href: handoffHref,
+        href: needsYouHref,
       };
     }
     case NotificationKind.DesignSubmitted:
       return {
         icon: FlaskConical,
         text: `${actor ?? "A member"} submitted a design in ${project} for approval${notification.note ? `: ${notification.note}` : "."}`,
-        href: handoffHref,
+        href: needsYouHref,
       };
     case NotificationKind.DesignDecided: {
       const reason = notification.note?.startsWith("returned: ") ? notification.note.slice("returned: ".length) : null;
@@ -157,7 +154,7 @@ export function getNotificationContent(notification: NotificationItem) {
         text: reason
           ? `Your design in ${project} was returned: ${reason}`
           : `Your design in ${project} was approved and locked.`,
-        href: reason ? handoffHref : `${projectHref}/design`,
+        href: reason ? needsYouHref : `${projectHref}/design`,
       };
     }
     case NotificationKind.ApprovalRequested:
@@ -175,7 +172,7 @@ export function getNotificationContent(notification: NotificationItem) {
       return {
         icon: MessageSquare,
         text: actor ? `${actor} commented on a run in ${project}.` : `A run in ${project} has a new comment.`,
-        href: runHref,
+        href: projectHref,
       };
   }
 }

@@ -11,7 +11,6 @@ export interface NotificationItem {
   kind: NotificationKind;
   project_id: string;
   project_name: string;
-  run_id: string | null;
   /** The dataset a dataset notice is about; absent on a backend that predates approvals. */
   dataset_id?: string | null;
   dataset_name?: string | null;

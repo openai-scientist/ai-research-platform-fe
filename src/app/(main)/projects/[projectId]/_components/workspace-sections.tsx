@@ -35,12 +35,6 @@ export const WORKSPACE_SECTIONS: Record<
       "The Project Manager approves each plan before Execution runs it.",
     readOnlyDescription: "Read the project's experiment plans, their history and what each one commits to.",
   },
-  experiments: {
-    title: "Research flow",
-    description:
-      "One guided run takes a question from its scope to a set of hypotheses. To work on a single stage, open it in the menu, such as Data preparation or Hypothesis.",
-    readOnlyDescription: "Follow the project's research runs and read their results.",
-  },
   members: {
     title: "Members",
     description: "See who has access to this workspace and what role they play.",

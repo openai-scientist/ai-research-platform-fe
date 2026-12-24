@@ -27,14 +27,12 @@ export function AgentApproval({
   approval: ApprovalRequestItem;
   canWrite: boolean;
   submittingCallId: string | null;
-  onDecideApproval: (input: { callId: string; approve: boolean; prediction?: string; rejectReason?: string }) => void;
+  onDecideApproval: (input: { callId: string; approve: boolean; rejectReason?: string }) => void;
 }) {
-  const [prediction, setPrediction] = useState("");
   const [rejecting, setRejecting] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [pendingAction, setPendingAction] = useState<"approve" | "reject" | null>(null);
 
-  const predictionId = useId();
   const rejectReasonId = useId();
 
   const submitting = submittingCallId === approval.callId;
@@ -48,7 +46,7 @@ export function AgentApproval({
   const fromPhase = approval.preview?.fromPhase;
   const toPhase = approval.preview?.toPhase;
   const hasBudgetInfo = isBudget && (approval.doneList.length > 0 || Boolean(approval.nextTitle));
-  const approveDisabled = inputsDisabled || (approval.needsPrediction && !prediction.trim());
+  const approveDisabled = inputsDisabled;
   const showApproveSpinner = submitting && pendingAction !== "reject";
   const showRejectSpinner = submitting && pendingAction === "reject";
 
@@ -58,7 +56,6 @@ export function AgentApproval({
     onDecideApproval({
       callId: approval.callId,
       approve: true,
-      prediction: prediction.trim() || undefined,
     });
   };
 
@@ -134,25 +131,8 @@ export function AgentApproval({
         </div>
       )}
 
-      {(approval.needsPrediction || rejecting) && (
+      {rejecting && (
         <FieldGroup className="gap-2">
-          {approval.needsPrediction && (
-            <Field data-disabled={inputsDisabled || undefined}>
-              <FieldLabel htmlFor={predictionId} className="text-[11px] text-muted-foreground">
-                {approval.predictionPrompt?.trim() || "What do you expect to happen? (Guided mode)"}
-              </FieldLabel>
-              <Textarea
-                id={predictionId}
-                rows={2}
-                value={prediction}
-                disabled={inputsDisabled}
-                maxLength={4000}
-                placeholder="Write your expected outcome before approving…"
-                onChange={(event) => setPrediction(event.target.value)}
-                className="max-h-40 min-h-[68px] resize-y bg-background px-3 py-2 text-xs leading-relaxed"
-              />
-            </Field>
-          )}
           {rejecting && (
             <Field data-disabled={inputsDisabled || undefined}>
               <FieldLabel htmlFor={rejectReasonId} className="sr-only">

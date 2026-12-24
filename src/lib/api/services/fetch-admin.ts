@@ -1,6 +1,6 @@
 import type { PlatformRole } from "@/lib/auth/types";
 import { ApiError, type ApiResult } from "@/types/api";
-import type { RunStatus, UserStatus } from "@/types/enums";
+import type { UserStatus } from "@/types/enums";
 
 import apiService from "../core";
 import type { ListParams, TimeRangeParams } from "../types";
@@ -37,13 +37,9 @@ export interface ProjectUsageItem {
   project_id: string;
   project_name: string;
   archived: boolean;
-  run_count: number;
-  runs_by_status: Partial<Record<RunStatus, number>>;
-  /** Tokens (input and output) the counted runs used. */
+  /** Model tokens (input and output) the project used in the window. */
   tokens_used: number;
-  /** The sum of the counted runs' token budgets. */
-  token_budget: number;
-  last_run_at: string | null;
+  last_used_at: string | null;
   /** The active Project Managers, the owner first. Absent from a backend that does not send them yet. */
   managers?: ProjectManagerRef[];
 }
@@ -55,44 +51,18 @@ export interface ProjectManagerRef {
   avatar_url: string | null;
 }
 
-/** `q` searches project names; `from` and `to` choose which runs are counted. */
+/** `q` searches project names; `from` and `to` choose which usage is counted. */
 export interface ProjectUsageParams extends TimeRangeParams {
   q?: string;
 }
 
-/** What the PI is consulted about; the backend keeps one step limit per kind. */
-export const CONSULTATION_KINDS = ["charter", "stage_outcome", "failure", "close"] as const;
-export type ConsultationKind = (typeof CONSULTATION_KINDS)[number];
-
 /**
- * The platform's behaviour settings (`PlatformSettings` in the management service). Token fields count input and
- * output tokens. A save sends the whole object: the backend refuses unknown keys.
+ * The platform's settings (`PlatformSettings` in the management service). A save sends the whole object: the backend
+ * refuses unknown keys.
  */
 export interface PlatformSettings {
-  max_auto_revisions: number;
-  max_iterations: number;
-  max_rounds: number;
-  run_default_token_budget: number;
-  run_max_token_budget: number;
   allowed_signup_domains: string[];
-  max_active_runs_per_user: number;
-  max_active_runs_total: number;
-  user_monthly_token_limit: number;
-  platform_monthly_token_limit: number;
-  credits_per_million_tokens?: number;
-  release_share_max_days: number;
-  oversight_llm_timeout_seconds: number;
-  oversight_contact_email: string | null;
-  oversight_evalue_alpha: number;
-  oversight_pi_steps_by_kind: Record<ConsultationKind, number>;
-  oversight_pi_proposal_steps: number;
-  project_brief_chars: number;
-  project_lesson_min_runs: number;
-  max_active_runs_per_engine: number;
-  engine_run_retention_days: number;
-  sweep_engine_concurrency: number;
-  sweep_pass_seconds: number;
-  stage_finish_grace_seconds: number;
+  credits_per_million_tokens: number;
 }
 
 /** The JSON schema of the settings and the defaults the backend fills in. */

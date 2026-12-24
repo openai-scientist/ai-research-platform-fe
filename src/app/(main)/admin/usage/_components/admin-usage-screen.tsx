@@ -42,7 +42,7 @@ const RANGES = {
 
 type Range = keyof typeof RANGES | "custom";
 
-/** The time window of a range, by when the runs were created (UTC). */
+/** The time window of a range, by when the usage was recorded (UTC). */
 function rangeParams(range: Exclude<Range, "custom">): { from?: string; to?: string } {
   const now = new Date();
   if (range === "all") return {};
@@ -51,62 +51,6 @@ function rangeParams(range: Exclude<Range, "custom">): { from?: string; to?: str
   }
   const days = range === "30d" ? 30 : 90;
   return { from: new Date(now.getTime() - days * DAY_MS).toISOString() };
-}
-
-const STATUS_DOT: Record<string, string> = {
-  completed: "bg-emerald-500",
-  running: "bg-sky-500",
-  researching: "bg-sky-500",
-  data_ready: "bg-sky-500",
-  queued: "bg-amber-500",
-  pending: "bg-amber-500",
-  paused: "bg-amber-500",
-  awaiting_review: "bg-amber-500",
-  budget_exceeded: "bg-amber-500",
-  failed: "bg-destructive",
-  stopped: "bg-muted-foreground/60",
-  cancelled: "bg-muted-foreground/60",
-};
-
-const statusLabel = (status: string) => status.replaceAll("_", " ");
-
-function RunStatuses({ statuses }: { readonly statuses: ProjectUsageItem["runs_by_status"] }) {
-  const entries = Object.entries(statuses).filter(([, value]) => value);
-  if (entries.length === 0) return <span className="text-muted-foreground">—</span>;
-  return (
-    <span className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-      {entries.map(([status, value]) => (
-        <span key={status} className="inline-flex items-center gap-1.5 whitespace-nowrap">
-          <span
-            className={cn("size-1.5 rounded-full", STATUS_DOT[status] ?? "bg-muted-foreground")}
-            aria-hidden="true"
-          />
-          <span className="tabular-nums">{value}</span>
-          <span className="text-muted-foreground">{statusLabel(status)}</span>
-        </span>
-      ))}
-    </span>
-  );
-}
-
-function UsageBar({ used, budget }: { readonly used: number; readonly budget: number }) {
-  const share = budget ? used / budget : 0;
-  return (
-    <div className="flex min-w-40 flex-col gap-1.5">
-      <div className="flex items-baseline justify-between gap-2 text-sm tabular-nums">
-        <span className="font-medium">{compact.format(used)}</span>
-        <span className="text-muted-foreground text-xs">
-          of {compact.format(budget)} · {Math.round(share * 100)}%
-        </span>
-      </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-        <div
-          className={cn("h-full rounded-full", share >= 0.9 ? "bg-amber-500" : "bg-primary")}
-          style={{ width: `${Math.min(share, 1) * 100}%` }}
-        />
-      </div>
-    </div>
-  );
 }
 
 function Tile({ label, value, caption, loading }: { label: string; value: string; caption: string; loading: boolean }) {
@@ -310,8 +254,7 @@ export function AdminUsageScreen() {
 
   const all = totals.data?.data ?? [];
   const tokens = all.reduce((sum, item) => sum + item.tokens_used, 0);
-  const runs = all.reduce((sum, item) => sum + item.run_count, 0);
-  const active = all.filter((item) => item.run_count > 0).length;
+  const active = all.filter((item) => item.tokens_used > 0).length;
   const credits = typeof rate === "number" ? (tokens / 1_000_000) * rate : null;
   const partial = (totals.data?.meta.pagination?.total ?? 0) > all.length;
   const rows = usage.data?.data ?? [];
@@ -331,10 +274,10 @@ export function AdminUsageScreen() {
       value: credits === null ? "—" : compact.format(credits),
       caption: typeof rate === "number" ? `At ${compact.format(rate)} per 1M tokens` : "Credit rate not set",
     },
-    { label: "Runs", value: count.format(runs), caption: `In ${active} ${active === 1 ? "project" : "projects"}` },
+    { label: "Active projects", value: count.format(active), caption: "With token use" },
     {
-      label: "Average per run",
-      value: runs ? compact.format(tokens / runs) : "—",
+      label: "Average per project",
+      value: active ? compact.format(tokens / active) : "—",
       caption: "Tokens, input and output",
     },
   ];
@@ -343,7 +286,7 @@ export function AdminUsageScreen() {
     <div className="flex min-w-0 flex-col gap-4">
       <AdminPageHeader
         title="Usage & Cost"
-        description="Tokens and credits by project, counted by when each run started."
+        description="Tokens and credits by project, counted by when they were used."
         actions={
           <AdminRefresh
             busy={!enabled || usage.isFetching}
@@ -433,25 +376,24 @@ export function AdminUsageScreen() {
             <TableHeader>
               <TableRow>
                 <TableHead className="pl-4">Project</TableHead>
-                <TableHead className="text-right">Runs</TableHead>
-                <TableHead>Tokens used of budget</TableHead>
+                <TableHead className="text-right">Tokens</TableHead>
+                <TableHead className="hidden text-right sm:table-cell">Share</TableHead>
                 <TableHead className="text-right">Credits</TableHead>
-                <TableHead>Runs by status</TableHead>
-                <TableHead className="pr-4 text-right">Last run</TableHead>
+                <TableHead className="pr-4 text-right">Last used</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {(!enabled || usage.isPending) &&
                 ["a", "b", "c", "d", "e"].map((key) => (
                   <TableRow key={key}>
-                    <TableCell colSpan={6} className="px-4">
+                    <TableCell colSpan={5} className="px-4">
                       <Skeleton className="h-8 w-full" />
                     </TableCell>
                   </TableRow>
                 ))}
               {enabled && !usage.isPending && rows.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={6}>
+                  <TableCell colSpan={5}>
                     <Empty>
                       <EmptyHeader>
                         <EmptyTitle>{usage.isError ? "Usage is unavailable" : "No projects"}</EmptyTitle>
@@ -464,7 +406,7 @@ export function AdminUsageScreen() {
               {rows.map((item) => {
                 const manager = item.managers?.[0]?.display_name;
                 return (
-                  <TableRow key={item.project_id} className={cn(item.run_count === 0 && "text-muted-foreground")}>
+                  <TableRow key={item.project_id} className={cn(item.tokens_used === 0 && "text-muted-foreground")}>
                     <TableCell className="max-w-72 pl-4">
                       <div className="flex min-w-0 flex-col">
                         <span className="flex min-w-0 items-center gap-2">
@@ -480,25 +422,20 @@ export function AdminUsageScreen() {
                         {manager && <span className="truncate text-muted-foreground text-xs">{manager}</span>}
                       </div>
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{item.run_count}</TableCell>
-                    <TableCell>
-                      {item.run_count === 0 ? (
-                        <span className="text-muted-foreground">No runs</span>
-                      ) : (
-                        <UsageBar used={item.tokens_used} budget={item.token_budget} />
-                      )}
+                    <TableCell className="text-right font-medium tabular-nums" title={count.format(item.tokens_used)}>
+                      {item.tokens_used ? compact.format(item.tokens_used) : "—"}
+                    </TableCell>
+                    <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">
+                      {item.tokens_used && tokens ? `${Math.round((item.tokens_used / tokens) * 100)}%` : "—"}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {typeof rate === "number" && item.tokens_used
                         ? compact.format((item.tokens_used / 1_000_000) * rate)
                         : "—"}
                     </TableCell>
-                    <TableCell>
-                      <RunStatuses statuses={item.runs_by_status} />
-                    </TableCell>
                     <TableCell className="pr-4 text-right text-muted-foreground text-sm">
-                      {item.last_run_at ? (
-                        <span title={formatTimestamp(item.last_run_at)}>{timeAgo(item.last_run_at)}</span>
+                      {item.last_used_at ? (
+                        <span title={formatTimestamp(item.last_used_at)}>{timeAgo(item.last_used_at)}</span>
                       ) : (
                         "—"
                       )}

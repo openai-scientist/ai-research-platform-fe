@@ -422,7 +422,6 @@ export function TimelineFixture({ scene }: { scene: string }) {
           version: "Fixture v1",
           sealed: false,
           locks: [],
-          review: "Fixture",
           pending: scene === "decision" && !answered ? 1 : 0,
         }}
         activeDecision={

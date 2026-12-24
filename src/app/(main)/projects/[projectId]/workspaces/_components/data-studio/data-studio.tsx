@@ -9,6 +9,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 
+import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -26,7 +27,7 @@ import {
 import { invalidateDswWorkspace, useDswHandoffQuery, useDswProgressQuery } from "@/hooks/use-dsw-workflow";
 import { useWorkspaceAgent } from "@/hooks/use-workspace-agent";
 import { useCreateWorkspaceMutation, workspacesKey } from "@/hooks/use-workspaces-query";
-import { type AgentMode, dswAgentChat, dswProgressPhase, ensureWorkspaceOpened } from "@/lib/api/services/dsw";
+import { dswAgentChat, dswProgressPhase, ensureWorkspaceOpened } from "@/lib/api/services/dsw";
 import { type DataJob, fetchDataAsk, formatJobErrorMessage, jobErrorCode } from "@/lib/api/services/fetch-data-ask";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
@@ -78,21 +79,6 @@ import type { DerivedPhaseState, WorkflowPhaseKey } from "./workflow/types";
 import { rememberSeal, saveSetupNote } from "./workspace-adapter";
 import { isRunPhase } from "./workspace-model";
 import { useOpenDecisions, WorkspaceTimeline } from "./workspace-timeline";
-
-const DSW_REVIEW_MODE_META: Record<AgentMode, { label: string; detail: string }> = {
-  guided: {
-    label: "Guided",
-    detail: "Review the evidence and approve each change before it applies to your data.",
-  },
-  together: {
-    label: "Together",
-    detail: "The agent fixes formats and values with evidence. You review higher-risk changes.",
-  },
-  auto: {
-    label: "Auto",
-    detail: "The agent applies permitted changes and asks only when policy requires confirmation.",
-  },
-};
 
 type OptimisticTimelineItem = TimelineItem & { afterSeq?: number };
 
@@ -343,6 +329,7 @@ export function DataStudio({
   const datasetInfo = useWorkspaceDatasetInfo(projectId, handoff.data, checked && !progressBroken, schemaQuery.data);
 
   // Live workspace agent session & SSE Study Record timeline
+  const gate = useRunAnswerGate();
   const agent = useWorkspaceAgent({
     projectId,
     workspaceId: workspace.id,
@@ -697,6 +684,7 @@ export function DataStudio({
         toast.error("Complete the current step before continuing.");
         return;
       }
+      if (!(await gate.confirm(`move on to ${PHASE_META_BY_KEY[targetPhase].title}`))) return;
       setAdvancingPhase(true);
       try {
         await dswProgressPhase.changePhase(
@@ -725,6 +713,7 @@ export function DataStudio({
       published,
       dswActiveRunId,
       dswProgress.data,
+      gate.confirm,
       handleFollowAgent,
       projectId,
       queryClient,
@@ -1147,14 +1136,7 @@ export function DataStudio({
           onUploadDataset={!isAsk && canWrite && activePhaseKey === "choose" ? () => openAddData("upload") : undefined}
           extraControls={
             isAsk || isChatTab ? undefined : (
-              <AgentControls
-                inline
-                canWrite={canWrite}
-                agentMode={agent.mode}
-                onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
-                sealControl={sealControl}
-                onOpenSeal={handleOpenSeal}
-              />
+              <AgentControls inline canWrite={canWrite} sealControl={sealControl} onOpenSeal={handleOpenSeal} />
             )
           }
           onSubmit={async (displayText, attachedContext) => {
@@ -1175,7 +1157,7 @@ export function DataStudio({
                 });
                 recordStart(fork.id);
                 href = workspaceUrl(projectRefOf(projectId), fork.id);
-                const { data: session } = await dswAgentChat.openSession(projectId, fork.id, { mode: agent.mode });
+                const { data: session } = await dswAgentChat.openSession(projectId, fork.id);
                 await dswAgentChat.sendTurn(
                   projectId,
                   fork.id,
@@ -1197,14 +1179,18 @@ export function DataStudio({
               return;
             }
             if (composerMode === "change") {
-              if (openAsk) void agent.answerAsk(openAsk.callId, { response: "clarify", answer: text });
-              setMode("guide");
-              return;
+              if (!openAsk) return setMode("guide");
+              return agent.answerAsk(openAsk.callId, { response: "clarify", answer: text }).then((sent) => {
+                if (sent) setMode("guide");
+                return sent;
+              });
             }
             if (composerMode === "answer") {
-              if (openAsk) void agent.answerAsk(openAsk.callId, { response: "answer", answer: text });
-              setMode("guide");
-              return;
+              if (!openAsk) return setMode("guide");
+              return agent.answerAsk(openAsk.callId, { response: "answer", answer: text }).then((sent) => {
+                if (sent) setMode("guide");
+                return sent;
+              });
             }
             if (composerMode === "guide" && !openAsk && !openApproval && !hasPendingApproval) {
               const now = monotonicIso([
@@ -1256,7 +1242,6 @@ export function DataStudio({
         })}
         header={
           <RunBar
-            variant="dsw"
             runLabel={runLabel}
             title={runTitle}
             status={runBarStatus}
@@ -1264,9 +1249,6 @@ export function DataStudio({
             galleryHref={galleryHref}
             backLabel="Data preparation"
             starter={runStartedBy && <RunStarter projectId={projectId} starterId={runStartedBy} />}
-            agentMode={agent.mode}
-            onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
-            canWrite={canWrite}
           />
         }
         aside={
@@ -1313,8 +1295,6 @@ export function DataStudio({
               sealed,
               locks: [],
               rules: summarizeBindingConstraints(sheetController.constraints, sealed),
-              review: DSW_REVIEW_MODE_META[agent.mode].label,
-              reviewDetail: DSW_REVIEW_MODE_META[agent.mode].detail,
               pending,
             }}
           />

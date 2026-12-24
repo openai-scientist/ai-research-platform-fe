@@ -288,7 +288,6 @@ export function CreateWorkspaceDialog({
           : "Work through the data stage";
         try {
           const { data: session } = await dswAgentChat.openSession(projectId, createdWorkspace.id, {
-            mode: "together",
             role: "assistant",
           });
           await dswAgentChat.sendTurn(projectId, createdWorkspace.id, session.id, initialPrompt);

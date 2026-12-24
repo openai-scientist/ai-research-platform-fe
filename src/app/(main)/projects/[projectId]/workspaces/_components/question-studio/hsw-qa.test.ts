@@ -31,8 +31,6 @@ const approval: ApprovalRequestItem = {
   title: "Move to 09 Handoff",
   why: "Review is required",
   reason: "approval",
-  needsPrediction: false,
-  predictionPrompt: null,
   preview: parseApprovalPreview({ from: "critique", to: "handoff" }),
   doneList: [],
   nextTitle: null,

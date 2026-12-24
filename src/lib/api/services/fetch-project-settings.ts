@@ -6,7 +6,6 @@ import { projectPath } from "../request";
 export const SETTINGS_SECTIONS = [
   "general",
   "access",
-  "runs",
   "models",
   "literature",
   "review",

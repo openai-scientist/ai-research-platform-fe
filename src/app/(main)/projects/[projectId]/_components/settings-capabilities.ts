@@ -3,7 +3,6 @@ export type Capabilities = Record<string, { supported: boolean; reason_code: str
 
 /** Tabs that hold only project settings. Other tabs (General, Members, Integrations and so on) have more than that. */
 const SETTINGS_ONLY_TABS: Record<string, string> = {
-  runs: "runs",
   review: "review",
   data: "data",
 };

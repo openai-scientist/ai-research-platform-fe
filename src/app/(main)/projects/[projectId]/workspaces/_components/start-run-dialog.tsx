@@ -49,7 +49,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useWorkspaceSchemaQuery } from "@/hooks/use-data-studio";
 import { useInfiniteDatasets, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
 import { invalidateWorkspaceConfig } from "@/hooks/use-workspace-configuration";
-import { dswHandoff, isAgentMode } from "@/lib/api/services/dsw";
+import { dswHandoff } from "@/lib/api/services/dsw";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { type ProjectWorkspace, WORKSPACE_KIND_INFO, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import {
@@ -123,50 +123,14 @@ const AIM_OPTIONS: readonly {
   },
 ];
 
-const DATA_MODE_HINTS = {
-  guided: "Approve each decision and data change.",
-  together: "Review key decisions and higher-risk changes.",
-  auto: "Pause only for required approvals.",
-} as const;
-
-const QUESTION_MODE_HINTS: Record<NonNullable<RunStart["mode"]>, string> = {
-  guided: "Stops before every agent decision for your sign-off.",
-  together: "Runs routine work automatically; pauses at key research checkpoints.",
-  auto: "Runs straight through and pauses only for required policy gates.",
-};
-
-const MODE_OPTIONS: readonly {
-  value: NonNullable<RunStart["mode"]>;
-  label: string;
-  description: string;
-  recommended?: boolean;
-}[] = [
-  {
-    value: "guided",
-    label: "Guided",
-    description: "Stops before every agent decision and data change for your sign-off.",
-  },
-  {
-    value: "together",
-    label: "Together",
-    description: "Handles routine checks automatically; pauses for higher-risk changes and key decisions.",
-    recommended: true,
-  },
-  {
-    value: "auto",
-    label: "Auto",
-    description: "Runs straight through and pauses only for policy gates. Every step remains logged.",
-  },
-];
-
-const QUESTION_PHASES: readonly { key: QuestionPhaseKey; title: string; togetherStop: boolean }[] = [
-  { key: "context", title: "Context", togetherStop: false },
-  { key: "question", title: "Question", togetherStop: true },
-  { key: "literature", title: "Literature", togetherStop: false },
-  { key: "synthesis", title: "Synthesis", togetherStop: false },
-  { key: "hypothesis", title: "Hypothesis", togetherStop: true },
-  { key: "critique", title: "Critique", togetherStop: false },
-  { key: "handoff", title: "Handoff", togetherStop: true },
+const QUESTION_PHASES: readonly { key: QuestionPhaseKey; title: string }[] = [
+  { key: "context", title: "Context" },
+  { key: "question", title: "Question" },
+  { key: "literature", title: "Literature" },
+  { key: "synthesis", title: "Synthesis" },
+  { key: "hypothesis", title: "Hypothesis" },
+  { key: "critique", title: "Critique" },
+  { key: "handoff", title: "Handoff" },
 ];
 
 function formatRunNumber(number: number): string {
@@ -382,14 +346,6 @@ export function StartRunDialog({
   const draftFinished = useRef(false);
   const [recoveryRuns, setRecoveryRuns] = useState<StageRun[]>([]);
   const [recoveryRunId, setRecoveryRunId] = useState("");
-  const workspaceConfig = useQuery({
-    queryKey: ["hsw-setup-mode", projectId, workspace.id],
-    queryFn: ({ signal }) => workspaceConfigurationApi.get(projectId, workspace.id, signal),
-    enabled: open && isQuestion,
-  });
-  const configuredMode = workspaceConfig.data?.data.settings.find((setting) => setting.key === "agent.mode")?.value;
-  const inheritedMode = isAgentMode(configuredMode) ? configuredMode : null;
-
   const datasets = useInfiniteDatasets(projectId, { enabled: open && isData });
   const linksQuery = useQuery({
     queryKey: ["project-links", projectId],
@@ -428,26 +384,6 @@ export function StartRunDialog({
   const [answerA, setAnswerA] = useState(draft?.answerA ?? "");
   const [answerB, setAnswerB] = useState(draft?.answerB ?? "");
   const [selectedLinkId, setSelectedLinkId] = useState(draft?.selectedLinkId ?? "");
-  const [questionMode, setQuestionMode] = useState<NonNullable<RunStart["mode"]> | null>(
-    draft?.mode && isAgentMode(draft.mode) ? draft.mode : null,
-  );
-  const questionModeTouched = useRef(Boolean(draft?.mode && isAgentMode(draft.mode)));
-  const [mode, setMode] = useState<NonNullable<RunStart["mode"]>>("together");
-
-  useEffect(() => {
-    if (!open || !isQuestion) return;
-    if (!questionModeTouched.current && inheritedMode) {
-      setQuestionMode(inheritedMode);
-    }
-  }, [inheritedMode, isQuestion, open]);
-
-  useEffect(() => {
-    if (!open || !isQuestion || !workspaceConfig.isError) return;
-    toast.error("Could not load the current workspace mode.", {
-      id: `hsw-setup-mode-error-${workspace.id}`,
-      description: "Choose a mode explicitly, or start without choosing one to keep the current workspace setting.",
-    });
-  }, [isQuestion, open, workspace.id, workspaceConfig.isError]);
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const [previewBusy, setPreviewBusy] = useState(false);
@@ -471,9 +407,8 @@ export function StartRunDialog({
       questionSource: "dsw_link",
       selectedLinkId,
       publicSources: "propose_first",
-      mode: questionMode,
     }),
-    [step, title, purpose, initialQuestion, researchScope, decisionUse, answerA, answerB, selectedLinkId, questionMode],
+    [step, title, purpose, initialQuestion, researchScope, decisionUse, answerA, answerB, selectedLinkId],
   );
   const checkpoint = () => {
     if (isQuestion && !draftFinished.current)
@@ -650,11 +585,8 @@ export function StartRunDialog({
     setSplit(defaultSplit);
     setOutcome("");
     setSelectedLinkId("");
-    setQuestionMode(inheritedMode);
-    questionModeTouched.current = false;
-    setMode("together");
     setPreview(null);
-  }, [draftKey, inheritedMode, isQuestion]);
+  }, [draftKey, isQuestion]);
 
   const trackedQuestionRun = useMemo(() => {
     if (!isQuestion || !createdQuestionRun) return null;
@@ -898,11 +830,9 @@ export function StartRunDialog({
   const buildBody = (): RunStart | null => {
     if (hasWizard && !steps.every((_, index) => validateStep(index))) return null;
     if (isQuestion) {
-      const modeField = questionMode ? { mode: questionMode } : {};
       return {
         title: title.trim(),
         purpose: purpose.trim() || undefined,
-        ...modeField,
         question_link_id: selectedLinkId,
       };
     }
@@ -933,7 +863,6 @@ export function StartRunDialog({
               column: splitMeta?.needsColumn ? split.column : undefined,
             }
           : undefined,
-      mode,
       until: "handoff",
     };
   };
@@ -978,10 +907,6 @@ export function StartRunDialog({
           questionSetup.current.run = run;
           setCreatedQuestionRun(run);
           onOpenChange(false);
-          if (request.mode) {
-            void client.invalidateQueries({ queryKey: ["hsw-setup-mode", projectId, workspace.id] });
-            void invalidateWorkspaceConfig(client, projectId, workspace.id);
-          }
           let savingStep = "research problem";
           try {
             const intake = {
@@ -1126,21 +1051,7 @@ export function StartRunDialog({
   const stageInfo = WORKSPACE_KIND_INFO[workspace.kind as WorkspaceKind];
   const isFinalStep = !hasWizard || step === steps.length - 1;
   const aimMeta = AIM_OPTIONS.find((item) => item.value === aim) ?? AIM_OPTIONS[0];
-  const modeMeta = MODE_OPTIONS.find((item) => item.value === mode) ?? MODE_OPTIONS[1];
 
-  const effectiveQuestionMode = questionMode ?? inheritedMode;
-  const questionPlan = QUESTION_PHASES.map((phase) => ({
-    ...phase,
-    stop: effectiveQuestionMode === "guided" ? true : effectiveQuestionMode === "together" ? phase.togetherStop : false,
-  }));
-  const questionStopCount = questionPlan.filter((phase) => phase.stop).length;
-  const questionModeLocked = busy || Boolean(createdQuestionRun) || Boolean(questionSetup.current.creation);
-  const inheritedModeLabel = inheritedMode
-    ? (MODE_OPTIONS.find((option) => option.value === inheritedMode)?.label ?? inheritedMode)
-    : null;
-  const selectedQuestionModeLabel = questionMode
-    ? (MODE_OPTIONS.find((option) => option.value === questionMode)?.label ?? questionMode)
-    : null;
   const mainDialogOpen = open && addDataTab === null;
 
   return (
@@ -1615,62 +1526,6 @@ export function StartRunDialog({
                         )}
                       </Field>
                     )}
-
-                    <Field>
-                      <FieldLabel id="data-run-mode-label">Agent mode</FieldLabel>
-                      <RadioGroup
-                        aria-labelledby="data-run-mode-label"
-                        value={mode}
-                        onValueChange={(value) => {
-                          setMode(value as NonNullable<RunStart["mode"]>);
-                          setPreview(null);
-                        }}
-                        disabled={busy}
-                        className="grid gap-2.5 sm:grid-cols-3"
-                      >
-                        {MODE_OPTIONS.map((opt) => {
-                          const hint = DATA_MODE_HINTS[opt.value];
-                          const selected = mode === opt.value;
-                          const selectedTone =
-                            opt.value === "guided"
-                              ? "border-sky-500/50 bg-sky-500/[0.05] ring-1 ring-sky-500/20 dark:border-sky-400/50"
-                              : opt.value === "together"
-                                ? "border-teal-600/50 bg-teal-500/[0.05] ring-1 ring-teal-600/20 dark:border-teal-400/50"
-                                : "border-amber-500/50 bg-amber-500/[0.05] ring-1 ring-amber-500/20 dark:border-amber-400/50";
-                          const dotTone =
-                            opt.value === "guided"
-                              ? "bg-sky-500"
-                              : opt.value === "together"
-                                ? "bg-teal-600 dark:bg-teal-400"
-                                : "bg-amber-500";
-                          return (
-                            <label
-                              key={opt.value}
-                              htmlFor={`data-mode-${opt.value}`}
-                              className={cn(
-                                "relative flex cursor-pointer flex-col gap-1.5 rounded-xl border p-3 transition-colors hover:bg-muted/50",
-                                selected && selectedTone,
-                              )}
-                            >
-                              {opt.recommended && (
-                                <Badge
-                                  variant="outline"
-                                  className="absolute -top-2 right-3 h-4 border-teal-600/30 bg-background px-1.5 text-[10px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-                                >
-                                  Recommended
-                                </Badge>
-                              )}
-                              <span className="flex items-center gap-2 font-semibold text-sm">
-                                <span className={cn("size-2 shrink-0 rounded-full", dotTone)} aria-hidden />
-                                {opt.label}
-                                <RadioGroupItem id={`data-mode-${opt.value}`} value={opt.value} className="ml-auto" />
-                              </span>
-                              <span className="text-muted-foreground text-xs leading-snug">{hint}</span>
-                            </label>
-                          );
-                        })}
-                      </RadioGroup>
-                    </Field>
                   </>
                 )}
 
@@ -1698,9 +1553,6 @@ export function StartRunDialog({
                           </code>
                         </span>
                       )}
-                      <span className="text-muted-foreground">
-                        Agent: <strong className="font-medium text-foreground">{modeMeta.label}</strong>
-                      </span>
                     </div>
 
                     {aim === "predict_or_test" && outcome.trim() && (
@@ -2181,123 +2033,6 @@ export function StartRunDialog({
                         )}
                       </dl>
                     </section>
-                    <Field>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <FieldLabel id="question-run-mode-label">Workspace agent mode</FieldLabel>
-                        <div className="flex items-center gap-1.5">
-                          <Badge variant="outline" className="h-5 px-2 font-normal text-[10.5px] text-muted-foreground">
-                            Shared workspace setting
-                          </Badge>
-                          {workspaceConfig.isError && (
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="outline"
-                              disabled={workspaceConfig.isFetching}
-                              onClick={() => void workspaceConfig.refetch()}
-                              className="h-6 gap-1 text-[11px]"
-                            >
-                              <RefreshCw
-                                className={cn("size-3", workspaceConfig.isFetching && "animate-spin")}
-                                aria-hidden
-                              />
-                              Retry
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-
-                      {workspaceConfig.isPending && !questionMode ? (
-                        <div
-                          className="mt-1 grid gap-2.5 sm:grid-cols-3"
-                          role="status"
-                          aria-label="Loading workspace mode"
-                        >
-                          {[0, 1, 2].map((idx) => (
-                            <Skeleton key={idx} className="h-24 w-full rounded-xl" />
-                          ))}
-                        </div>
-                      ) : (
-                        <RadioGroup
-                          aria-labelledby="question-run-mode-label"
-                          value={questionMode ?? ""}
-                          onValueChange={(value) => {
-                            if (!isAgentMode(value)) return;
-                            questionModeTouched.current = true;
-                            setQuestionMode(value);
-                          }}
-                          disabled={questionModeLocked}
-                          className="mt-1 grid gap-2.5 sm:grid-cols-3"
-                        >
-                          {MODE_OPTIONS.map((opt) => {
-                            const hint = QUESTION_MODE_HINTS[opt.value];
-                            const selected = questionMode === opt.value;
-                            const isCurrent = inheritedMode === opt.value;
-                            const selectedTone =
-                              opt.value === "guided"
-                                ? "border-sky-500/50 bg-sky-500/[0.05] ring-1 ring-sky-500/20 dark:border-sky-400/50"
-                                : opt.value === "together"
-                                  ? "border-teal-600/50 bg-teal-500/[0.05] ring-1 ring-teal-600/20 dark:border-teal-400/50"
-                                  : "border-amber-500/50 bg-amber-500/[0.05] ring-1 ring-amber-500/20 dark:border-amber-400/50";
-                            const dotTone =
-                              opt.value === "guided"
-                                ? "bg-sky-500"
-                                : opt.value === "together"
-                                  ? "bg-teal-600 dark:bg-teal-400"
-                                  : "bg-amber-500";
-                            return (
-                              <label
-                                key={opt.value}
-                                htmlFor={`question-mode-${opt.value}`}
-                                className={cn(
-                                  "relative flex flex-col gap-1.5 rounded-xl border p-3 transition-colors",
-                                  questionModeLocked
-                                    ? "cursor-not-allowed opacity-70"
-                                    : "cursor-pointer hover:bg-muted/50",
-                                  selected && selectedTone,
-                                )}
-                              >
-                                {isCurrent ? (
-                                  <Badge
-                                    variant="outline"
-                                    className="absolute -top-2 right-3 h-4 border-border bg-background px-1.5 text-[10px] text-muted-foreground"
-                                  >
-                                    Current
-                                  </Badge>
-                                ) : opt.recommended ? (
-                                  <Badge
-                                    variant="outline"
-                                    className="absolute -top-2 right-3 h-4 border-teal-600/30 bg-background px-1.5 text-[10px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-                                  >
-                                    Recommended
-                                  </Badge>
-                                ) : null}
-                                <span className="flex items-center gap-2 font-semibold text-sm">
-                                  <span className={cn("size-2 shrink-0 rounded-full", dotTone)} aria-hidden />
-                                  {opt.label}
-                                  <RadioGroupItem
-                                    id={`question-mode-${opt.value}`}
-                                    value={opt.value}
-                                    className="ml-auto"
-                                  />
-                                </span>
-                                <span className="text-muted-foreground text-xs leading-snug">{hint}</span>
-                              </label>
-                            );
-                          })}
-                        </RadioGroup>
-                      )}
-
-                      <FieldDescription className="text-xs leading-relaxed">
-                        {questionModeLocked
-                          ? "Run already created. Retrying setup keeps the mode saved with this run."
-                          : workspaceConfig.isError && !questionMode
-                            ? "Current workspace mode is unavailable. Select a mode to update this workspace, or start without selecting one to keep the existing setting."
-                            : selectedQuestionModeLabel && inheritedModeLabel && questionMode !== inheritedMode
-                              ? `Mode is shared across this workspace. Starting this run updates the workspace mode from ${inheritedModeLabel} to ${selectedQuestionModeLabel} for later runs and sessions; running sessions keep their existing gates.`
-                              : "Mode is shared across this workspace, not isolated to a single run. Changing it updates later runs and sessions; running sessions keep their existing gates."}
-                      </FieldDescription>
-                    </Field>
                     <Collapsible className="rounded-xl border">
                       <CollapsibleTrigger asChild>
                         <button
@@ -2314,40 +2049,16 @@ export function StartRunDialog({
                       <CollapsibleContent className="px-4 pb-4">
                         <section aria-label="Run plan" className="flex flex-col gap-2">
                           <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="font-semibold text-foreground">7-phase execution plan</span>
-                            <span className="text-muted-foreground">
-                              {!effectiveQuestionMode
-                                ? "Follows workspace mode"
-                                : questionStopCount
-                                  ? `${questionStopCount} checkpoint${questionStopCount > 1 ? "s" : ""}`
-                                  : "Policy gates only"}
-                            </span>
+                            <span className="font-semibold text-foreground">The seven phases</span>
                           </div>
 
                           <ol className="divide-y rounded-xl border bg-card px-3.5">
-                            {questionPlan.map((phase, index) => (
+                            {QUESTION_PHASES.map((phase, index) => (
                               <li key={phase.key} className="flex items-center gap-3 py-2 text-xs">
                                 <span className="w-5 font-mono text-[11px] text-muted-foreground tabular-nums">
                                   {String(index + 1).padStart(2, "0")}
                                 </span>
                                 <span className="min-w-0 flex-1 font-medium text-foreground">{phase.title}</span>
-                                {phase.stop ? (
-                                  <Badge
-                                    variant="secondary"
-                                    className="h-5 bg-amber-500/15 text-[10.5px] text-amber-800 dark:text-amber-300"
-                                  >
-                                    <Flag data-icon="inline-start" className="size-3" />
-                                    Stops for you
-                                  </Badge>
-                                ) : (
-                                  <span className="text-[11px] text-muted-foreground">
-                                    {effectiveQuestionMode === "auto"
-                                      ? "Policy gates only"
-                                      : effectiveQuestionMode
-                                        ? "Runs on its own"
-                                        : "Follows workspace mode"}
-                                  </span>
-                                )}
                               </li>
                             ))}
                           </ol>

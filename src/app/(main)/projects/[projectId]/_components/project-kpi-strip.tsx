@@ -165,7 +165,7 @@ export function ProjectKpiStrip({
         )}
       >
         <KpiCell
-          href={dashboard.runsHref ?? `${baseUrl}/experiments`}
+          href={dashboard.runsHref}
           icon={FlaskConical}
           label="Research runs"
           tone="bg-muted text-muted-foreground"

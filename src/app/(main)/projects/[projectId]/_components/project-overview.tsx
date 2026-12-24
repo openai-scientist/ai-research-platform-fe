@@ -2,14 +2,12 @@
 
 import Link from "next/link";
 
-import { cn } from "cn";
 import { MessageCircleQuestionMark, RotateCcw, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { useApiQuery } from "@/hooks/use-api";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
-import { useManagerResearchQuery } from "@/hooks/use-manager-query";
 import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import { workspaceKeys } from "@/lib/api/query-keys";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
@@ -21,7 +19,6 @@ import { ProjectStatus } from "@/types/enums";
 
 import { ProjectStatusBadge } from "../../_components/project-status-badge";
 import { useProjectInbox } from "../workspaces/_components/data-studio/use-project-inbox";
-import { BudgetUsageCard } from "./budget-usage-card";
 import { ExperimentActivityCard } from "./experiment-activity-card";
 import { GettingStartedCard } from "./getting-started-card";
 import { toManagerDashboard } from "./manager-dashboard-data";
@@ -33,7 +30,6 @@ import { OverviewBodySkeleton } from "./workspace-skeletons";
 
 export function ProjectOverview({ project: initialProject }: { readonly project: ProjectItem }) {
   const projectQuery = useProjectDetailQuery(initialProject.id);
-  const research = useManagerResearchQuery(initialProject.id);
   const history = useApiQuery(["stage-history", initialProject.id], (signal) =>
     stageRuns.history(initialProject.id, signal),
   );
@@ -101,7 +97,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
     </div>
   );
 
-  if (research.isPending || history.isPending) {
+  if (history.isPending) {
     return (
       <div className="flex flex-col gap-6">
         {header}
@@ -109,7 +105,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
       </div>
     );
   }
-  if (!research.data || !history.data) {
+  if (!history.data) {
     return (
       <div className="flex flex-col gap-6">
         {header}
@@ -118,11 +114,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
             <EmptyTitle>Project overview</EmptyTitle>
           </EmptyHeader>
           <EmptyContent>
-            <Button
-              variant="outline"
-              onClick={() => void Promise.all([research.refetch(), history.refetch()])}
-              disabled={research.isFetching || history.isFetching}
-            >
+            <Button variant="outline" onClick={() => void history.refetch()} disabled={history.isFetching}>
               Reload overview
             </Button>
           </EmptyContent>
@@ -130,7 +122,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
       </div>
     );
   }
-  const dashboard = toManagerDashboard(project, research.data, {
+  const dashboard = toManagerDashboard(project, {
     runs: history.data.data,
     waitingRunIds: new Set(
       inbox.items
@@ -143,8 +135,6 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
     pausedRunIds: new Set(inbox.pausedRuns.filter((run) => run.mine).map((run) => run.id)),
   });
   const runsHref = dashboard.runsHref ?? stageUrl(project, "question");
-  // Runs of the stages have no budget of their own, so there is nothing to show beside the chart.
-  const showBudget = dashboard.latestRunBudget !== null;
 
   return (
     <div className="flex flex-col gap-6">
@@ -160,19 +150,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
         spending={spendingUsage}
       />
 
-      <div className="grid gap-4 xl:grid-cols-3">
-        <div className={cn("min-w-0", showBudget ? "xl:col-span-2" : "xl:col-span-3")}>
-          <ExperimentActivityCard activity={dashboard.experimentActivity} />
-        </div>
-        {showBudget && (
-          <BudgetUsageCard
-            budgets={dashboard.budgets}
-            latestRun={dashboard.latestRunBudget}
-            live
-            settingsHref={access.canAccessSettings ? `${baseUrl}/settings?tab=spending` : undefined}
-          />
-        )}
-      </div>
+      <ExperimentActivityCard activity={dashboard.experimentActivity} />
 
       <div className="grid gap-4 xl:grid-cols-3">
         <div className="flex min-w-0 flex-col gap-4 xl:col-span-2">

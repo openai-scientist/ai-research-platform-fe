@@ -34,9 +34,8 @@ function rangeDates(range: Range): { from?: string; to?: string } {
 }
 
 /**
- * The admin's first screen: what needs attention, the platform's research activity, and where tokens go.
- * Request telemetry lives on System Health; this page reads the projects section, which holds the run and
- * project figures.
+ * The admin's first screen: the platform's projects and where tokens go. Request telemetry lives on System Health; this
+ * page reads the projects section, which holds the project figures.
  */
 export function AdminOverview() {
   const { enabled } = useAdminAccess();
@@ -50,7 +49,7 @@ export function AdminOverview() {
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
         title="Overview"
-        description="What needs attention, how research is going, and where tokens are spent."
+        description="How many projects are active, and where tokens are spent."
         actions={
           <>
             <Tabs

@@ -6,6 +6,7 @@ import { cn } from "cn";
 import { ArrowRight, ChevronRight } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
+import { RunAnswerNotice } from "@/components/run-answer-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -499,10 +500,9 @@ export function ComposerDecisionDock({
     callId: string,
     payload: { response: "choose" | "answer" | "clarify"; answer: string } | { response: "delegate" | "defer" },
   ) => void;
-  onDecideApproval: (input: { callId: string; approve: boolean; prediction?: string; rejectReason?: string }) => void;
+  onDecideApproval: (input: { callId: string; approve: boolean; rejectReason?: string }) => void;
   composer: ReactNode;
 }) {
-  const [prediction, setPrediction] = useState("");
   const [rejecting, setRejecting] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [customAnswer, setCustomAnswer] = useState({ id: "", text: "" });
@@ -510,7 +510,6 @@ export function ComposerDecisionDock({
   const fallbackApprovalId = !activeDecision && !openAsk ? (openApproval?.callId ?? null) : null;
   useEffect(() => {
     void fallbackApprovalId;
-    setPrediction("");
     setRejecting(false);
     setRejectReason("");
   }, [fallbackApprovalId]);
@@ -615,7 +614,6 @@ export function ComposerDecisionDock({
     if (openApproval) {
       const submitting = submittingCallId === openApproval.callId;
       const isBudget = openApproval.reason === "budget";
-      const approveDisabled = openApproval.needsPrediction && !prediction.trim();
       const rawQuestion = isBudget ? "Turn paused: project budget reached" : openApproval.title;
       const question = stripInternalIdsFromCopy(rawQuestion) || rawQuestion;
       const cleanWhy = openApproval.why ? stripInternalIdsFromCopy(openApproval.why) : null;
@@ -626,12 +624,10 @@ export function ComposerDecisionDock({
           label: isBudget ? "Continue" : "Approve",
           consequence: isBudget ? "Resume the agent turn" : "Apply this change and continue",
           recommended: questionWorkflow ? openApproval.recommended === true : true,
-          disabled: approveDisabled,
           onPick: () =>
             onDecideApproval({
               callId: openApproval.callId,
               approve: true,
-              prediction: prediction.trim() || undefined,
             }),
         },
         {
@@ -659,7 +655,6 @@ export function ComposerDecisionDock({
       const papers = openApproval.preview?.papers ?? [];
       const hasBudgetInfo = isBudget && (openApproval.doneList.length > 0 || openApproval.nextTitle);
       const hasExtra =
-        openApproval.needsPrediction ||
         rejecting ||
         hasPhasePreview ||
         Boolean(questionChoice) ||
@@ -714,23 +709,6 @@ export function ComposerDecisionDock({
                 )}
               </div>
             )}
-            {openApproval.needsPrediction && (
-              <div className="flex flex-col gap-1">
-                <span className="font-medium text-[11px] text-muted-foreground">
-                  {openApproval.predictionPrompt?.trim() || "What do you expect to happen? (Guided mode)"}
-                </span>
-                <Textarea
-                  rows={2}
-                  value={prediction}
-                  disabled={!canWrite || submitting}
-                  maxLength={4000}
-                  placeholder="Write your expected outcome before approving…"
-                  aria-label="Prediction before approving"
-                  onChange={(event) => setPrediction(event.target.value)}
-                  className="max-h-40 min-h-[68px] resize-y bg-background px-3 py-2 text-xs leading-relaxed"
-                />
-              </div>
-            )}
             {rejecting && (
               <Textarea
                 rows={2}
@@ -775,7 +753,6 @@ export function ComposerDecisionDock({
     onDecideApproval,
     openApproval,
     openAsk,
-    prediction,
     rejectReason,
     rejecting,
     submittingCallId,
@@ -822,6 +799,7 @@ export function ComposerDecisionDock({
                   {skepticNote}
                 </p>
               )}
+              <RunAnswerNotice className="shrink-0 border-border/60 border-b px-4 py-1.5" />
               {activeDecision && !setupChat ? (
                 <div
                   className={cn(

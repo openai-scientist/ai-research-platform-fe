@@ -1,7 +1,5 @@
-import { MODES } from "../../../_components/run-studio/run-meta";
 import type { RunItem } from "./dossier-model";
 
-export const reviews = { guided: MODES.copilot.label, together: MODES.light.label, auto: MODES.auto.label };
 export function setupFor(runs: readonly RunItem[]) {
   const latest = runs.find((r) => r.progress?.label || r.versionId || r.progress?.constraints?.length);
   return {

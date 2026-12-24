@@ -45,8 +45,6 @@ const baseApproval: ApprovalRequestItem = {
   title: "Step approved",
   why: "Convert two displacement values over 1,000 from cc to cu in.",
   reason: "approval",
-  needsPrediction: true,
-  predictionPrompt: "What do you expect to happen?",
   preview: {
     metrics: [
       { label: "Cells changed", value: "2" },
@@ -129,7 +127,7 @@ describe("AskResearcherCard", () => {
 });
 
 describe("ApprovalRequestCard", () => {
-  it("renders preview metrics, guided-mode prediction prompt, and Approve/Reject actions", () => {
+  it("renders preview metrics and Approve/Reject actions", () => {
     const html = renderToStaticMarkup(
       createElement(ApprovalRequestCard, {
         item: baseApproval,
@@ -142,7 +140,6 @@ describe("ApprovalRequestCard", () => {
 
     expect(html).toContain("Cells changed");
     expect(html).toContain("Findings resolved");
-    expect(html).toContain("Guided mode");
     expect(html).toContain("Approve");
     expect(html).toContain("Reject");
   });

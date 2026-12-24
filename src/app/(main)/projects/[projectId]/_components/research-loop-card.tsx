@@ -1,6 +1,5 @@
 import Link from "next/link";
 
-import { cn } from "cn";
 import { ArrowRight } from "lucide-react";
 
 import { ManagementStatusBadge } from "@/components/management-status-badge";
@@ -8,18 +7,14 @@ import { Button } from "@/components/ui/button";
 
 import { SectionCard } from "../../../admin/_components/admin-primitives";
 import type { ProjectDashboard } from "./project-dashboard-data";
-import { usageBarClass } from "./usage-tone";
 
 function formatDate(value: string) {
   return value ? new Date(value).toLocaleDateString("en-US") : "";
 }
 
 export function ResearchLoopCard({ dashboard }: { readonly dashboard: ProjectDashboard }) {
-  const { run, latestRunBudget } = dashboard;
+  const { run } = dashboard;
   const startedAt = formatDate(run.startedAt);
-  const percent = latestRunBudget
-    ? Math.min(100, Math.round((latestRunBudget.used / latestRunBudget.limit) * 100))
-    : null;
   const facts = [
     ...(dashboard.datasetVersion ? [{ label: "Dataset", value: dashboard.datasetVersion, href: undefined }] : []),
     { label: "Next move", value: dashboard.nextMove, href: dashboard.nextMoveHref },
@@ -40,22 +35,6 @@ export function ResearchLoopCard({ dashboard }: { readonly dashboard: ProjectDas
           {dashboard.researchQuestion}
         </p>
       </div>
-
-      {percent !== null && latestRunBudget && (
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-baseline justify-between gap-3 text-xs">
-            <span className="text-muted-foreground">Run budget</span>
-            <span className="tabular-nums">
-              {latestRunBudget.unit === "tokens"
-                ? `${latestRunBudget.used.toLocaleString("en-US")} of ${latestRunBudget.limit.toLocaleString("en-US")} tokens`
-                : `$${latestRunBudget.used.toFixed(2)} of $${latestRunBudget.limit.toFixed(2)}`}
-            </span>
-          </div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-            <div className={cn("h-full rounded-full", usageBarClass(percent))} style={{ width: `${percent}%` }} />
-          </div>
-        </div>
-      )}
 
       <dl className="mt-auto grid grid-cols-1 gap-3 border-t pt-4 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]">
         {facts.map((fact) => (

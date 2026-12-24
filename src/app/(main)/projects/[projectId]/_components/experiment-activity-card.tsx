@@ -15,7 +15,7 @@ import { SectionCard } from "../../../admin/_components/admin-primitives";
 import type { ProjectDashboard } from "./project-dashboard-data";
 
 const chartConfig = {
-  // Same colours as the experiments meter in the KPI strip and Research flow charts.
+  // Same colours as the runs meter in the KPI strip.
   completed: { color: "var(--color-emerald-500)", label: "Completed" },
   running: { color: "var(--color-sky-500)", label: "Running" },
   needsReview: { color: "var(--color-amber-500)", label: "Needs review" },
@@ -41,8 +41,8 @@ export function ExperimentActivityCard({ activity }: { readonly activity: Projec
         <p className="m-auto text-muted-foreground text-sm">No runs yet.</p>
       ) : (
         <>
-          {/* Grows with the neighbouring budget card; aspect-auto drops the container's default aspect-video. */}
-          <ChartContainer config={chartConfig} className="aspect-auto min-h-64 w-full flex-1">
+          {/* A fixed height: the chart fills its container, and aspect-auto drops the default aspect-video. */}
+          <ChartContainer config={chartConfig} className="aspect-auto h-64 w-full">
             <BarChart accessibilityLayer data={activity} margin={{ left: -20, right: 0, top: 0, bottom: 0 }}>
               <CartesianGrid vertical={false} />
               <XAxis

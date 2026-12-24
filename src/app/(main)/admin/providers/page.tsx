@@ -9,7 +9,7 @@ import { ProviderSettingsTabs } from "./_components/provider-settings-tabs";
 
 export const metadata: Metadata = {
   title: `Models & Providers · ${APP_CONFIG.name}`,
-  description: "Monitor providers and manage research models, integration keys, and token limits.",
+  description: "Monitor providers and manage research models, integration keys, and the credit rate.",
 };
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string | string[] }> }) {
@@ -20,7 +20,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
       <AdminPageHeader
         eyebrow="AI Platform"
         title="Models & Providers"
-        description="Monitor providers and manage research models, integration keys, and token limits."
+        description="Monitor providers and manage research models, integration keys, and the credit rate."
       />
       <ProviderSettingsTabs />
     </div>

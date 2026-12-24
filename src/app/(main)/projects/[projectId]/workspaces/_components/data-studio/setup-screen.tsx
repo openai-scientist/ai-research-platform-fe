@@ -242,7 +242,6 @@ export function SetupShell({
           view="setup"
           openRun={null}
           activePhase={null}
-          queued={[]}
           canWrite={false}
           onNewRun={() => undefined}
           onSelectPhase={() => undefined}

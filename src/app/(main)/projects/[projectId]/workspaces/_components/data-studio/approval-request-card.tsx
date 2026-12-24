@@ -30,19 +30,17 @@ export function ApprovalRequestCard({
   item: ApprovalRequestItem;
   canWrite: boolean;
   submitting: boolean;
-  onDecide: (input: { callId: string; approve: boolean; prediction?: string; rejectReason?: string }) => void;
+  onDecide: (input: { callId: string; approve: boolean; rejectReason?: string }) => void;
   onOpenPhase?: (phase: WorkflowPhaseKey, sourceId: string) => void;
 }) {
-  const predictionId = useId();
   const rejectReasonId = useId();
-  const [prediction, setPrediction] = useState("");
   const [rejecting, setRejecting] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
 
   const isOpen = item.state === "open";
   const isBudget = item.reason === "budget";
   const disabled = !canWrite || submitting;
-  const approveDisabled = disabled || (item.needsPrediction && !prediction.trim());
+  const approveDisabled = disabled;
   const phaseMeta = item.artifactPhase ? PHASE_META_BY_KEY[item.artifactPhase] : null;
 
   return (
@@ -126,24 +124,6 @@ export function ApprovalRequestCard({
       {isOpen ? (
         canWrite ? (
           <div className="flex flex-col gap-2">
-            {item.needsPrediction && (
-              <div className="flex flex-col gap-1">
-                <label htmlFor={predictionId} className="font-medium text-foreground text-xs">
-                  What do you expect to happen?{" "}
-                  <span className="text-amber-700 dark:text-amber-300">(Guided mode)</span>
-                </label>
-                <Input
-                  id={predictionId}
-                  value={prediction}
-                  disabled={disabled}
-                  maxLength={4000}
-                  placeholder="State your prediction before approving…"
-                  onChange={(event) => setPrediction(event.target.value)}
-                  className="h-8 bg-background text-xs"
-                />
-              </div>
-            )}
-
             {rejecting && (
               <div className="flex flex-col gap-1">
                 <label htmlFor={rejectReasonId} className="font-medium text-foreground text-xs">
@@ -170,7 +150,6 @@ export function ApprovalRequestCard({
                   onDecide({
                     callId: item.callId,
                     approve: true,
-                    prediction: prediction.trim() || undefined,
                   })
                 }
                 className="h-8 whitespace-nowrap px-3 text-xs"

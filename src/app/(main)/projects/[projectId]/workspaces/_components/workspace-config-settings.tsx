@@ -27,14 +27,7 @@ const RESEARCH_KEYS = new Set([
   "literature.recent_years",
 ]);
 
-const AGENT_KEYS = new Set([
-  "agent.mode",
-  "agent.explanation",
-  "agent.model",
-  "agent.effort",
-  "critic.model",
-  "critic.effort",
-]);
+const AGENT_KEYS = new Set(["agent.explanation", "agent.model", "agent.effort", "critic.model", "critic.effort"]);
 
 interface ResearchPreset {
   id: "exploratory" | "standard" | "thorough";
@@ -96,32 +89,6 @@ const RECENCY_PRESETS: readonly { label: string; value: number | null }[] = [
   { label: "Last 3 yrs", value: 3 },
   { label: "Last 5 yrs", value: 5 },
   { label: "Last 10 yrs", value: 10 },
-];
-
-const AGENT_MODE_CARDS: readonly {
-  value: "guided" | "together" | "auto";
-  label: string;
-  badge: string;
-  description: string;
-}[] = [
-  {
-    value: "guided",
-    label: "Guided",
-    badge: "Hands-on",
-    description: "Pauses at every step for your review and sign-off before moving on.",
-  },
-  {
-    value: "together",
-    label: "Together",
-    badge: "Recommended",
-    description: "Handles routine checks on its own; stops for key decisions and high-impact edits.",
-  },
-  {
-    value: "auto",
-    label: "Auto",
-    badge: "Autonomous",
-    description: "Runs straight through and pauses only for required policy gates. Everything stays logged.",
-  },
 ];
 
 const EXPLANATION_OPTIONS: readonly {
@@ -214,7 +181,6 @@ const SETTING_TITLE_FALLBACK: Record<string, string> = {
   "question.counterevidence": "Searches for contrary evidence",
   "literature.sources": "Literature sources",
   "literature.recent_years": "Only papers of the last years",
-  "agent.mode": "Review mode",
   "agent.explanation": "Explanation detail",
   "agent.model": "Agent model",
   "agent.effort": "Agent reasoning effort",
@@ -230,9 +196,6 @@ function formatConfigValue(key: string, value: unknown): string {
   }
   if (key === "literature.recent_years" && typeof value === "number") {
     return `${value} ${value === 1 ? "year" : "years"}`;
-  }
-  if (key === "agent.mode") {
-    return AGENT_MODE_CARDS.find((c) => c.value === value)?.label ?? String(value);
   }
   if (key === "agent.explanation") {
     return EXPLANATION_OPTIONS.find((c) => c.value === value)?.label ?? String(value);
@@ -398,8 +361,6 @@ export function WorkspaceConfigSettings({
       ? (effectiveValue("literature.recent_years") as number)
       : null;
 
-  const agentModeSetting = settingsByKey.get("agent.mode");
-  const activeAgentMode = String(effectiveValue("agent.mode") ?? "together");
   const explanationSetting = settingsByKey.get("agent.explanation");
   const activeExplanation = String(effectiveValue("agent.explanation") ?? "standard");
   const agentModelSetting = settingsByKey.get("agent.model");
@@ -796,60 +757,7 @@ export function WorkspaceConfigSettings({
 
         {section === "agent" && (
           <>
-            {/* Tier 1: Agent Autonomy Mode */}
-            {agentModeSetting && (
-              <section aria-label="Agent autonomy mode" className="flex flex-col gap-2.5">
-                <div
-                  className={cn("flex flex-wrap items-center gap-2", compactHeader ? "justify-end" : "justify-between")}
-                >
-                  {!compactHeader && (
-                    <div>
-                      <h3 className="font-semibold text-foreground text-sm">{agentModeSetting.title}</h3>
-                      <p className="text-muted-foreground text-xs">{agentModeSetting.help}</p>
-                    </div>
-                  )}
-                  {renderOriginAndReset(agentModeSetting)}
-                </div>
-
-                <div className="grid gap-2.5 md:grid-cols-3">
-                  {AGENT_MODE_CARDS.map((card) => {
-                    const selected = activeAgentMode === card.value;
-                    return (
-                      <button
-                        key={card.value}
-                        type="button"
-                        aria-pressed={selected}
-                        disabled={!canWrite || saving}
-                        onClick={() => setKeyValue("agent.mode", card.value)}
-                        className={cn(
-                          "flex cursor-pointer flex-col gap-2 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-70",
-                          selected
-                            ? "border-teal-700/50 bg-teal-500/[0.06] ring-1 ring-teal-700/20 dark:border-teal-400/50 dark:bg-teal-400/[0.08]"
-                            : "border-border bg-card hover:border-foreground/25 hover:bg-muted/20",
-                        )}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-semibold text-foreground text-sm">{card.label}</span>
-                          <span
-                            className={cn(
-                              "rounded-full px-2 py-0.5 font-medium text-[10.5px]",
-                              selected
-                                ? "bg-teal-700/15 text-teal-800 dark:bg-teal-400/20 dark:text-teal-200"
-                                : "bg-secondary text-muted-foreground",
-                            )}
-                          >
-                            {selected ? "Active" : card.badge}
-                          </span>
-                        </div>
-                        <p className="text-muted-foreground text-xs leading-relaxed">{card.description}</p>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            {/* Tier 2: Explanation Style */}
+            {/* Tier 1: Explanation Style */}
             {explanationSetting && (
               <section aria-label="Explanation detail" className="flex flex-col gap-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">

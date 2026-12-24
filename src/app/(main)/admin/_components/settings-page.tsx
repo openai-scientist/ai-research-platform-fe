@@ -1,57 +1,24 @@
 "use client";
 
-import { type FormEvent, useEffect, useMemo, useRef } from "react";
+import type { FormEvent } from "react";
 
-import { useRouter, useSearchParams } from "next/navigation";
-
-import { toast } from "sonner";
+import Link from "next/link";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 
-import { SaveBar } from "../../projects/[projectId]/_components/settings-panel";
+import { SaveBar, SettingsGroup, SettingsRow } from "../../projects/[projectId]/_components/settings-panel";
 import { AdminPageHeader } from "./admin-primitives";
-import { dirtyTabs, fieldId, type SettingsTab, tabOfField } from "./platform-settings/platform-settings-model";
-import { SettingsNav, TABS } from "./platform-settings/settings-nav";
-import { ModelsNote, SettingsPane } from "./platform-settings/settings-panes";
+import { DomainsInput } from "./platform-settings/domains-input";
 import { usePlatformSettings } from "./platform-settings/use-platform-settings";
 
 export function AdminSettings() {
-  const settings = usePlatformSettings("settings");
-  const { form, saved, query } = settings;
-  const router = useRouter();
-  const requested = useSearchParams().get("tab");
-  const tab: SettingsTab = TABS.find((id) => id === requested) ?? TABS[0];
-  const focusField = useRef<string | null>(null);
-  const changed = useMemo(() => (form && saved ? dirtyTabs(form, saved) : new Set<SettingsTab>()), [form, saved]);
-
-  // After Save refused a field on another tab, focus it once that tab is on screen.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the tab changes
-  useEffect(() => {
-    const id = focusField.current;
-    const element = id ? document.getElementById(id) : null;
-    if (!element) return;
-    focusField.current = null;
-    element.focus();
-    element.scrollIntoView({ block: "center" });
-  }, [tab, form]);
+  const settings = usePlatformSettings("sign-up");
+  const { form, query } = settings;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!settings.dirty) return;
-    const [first] = Object.keys(settings.problems);
-    if (first) {
-      toast.error(settings.problems[first], { id: `platform-settings:${first}` });
-      focusField.current = fieldId(first);
-      const target = tabOfField(first);
-      if (target !== tab) router.replace(`?tab=${target}`, { scroll: false });
-      else {
-        document.getElementById(focusField.current)?.focus();
-        focusField.current = null;
-      }
-      return;
-    }
     settings.save();
   };
 
@@ -60,44 +27,47 @@ export function AdminSettings() {
       <AdminPageHeader
         eyebrow="System"
         title="Settings"
-        description="Platform-wide limits and behaviour. A save publishes a new settings version for every run that starts after it."
+        description="Who can create an account on the platform."
         actions={settings.dirty && <Badge variant="outline">Unsaved changes</Badge>}
       />
-      <ModelsNote />
+      <p className="text-muted-foreground text-sm">
+        Models, keys and the credit rate are managed in{" "}
+        <Link href="/admin/providers" className="font-medium text-foreground underline underline-offset-4">
+          Models &amp; Providers
+        </Link>
+        .
+      </p>
 
       {!form ? (
         <LoadState failed={query.isError} fetching={query.isFetching} retry={() => void query.refetch()} />
       ) : (
-        <div className="grid gap-6 lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-10">
-          <SettingsNav tab={tab} changed={changed} />
-          <form
-            id="platform-settings"
-            noValidate
-            aria-label="Platform settings"
-            onSubmit={submit}
-            key={tab}
-            className="@container/settings fade-in-0 flex min-w-0 max-w-5xl animate-in flex-col gap-6 duration-200 motion-reduce:animate-none"
-          >
-            <SettingsPane
-              tab={tab}
-              form={form}
-              problems={settings.problems}
-              setNumber={settings.setNumber}
-              report={settings.report}
-              onDomains={(domains) => settings.edit((current) => ({ ...current, domains }))}
-              onSteps={(kind, value) =>
-                settings.edit((current) => ({ ...current, piSteps: { ...current.piSteps, [kind]: value } }))
-              }
-              onEmail={(value) => settings.edit((current) => ({ ...current, contactEmail: value }))}
-            />
-            <SaveBar
-              dirty={settings.dirty}
-              pending={settings.pending}
-              form="platform-settings"
-              onDiscard={settings.discard}
-            />
-          </form>
-        </div>
+        <form
+          id="platform-settings"
+          noValidate
+          aria-label="Platform settings"
+          onSubmit={submit}
+          className="@container/settings flex min-w-0 max-w-5xl flex-col gap-6"
+        >
+          <SettingsGroup title="Sign-up">
+            <SettingsRow
+              label="Allowed sign-up domains"
+              htmlFor="platform-allowed-domains"
+              hint="Only addresses on these domains can sign up. Leave the list empty to allow any domain. A person who already has an account can still sign in, whatever the list says."
+            >
+              <DomainsInput
+                id="platform-allowed-domains"
+                value={form.domains}
+                onChange={(domains) => settings.edit({ domains })}
+              />
+            </SettingsRow>
+          </SettingsGroup>
+          <SaveBar
+            dirty={settings.dirty}
+            pending={settings.pending}
+            form="platform-settings"
+            onDiscard={settings.discard}
+          />
+        </form>
       )}
     </div>
   );
@@ -115,13 +85,9 @@ function LoadState({ failed, fetching, retry }: { failed: boolean; fetching: boo
     );
   }
   return (
-    <div role="status" aria-label="Loading platform settings" className="grid gap-6 lg:grid-cols-[11rem_minmax(0,1fr)]">
-      <Skeleton className="hidden h-40 lg:block" />
-      <div className="flex flex-col gap-4">
-        <Skeleton className="h-8 w-48" />
-        <Skeleton className="h-52 w-full rounded-xl" />
-        <Skeleton className="h-40 w-full rounded-xl" />
-      </div>
+    <div role="status" aria-label="Loading platform settings" className="flex max-w-5xl flex-col gap-4">
+      <Skeleton className="h-6 w-32" />
+      <Skeleton className="h-40 w-full rounded-xl" />
     </div>
   );
 }

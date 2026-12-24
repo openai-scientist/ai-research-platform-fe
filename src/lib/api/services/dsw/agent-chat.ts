@@ -5,25 +5,6 @@ import { ApiError } from "@/types/api";
 import apiService from "../../core";
 import { workspacePath } from "../fetch-workspaces";
 
-/** Backend `logos_agent.Mode` values controlling when data changes wait for approval. */
-export const AGENT_MODES = ["guided", "together", "auto"] as const;
-export type AgentMode = (typeof AGENT_MODES)[number];
-
-export const AGENT_MODE_META: Record<AgentMode, { label: string; description: string }> = {
-  guided: {
-    label: "Guided",
-    description: "Asks before every data change and asks for your prediction first.",
-  },
-  together: {
-    label: "Together",
-    description: "Applies format fixes on its own; asks before changing values, rows, or decisions.",
-  },
-  auto: {
-    label: "Auto",
-    description: "Applies evidenced value fixes automatically; still asks on row changes and decisions.",
-  },
-};
-
 /** Backend `logos_agent.Role` values. */
 export const AGENT_ROLES = ["guide", "demo", "tutor", "assistant", "critic"] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
@@ -37,7 +18,6 @@ export type AgentSessionStatus = "idle" | "running" | "waiting_approval";
 export interface AgentSessionItem {
   id: string;
   workspace_id: string;
-  mode: AgentMode;
   role: AgentRole | string;
   status: AgentSessionStatus | string;
   turn_id: string | null;
@@ -73,7 +53,8 @@ export interface MessageQueuedItem {
 export interface ApprovalDecisionInput {
   call_id: string;
   approve: boolean;
-  prediction?: string;
+  /** Why the change is not approved, in the person's words: the agent reads it. */
+  reason?: string;
   response?: ApprovalResponseKind;
   answer?: string;
 }
@@ -122,10 +103,6 @@ export interface AskQuestionOption {
   label: string;
   consequence: string;
   recommended: boolean;
-}
-
-export function isAgentMode(value: unknown): value is AgentMode {
-  return typeof value === "string" && (AGENT_MODES as readonly string[]).includes(value);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -245,7 +222,7 @@ export function parseAskOptions(raw: unknown): AskQuestionOption[] {
 export type ApprovalDecisionSpec =
   | { kind: "ask"; callId: string; response: "choose" | "answer" | "clarify"; answer: string }
   | { kind: "ask"; callId: string; response: "delegate" | "defer"; answer?: undefined }
-  | { kind: "tool"; callId: string; approve: boolean; prediction?: string };
+  | { kind: "tool"; callId: string; approve: boolean; reason?: string };
 
 export function buildApprovalDecision(input: ApprovalDecisionSpec): ApprovalDecisionInput {
   if (input.kind === "ask") {
@@ -264,11 +241,11 @@ export function buildApprovalDecision(input: ApprovalDecisionSpec): ApprovalDeci
       answer: trimmed,
     };
   }
-  const prediction = input.prediction?.trim();
+  const reason = input.reason?.trim();
   return {
     call_id: input.callId,
     approve: input.approve,
-    ...(input.approve && prediction ? { prediction } : {}),
+    ...(!input.approve && reason ? { reason } : {}),
   };
 }
 
@@ -282,12 +259,12 @@ export const dswAgentChat = {
   openSession: async (
     projectId: string,
     workspaceId: string,
-    body: { mode?: AgentMode | null; role?: AgentRole } = {},
+    body: { role?: AgentRole } = {},
     runId?: string | null,
   ): Promise<ApiResult<AgentSessionItem>> => {
     const response = await apiService.post<ApiResult<AgentSessionItem>>(
       scoped(sessionsPath(projectId, workspaceId), runId),
-      { mode: body.mode === null ? null : (body.mode ?? "together"), role: body.role ?? "assistant" },
+      { role: body.role ?? "assistant" },
     );
     return response.data;
   },
@@ -355,21 +332,6 @@ export const dswAgentChat = {
     const response = await apiService.post<ApiResult<TurnStartedItem>>(
       scoped(`${sessionPath(projectId, workspaceId, sessionId)}/approvals`, runId),
       { decisions },
-    );
-    return response.data;
-  },
-
-  changeMode: async (
-    projectId: string,
-    workspaceId: string,
-    sessionId: string,
-    mode: AgentMode,
-    reason?: string,
-    runId?: string | null,
-  ): Promise<ApiResult<AgentSessionItem>> => {
-    const response = await apiService.post<ApiResult<AgentSessionItem>>(
-      scoped(`${sessionPath(projectId, workspaceId, sessionId)}/mode`, runId),
-      { mode, ...(reason?.trim() ? { reason: reason.trim() } : {}) },
     );
     return response.data;
   },

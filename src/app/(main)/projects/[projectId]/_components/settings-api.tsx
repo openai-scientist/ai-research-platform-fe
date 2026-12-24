@@ -26,7 +26,6 @@ const FIELD_NAMES: Record<string, Record<string, string>> = {
     link: "join_link",
     approval: "join_approval",
   },
-  runs: { tokenBudget: "token_budget", stageLimit: "stage_limit", pauseOnFailure: "pause_on_failure" },
   literature: { perRound: "per_round" },
   review: { selfApproval: "self_approval", beforeLock: "before_lock" },
   data: { sameName: "same_name" },

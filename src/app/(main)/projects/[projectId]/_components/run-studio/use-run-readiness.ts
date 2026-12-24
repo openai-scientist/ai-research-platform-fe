@@ -77,13 +77,11 @@ export function useRunReadiness(projectId: string, enabled = true): Readiness {
               .filter((item) => item.last_error_code !== null || access.revokedConnectionIds.has(item.id))
               .map((item) => item.id),
           ),
-      settings: fact(settings, ({ data }) => {
-        const limit = Number(data.sections.runs?.concurrent);
-        return {
-          model: String(data.sections.models?.stage ?? "default"),
-          concurrentLimit: limited && Number.isInteger(limit) && limit > 0 ? limit : null,
-        };
-      }),
+      settings: fact(settings, ({ data }) => ({
+        model: String(data.sections.models?.stage ?? "default"),
+        // Project settings hold no limit on runs any more.
+        concurrentLimit: null as number | null,
+      })),
       spending: fact(spending, ({ data }) => {
         const budget = data.budget;
         return {
@@ -99,7 +97,7 @@ export function useRunReadiness(projectId: string, enabled = true): Readiness {
       }),
       activeRuns: fact(runs, ({ data }) => data.filter((run) => isActiveRun(run.status)).length),
     }),
-    [projectId, project, datasets, connections, access, settings, spending, runs, limited],
+    [projectId, project, datasets, connections, access, settings, spending, runs],
   );
   return useMemo(() => evaluateReadiness(facts), [facts]);
 }

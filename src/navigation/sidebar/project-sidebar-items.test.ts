@@ -12,7 +12,6 @@ describe("project sidebar sections", () => {
     expect(
       groups[1]?.items.map((item) => ({ id: item.id, title: item.title, url: "url" in item ? item.url : null })),
     ).toEqual([
-      { id: "project-experiments", title: "Research flow", url: "/projects/project/experiments" },
       { id: "project-explore", title: "Explore", url: "/projects/project/explore" },
       { id: "project-data", title: "Data preparation", url: "/projects/project/dataset" },
       { id: "project-hypothesis", title: "Hypothesis", url: "/projects/project/hypothesis" },

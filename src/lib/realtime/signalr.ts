@@ -17,7 +17,6 @@ const snapshotSchema = z.object({
       kind: z.enum(NotificationKind),
       project_id: z.string(),
       project_name: z.string(),
-      run_id: z.string().nullable(),
       dataset_id: z.string().nullable().optional(),
       dataset_name: z.string().nullable().optional(),
       note: z.string().nullable().optional(),

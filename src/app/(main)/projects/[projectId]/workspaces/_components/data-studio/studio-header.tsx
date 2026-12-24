@@ -4,11 +4,8 @@ import { cn } from "cn";
 import { Lock, LockOpen, Square } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
-import { AGENT_MODE_META, AGENT_MODES, type AgentMode } from "@/lib/api/services/dsw";
 
-import { reviews } from "./run-adapter";
 import type { SealControlState } from "./studio-model";
 import { dswTone } from "./studio-tone";
 
@@ -18,8 +15,6 @@ export function AgentControls({
   turnRunning = false,
   stoppingTurn = false,
   onStopTurn,
-  agentMode,
-  onAgentModeChange,
   sealControl,
   onOpenSeal,
 }: {
@@ -29,8 +24,6 @@ export function AgentControls({
   turnRunning?: boolean;
   stoppingTurn?: boolean;
   onStopTurn?: () => void;
-  agentMode?: AgentMode;
-  onAgentModeChange?: (mode: AgentMode) => void;
   sealControl?: SealControlState;
   onOpenSeal?: () => void;
 }) {
@@ -54,51 +47,6 @@ export function AgentControls({
           </TooltipTrigger>
           <TooltipContent side="top">Stop running turn</TooltipContent>
         </Tooltip>
-      )}
-      {agentMode && onAgentModeChange && (
-        <Select
-          value={agentMode}
-          disabled={!canWrite}
-          onValueChange={(value) => {
-            if (value === "guided" || value === "together" || value === "auto") {
-              onAgentModeChange(value);
-            }
-          }}
-        >
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <SelectTrigger
-                size="sm"
-                aria-label={`Involvement mode: ${reviews[agentMode]}`}
-                className={cn(
-                  "h-7 shrink-0 whitespace-nowrap text-xs",
-                  inline
-                    ? "rounded-full border-0 bg-muted/70 px-2.5 font-medium text-foreground/85 shadow-none hover:bg-muted"
-                    : "px-2",
-                )}
-              >
-                <SelectValue>{reviews[agentMode]}</SelectValue>
-              </SelectTrigger>
-            </TooltipTrigger>
-            <TooltipContent side="top" className="max-w-xs">
-              <span className="font-medium">{reviews[agentMode]}:</span> {AGENT_MODE_META[agentMode].description}
-            </TooltipContent>
-          </Tooltip>
-          <SelectContent align="start" side={inline ? "top" : "bottom"} position="popper" className="min-w-60">
-            <SelectGroup>
-              {AGENT_MODES.map((modeKey) => (
-                <SelectItem key={modeKey} value={modeKey} className="py-1.5 text-xs">
-                  <span className="flex flex-col">
-                    <span className="font-medium text-foreground">{reviews[modeKey]}</span>
-                    <span className="max-w-52 whitespace-normal text-[11px] text-muted-foreground">
-                      {AGENT_MODE_META[modeKey].description}
-                    </span>
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
       )}
       {sealControl && (
         <Tooltip>

@@ -28,9 +28,6 @@ export interface StewardContext {
   locks: readonly string[];
   /** Human-readable study setup derived from binding constraints. */
   rules?: StewardRuleSummary;
-  review: string;
-  /** Plain-English explanation of how the review mode behaves. */
-  reviewDetail?: string;
   /** Decisions and approvals waiting for the person in this run. */
   pending: number;
 }
@@ -249,19 +246,6 @@ export function StewardContextTab({ context }: { context: StewardContext }) {
           </ul>
         </div>
       )}
-
-      {/* Review mode */}
-      <div className="flex flex-col gap-1 border-border/60 border-t pt-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-[11px] text-muted-foreground">Review mode</span>
-          <Badge variant="secondary" className="text-[11px]">
-            {context.review}
-          </Badge>
-        </div>
-        {context.reviewDetail && (
-          <p className="text-[11px] text-muted-foreground leading-snug">{context.reviewDetail}</p>
-        )}
-      </div>
     </div>
   );
 }

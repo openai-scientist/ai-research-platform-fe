@@ -14,16 +14,15 @@ import {
   type FormValues,
   isDirty,
   mergeForSave,
-  type NumberKey,
+  problemOf,
   type SettingsScope,
   toForm,
-  validate,
 } from "./platform-settings-model";
 
 /**
- * The platform settings for one screen. Settings edits the run behaviour and Models & Providers edits the token
- * limits, but the API takes the whole object, so a save reads the settings again and changes only this screen's
- * fields. Both screens share one query, so a save on either refreshes the other.
+ * The platform settings for one screen. Settings edits who may sign up and Models & Providers edits the credit rate,
+ * but the API takes the whole object, so a save reads the settings again and changes only this screen's field. Both
+ * screens share one query, so a save on either refreshes the other.
  */
 export function usePlatformSettings(scope: SettingsScope) {
   const client = useQueryClient();
@@ -39,47 +38,37 @@ export function usePlatformSettings(scope: SettingsScope) {
   const [draft, setDraft] = useState<FormValues | null>(null);
 
   const form = draft ?? saved;
-  const supportsCreditRate = typeof query.data?.data.credits_per_million_tokens === "number";
   const dirty = Boolean(saved && draft && isDirty(draft, saved, scope));
-  const problems = useMemo(
-    () => (form ? validate(form, scope, supportsCreditRate) : {}),
-    [form, scope, supportsCreditRate],
-  );
-  const valid = Object.keys(problems).length === 0;
+  const problem = form ? problemOf(form, scope) : null;
   useUnsavedWarning(dirty);
-
-  const edit = (change: (current: FormValues) => FormValues) => {
-    if (form) setDraft(change(form));
-  };
-  const setNumber = (key: NumberKey, value: string) =>
-    edit((current) => ({ ...current, numbers: { ...current.numbers, [key]: value } }));
 
   return {
     query,
     form,
     saved,
-    supportsCreditRate,
     dirty,
-    problems,
-    valid,
+    problem,
     pending: save.isPending,
-    edit,
-    setNumber,
-    discard: () => setDraft(null),
-    /** Says why a field is invalid, once, when the person leaves it. */
-    report: (key: string) => {
-      const message = problems[key];
-      if (message) toast.error(message, { id: `platform-settings:${key}` });
+    edit: (change: Partial<FormValues>) => {
+      if (form) setDraft({ ...form, ...change });
     },
-    save: () => {
-      if (!form || !dirty || !valid) return;
+    discard: () => setDraft(null),
+    /** Saves the draft, or says why it can't be saved. Returns false when nothing was sent. */
+    save: (onSaved?: () => void) => {
+      if (!form || !dirty) return false;
+      if (problem) {
+        toast.error(problem, { id: "platform-settings" });
+        return false;
+      }
       save.mutate(form, {
         onSuccess: (response) => {
           client.setQueryData(adminKeys.settings(), response);
           setDraft(null);
           toast.success("Platform settings saved.");
+          onSaved?.();
         },
       });
+      return true;
     },
   };
 }

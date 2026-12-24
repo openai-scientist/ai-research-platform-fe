@@ -10,7 +10,6 @@ const notice = (kind: NotificationKind, note: string | null = null): Notificatio
   kind,
   project_id: "p",
   project_name: "Study",
-  run_id: null,
   note,
   actor_user_id: "u",
   actor_display_name: "Ada",

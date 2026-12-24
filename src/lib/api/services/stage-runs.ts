@@ -69,7 +69,6 @@ export interface RunStart {
   outcome?: string;
   split?: RunSplit;
   until?: string;
-  mode?: "guided" | "together" | "auto";
   defer_checks?: boolean;
   question_link_id?: string;
   question_intake?: QuestionRunIntakeInput;

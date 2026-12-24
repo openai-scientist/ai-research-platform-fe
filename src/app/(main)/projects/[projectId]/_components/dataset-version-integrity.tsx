@@ -2,16 +2,11 @@
 
 import { useState } from "react";
 
-import Link from "next/link";
-
-import { Check, Copy, FlaskConical } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { DatasetVersionUsage } from "@/lib/api/services/fetch-datasets";
-import { projectRefOf } from "@/lib/projects/project-ref";
-import { researchRunUrl } from "@/lib/projects/project-url";
 
 import { MemberByline } from "./member-byline";
 
@@ -73,39 +68,5 @@ export function VersionUploader({
         {new Date(createdAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}
       </time>
     </p>
-  );
-}
-
-/** The research runs that took this version as input, so a result can be traced back to its data. */
-export function VersionRuns({ projectId, usage }: { projectId: string; usage: DatasetVersionUsage | undefined }) {
-  if (!usage) return null;
-  if (usage.run_count === 0) return <p className="text-muted-foreground text-xs">Not used by any research run yet.</p>;
-  const more = usage.run_count - usage.runs.length;
-  return (
-    <div className="relative z-10 flex min-w-0 flex-col gap-1 text-xs">
-      <p className="flex items-center gap-1.5 text-muted-foreground">
-        <FlaskConical className="size-3.5 shrink-0" aria-hidden="true" />
-        Used by {usage.run_count} {usage.run_count === 1 ? "research run" : "research runs"}
-      </p>
-      <ul className="flex min-w-0 flex-col gap-0.5">
-        {usage.runs.map((run) => (
-          <li key={`${run.id}:${run.role}`} className="flex min-w-0 items-baseline gap-1.5">
-            <Link
-              prefetch={false}
-              href={researchRunUrl(projectRefOf(projectId), run.id)}
-              className="min-w-0 truncate underline-offset-4 hover:underline"
-              title={run.label ?? "Research run"}
-            >
-              {run.label ?? "Research run"}
-            </Link>
-            <span className="shrink-0 text-muted-foreground">
-              {run.role === "validation" ? "validation · " : ""}
-              {run.status.replaceAll("_", " ")}
-            </span>
-          </li>
-        ))}
-        {more > 0 && <li className="text-muted-foreground">and {more} more</li>}
-      </ul>
-    </div>
   );
 }

@@ -397,10 +397,7 @@ function CreateQuestionWorkspaceDialogBody({
         promptLines.push(`Scope & boundaries: ${scope.trim()}`);
       }
       try {
-        const { data: session } = await dswAgentChat.openSession(projectId, ws.id, {
-          mode: "together",
-          role: "assistant",
-        });
+        const { data: session } = await dswAgentChat.openSession(projectId, ws.id, { role: "assistant" });
         await dswAgentChat.sendTurn(projectId, ws.id, session.id, promptLines.join("\n"));
       } catch {
         // Non-fatal: the user can still start the agent from Question Studio.

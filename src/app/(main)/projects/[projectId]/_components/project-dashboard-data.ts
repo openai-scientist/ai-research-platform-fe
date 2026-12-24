@@ -34,8 +34,6 @@ export type ProjectDashboard = {
   };
   runPhase: RunPhase;
   run: { id: string; startedAt: string; status?: RunStatus | null; stage?: string | null; href?: string };
-  /** The newest run's budget: tokens for a pipeline run, dollars for an older one. */
-  latestRunBudget?: { used: number; limit: number; unit: "tokens" | "usd" } | null;
   /** The page that lists runs like the newest one. */
   runsHref?: string;
   candidateHypotheses: { total: number; selected: number };

@@ -16,7 +16,6 @@ const session: AgentSessionItem = {
   id: "s",
   workspace_id: "w",
   role: "assistant",
-  mode: "together",
   status: "running",
   turn_id: "t",
 };

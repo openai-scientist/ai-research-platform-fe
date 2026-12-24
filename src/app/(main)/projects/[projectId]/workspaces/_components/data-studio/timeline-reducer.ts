@@ -1,12 +1,11 @@
 import type {
   AgentDeltaEvent,
-  AgentMode,
   ApprovalResponseKind,
   AskQuestionOption,
   DataProgressResponse,
   StudyRecordItem,
 } from "@/lib/api/services/dsw";
-import { isAgentMode, parseAskOptions } from "@/lib/api/services/dsw";
+import { parseAskOptions } from "@/lib/api/services/dsw";
 
 import { type ProposedPaper, parseProposedPapers } from "./proposed-papers";
 import type { ComposerReason, StudioPhase } from "./studio-model";
@@ -104,6 +103,11 @@ export interface TimelineItemBase {
   phase?: WorkflowPhaseKey;
 }
 
+/** The platform starts some turns itself (after a cut-off, for a request): that text is for the model, not from a person. */
+function isPlatformText(text: string): boolean {
+  return text.trimStart().startsWith("[platform]");
+}
+
 export interface UserMessageItem extends TimelineItemBase {
   kind: "user_message";
   text: string;
@@ -159,8 +163,6 @@ export interface ApprovalRequestItem extends TimelineItemBase {
   title: string;
   why: string | null;
   reason: "approval" | "budget" | string;
-  needsPrediction: boolean;
-  predictionPrompt: string | null;
   preview: ApprovalPreviewInfo | null;
   doneList: string[];
   nextTitle: string | null;
@@ -265,7 +267,6 @@ export interface TimelineState {
   items: TimelineItem[];
   lastSeq: number;
   sessionId: string | null;
-  mode: AgentMode | null;
   turnStatus: AgentTurnStatus;
   lastTurnOutcome?: TurnOutcomeRecord | null;
   activeTurnId: string | null;
@@ -295,7 +296,6 @@ export const INITIAL_TIMELINE_STATE: TimelineState = {
   items: [],
   lastSeq: 0,
   sessionId: null,
-  mode: null,
   turnStatus: "idle",
   lastTurnOutcome: null,
   activeTurnId: null,
@@ -1153,7 +1153,6 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     sessionId: state.sessionId,
     activeActor: state.activeActor,
     activeTurnId: state.activeTurnId,
-    mode: state.mode,
     turnStatus: state.turnStatus,
     turnStartedAtMs: state.turnStartedAtMs,
     liveSteps: state.liveSteps,
@@ -1195,7 +1194,7 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
           turnStartedAtMs: parseTimestampMs(record.created_at),
           liveSteps: [],
         };
-        if (rawText) {
+        if (rawText && !isPlatformText(rawText)) {
           pushTutor({
             id: record.id,
             seq: record.seq,
@@ -1449,9 +1448,9 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
     }
 
     case "session.mode_changed": {
-      const toMode = isAgentMode(p.to) ? p.to : next.mode;
+      // kept for runs made while the agent still had modes
+      const toMode = asString(p.to);
       const fromMode = asString(p.from);
-      next = { ...next, mode: toMode };
       pushItem({
         id: record.id,
         seq: record.seq,
@@ -1459,7 +1458,10 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
         actor: "steward",
         kind: "decision_note",
         tone: "muted",
-        title: fromMode && toMode ? `Involvement mode changed: ${fromMode} → ${toMode}` : `Involvement mode: ${toMode}`,
+        title:
+          fromMode && toMode
+            ? `Involvement mode changed: ${fromMode} → ${toMode}`
+            : `Involvement mode: ${toMode ?? "changed"}`,
         detail: asString(p.reason),
       });
       return next;
@@ -1468,11 +1470,9 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
     case "turn.started": {
       const turnId = asString(p.turn_id);
       const rawText = asString(p.text);
-      const mode = isAgentMode(p.mode) ? p.mode : next.mode;
       const turnActor = actorFromRole(asString(p.role));
       next = {
         ...next,
-        mode,
         turnStatus: "working",
         activeTurnId: turnId ?? next.activeTurnId,
         activeActor: turnActor,
@@ -1483,7 +1483,7 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
       };
       // Critic turns are platform-triggered blind audits / answer checks with raw JSON payloads,
       // never user-authored chat messages.
-      if (rawText && turnActor !== "critic") {
+      if (rawText && turnActor !== "critic" && !isPlatformText(rawText)) {
         pushItem({
           id: record.id,
           seq: record.seq,
@@ -1499,7 +1499,7 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
 
     case "user.message.queued": {
       const text = asString(p.text);
-      if (text) {
+      if (text && !isPlatformText(text)) {
         pushItem({
           id: record.id,
           seq: record.seq,
@@ -1516,7 +1516,7 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
 
     case "user.message.delivered": {
       const text = asString(p.text);
-      if (!text) return next;
+      if (!text || isPlatformText(text)) return next;
       const existingIdx = [...next.items]
         .reverse()
         .findIndex((item) => item.kind === "user_message" && item.queued && item.text === text);
@@ -1801,8 +1801,8 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
           ? ctxObj.refs.filter((r): r is string => typeof r === "string")
           : [];
         const responses = Array.isArray(p.responses)
-          ? p.responses.filter((r): r is string => typeof r === "string")
-          : ["choose", "answer", "clarify", "delegate", "defer"];
+          ? p.responses.filter((r): r is string => typeof r === "string" && r !== "delegate")
+          : ["choose", "answer", "clarify", "defer"];
         const options = parseAskOptions(p.options);
         const askPhase = options.some((o) => /^(openml|uci):/i.test(o.label))
           ? "choose"
@@ -1852,8 +1852,6 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
       const doneList = Array.isArray(p.done)
         ? p.done.filter((entry): entry is string => typeof entry === "string")
         : [];
-      const predictionPrompt = asString(p.question);
-      const needsPrediction = p.reason !== "budget" && (next.mode === "guided" || predictionPrompt !== null);
 
       pushItem(
         {
@@ -1869,8 +1867,6 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
           title: approvalTitle,
           why: asString(args?.reason) ?? asString(p.why),
           reason: asString(p.reason) ?? "approval",
-          needsPrediction,
-          predictionPrompt,
           preview,
           doneList,
           nextTitle: asString(p.next),

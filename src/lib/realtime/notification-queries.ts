@@ -6,11 +6,10 @@ import { NotificationKind } from "@/types/enums";
 
 export function getNotificationQueryFilters(notification: NotificationItem): QueryFilters[] {
   const projectId = notification.project_id;
-  const runId = notification.run_id;
   const project = { queryKey: projectKeys.detail(projectId), exact: true };
   const members = { queryKey: projectKeys.memberLists(projectId) };
   const lists = { queryKey: projectKeys.lists() };
-  const research = { queryKey: projectKeys.managerResearch(projectId) };
+  const research = { queryKey: ["stage-history", projectId] };
   const review = { queryKey: [...projectKeys.detail(projectId), "review-workspace"] };
   const audit = [
     { queryKey: adminKeys.auditLists() },
@@ -42,7 +41,6 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
         research,
         review,
         { queryKey: projectKeys.runLists(projectId) },
-        ...(runId ? [{ queryKey: projectKeys.run(projectId, runId) }] : []),
         { queryKey: adminKeys.usageLists() },
         ...audit,
       ];
@@ -62,7 +60,7 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
     case NotificationKind.ReleaseShared:
       return [];
     case NotificationKind.RunCommented:
-      return [research, review, ...(runId ? [{ queryKey: projectKeys.run(projectId, runId) }] : []), ...audit];
+      return [research, review, ...audit];
   }
 }
 

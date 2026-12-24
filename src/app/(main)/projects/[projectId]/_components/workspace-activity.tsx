@@ -25,14 +25,7 @@ import {
 } from "@/lib/api/services/fetch-workspace-settings";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import {
-  designUrl,
-  projectUrl,
-  researchRunUrl,
-  stageUrl,
-  withStageQuery,
-  workspaceUrl,
-} from "@/lib/projects/project-url";
+import { designUrl, projectUrl, stageUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
 import { getInitials } from "@/lib/utils";
 
 import { ActivityDateFilters, type ActivityDates } from "./activity-date-filters";
@@ -120,8 +113,6 @@ export function resourceHref(event: ProjectActivity) {
   if (!resource.available || !resource.id) return null;
   const base = projectUrl(projectRefOf(project_id));
   switch (resource.type) {
-    case "research_run":
-      return researchRunUrl(projectRefOf(project_id), resource.id);
     case "dataset":
       return `${base}/datasets/${encodeURIComponent(resource.id)}`;
     case "stage_run":

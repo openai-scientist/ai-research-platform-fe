@@ -157,7 +157,6 @@ export function SetupSteward({
         version: flow.datasetName,
         sealed: false,
         locks: flow.locks,
-        review: "Setup",
         pending: Number(openAsk) + Number(openApproval),
       }}
       contextNode={
@@ -167,7 +166,6 @@ export function SetupSteward({
               version: flow.datasetName,
               sealed: Boolean(flow.sealed),
               locks: flow.locks,
-              review: "Setup, once per workspace",
               pending: 0,
             }}
           />

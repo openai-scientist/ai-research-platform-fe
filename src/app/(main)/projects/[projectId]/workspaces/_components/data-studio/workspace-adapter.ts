@@ -2,17 +2,10 @@
 
 import { useSyncExternalStore } from "react";
 
-import type { AgentMode } from "@/lib/api/services/dsw";
-
-import { WORKFLOW_PHASES } from "./workflow/phase-status";
-import { isRunPhase } from "./workspace-model";
-
 /**
  * Typed adapter for what the backend cannot yet tell the Data workspace UI. Everything here is MOCK and kept in
  * this browser (localStorage) until the API grows the matching endpoint:
  *
- * - run queue: no endpoint queues a run behind an active one.
- * - run plan: no planning API; the stops come from the review mode and the estimate is a placeholder.
  * - inherited seal: seals belong to a run record, not to a workspace or a dataset.
  */
 
@@ -52,75 +45,6 @@ function useStored<T>(key: string, fallback: T): T {
     () => read(key, fallback),
     () => fallback,
   );
-}
-
-// ---- Run queue (MOCK) -------------------------------------------------------------------------------------------
-
-export interface QueuedRun {
-  id: string;
-  workspaceId: string;
-  goal: string;
-  mode: AgentMode;
-  /** Dataset version id the run reads, or null for the workspace's latest. */
-  versionId: string | null;
-  versionLabel: string;
-  createdAt: string;
-}
-const EMPTY_QUEUE: QueuedRun[] = [];
-const queueKey = (projectId: string) => `dsw-queue:${projectId}`;
-export const useRunQueue = (projectId: string) => useStored<QueuedRun[]>(queueKey(projectId), EMPTY_QUEUE);
-export function enqueueRun(projectId: string, run: Omit<QueuedRun, "id" | "createdAt">) {
-  const next: QueuedRun = { ...run, id: crypto.randomUUID(), createdAt: new Date().toISOString() };
-  write(queueKey(projectId), [...read(queueKey(projectId), EMPTY_QUEUE), next]);
-  return next;
-}
-export function dequeueRun(projectId: string, id: string) {
-  write(
-    queueKey(projectId),
-    read(queueKey(projectId), EMPTY_QUEUE).filter((item) => item.id !== id),
-  );
-}
-
-// ---- Run plan (MOCK) --------------------------------------------------------------------------------------------
-
-export interface PlanStep {
-  key: string;
-  title: string;
-  purpose: string;
-  stop: boolean;
-  risky: boolean;
-}
-export interface RunPlan {
-  steps: PlanStep[];
-  estimate: string;
-  risky: string[];
-  output: string;
-}
-const STOPS: Record<AgentMode, readonly string[]> = {
-  guided: WORKFLOW_PHASES.filter((p) => isRunPhase(p.key)).map((p) => p.key),
-  together: ["understand", "treat", "handoff"],
-  auto: [],
-};
-const RISKY: Record<string, string> = {
-  treat: "Treat changes rows and columns; every cleaning step is logged with its reason.",
-  handoff: "Handoff publishes a new dataset version for the next module.",
-};
-
-/** The seven phases with the stops of the chosen review mode. Placeholder estimate until a planning API exists. */
-export function planRun(mode: AgentMode, nextVersion: string): RunPlan {
-  const steps = WORKFLOW_PHASES.filter((p) => isRunPhase(p.key)).map((p) => ({
-    key: p.key,
-    title: p.title,
-    purpose: p.purpose,
-    stop: STOPS[mode].includes(p.key),
-    risky: p.key in RISKY,
-  }));
-  return {
-    steps,
-    estimate: mode === "auto" ? "$0.10–0.30 · about 12 min" : "$0.10–0.40 · about 20 min plus your reviews",
-    risky: steps.filter((s) => s.risky).map((s) => RISKY[s.key]),
-    output: nextVersion,
-  };
 }
 
 // ---- Inherited seal and purpose (MOCK) --------------------------------------------------------------------------

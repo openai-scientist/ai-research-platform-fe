@@ -10,6 +10,7 @@ import { ArrowRight, ChevronLeft, Flag, Lightbulb, Lock } from "lucide-react";
 import { useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
+import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -39,7 +40,6 @@ import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
 import { affectTheme } from "../data-studio/affect-theme";
 import { DataStudioSkeleton } from "../data-studio/data-studio";
-import { reviews } from "../data-studio/run-adapter";
 import { RunBar } from "../data-studio/run-bar";
 import { FollowAgentBanner, LiveWorkstreamBanner, PausedRunBanner } from "../data-studio/sheet/live-agent-choreography";
 import { StudioComposer, useNowComposerMode } from "../data-studio/studio-composer";
@@ -208,7 +208,6 @@ export function QuestionStudio({
 
   // Reuse the exact same SSE workspace agent + timeline + tutor engine as DSW
   const agent = useWorkspaceAgent({
-    inheritWorkspaceMode: true,
     projectId: project.id,
     workspaceId: workspace.id,
     enabled: true,
@@ -334,6 +333,10 @@ export function QuestionStudio({
   // still be closing and the server answers RUN_BUSY: it is tried again a few times, and a refusal
   // that stays is said, with a way to close the run by hand, instead of leaving it running unseen.
   const autoCompletedRunRef = useRef<Set<string>>(new Set());
+  // read by the toast button long after the effect ran
+  const gate = useRunAnswerGate();
+  const gateRef = useRef(gate);
+  gateRef.current = gate;
   useEffect(() => {
     if (!hswCompletedReady) return;
     if (autoCompletedRunRef.current.has(currentRun.id)) return;
@@ -377,7 +380,8 @@ export function QuestionStudio({
             duration: Number.POSITIVE_INFINITY,
             action: {
               label: "Finish run",
-              onClick: () => {
+              onClick: async () => {
+                if (!(await gateRef.current.confirm("finish this run and hand it off"))) return;
                 void finish().catch((again) =>
                   toast.error(again instanceof ApiError ? again.message : "Could not finish the run."),
                 );
@@ -684,14 +688,18 @@ export function QuestionStudio({
             return;
           }
           if (mode === "answer") {
-            if (openAsk) void agent.answerAsk(openAsk.callId, { response: "answer", answer: text });
-            setComposerMode("guide");
-            return;
+            if (!openAsk) return setComposerMode("guide");
+            return agent.answerAsk(openAsk.callId, { response: "answer", answer: text }).then((sent) => {
+              if (sent) setComposerMode("guide");
+              return sent;
+            });
           }
           if (mode === "change") {
-            if (openAsk) void agent.answerAsk(openAsk.callId, { response: "clarify", answer: text });
-            setComposerMode("guide");
-            return;
+            if (!openAsk) return setComposerMode("guide");
+            return agent.answerAsk(openAsk.callId, { response: "clarify", answer: text }).then((sent) => {
+              if (sent) setComposerMode("guide");
+              return sent;
+            });
           }
           if (mode === "guide" && !hasWaiting) void agent.sendText(text);
         }}
@@ -806,9 +814,6 @@ export function QuestionStudio({
                 starter={
                   currentRun?.started_by && <RunStarter projectId={project.id} starterId={currentRun.started_by} />
                 }
-                agentMode={agent.mode}
-                onAgentModeChange={(nextMode) => void agent.changeMode(nextMode)}
-                canWrite={isRunWritable}
               />
             ) : (
               <>
@@ -877,7 +882,6 @@ export function QuestionStudio({
                   version: pinnedData?.readiness ? `Data Card · ${pinnedData.readiness}` : null,
                   sealed: (pinnedData?.held_out?.rows ?? 0) > 0,
                   locks: [],
-                  review: reviews[agent.mode],
                   pending: Number(Boolean(openAsk)) + openApprovals.length,
                 }}
                 completedCopy="All seven hypothesis phases are complete. Review the handoff brief for Experiment Design."

@@ -19,7 +19,6 @@ import { dataSteps, StudioSteps } from "../studio-steps";
 import type { RunItem } from "./dossier-model";
 import { dswTone } from "./studio-tone";
 import type { DerivedPhaseState, WorkflowPhaseKey } from "./workflow/types";
-import type { QueuedRun } from "./workspace-adapter";
 import { displayOf, landingRun, runLine, runUrl, type WorkspaceSummary } from "./workspace-model";
 
 export type WorkspaceView = "setup" | "first" | "run" | "runs" | "versions" | "handoffs" | "settings";
@@ -40,7 +39,6 @@ export function WorkspaceExplorer({
   openRun,
   activePhase,
   phaseStates,
-  queued,
   canWrite,
   onNewRun,
   onSelectPhase,
@@ -53,7 +51,6 @@ export function WorkspaceExplorer({
   openRun: RunItem | null;
   activePhase: WorkflowPhaseKey | null;
   phaseStates?: readonly DerivedPhaseState[];
-  queued: readonly QueuedRun[];
   canWrite: boolean;
   onNewRun: () => void;
   onSelectPhase?: (key: WorkflowPhaseKey) => void;
@@ -69,7 +66,7 @@ export function WorkspaceExplorer({
   const waiting = summary.runs.filter((run) => run.state === "waiting" && run.run.id !== openRun?.run.id);
   const set = summary.setupDone;
   const targetRun = openRun ?? landingRun(summary.runs);
-  const hasMultipleRuns = summary.runs.length + queued.length > 1;
+  const hasMultipleRuns = summary.runs.length > 1;
 
   const handleSelectStep = (key: WorkflowPhaseKey) => {
     if ((view === "run" || view === "setup") && onSelectPhase) {
@@ -162,7 +159,7 @@ export function WorkspaceExplorer({
                       <ChevronDown className={cn("size-3.5 transition-transform", runsExpanded && "rotate-180")} />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>Switch run ({summary.runs.length + queued.length})</TooltipContent>
+                  <TooltipContent>Switch run ({summary.runs.length})</TooltipContent>
                 </Tooltip>
               )}
 
@@ -187,16 +184,6 @@ export function WorkspaceExplorer({
 
             {hasMultipleRuns && runsExpanded && (
               <div className="flex max-h-36 flex-col gap-0.5 overflow-y-auto rounded-md border border-border/60 bg-background/60 p-1">
-                {queued.map((item) => (
-                  <p
-                    key={item.id}
-                    className="flex items-center gap-1.5 px-1.5 py-1 text-[11.5px] text-muted-foreground"
-                  >
-                    <Circle aria-hidden className="size-2.5 shrink-0" />
-                    <span className="min-w-0 flex-1 truncate">{item.goal}</span>
-                    <span className="font-mono text-[10px]">Queued</span>
-                  </p>
-                ))}
                 {summary.runs.map((run) => {
                   const isCurrent = targetRun.run.id === run.run.id && view === "run";
                   const tone = STATUS_TONE[displayOf(run) === "paused" ? "paused" : displayOf(run)];

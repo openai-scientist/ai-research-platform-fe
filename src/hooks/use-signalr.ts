@@ -14,7 +14,6 @@ import { getNotificationQueryFilters, notificationChangesMembership } from "@/li
 import { type NotificationConnectionStatus, subscribeNotifications } from "@/lib/realtime/signalr";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { restoreSession, selectAuth } from "@/lib/redux/slices/auth-slice";
-import { useRunStudio } from "@/lib/run-stream/run-store";
 import { NotificationKind } from "@/types/enums";
 
 import { useMarkNotificationReadMutation } from "./use-notifications-query";
@@ -69,28 +68,20 @@ export function useSignalR() {
     let baseline = 0;
     let persistToasted = false;
     const toastIds = new Set<string>();
-    // The run each toast is about, to take it down once that run is opened.
-    const runOfToast = new Map<string, { run: string; finish(): void }>();
     let pendingNotifications: NotificationItem[] = [];
     // Queue bursts so notifications beyond Sonner's three visible slots get shown.
     const showPendingNotifications = () => {
       while (active && toastIds.size < 3 && pendingNotifications.length > 0) {
         const notification = pendingNotifications.shift();
         if (!notification) break;
-        // News about the run on screen is already in front of the person; it stays in the bell. The workspace drops
-        // `?run=` from the address once it opens, so the open run comes from the run studio.
-        const studio = useRunStudio.getState();
-        if (notification.run_id && [studio.openRunId, studio.writingRunId].includes(notification.run_id)) continue;
         const invitation = notification.kind === NotificationKind.ProjectInvited;
         const { text, href } = getNotificationContent(notification);
         const toastId = `notification:${notification.id}`;
         toastIds.add(toastId);
         const finish = () => {
-          runOfToast.delete(toastId);
           if (!toastIds.delete(toastId)) return;
           showPendingNotifications();
         };
-        if (notification.run_id) runOfToast.set(toastId, { run: notification.run_id, finish });
         const title = createElement(
           NotificationToastLink,
           {
@@ -165,12 +156,10 @@ export function useSignalR() {
         const unreadIds = new Set(snapshot.items.filter((item) => item.read_at === null).map((item) => item.id));
         pendingNotifications = pendingNotifications.filter((item) => unreadIds.has(item.id));
         // A burst arriving together becomes one summary toast instead of a stack of look-alike toasts.
-        const studio = useRunStudio.getState();
-        const onScreenRuns = [studio.openRunId, studio.writingRunId];
-        const burst = pendingNotifications.filter((item) => !(item.run_id && onScreenRuns.includes(item.run_id)));
-        if (burst.length > 1) {
+        if (pendingNotifications.length > 1) {
+          const count = pendingNotifications.length;
           pendingNotifications = [];
-          toast.info(`${burst.length} new notifications`, {
+          toast.info(`${count} new notifications`, {
             id: "notification:burst",
             position: "bottom-right",
             className: "notification-toast transition-none! select-none",
@@ -201,19 +190,9 @@ export function useSignalR() {
         if (active) toast.error(error.message, { id: "notification-stream" });
       },
     });
-    // A toast about a run that opens afterwards (the page was still loading it) has nothing left to say.
-    const unwatchOpenRun = useRunStudio.subscribe((studio) => {
-      if (!studio.openRunId && !studio.writingRunId) return;
-      for (const [id, { run, finish }] of runOfToast)
-        if (run === studio.openRunId || run === studio.writingRunId) {
-          toast.dismiss(id);
-          finish();
-        }
-    });
     const stop = () => {
       active = false;
       unsubscribe();
-      unwatchOpenRun();
       setState(null);
       toast.dismiss("notification-stream");
       for (const id of toastIds) toast.dismiss(id);

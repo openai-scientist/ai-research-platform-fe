@@ -300,8 +300,6 @@ describe("Data studio UI rendering", () => {
       title: "Apply proposed change?",
       why: null,
       reason: "approval",
-      needsPrediction: false,
-      predictionPrompt: null,
       preview: null,
       doneList: [],
       nextTitle: null,

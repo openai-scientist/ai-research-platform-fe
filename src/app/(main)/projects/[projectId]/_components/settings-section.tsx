@@ -34,7 +34,6 @@ import {
   useUnsavedWarning,
 } from "./settings-panel";
 import { FieldSupportProvider } from "./settings-support";
-import { SettingsRuns } from "./settings-system";
 import { WorkspaceActivity } from "./workspace-activity";
 import { timeZoneOptions } from "./workspace-settings-format";
 import { WorkspaceSpending } from "./workspace-spending";
@@ -51,7 +50,6 @@ const GROUPS: { label: string; tabs: { id: string; label: string }[] }[] = [
   {
     label: "Research",
     tabs: [
-      { id: "runs", label: "Research runs" },
       { id: "models", label: "AI agents" },
       { id: "literature", label: "Literature & questions" },
       { id: "review", label: "Review & publishing" },
@@ -371,7 +369,6 @@ function SettingsContent({ workspace }: { workspace: WorkspaceProps }) {
               accessPanel={<SettingsAccess projectId={project.id} readOnly={archived} embedded />}
             />
           )}
-          {tab === "runs" && <SettingsRuns readOnly={archived} />}
           {(tab === "models" || tab === "literature") && (
             <div className="flex flex-col gap-4">
               <SettingsHeading title={tab === "models" ? "AI agents" : "Literature & questions"} />
