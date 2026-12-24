@@ -74,7 +74,7 @@ export function PreviewStatusRow() {
 
 const MEMBERS = [
   { id: "amelia", name: "Amelia Chen", role: "Researcher" },
-  { id: "noah", name: "Noah Williams", role: "Reviewer" },
+  { id: "noah", name: "Noah Williams", role: "Researcher" },
 ];
 
 function TransferOwnership({ disabled }: { disabled: boolean }) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -36,6 +36,7 @@ import {
 import { FieldSupportProvider } from "./settings-support";
 import { SettingsRuns } from "./settings-system";
 import { WorkspaceActivity } from "./workspace-activity";
+import { timeZoneOptions } from "./workspace-settings-format";
 import { WorkspaceSpending } from "./workspace-spending";
 import { perform, type WorkspaceProps } from "./workspace-ui";
 
@@ -76,11 +77,9 @@ type Tab = string;
 const sameTags = (a: string[], b: string[]) => a.length === b.length && a.every((tag, index) => tag === b[index]);
 
 /** Everything that describes the project, edited and saved together. */
-/** Every IANA time zone the browser knows, with the saved one first kept even if the list lacks it. */
-function timeZoneOptions(current: string) {
-  const zones = typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
-  const list = zones.includes(current) ? zones : [current, ...zones];
-  return list.map((zone) => ({ value: zone, label: zone.replaceAll("_", " ") }));
+/** Every IANA time zone the browser knows, and the saved one even if the list lacks it. */
+function browserTimeZones() {
+  return typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
 }
 
 function GeneralTab({ project, readOnly }: { project: ProjectItem; readOnly: boolean }) {
@@ -104,6 +103,7 @@ function GeneralTab({ project, readOnly }: { project: ProjectItem; readOnly: boo
     domain.trim() !== initial.domain.trim() ||
     !sameTags(tags, initial.tags);
   const prefs = useDraft("general", { language: "en", timezone: "Asia/Ho_Chi_Minh" });
+  const zones = useMemo(() => timeZoneOptions(browserTimeZones(), prefs.values.timezone), [prefs.values.timezone]);
   useUnsavedWarning(dirty);
 
   const discard = () => {
@@ -223,7 +223,7 @@ function GeneralTab({ project, readOnly }: { project: ProjectItem; readOnly: boo
           onChange={prefs.set("timezone")}
           disabled={readOnly}
           wide
-          options={timeZoneOptions(prefs.values.timezone)}
+          options={zones}
         />
       </SettingsGroup>
       <SettingsGroup title="About">
