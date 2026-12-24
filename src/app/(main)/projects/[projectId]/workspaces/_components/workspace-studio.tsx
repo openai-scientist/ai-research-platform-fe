@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { type ReactNode, useEffect } from "react";
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { RunAnswerGateProvider } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { useWorkspacesQuery } from "@/hooks/use-workspaces-query";
@@ -169,15 +170,22 @@ export function WorkspaceStudio({
   }
   const forceActivity = oldView === "activity";
   const effectiveCanWrite = run.status === "running" && canWrite;
+  /** Every gate answer sent from a studio passes this check when someone else started the run. */
+  const gated = (canAct: boolean, studio: ReactNode) => (
+    <RunAnswerGateProvider
+      key={`${workspace.id}:${run.id}`}
+      projectId={project.id}
+      runId={run.id}
+      starterId={run.started_by}
+      canAct={canAct}
+    >
+      {studio}
+    </RunAnswerGateProvider>
+  );
   if (kind === "execution" && !forceActivity) {
-    return (
-      <ExecutionStudio
-        key={`${workspace.id}:${run.id}`}
-        project={project}
-        canWrite={canWrite}
-        workspaceId={workspace.id}
-        run={run}
-      />
+    return gated(
+      effectiveCanWrite,
+      <ExecutionStudio project={project} canWrite={canWrite} workspaceId={workspace.id} run={run} />,
     );
   }
   if (kind === "design" && !forceActivity && run.status === "running") {
@@ -190,27 +198,27 @@ export function WorkspaceStudio({
     return fallback("Studio unavailable", "This stage has no studio yet. Open its run details from the stage.");
   }
   if (kind === "data") {
-    return (
+    return gated(
+      effectiveCanWrite,
       <WorkspaceShell
-        key={`${workspace.id}:${run.id}`}
         project={project}
         userId={userId}
         canWrite={effectiveCanWrite}
         canAsk={canWrite}
         workspace={workspace}
         run={run}
-      />
+      />,
     );
   }
-  return (
+  return gated(
+    effectiveCanWrite,
     <QuestionStudio
-      key={`${workspace.id}:${run.id}`}
       project={project}
       userId={userId}
       canWrite={effectiveCanWrite}
       canAsk={canWrite}
       workspace={workspace}
       run={run}
-    />
+    />,
   );
 }

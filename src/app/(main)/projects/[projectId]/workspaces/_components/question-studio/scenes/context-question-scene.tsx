@@ -8,6 +8,7 @@ import { Check, ChevronRight, Lock } from "lucide-react";
 import { toast } from "sonner";
 
 import { GlossaryTerm } from "@/components/glossary-term";
+import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -597,6 +598,7 @@ export function QuestionScene({
   onOpenHypotheses: () => void;
 }) {
   const queryClient = useQueryClient();
+  const gate = useRunAnswerGate();
   const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
   const [selectedQuestion, setSelectedQuestion] = useState<HswStudioQuestion | null>(null);
   const [choosingId, setChoosingId] = useState<string | null>(null);
@@ -643,6 +645,7 @@ export function QuestionScene({
 
   const handleChoosePrimary = async (q: HswStudioQuestion) => {
     if (!canWrite || choosingId) return;
+    if (!(await gate.confirm("the primary research question"))) return;
     setChoosingId(q.detail.id);
     try {
       await hswApi.chooseQuestion(
@@ -853,6 +856,7 @@ export function QuestionScene({
               </>
             ))}
         </StoryNarratorBar>
+        {canWrite && questions.length > 0 && <RunAnswerNotice className="border-border/70 border-b px-4 py-2" />}
         {questions.length === 0 && !liveAgent?.working ? (
           <div className="px-4 py-8 text-center text-muted-foreground text-xs">
             The agent will propose questions using your study brief.
@@ -1064,7 +1068,9 @@ export function QuestionScene({
                   type="button"
                   size="sm"
                   disabled={choosingId === selectedQuestion.detail.id}
-                  onClick={() => {
+                  onClick={async () => {
+                    // cancelled: the question stays open
+                    if (!(await gate.confirm("the primary research question"))) return;
                     void handleChoosePrimary(selectedQuestion);
                     setSelectedQuestion(null);
                   }}

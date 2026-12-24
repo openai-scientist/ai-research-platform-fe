@@ -16,7 +16,6 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
-  ChevronUp,
   Copy,
   FileText,
   Info,
@@ -25,14 +24,13 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Dialog as DialogPrimitive } from "radix-ui";
+import { AnimatePresence, motion } from "motion/react";
 import { createPortal } from "react-dom";
 
+import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Dialog, DialogClose, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Spinner } from "@/components/ui/spinner";
@@ -42,6 +40,7 @@ import type { WorkspaceStreamStatus } from "@/lib/api/services/dsw";
 
 import { ChatUserBubble } from "../../../_components/chat-primitives";
 import { DraftAnswerText } from "../../../explore/_components/explore-live-activity";
+import { DecisionGateFrame } from "../decision-gate-frame";
 import { StudioAgentTabs, StudioAside, useStudioPanel } from "../studio-layout";
 import { activityBadge } from "./activity-badge";
 import { AgentLiveActivity } from "./agent-live-activity";
@@ -176,7 +175,7 @@ function formatResolvedApprovalSummary(item: ApprovalRequestItem): string {
   return item.predictionGiven ? `Approved · ${item.title} (${item.predictionGiven})` : `Approved · ${item.title}`;
 }
 
-const NO_CONTEXT: StewardContext = { version: null, sealed: false, locks: [], review: "Copilot", pending: 0 };
+const NO_CONTEXT: StewardContext = { version: null, sealed: false, locks: [], pending: 0 };
 
 /**
  * Finds trailing tool/job items belonging to the currently active turn so they can stream
@@ -757,7 +756,7 @@ export function WorkspaceTimeline({
     callId: string,
     payload: { response: "choose" | "answer" | "clarify"; answer: string } | { response: "delegate" | "defer" },
   ) => void;
-  onDecideApproval: (input: { callId: string; approve: boolean; prediction?: string; rejectReason?: string }) => void;
+  onDecideApproval: (input: { callId: string; approve: boolean; rejectReason?: string }) => void;
   controls?: ReactNode;
   composer: ReactNode;
   actionHost?: HTMLDivElement | null;
@@ -838,36 +837,14 @@ export function WorkspaceTimeline({
   const scrollRef = useRef<HTMLDivElement>(null);
   const focusedDecision = useRef<string | null>(null);
 
-  const reducedMotion = useReducedMotion();
   const { openAsk, openApproval, openApprovals } = useOpenDecisions(items);
   const hasCanvasDecision = separateChat && Boolean(activeDecision || openAsk || openApproval);
   const pendingId = activeDecision?.id ?? openAsk?.callId ?? openApproval?.callId ?? null;
+  const gate = useRunAnswerGate();
   const [hiddenGate, setHiddenGate] = useState<string | null>(null);
   const [choice, setChoice] = useState<{ id: string; value: string } | null>(null);
   const gateOpen = hasCanvasDecision && hiddenGate !== pendingId;
-  // Only the canvas behind the gate is unavailable. The header and both rails stay interactive.
-  useLayoutEffect(() => {
-    const host = actionHost?.parentElement;
-    if (!gateOpen || !host) return;
-    const inertNodes = new Set<HTMLElement>();
-    const sync = () => {
-      for (const node of Array.from(host.children)) {
-        if (node instanceof HTMLElement && node !== actionHost && !node.inert) {
-          node.inert = true;
-          inertNodes.add(node);
-        }
-      }
-    };
-    sync();
-    const observer = new MutationObserver(sync);
-    observer.observe(host, { childList: true });
-    return () => {
-      observer.disconnect();
-      for (const node of inertNodes) node.inert = false;
-    };
-  }, [gateOpen, actionHost]);
   const reviewOnClose = useRef(false);
-  const reopenGate = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     // A review decision temporarily disappears while the agent checks the evidence.
     const awaitingRecheck = !pendingId && hiddenGate?.startsWith("verify-review-");
@@ -1211,7 +1188,8 @@ export function WorkspaceTimeline({
           if (!option.minimizeOnPick) return option;
           return {
             ...option,
-            onPick: () => {
+            onPick: async () => {
+              if (option.sends && !(await gate.confirm(option.sends))) return;
               setHiddenGate(activeDecision.id);
               option.onPick();
             },
@@ -2107,114 +2085,19 @@ export function WorkspaceTimeline({
             <AssistantRuntimeProvider runtime={now.runtime}>
               <ComposerBridgeContext.Provider value={now.composerBridge}>
                 <ThreadPrimitive.Root className="contents">
-                  <Dialog
-                    modal={false}
-                    open={hasCanvasDecision && gateOpen}
+                  <DecisionGateFrame
+                    host={actionHost}
+                    present={hasCanvasDecision}
+                    open={gateOpen}
                     onOpenChange={(open) => {
                       if (!open) onHoverPreview?.(null);
                       setHiddenGate(open ? null : pendingId);
                     }}
+                    waitingFor={activeDecision?.question ?? openAsk?.question ?? openApproval?.title}
+                    focusId={`decision-${pendingId}`}
                   >
-                    <AnimatePresence>
-                      {hasCanvasDecision && !gateOpen && (
-                        <motion.div
-                          key="gate-minimized"
-                          initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.78 }}
-                          animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
-                          exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.78 }}
-                          transition={{ type: "spring", stiffness: 380, damping: 28 }}
-                          className="absolute inset-x-4 bottom-4 z-40 mx-auto flex w-fit max-w-full origin-bottom items-center gap-3 whitespace-nowrap rounded-full border border-amber-500/50 bg-card py-1.5 pr-1.5 pl-4 text-sm shadow-lg ring-1 ring-amber-500/30 dark:border-amber-400/45 dark:ring-amber-400/25"
-                        >
-                          <span className="relative flex size-2 shrink-0" aria-hidden="true">
-                            <span className="absolute inline-flex size-full animate-ping rounded-full bg-amber-500 opacity-75 motion-reduce:hidden" />
-                            <span className="relative inline-flex size-2 rounded-full bg-amber-500" />
-                          </span>
-                          <span className="truncate">
-                            <b className="font-semibold">Waiting for you:</b>{" "}
-                            {activeDecision?.question ?? openAsk?.question ?? openApproval?.title}
-                          </span>
-                          <Button
-                            ref={reopenGate}
-                            size="sm"
-                            className="rounded-full"
-                            onClick={() => setHiddenGate(null)}
-                          >
-                            <ChevronUp data-icon="inline-start" />
-                            Review decision
-                          </Button>
-                        </motion.div>
-                      )}
-                      {hasCanvasDecision && gateOpen && (
-                        <motion.div
-                          key="gate-backdrop"
-                          initial={{ opacity: 0 }}
-                          animate={{ opacity: 1 }}
-                          exit={{ opacity: 0 }}
-                          transition={{ duration: 0.2 }}
-                          className="absolute inset-0 z-40"
-                        >
-                          <DialogClose
-                            data-workspace-backdrop=""
-                            aria-label="Hide decision"
-                            tabIndex={-1}
-                            className="size-full cursor-default bg-black/50"
-                          />
-                        </motion.div>
-                      )}
-                      {hasCanvasDecision && gateOpen && (
-                        <DialogPrimitive.Content
-                          key="gate-sheet"
-                          forceMount
-                          asChild
-                          data-workspace-gate=""
-                          onInteractOutside={(event) => event.preventDefault()}
-                          aria-describedby={undefined}
-                          onOpenAutoFocus={(event) => {
-                            event.preventDefault();
-                            document.getElementById(`decision-${pendingId}`)?.focus({ preventScroll: true });
-                          }}
-                          onCloseAutoFocus={(event) => {
-                            if (document.activeElement?.closest("[data-agent-debate]")) {
-                              event.preventDefault();
-                              return;
-                            }
-                            if (reopenGate.current) {
-                              event.preventDefault();
-                              reopenGate.current.focus({ preventScroll: true });
-                            }
-                          }}
-                        >
-                          <motion.div
-                            initial={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
-                            animate={reducedMotion ? { opacity: 1 } : { opacity: 1, scale: 1 }}
-                            exit={reducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.6 }}
-                            transition={{ type: "spring", stiffness: 340, damping: 28, mass: 0.8 }}
-                            className="absolute inset-x-2 bottom-2 z-50 mx-auto flex max-h-[calc(100%-1rem)] w-[calc(100%-1rem)] max-w-4xl origin-bottom flex-col overflow-hidden rounded-2xl border-2 border-amber-500/60 bg-card pb-[env(safe-area-inset-bottom)] text-card-foreground shadow-2xl ring-1 ring-amber-500/20 outline-none sm:inset-x-4 sm:bottom-4 sm:max-h-[calc(100%-2rem)] sm:w-[calc(100%-2rem)] dark:border-amber-400/50 dark:ring-amber-400/20"
-                          >
-                            <div className="flex shrink-0 items-center justify-between border-b bg-card px-4 py-2">
-                              <DialogTitle className="flex items-center gap-2 font-semibold text-foreground text-sm">
-                                <span className="relative flex size-2 shrink-0" aria-hidden="true">
-                                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-amber-500 opacity-75 motion-reduce:hidden" />
-                                  <span className="relative inline-flex size-2 rounded-full bg-amber-500" />
-                                </span>
-                                Your decision
-                              </DialogTitle>
-                              <DialogClose asChild>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="text-muted-foreground hover:text-foreground"
-                                >
-                                  <ChevronDown data-icon="inline-start" /> Hide to review workspace
-                                </Button>
-                              </DialogClose>
-                            </div>
-                            {decisionDock}
-                          </motion.div>
-                        </DialogPrimitive.Content>
-                      )}
-                    </AnimatePresence>
-                  </Dialog>
+                    {decisionDock}
+                  </DecisionGateFrame>
                 </ThreadPrimitive.Root>
               </ComposerBridgeContext.Provider>
             </AssistantRuntimeProvider>,

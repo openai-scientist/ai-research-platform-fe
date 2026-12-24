@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Textarea } from "@/components/ui/textarea";
 import { type RunDetail, stageRuns } from "@/lib/api/services/stage-runs";
 
@@ -27,6 +28,7 @@ interface GoalInput {
 
 export function useGoalDecision(input: GoalInput): DockedDecisionSpec | null {
   const goalInputId = useId();
+  const gate = useRunAnswerGate();
   const { projectId, workspaceId, runId, purpose, review, dataset, target, historyHref, send, busy } = input;
   const router = useRouter();
   const client = useQueryClient();
@@ -47,6 +49,8 @@ export function useGoalDecision(input: GoalInput): DockedDecisionSpec | null {
       toast.error("Enter a revised research goal that matches this dataset.");
       return;
     }
+    const what = action === "stop" ? "stop this run" : `the research goal "${goal}"`;
+    if (!(await gate.confirm(what))) return;
     sending.current = true;
     setSaving(true);
     try {

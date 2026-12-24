@@ -21,6 +21,7 @@ import {
 import { motion } from "motion/react";
 import { toast } from "sonner";
 
+import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import { invalidateHswWorkspace, useHswMutationScope } from "@/hooks/use-hsw-workflow";
 import {
@@ -129,6 +130,7 @@ export function HswContextTab({
   reducedMotion?: boolean;
 }) {
   const queryClient = useQueryClient();
+  const gate = useRunAnswerGate();
   const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
 
   const questions: ResearchQuestionItem[] = progress?.questions ?? [];
@@ -280,6 +282,7 @@ export function HswContextTab({
 
   const handleChooseQuestion = async (q: ResearchQuestionItem) => {
     if (!canWrite || choosingId) return;
+    if (!(await gate.confirm("the primary research question"))) return;
     setChoosingId(q.id);
     try {
       await hswApi.chooseQuestion(
@@ -1095,6 +1098,7 @@ export function HswContextTab({
                 {choreography?.working && (
                   <LiveResultTicker choreography={choreography} liveFeed={liveFeed} reducedMotion={reducedMotion} />
                 )}
+                {canWrite && <RunAnswerNotice />}
                 <ol className="divide-y divide-border/60 border-y border-border/60">
                   {visibleQuestions.map((q, idx) => {
                     const isPrimary = Boolean(q.chosen || q.chosen_by);

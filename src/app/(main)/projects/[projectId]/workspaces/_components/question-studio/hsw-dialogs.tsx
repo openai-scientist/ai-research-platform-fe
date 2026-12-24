@@ -7,6 +7,7 @@ import { cn } from "cn";
 import { Check, FlaskConical, HelpCircle, Target } from "lucide-react";
 import { toast } from "sonner";
 
+import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -46,6 +47,7 @@ export function IntakeDialog({
   initialScope?: string;
 }) {
   const queryClient = useQueryClient();
+  const gate = useRunAnswerGate();
   const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
   const [problem, setProblem] = useState(initialProblem);
   const [scope, setScope] = useState(initialScope);
@@ -63,6 +65,7 @@ export function IntakeDialog({
 
   const handleSave = async () => {
     if (saving || !problem.trim()) return;
+    if (!(await gate.confirm("the research intake and problem framing"))) return;
     setSaving(true);
     try {
       await hswApi.saveIntake(
@@ -176,6 +179,7 @@ export function IntakeDialog({
           </FieldGroup>
         </div>
 
+        <RunAnswerNotice className="border-t px-6 py-2" />
         <DialogFooter className="m-0 border-t bg-muted/40 px-6 py-3.5">
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
@@ -206,6 +210,7 @@ export function ProposeQuestionDialog({
   workspaceId: string;
 }) {
   const queryClient = useQueryClient();
+  const gate = useRunAnswerGate();
   const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
   const [family, setFamily] = useState<string>("explore");
   const [roleInputs, setRoleInputs] = useState<Record<string, string>>({});
@@ -228,6 +233,7 @@ export function ProposeQuestionDialog({
         .filter(Boolean);
       if (cols.length > 0) targets[roleKey] = cols;
     }
+    if (!(await gate.confirm("a research question of your own"))) return;
     setSubmitting(true);
     try {
       await hswApi.proposeQuestion(
@@ -393,6 +399,7 @@ export function ProposeQuestionDialog({
           </FieldGroup>
         </div>
 
+        <RunAnswerNotice className="border-t px-6 py-2" />
         <DialogFooter className="m-0 border-t bg-muted/40 px-6 py-3.5">
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
@@ -434,6 +441,7 @@ export function WriteHypothesisDialog({
   revising?: HypothesisItem | null;
 }) {
   const queryClient = useQueryClient();
+  const gate = useRunAnswerGate();
   const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
   const primaryQuestion = questions.find((q) => Boolean(q.chosen || q.chosen_by)) ?? questions[0];
 
@@ -489,6 +497,7 @@ export function WriteHypothesisDialog({
       toast.error("The hypothesis is not complete", { description: `Add ${missing.join(", ")}.` });
       return;
     }
+    if (!(await gate.confirm("a hypothesis"))) return;
     setSubmitting(true);
     try {
       await hswApi.writeHypothesis(
@@ -711,6 +720,7 @@ export function WriteHypothesisDialog({
           </FieldGroup>
         </div>
 
+        <RunAnswerNotice className="border-t px-6 py-2" />
         <DialogFooter className="m-0 border-t bg-muted/40 px-6 py-3.5">
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
@@ -744,12 +754,14 @@ export function WithdrawHypothesisDialog({
   workspaceId: string;
 }) {
   const queryClient = useQueryClient();
+  const gate = useRunAnswerGate();
   const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const submit = async () => {
     if (!hypothesis || submitting || !reason.trim()) return;
+    if (!(await gate.confirm("the withdrawal of a hypothesis"))) return;
     setSubmitting(true);
     try {
       await hswApi.withdrawHypothesis(projectId, workspaceId, hypothesis.id, reason.trim(), runId);
@@ -783,6 +795,7 @@ export function WithdrawHypothesisDialog({
             className="text-sm"
           />
         </Field>
+        <RunAnswerNotice />
         <DialogFooter>
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel

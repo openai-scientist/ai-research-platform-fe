@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -151,6 +152,7 @@ export function PublishVersionDialogBody({
   submitting?: boolean;
 }) {
   const getDataRunId = useDataRunScope();
+  const gate = useRunAnswerGate();
   const queryClient = useQueryClient();
   const [internalNote, setInternalNote] = useState("");
   const [publishing, setPublishing] = useState(false);
@@ -225,6 +227,7 @@ export function PublishVersionDialogBody({
 
   const handlePublish = async () => {
     if (!canPublishNow || revisionNumber === null) return;
+    if (!(await gate.confirm(`publish working revision #${revisionNumber} as a dataset version`))) return;
     setPublishing(true);
     try {
       const runId = getDataRunId(projectId, workspaceId);

@@ -3,7 +3,7 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowRight, Check, CircleAlert, RotateCw } from "lucide-react";
+import { ArrowRight, Check, CircleAlert, Pencil, RotateCw } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { ThinkingOrb } from "thinking-orbs";
 
@@ -13,8 +13,8 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea";
 import type { Decisions, Design, Protocol, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { AskButton } from "./design-ask";
-import { DecisionsStep, type Draft, draftOf } from "./design-decisions";
+import { PART_SECTION, type SectionKey } from "./decision-sections";
+import type { DecisionsStep, Draft } from "./design-decisions";
 import { InputCard } from "./design-journey";
 import { FamilyCard, FigurePlanList, ReadingsTable } from "./design-reading";
 import {
@@ -108,16 +108,6 @@ function usePaced(build: Build | undefined, still: boolean | null) {
 }
 
 /* ---- the decisions a part waits for ------------------------------------------------------------------------- */
-
-const PART_OF: Record<string, "S1" | "S2" | "S3" | "S5"> = {
-  level: "S1",
-  population: "S1",
-  primary_metric: "S1",
-  variables: "S2",
-  known_before: "S3",
-  sesoi: "S5",
-  sesoi_basis: "S5",
-};
 
 const MECHANISMS = [
   {
@@ -255,54 +245,6 @@ export function SubgroupForm({
   );
 }
 
-/** The decision a part waits for, answered here: saving builds the plan again. */
-export function GateCard({
-  design,
-  standard,
-  gate,
-  onSave,
-  saving,
-}: {
-  design: Design;
-  standard: Standard;
-  gate: { field: string; kind: string; message: string };
-  onSave(decisions: Decisions): void;
-  saving: boolean;
-}) {
-  const [draft, setDraft] = useState<Draft>(() => draftOf(design));
-  const set = (patch: Partial<Decisions>) => setDraft((x) => ({ ...x, decisions: { ...x.decisions, ...patch } }));
-  const part = PART_OF[gate.field];
-  let form: ReactNode = null;
-  if (gate.kind === "mechanism") form = <MechanismForm draft={draft} set={set} />;
-  else if (gate.kind === "subgroups") form = <SubgroupForm design={design} draft={draft} set={set} />;
-  else if (part)
-    form = <DecisionsStep design={design} standard={standard} draft={draft} setDraft={setDraft} editable part={part} />;
-  return (
-    <section
-      aria-label="Your decision"
-      className="flex flex-col gap-3 rounded-xl bg-amber-500/[0.07] p-4 ring-1 ring-amber-500/40"
-    >
-      <div className="flex items-start gap-2">
-        <CircleAlert className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden />
-        <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="font-medium text-amber-900 text-sm dark:text-amber-200">Your decision</span>
-          <span className="text-sm">{gate.message}</span>
-        </div>
-        <AskButton
-          focus={{ kind: "part", label: `The decision: ${gate.field}`, text: gate.message }}
-          text={`Help me with this decision of my plan: ${gate.message} What should I consider, with an example on my data?`}
-          className="ml-auto"
-        />
-      </div>
-      {form}
-      <Button className="w-fit" disabled={saving} onClick={() => onSave(draft.decisions)}>
-        {saving ? "Building again…" : "Save and build again"}
-        {!saving && <ArrowRight data-icon="inline-end" />}
-      </Button>
-    </section>
-  );
-}
-
 /* ---- one part of the plan, with its figure ------------------------------------------------------------------ */
 
 function figureFor(
@@ -389,12 +331,15 @@ function StepCard({
   children,
   gate,
   changed,
+  onChange,
 }: {
   index: number;
   step: BuildStep;
   children: ReactNode;
   gate: ReactNode;
   changed?: string | null;
+  /** Absent when nothing of this part can be changed, or not by this person. */
+  onChange?: () => void;
 }) {
   const still = useReducedMotion();
   const needs = step.status === "needs_you";
@@ -438,6 +383,18 @@ function StepCard({
             {step.problems.length} note{step.problems.length === 1 ? "" : "s"}
           </span>
         )}
+        {onChange && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="-my-0.5 text-muted-foreground"
+            aria-label={`Change: ${step.title}`}
+            onClick={onChange}
+          >
+            <Pencil data-icon="inline-start" />
+            Change
+          </Button>
+        )}
       </header>
       {gate}
       {step.problems.length > 0 && !step.gate && (
@@ -454,40 +411,6 @@ function StepCard({
   );
 }
 
-function SubgroupOffer({
-  design,
-  standard,
-  onSave,
-  saving,
-}: {
-  design: Design;
-  standard: Standard;
-  onSave(decisions: Decisions): void;
-  saving: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  if (!open)
-    return (
-      <Button variant="outline" className="w-fit" onClick={() => setOpen(true)}>
-        Declare a subgroup before any result
-      </Button>
-    );
-  return (
-    <GateCard
-      design={design}
-      standard={standard}
-      gate={{
-        field: "subgroups",
-        kind: "subgroups",
-        message:
-          "A subgroup declared now, with a reason and a direction, is a credible secondary analysis; one picked after the result is only exploratory.",
-      }}
-      onSave={onSave}
-      saving={saving}
-    />
-  );
-}
-
 /** Stage 1: the plan built part by part, each part with its figure, stopping where it needs the researcher. */
 export function BuildStream({
   projectId,
@@ -499,6 +422,9 @@ export function BuildStream({
   editable,
   onDecide,
   deciding,
+  onReview,
+  onChange,
+  onRevealed,
 }: {
   projectId: string;
   workspaceId: string;
@@ -509,11 +435,21 @@ export function BuildStream({
   editable: boolean;
   onDecide(decisions: Decisions): void;
   deciding: boolean;
+  /** Open the gate of a decision. */
+  onReview(field: string): void;
+  /** Change what a part of the plan already holds. */
+  onChange(section: SectionKey): void;
+  /** A complete build is on screen in full. */
+  onRevealed(): void;
 }) {
   const still = useReducedMotion();
   const builds = useMemo(() => buildsOf(records, design.id), [records, design.id]);
   const build = builds.at(-1);
   const shown = usePaced(build, still);
+  const whole = Boolean(build?.done) && shown >= (build?.steps.length ?? 0);
+  useEffect(() => {
+    if (whole) onRevealed();
+  }, [whole, onRevealed]);
   if (!build) {
     return (
       <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-muted/40 px-5 py-4 text-sm">
@@ -531,21 +467,33 @@ export function BuildStream({
   const before = builds.length > 1 ? new Map(builds[builds.length - 2].steps.map((x) => [x.step, x.line])) : null;
   return (
     <div className="flex flex-col gap-4">
-      {steps.map((st, i) => (
-        <StepCard
-          key={`${build.id}-${st.step}`}
-          index={i + 1}
-          step={st}
-          changed={before?.has(st.step) && before.get(st.step) !== st.line ? before.get(st.step) : null}
-          gate={
-            st.gate && editable ? (
-              <GateCard design={design} standard={standard} gate={st.gate} onSave={onDecide} saving={deciding} />
-            ) : null
-          }
-        >
-          {figureFor(st.step, design, protocol, standard, { projectId, workspaceId, editable })}
-        </StepCard>
-      ))}
+      {steps.map((st, i) => {
+        const section = PART_SECTION[st.step];
+        return (
+          <StepCard
+            key={`${build.id}-${st.step}`}
+            index={i + 1}
+            step={st}
+            changed={before?.has(st.step) && before.get(st.step) !== st.line ? before.get(st.step) : null}
+            onChange={editable && section && !st.gate ? () => onChange(section) : undefined}
+            gate={
+              st.gate && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl bg-amber-500/[0.07] px-4 py-3 ring-1 ring-amber-500/40">
+                  <CircleAlert className="size-4 shrink-0 text-amber-600" aria-hidden />
+                  <span className="min-w-0 flex-1 basis-48 text-sm">{st.gate.message}</span>
+                  {editable && (
+                    <Button size="sm" onClick={() => st.gate && onReview(st.gate.field)}>
+                      Review decision
+                    </Button>
+                  )}
+                </div>
+              )
+            }
+          >
+            {figureFor(st.step, design, protocol, standard, { projectId, workspaceId, editable })}
+          </StepCard>
+        );
+      })}
       {next && (
         <div className="flex items-center gap-3 rounded-2xl bg-muted/40 px-5 py-4 text-sm">
           <ThinkingOrb state="shaping" size={20} aria-label="Code is building" />
@@ -555,7 +503,9 @@ export function BuildStream({
         </div>
       )}
       {editable && shown >= build.steps.length && (
-        <SubgroupOffer design={design} standard={standard} onSave={onDecide} saving={deciding} />
+        <Button variant="outline" className="w-fit" onClick={() => onReview("subgroups")}>
+          {design.decisions?.subgroups?.length ? "Change the subgroups" : "Declare a subgroup before any result"}
+        </Button>
       )}
     </div>
   );
@@ -744,10 +694,13 @@ export function WaitingDecision({
   records,
   designId,
   onGo,
+  onReview,
 }: {
   records: StudyRecordItem[];
   designId: string;
   onGo(part: string): void;
+  /** Open the gate here; not given to someone who may not change the design. */
+  onReview?: (field: string) => void;
 }) {
   const build = buildsOf(records, designId).at(-1);
   const waiting = build?.steps.filter((s) => s.status === "needs_you") ?? [];
@@ -761,8 +714,8 @@ export function WaitingDecision({
         {waiting.length > 1 ? ` (${waiting.length} parts)` : ""}: {first.title.toLowerCase()}.{" "}
         <span className="text-muted-foreground">{first.gate?.message}</span>
       </span>
-      <Button size="sm" onClick={() => onGo(first.step)}>
-        Answer it
+      <Button size="sm" onClick={() => (onReview && first.gate ? onReview(first.gate.field) : onGo(first.step))}>
+        {onReview ? "Review decision" : "See it"}
         <ArrowRight data-icon="inline-end" />
       </Button>
     </div>

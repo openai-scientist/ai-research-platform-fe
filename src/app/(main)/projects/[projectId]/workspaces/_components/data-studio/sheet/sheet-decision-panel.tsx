@@ -50,6 +50,8 @@ export interface DockedDecisionOption {
   tone?: "default" | "destructive";
   hoverPreview?: SheetHoverPreview | null;
   minimizeOnPick?: boolean;
+  /** A minimizing pick that answers the run: what is sent, asked about before the gate is put away. */
+  sends?: string;
   onPick: () => void;
 }
 

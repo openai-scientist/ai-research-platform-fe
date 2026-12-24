@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { motion } from "motion/react";
 
+import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -285,6 +286,7 @@ function DisagreementCard({
   onErrorAction: (action: { kind: string }) => void;
 }) {
   const getDataRunId = useDataRunScope();
+  const gate = useRunAnswerGate();
   const queryClient = useQueryClient();
   const [choice, setChoice] = useState<CritiqueDecisionChoice>("assistant");
   const [reason, setReason] = useState("");
@@ -301,6 +303,7 @@ function DisagreementCard({
 
   const handleDecide = async () => {
     if (!canDecide || submitting || !reason.trim()) return;
+    if (!(await gate.confirm(`the decision "${choice}" on this disagreement`))) return;
     setSubmitting(true);
     setInlineError(null);
     setNotice(null);

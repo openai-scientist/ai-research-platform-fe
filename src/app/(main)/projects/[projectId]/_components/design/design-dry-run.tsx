@@ -82,12 +82,14 @@ function FixLine({
   const end = ends.at(-1);
   let line = "The assistant is reading the failure and fixing the run function.";
   if (end?.payload.status === "waiting_approval")
-    line = "The assistant wrote a fix. Approve it and it runs the dry run again; reject it and nothing changes.";
+    line = editable
+      ? "The assistant wrote a fix. Approve it and it runs the dry run again; reject it and nothing changes."
+      : "The assistant wrote a fix, which waits for approval.";
   else if (end) line = "The assistant looked at the failure: its answer is in the assistant's tab.";
   return (
     <div className="flex flex-col gap-2 rounded-xl bg-blue-500/8 px-4 py-3 text-sm">
       <span className="font-medium text-blue-900 dark:text-blue-200">{line}</span>
-      <Approvals projectId={projectId} workspaceId={workspaceId} records={records} disabled={!editable} />
+      {editable && <Approvals projectId={projectId} workspaceId={workspaceId} records={records} disabled={false} />}
     </div>
   );
 }

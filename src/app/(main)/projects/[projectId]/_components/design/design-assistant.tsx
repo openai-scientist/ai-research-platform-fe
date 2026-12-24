@@ -22,12 +22,14 @@ import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
 import { type OrbState, ThinkingOrb } from "thinking-orbs";
 
+import { RunAnswerNotice } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import { showApiError } from "@/hooks/use-api";
 import type { StreamState } from "@/hooks/use-workspace-stream";
 import { type AskScreen, fetchDesign, type StreamDelta, type StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { PulseDot } from "../run-studio/run-bits";
+import { useMyApprovals } from "./use-my-approvals";
 
 const TOOL_TITLES: Record<string, string> = {
   design_list: "Listed the designs",
@@ -234,8 +236,8 @@ export function Approvals({
   source?: AssistantSource;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
-  const decided = new Set(records.filter((r) => r.kind === "approval.decided").map((r) => String(r.payload.call_id)));
-  const pending = records.filter((r) => r.kind === "approval.requested" && !decided.has(String(r.payload.call_id)));
+  // an outside source (another studio) answers for its own conversation
+  const pending = useMyApprovals(projectId, workspaceId, records, !source);
   if (!pending.length) return null;
 
   async function act(r: StudyRecordItem, approve: boolean) {
@@ -243,7 +245,8 @@ export function Approvals({
     setBusy(callId);
     try {
       if (source) {
-        await source.decide(r, approve);
+        // false: cancelled, nothing was sent
+        if ((await source.decide(r, approve)) === false) return;
       } else {
         const sessions = await fetchDesign.waitingSessions(projectId, workspaceId);
         const session = sessions.find((x) => x.turn_id === String(r.payload.turn_id));
@@ -274,6 +277,7 @@ export function Approvals({
               {source ? source.approvalTitle : "The assistant wants to change the run function"}
             </span>
             {why && <span className="text-muted-foreground text-xs">{why}</span>}
+            <RunAnswerNotice />
             {code && (
               <pre className="max-h-48 overflow-auto rounded-lg bg-background p-2 font-mono text-[11px] leading-snug ring-1 ring-foreground/10">
                 {code}
@@ -313,7 +317,8 @@ export interface AssistantSource {
   ask(text: string): Promise<string>;
   /** The question a recorded turn was given, or null when the turn is not part of this conversation. */
   heard(record: StudyRecordItem): { text: string; platform: boolean } | null;
-  decide(record: StudyRecordItem, approve: boolean): Promise<void>;
+  /** Resolves false when the person cancelled and nothing was sent. */
+  decide(record: StudyRecordItem, approve: boolean): Promise<unknown>;
   approvalTitle: string;
   approvalText(record: StudyRecordItem): string;
   title: string;
@@ -448,7 +453,7 @@ export function DesignAssistant({
       <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col">
         <ThreadPrimitive.Viewport
           data-cursor="assistant-thread"
-          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden py-3 pr-4 pl-3"
+          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden px-3.5 py-3.5"
         >
           <ThreadPrimitive.Empty>
             <div className="flex flex-col gap-3 pt-2">
@@ -490,30 +495,34 @@ export function DesignAssistant({
           disabled={disabled}
           source={source}
         />
-        <div className="flex flex-col gap-1.5 border-t p-3">
-          {closed && <p className="text-muted-foreground text-sm">{closed}</p>}
+        {/* the composer of the other studios */}
+        <div className="flex flex-col gap-2 px-3 pt-1.5 pb-3">
+          {closed && <p className="text-muted-foreground text-xs">{closed}</p>}
           <ComposerPrimitive.Root
             hidden={Boolean(closed)}
-            className="flex items-end gap-2 rounded-xl bg-background p-1.5 ring-1 ring-foreground/10 focus-within:ring-ring"
+            className="flex flex-col gap-2.5 overflow-hidden rounded-2xl border border-border bg-background px-3.5 pt-3 pb-2.5 shadow-xs transition-[border-color,box-shadow] focus-within:border-foreground/35 focus-within:ring-2 focus-within:ring-ring/20 dark:border-border/80 dark:focus-within:border-foreground/25 dark:focus-within:ring-0"
           >
             <ComposerPrimitive.Input
-              rows={1}
+              rows={2}
+              aria-label="Message"
               placeholder={
                 source ? source.placeholder : disabled ? "You can read this design only." : "Ask about this design…"
               }
-              className="max-h-32 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-muted-foreground"
+              className="block max-h-30 min-h-11 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground"
             />
-            <ComposerPrimitive.Send
-              aria-label="Send"
-              className="grid size-8 shrink-0 place-items-center rounded-lg bg-foreground text-background disabled:opacity-40"
-            >
-              <ArrowUp className="size-4" />
-            </ComposerPrimitive.Send>
+            <div className="flex items-center justify-between gap-2">
+              <p className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs">
+                <PulseDot className={stream === "live" ? "bg-emerald-500" : "bg-amber-500"} pulse={stream === "live"} />
+                <span className="truncate">{stream === "live" ? "Live" : "Connecting…"}</span>
+              </p>
+              <ComposerPrimitive.Send
+                aria-label="Send"
+                className="grid size-7 shrink-0 place-items-center rounded-full bg-foreground text-background hover:bg-foreground/90 disabled:opacity-40"
+              >
+                <ArrowUp className="size-4" />
+              </ComposerPrimitive.Send>
+            </div>
           </ComposerPrimitive.Root>
-          <p hidden={Boolean(closed)} className="flex items-center gap-1.5 text-muted-foreground text-xs">
-            <PulseDot className={stream === "live" ? "bg-emerald-500" : "bg-amber-500"} pulse={stream === "live"} />
-            {stream === "live" ? "Live: the answer streams as it is written" : "Connecting to the live stream…"}
-          </p>
         </div>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>

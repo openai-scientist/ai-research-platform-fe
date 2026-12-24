@@ -110,17 +110,26 @@ function Card({
       className={cn("flex min-w-0 flex-col gap-1 rounded-2xl px-4 py-3.5 ring-1", t.fill, t.ring, t.text, className)}
     >
       <span className="text-xs opacity-75">{title}</span>
-      {value && <span className="font-semibold text-2xl tabular-nums leading-tight tracking-tight">{value}</span>}
+      {value && (
+        <span
+          className={cn(
+            "font-semibold tabular-nums leading-tight tracking-tight [overflow-wrap:anywhere]",
+            value.length > 9 ? "text-lg" : "text-2xl",
+          )}
+        >
+          {value}
+        </span>
+      )}
       {body && <span className="text-[14px] leading-snug">{body}</span>}
     </motion.div>
   );
 }
 
-/** An arrow between two cards: across on a wide screen, down on a narrow one. */
-function Arrow({ className }: { className?: string }) {
+/** An arrow between two cards: across where the cards sit side by side (`turn` says when), down where they stack. */
+function Arrow({ className, turn = "lg:rotate-0" }: { className?: string; turn?: string }) {
   return (
     <span className={cn("grid place-items-center text-muted-foreground", className)} aria-hidden>
-      <ArrowRight className="size-5 rotate-90 lg:rotate-0" aria-hidden />
+      <ArrowRight className={cn("size-5 rotate-90", turn)} aria-hidden />
     </span>
   );
 }
@@ -130,22 +139,22 @@ export function EstimandFigure({ protocol }: { protocol: Protocol }) {
   if (!e) return null;
   const measure = e.measure ? words(e.measure) : "metric not chosen";
   return (
-    <div className="flex flex-col gap-3 p-4 sm:p-6">
-      <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_1.5rem_minmax(0,1fr)_1.5rem_minmax(0,0.8fr)_1.5rem_minmax(0,1.2fr)] lg:items-stretch">
+    <div className="@container flex flex-col gap-3 p-4 sm:p-6">
+      <div className="grid @3xl:grid-cols-[minmax(0,1fr)_1.5rem_minmax(0,1fr)_1.5rem_minmax(0,1fr)_1.5rem_minmax(0,1.2fr)] @3xl:items-stretch gap-2">
         <Card tone="population" title="Population" body={e.population} index={0} />
-        <Arrow />
+        <Arrow turn="@3xl:rotate-0" />
         <Card tone="exposure" title="Compared" body={e.contrast === "None" ? e.exposure : e.contrast} index={1} />
-        <Arrow />
+        <Arrow turn="@3xl:rotate-0" />
         <Card tone="outcome" title="Outcome" value={e.outcome ?? "–"} body={measure} index={2} />
-        <Arrow />
+        <Arrow turn="@3xl:rotate-0" />
         <Card tone="summary" title="Population-level summary" body={e.summary} index={3} />
       </div>
       {e.intercurrent.length > 0 && (
-        <div className="flex flex-col gap-2 lg:grid lg:grid-cols-[minmax(0,1fr)_1.5rem_minmax(0,1fr)_1.5rem_minmax(0,0.8fr)_1.5rem_minmax(0,1.2fr)]">
-          <span className="hidden text-right text-muted-foreground text-xs lg:col-span-3 lg:block lg:self-center lg:pr-2">
+        <div className="flex @3xl:grid @3xl:grid-cols-[minmax(0,1fr)_1.5rem_minmax(0,1fr)_1.5rem_minmax(0,1fr)_1.5rem_minmax(0,1.2fr)] flex-col gap-2">
+          <span className="@3xl:col-span-3 @3xl:block hidden @3xl:self-center @3xl:pr-2 text-right text-muted-foreground text-xs">
             Events that change what the outcome means ⟶
           </span>
-          <div className="flex flex-col gap-2 lg:col-span-3 lg:col-start-5">
+          <div className="@3xl:col-span-3 @3xl:col-start-5 flex flex-col gap-2">
             {e.intercurrent.map((x, i) => (
               <Card
                 key={x.event}

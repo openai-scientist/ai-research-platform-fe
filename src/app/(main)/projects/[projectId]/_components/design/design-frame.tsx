@@ -5,7 +5,7 @@ import { type ReactNode, type RefObject, useEffect, useImperativeHandle, useRef,
 import Link from "next/link";
 
 import { cn } from "cn";
-import { ChevronLeft, Lock, SlidersHorizontal } from "lucide-react";
+import { ChevronLeft, Lock } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { Design } from "@/lib/api/services/fetch-design";
@@ -50,15 +50,12 @@ export function DesignBar({
   projectId,
   design,
   run,
-  onChangeDecisions,
   approving,
   onApprove,
 }: {
   projectId: string;
   design: Design;
   run: StageRun | undefined;
-  /** Absent when the decisions cannot be changed. */
-  onChangeDecisions?: () => void;
   approving: boolean;
   /** Absent when this viewer has nothing to approve. */
   onApprove?: () => void;
@@ -83,12 +80,6 @@ export function DesignBar({
           verb="Created"
           className="max-w-40 text-muted-foreground text-xs max-xl:hidden"
         />
-        {onChangeDecisions && (
-          <Button size="xs" variant="outline" className="h-7" onClick={onChangeDecisions}>
-            <SlidersHorizontal data-icon="inline-start" />
-            <span className="max-sm:sr-only">Change decisions</span>
-          </Button>
-        )}
         <span
           className={cn(
             "inline-flex h-6 shrink-0 items-center gap-2 rounded-full px-2.5 font-medium text-xs",

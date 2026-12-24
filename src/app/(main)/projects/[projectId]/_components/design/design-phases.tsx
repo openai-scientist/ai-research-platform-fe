@@ -356,10 +356,13 @@ export function DraftHead({
   design,
   protocol,
   records,
+  others = false,
 }: {
   design: Design;
   protocol: Protocol;
   records: StudyRecordItem[];
+  /** The viewer may not change this design: what waits does not wait for them. */
+  others?: boolean;
 }) {
   const build = buildsOf(records, design.id).at(-1);
   const parts = build?.steps.length ?? 0;
@@ -374,7 +377,11 @@ export function DraftHead({
         { label: "Parts built", value: parts },
         { label: "Columns used", value: used },
         { label: "Rows the test reads", value: rows.toLocaleString("en-US") },
-        { label: "Wait for you", value: waiting, tone: waiting ? "text-amber-700 dark:text-amber-300" : undefined },
+        {
+          label: others ? "Wait for a decision" : "Wait for you",
+          value: waiting,
+          tone: waiting ? "text-amber-700 dark:text-amber-300" : undefined,
+        },
       ]}
     />
   );

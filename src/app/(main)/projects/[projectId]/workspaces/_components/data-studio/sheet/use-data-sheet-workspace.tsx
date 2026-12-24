@@ -7,6 +7,7 @@ import { cn } from "cn";
 import { Check, Target } from "lucide-react";
 import { toast } from "sonner";
 
+import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -163,7 +164,7 @@ export interface UseDataSheetWorkspaceOptions {
     callId: string,
     payload: { response: "choose" | "answer" | "clarify"; answer: string } | { response: "delegate" | "defer" },
   ) => void;
-  onDecideApproval: (input: { callId: string; approve: boolean; rejectReason?: string }) => Promise<void>;
+  onDecideApproval: (input: { callId: string; approve: boolean; rejectReason?: string }) => Promise<unknown>;
   onSelectPhase: (phase: WorkflowPhaseKey) => void;
   onAdvancePhase: (targetPhase: "verify" | "handoff") => Promise<void>;
   advancingPhase?: boolean;
@@ -219,6 +220,7 @@ export function useDataSheetWorkspace({
   const projectId = project.id;
   const workspaceId = workspace.id;
   const queryClient = useQueryClient();
+  const gate = useRunAnswerGate();
 
   const checked = Boolean(progress.clean_version);
   const intakeItem = progress.phases?.find((p) => p.key === "intake");
@@ -412,6 +414,7 @@ export function useDataSheetWorkspace({
 
   const handlePublishFromGate = useCallback(async () => {
     if (!canConfirmPublish || handoffRevisionNumber === null || publishingVersion) return;
+    if (!(await gate.confirm(`publish working revision #${handoffRevisionNumber} as a dataset version`))) return;
     setPublishingVersion(true);
     try {
       const runId = getDataRunId(projectId, workspaceId);
@@ -464,6 +467,7 @@ export function useDataSheetWorkspace({
     queryClient,
     workspaceId,
     getDataRunId,
+    gate.confirm,
   ]);
 
   // Reduced motion check
@@ -859,6 +863,8 @@ export function useDataSheetWorkspace({
       if (!canWrite || sealed || sealingBusy || sealJob.isRunning) return;
       const targetOutcome = declaredOutcome ?? (columns.includes(sealOutcomePick) ? sealOutcomePick : null);
       if (!targetOutcome) return;
+      const what = method === "none" ? "explore only, sealing no rows" : `seal confirmation rows of ${targetOutcome}`;
+      if (!(await gate.confirm(what))) return;
       setSealingBusy(true);
       setActionError(null);
       setActionNotice(null);
@@ -908,12 +914,14 @@ export function useDataSheetWorkspace({
       sealingBusy,
       workspaceId,
       getDataRunId,
+      gate.confirm,
     ],
   );
 
   const handleDeclareOutcomeFromHeader = useCallback(
     async (column: string) => {
       if (!canWrite || understandBusy) return;
+      if (!(await gate.confirm(`the outcome column ${column}`))) return;
       setUnderstandBusy(true);
       setActionError(null);
       setActionNotice(null);
@@ -929,12 +937,13 @@ export function useDataSheetWorkspace({
         setUnderstandBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, projectId, queryClient, understandBusy, workspaceId, getDataRunId],
+    [canWrite, datasetInfo?.datasetId, projectId, queryClient, understandBusy, workspaceId, getDataRunId, gate.confirm],
   );
 
   const handleConfirmRole = useCallback(
     async (column: string, role: ColumnRole) => {
       if (!canWrite || understandBusy) return;
+      if (!(await gate.confirm(`the role ${role} for the column ${column}`))) return;
       setUnderstandBusy(true);
       setActionError(null);
       setActionNotice(null);
@@ -956,12 +965,13 @@ export function useDataSheetWorkspace({
         setUnderstandBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, projectId, queryClient, understandBusy, workspaceId, getDataRunId],
+    [canWrite, datasetInfo?.datasetId, projectId, queryClient, understandBusy, workspaceId, getDataRunId, gate.confirm],
   );
 
   const handleClassifyFinding = useCallback(
     async (findingId: string, column: string | null, status: FindingStatus, reason: string) => {
       if (!canWrite || diagnoseBusy) return;
+      if (!(await gate.confirm(`${column ?? "this finding"} classified as ${status}`))) return;
       setDiagnoseBusy(true);
       setActionError(null);
       setActionNotice(null);
@@ -997,7 +1007,7 @@ export function useDataSheetWorkspace({
         setDiagnoseBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, diagnoseBusy, projectId, queryClient, workspaceId, getDataRunId],
+    [canWrite, datasetInfo?.datasetId, diagnoseBusy, projectId, queryClient, workspaceId, getDataRunId, gate.confirm],
   );
 
   const handlePreviewStep = useCallback(
@@ -1029,6 +1039,8 @@ export function useDataSheetWorkspace({
   const handleDecideStep = useCallback(
     async (stepId: string, decision: "approve" | "reject", reason: string) => {
       if (!canWrite || treatBusy) return;
+      if (!(await gate.confirm(decision === "approve" ? "an approval of this step" : "a rejection of this step")))
+        return;
       setTreatBusy(true);
       setActionError(null);
       setActionNotice(null);
@@ -1072,12 +1084,24 @@ export function useDataSheetWorkspace({
         setTreatBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, onDecideApproval, projectId, queryClient, stepRequest, treatBusy, workspaceId],
+    [
+      canWrite,
+      datasetInfo?.datasetId,
+      onDecideApproval,
+      projectId,
+      queryClient,
+      stepRequest,
+      treatBusy,
+      workspaceId,
+      gate.confirm,
+    ],
   );
 
   const handleApproveStepsBatch = useCallback(
     async (stepIds: readonly string[]) => {
       if (!canWrite || treatBusy || stepIds.length === 0) return;
+      const count = `${stepIds.length} ${stepIds.length === 1 ? "step" : "steps"}`;
+      if (!(await gate.confirm(`an approval of ${count}`))) return;
       setTreatBusy(true);
       setActionError(null);
       setActionNotice(null);
@@ -1113,7 +1137,17 @@ export function useDataSheetWorkspace({
         setTreatBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, onDecideApproval, projectId, queryClient, stepRequest, treatBusy, workspaceId],
+    [
+      canWrite,
+      datasetInfo?.datasetId,
+      onDecideApproval,
+      projectId,
+      queryClient,
+      stepRequest,
+      treatBusy,
+      workspaceId,
+      gate.confirm,
+    ],
   );
 
   const handleRunEda = useCallback(async () => {
@@ -1149,6 +1183,7 @@ export function useDataSheetWorkspace({
   const handleOpenOutcomeGate = useCallback(async () => {
     if (!canWrite || !checked || openingOutcome) return;
     const { request } = outcomeIntent(predictedCols, predictionNote);
+    if (!(await gate.confirm("open the outcome, which is recorded as a look"))) return;
     setOpeningOutcome(true);
     setActionError(null);
     try {
@@ -1182,6 +1217,7 @@ export function useDataSheetWorkspace({
     queryClient,
     workspaceId,
     getDataRunId,
+    gate.confirm,
   ]);
 
   const handleRunVerify = useCallback(async () => {
@@ -1329,6 +1365,7 @@ export function useDataSheetWorkspace({
               : "Resume from the current step. Any required approvals will appear here.",
             disabled: Boolean(pendingPatterns?.length && registry.isFetching),
             recommended: true,
+            sends: "continue the run with the Data agent",
             minimizeOnPick: true,
             onPick: continueRun,
           },
@@ -1377,6 +1414,7 @@ export function useDataSheetWorkspace({
                   id: "address-findings",
                   label: "Ask Data agent to continue",
                   recommended: true,
+                  sends: "ask the Data agent to continue on the findings",
                   minimizeOnPick: true,
                   consequence: "Resume from the current study record. Publishing stays subject to the review.",
                   onPick: continueRun,
@@ -1389,6 +1427,7 @@ export function useDataSheetWorkspace({
                   id: "request-recheck",
                   label: "Ask Data agent to recheck",
                   recommended: true,
+                  sends: "ask the Data agent to recheck the findings",
                   minimizeOnPick: true,
                   consequence: "Check the evidence and report any remaining issues without publishing the dataset.",
                   onPick: requestRecheck,

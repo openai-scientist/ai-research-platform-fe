@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
+import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -38,12 +39,14 @@ export function RestatementDialog({
   workspaceId: string;
   runId: string;
 }) {
+  const gate = useRunAnswerGate();
   const queryClient = useQueryClient();
   const [restatement, setRestatement] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const submit = async () => {
     if (submitting || !restatement.trim()) return;
+    if (!(await gate.confirm("your restatement, which completes the run and hands it off"))) return;
     setSubmitting(true);
     try {
       await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
@@ -88,6 +91,7 @@ export function RestatementDialog({
             className="text-sm"
           />
         </Field>
+        <RunAnswerNotice />
         <DialogFooter>
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel

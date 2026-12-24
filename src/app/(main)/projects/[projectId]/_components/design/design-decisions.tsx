@@ -91,6 +91,14 @@ const FORMED: Record<string, string> = {
   unknown: "Not sure when",
 };
 
+/** Why a confirmation is held back, in the words of the stages a person knows; other reasons are shown as given. */
+export function ceilingReason(reason: string): string {
+  const level = reason.match(/^The data stage holds the columns used at (exploration|analysis)\b/)?.[1];
+  return level
+    ? `Data preparation cleared these columns for ${level} only. Its handoff lists what a confirmation still needs.`
+    : reason;
+}
+
 /** Step B0: what the design was pinned on, and the level the researcher aims for. */
 export function InputsStep({
   design,
@@ -108,8 +116,10 @@ export function InputsStep({
 }) {
   const q = design.question;
   const ceiling = design.protocol?.ceiling;
+  // already chosen, it can still be read and left
+  const closed = ceiling?.level === "exploration" && draft.decisions.level !== "confirmation";
   return (
-    <div className="flex flex-col gap-5">
+    <div className="@container flex flex-col gap-5">
       {facts && (
         <dl className="flex flex-col gap-2 text-sm">
           <Row label="Question">
@@ -148,7 +158,7 @@ export function InputsStep({
           onValueChange={(v) =>
             setDraft((d) => ({ ...d, decisions: { ...d.decisions, level: v as Decisions["level"] } }))
           }
-          className="grid gap-3 sm:grid-cols-2"
+          className="grid @md:grid-cols-2 gap-3"
         >
           {(
             [
@@ -159,10 +169,15 @@ export function InputsStep({
             <FieldLabel
               key={value}
               htmlFor={`level-${value}`}
-              className="rounded-lg bg-muted/40 p-3 font-normal has-[[data-state=checked]]:bg-muted"
+              data-disabled={value === "confirmation" && closed}
+              className="rounded-lg bg-muted/40 p-3 font-normal has-[[data-state=checked]]:bg-muted data-[disabled=true]:opacity-60"
             >
               <Field orientation="horizontal" className="items-start gap-3">
-                <RadioGroupItem value={value} id={`level-${value}`} />
+                <RadioGroupItem
+                  value={value}
+                  id={`level-${value}`}
+                  disabled={!editable || (value === "confirmation" && closed)}
+                />
                 <div className="flex flex-col gap-0.5">
                   <span className="font-medium">{label}</span>
                   <span className="text-muted-foreground text-sm">{hint}</span>
@@ -173,8 +188,10 @@ export function InputsStep({
         </RadioGroup>
         {ceiling && (
           <FieldDescription>
-            Highest level this design may claim:{" "}
-            <span className="font-medium text-foreground">{words(ceiling.level)}</span>. {ceiling.reasons.join(" ")}
+            <span className="font-medium text-foreground">
+              {ceiling.level === "confirmation" ? "Confirmation is possible." : "Confirmation is not possible yet."}
+            </span>{" "}
+            {ceiling.reasons.map(ceilingReason).join(" ")}
           </FieldDescription>
         )}
       </FieldSet>
@@ -182,7 +199,7 @@ export function InputsStep({
   );
 }
 
-function metricOptions(
+export function metricOptions(
   design: Design,
   standard: Standard | undefined,
 ): { offered: string[]; locked: [string, string][] } {
@@ -235,7 +252,7 @@ function Suggestion({
 }
 
 /** Who made a proposal, from the record's actor label. */
-function proposer(by: string | null): string {
+export function proposer(by: string | null): string {
   if (by?.startsWith("input:")) return `The design input (${by.slice(6)})`;
   if (by?.startsWith("methodologist:")) return "The methodologist";
   return "The assistant";
@@ -256,6 +273,7 @@ export function DecisionsStep({
   setDraft,
   editable,
   part = "B1",
+  only,
 }: {
   design: Design;
   standard: Standard | undefined;
@@ -264,6 +282,8 @@ export function DecisionsStep({
   editable: boolean;
   /** B1: every decision (ed-1.1); B2 or S4: only the arms; S1, S2, S3, S5: the decisions of that step (ed-1.2). */
   part?: "B1" | "B2" | "S1" | "S2" | "S3" | "S4" | "S5";
+  /** One field by itself, for a decision the plan waits for; `part` is then not read. */
+  only?: "population" | "variables" | "known_before" | "sesoi";
 }) {
   const d = draft.decisions;
   const qtype = design.question.question_type;
@@ -453,12 +473,21 @@ export function DecisionsStep({
           </NativeSelectOption>
         ))}
       </NativeSelect>
-      {metrics.locked.map(([m, why]) => (
-        <FieldDescription key={m}>
-          {words(m)}: {why}
-        </FieldDescription>
-      ))}
       <Suggestion design={design} field="primary_metric" editable={editable} onUse={use} />
+      {metrics.locked.length > 0 && (
+        <details className="text-muted-foreground text-sm">
+          <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            Why not {metrics.locked.map(([m]) => words(m)).join(" or ")}?
+          </summary>
+          <ul className="mt-1.5 flex flex-col gap-1.5">
+            {metrics.locked.map(([m, why]) => (
+              <li key={m}>
+                <span className="font-medium text-foreground">{words(m)}.</span> {why}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
     </Field>
   );
   const sesoiField = ["compare_groups", "compare_methods", "ablation", "predict", "forecast"].includes(qtype) && (
@@ -495,7 +524,7 @@ export function DecisionsStep({
     </Field>
   );
   const sidesField = qtype === "compare_groups" && (
-    <div className="grid gap-3 md:grid-cols-2">
+    <div className="grid @lg/field-group:grid-cols-2 gap-3">
       {side("a")}
       {side("b")}
     </div>
@@ -628,22 +657,76 @@ export function DecisionsStep({
     </Field>
   );
 
+  const populationField = (
+    <Field className="gap-1.5">
+      <FieldLabel htmlFor="population">Who the result speaks for</FieldLabel>
+      <Textarea
+        id="population"
+        rows={2}
+        value={d.population ?? ""}
+        disabled={!editable}
+        placeholder="e.g. Students who entered one of 17 courses between 2008 and 2019, final outcome known"
+        onChange={(e) => set({ population: e.target.value })}
+      />
+      <FieldDescription>Leave empty to use every row of the data version.</FieldDescription>
+    </Field>
+  );
+  const knownField = (
+    <Field className="gap-1.5">
+      <FieldLabel htmlFor="known-before">What you knew of these data before this plan</FieldLabel>
+      <Textarea
+        id="known-before"
+        rows={3}
+        value={d.known_before ?? ""}
+        disabled={!editable}
+        placeholder="e.g. We read the data descriptor and its feature importance; we looked at the column list and the class counts. No model was fit."
+        onChange={(e) => set({ known_before: e.target.value })}
+      />
+      <FieldDescription>Papers, reports, tables you saw. "Nothing else" is a valid answer when true.</FieldDescription>
+    </Field>
+  );
+  const basisField = !d.sesoi_unknown && (
+    <Field className="gap-1.5">
+      <FieldLabel htmlFor="sesoi-basis">Where the smallest difference comes from</FieldLabel>
+      <NativeSelect
+        id="sesoi-basis"
+        value={d.sesoi_basis ?? ""}
+        disabled={!editable}
+        onChange={(e) => set({ sesoi_basis: (e.target.value || null) as Decisions["sesoi_basis"] })}
+      >
+        <NativeSelectOption value="">Choose</NativeSelectOption>
+        {Object.entries(standard?.sesoi_bases ?? {}).map(([k, text]) => (
+          <NativeSelectOption key={k} value={k}>
+            {text}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+      <Input
+        aria-label="The source of the smallest difference"
+        value={d.sesoi_source ?? ""}
+        disabled={!editable}
+        placeholder="e.g. Advisers act on 5 more dropouts found in 100 flagged"
+        onChange={(e) => set({ sesoi_source: e.target.value })}
+      />
+    </Field>
+  );
+
+  if (only === "population") return populationField;
+  if (only === "known_before") return knownField;
+  if (only === "variables") return variablesField || null;
+  if (only === "sesoi")
+    return (
+      <FieldGroup className="gap-6">
+        {sesoiField}
+        {basisField}
+      </FieldGroup>
+    );
+
   if (part === "S1")
     return (
       <FieldGroup className="gap-6">
-        <Field className="gap-1.5">
-          <FieldLabel htmlFor="population">Who the result speaks for</FieldLabel>
-          <Textarea
-            id="population"
-            rows={2}
-            value={d.population ?? ""}
-            disabled={!editable}
-            placeholder="e.g. Students who entered one of 17 courses between 2008 and 2019, final outcome known"
-            onChange={(e) => set({ population: e.target.value })}
-          />
-          <FieldDescription>Leave empty to use every row of the data version.</FieldDescription>
-        </Field>
-        <div className="grid gap-6 md:grid-cols-2">
+        {populationField}
+        <div className="grid @lg/field-group:grid-cols-2 gap-6">
           {outcomeField}
           {metricField}
         </div>
@@ -664,52 +747,12 @@ export function DecisionsStep({
         {featuresField}
       </FieldGroup>
     ) : null;
-  if (part === "S3")
-    return (
-      <Field className="gap-1.5">
-        <FieldLabel htmlFor="known-before">What you knew of these data before this plan</FieldLabel>
-        <Textarea
-          id="known-before"
-          rows={3}
-          value={d.known_before ?? ""}
-          disabled={!editable}
-          placeholder="e.g. We read the data descriptor and its feature importance; we looked at the column list and the class counts. No model was fit."
-          onChange={(e) => set({ known_before: e.target.value })}
-        />
-        <FieldDescription>
-          Papers, reports, tables you saw. "Nothing else" is a valid answer when true.
-        </FieldDescription>
-      </Field>
-    );
+  if (part === "S3") return knownField;
   if (part === "S5")
     return (
       <FieldGroup className="gap-6">
         {sesoiField}
-        {!d.sesoi_unknown && (
-          <Field className="gap-1.5">
-            <FieldLabel htmlFor="sesoi-basis">Where the smallest difference comes from</FieldLabel>
-            <NativeSelect
-              id="sesoi-basis"
-              value={d.sesoi_basis ?? ""}
-              disabled={!editable}
-              onChange={(e) => set({ sesoi_basis: (e.target.value || null) as Decisions["sesoi_basis"] })}
-            >
-              <NativeSelectOption value="">Choose</NativeSelectOption>
-              {Object.entries(standard?.sesoi_bases ?? {}).map(([k, text]) => (
-                <NativeSelectOption key={k} value={k}>
-                  {text}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-            <Input
-              aria-label="The source of the smallest difference"
-              value={d.sesoi_source ?? ""}
-              disabled={!editable}
-              placeholder="e.g. Advisers act on 5 more dropouts found in 100 flagged"
-              onChange={(e) => set({ sesoi_source: e.target.value })}
-            />
-          </Field>
-        )}
+        {basisField}
         <Field className="gap-1.5">
           <FieldLabel htmlFor="forecast">
             Your forecast: how likely is it that the rule says the hypothesis holds?

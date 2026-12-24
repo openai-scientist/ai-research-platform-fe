@@ -9,6 +9,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
 import { ArrowLeft, ArrowRight, Check, Flag, Info, Lock, RefreshCw, Save, SearchX } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -22,10 +23,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  useAssignmentsQuery,
   useDesignChange,
   useDesignQuery,
   useDesignRunsQuery,
@@ -33,6 +34,7 @@ import {
   useProjectDesignsQuery,
   useProjectWorkspacesQuery,
 } from "@/hooks/use-design-query";
+import { useMembersQuery } from "@/hooks/use-members-query";
 import { useWorkspaceStream } from "@/hooks/use-workspace-stream";
 import { designKeys } from "@/lib/api/query-keys";
 import {
@@ -47,13 +49,19 @@ import { readOnlyReason, runLabel } from "@/lib/design-runs";
 import { useAddressRunId } from "@/lib/projects/address-scope";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { designUrl, NO_RUN, stageUrl } from "@/lib/projects/project-url";
+import { useAppSelector } from "@/lib/redux/hooks";
+import { selectAuth } from "@/lib/redux/slices/auth-slice";
 import { ApiError } from "@/types/api";
 
 import { DataStudioSkeleton } from "../../workspaces/_components/data-studio/data-studio";
+import { DecisionGateFrame } from "../../workspaces/_components/decision-gate-frame";
 import { StudioAside, StudioLayout, StudioStepHeader } from "../../workspaces/_components/studio-layout";
 import { HandOnPanel } from "../execution/hand-on-panel";
 import { PulseDot } from "../run-studio/run-bits";
 import type { WorkspaceProps } from "../workspace-ui";
+import { type SectionKey, sectionOf } from "./decision-sections";
+import { DecisionsSheet } from "./decisions-sheet";
+import { mayChangeDesign, questionKeyOf, waitsForLine } from "./design-access";
 import { DesignAside, designRecords, workingActors } from "./design-aside";
 import { AskContext, type Focus, questionFor } from "./design-ask";
 import type { Asked } from "./design-assistant";
@@ -64,39 +72,27 @@ import { cleaned, DecisionsStep, type Draft, draftOf, InputsStep } from "./desig
 import { DryRunStep } from "./design-dry-run";
 import { CHECKLIST_LEGEND, ChecklistMap, Figure } from "./design-figures";
 import { DesignBackLink, DesignBar, DesignPanel, PanelBridge, type PanelControls } from "./design-frame";
+import { DesignGateBody, GATE_TITLE_ID, useDesignGate } from "./design-gate";
 import { groupsMissingColumn } from "./design-groups";
 import { LockStream, SapCoverage } from "./design-lock";
 import { type DesignView, firstOpen, locked, STEPS, type StepState, stageOf, stepMeta } from "./design-meta";
 import { PlanPaper } from "./design-paper";
 import { CheckHead, DraftHead, ImproveHead, improveEntries, ReviewHead, Timeline } from "./design-phases";
-import { ValidationStep } from "./design-plan";
 import { FamilyCard } from "./design-reading";
 import { savedDespiteLoss } from "./design-recover";
-import { DiagnosisScene, RobustnessScene } from "./design-scenes";
+import { DiagnosisScene } from "./design-scenes";
 import { DesignSidebar } from "./design-sidebar";
 import { criticState, decisionWaits, designSteps, stepTurn, type Turn, type Viewer } from "./design-steps";
-import { BuildDiff, BuildStream, DryRunStream, MechanismForm, SubgroupForm, WaitingDecision } from "./design-stream";
+import { BuildDiff, BuildStream, buildsOf, DryRunStream, WaitingDecision } from "./design-stream";
 import { TeachButton, WhyButton } from "./design-teach";
 import { criticTurns, fixTurns, lastStart, reviewTurns, Transcript } from "./design-transcript";
+import { useMyApprovals } from "./use-my-approvals";
 
 const WHY_FIELD: Partial<Record<DesignView, string>> = {
   draft: "estimand",
   improve: "analysis.rule",
   check: "diagnosis",
 };
-
-/** One group of decisions of the plan, under the part of the board it changes. */
-function EditCard({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-4 rounded-2xl bg-card p-4 ring-1 ring-foreground/10 sm:p-5">
-      <div>
-        <h3 className="font-semibold text-sm">{title}</h3>
-        {note && <p className="text-muted-foreground text-xs">{note}</p>}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 /** The part of a step the researcher changes, under the step's output. */
 function StepEditor({ title, children }: { title: string; children: ReactNode }) {
@@ -380,7 +376,8 @@ function DesignWorkspace({
   const [draft, setDraft] = useState<Draft>(() => draftOf(design));
   const [returning, setReturning] = useState(false);
   const [improveTab, setImproveTab] = useState<"plan" | "happened">("plan");
-  const [decisionsOpen, setDecisionsOpen] = useState(false);
+  // the part of the plan whose decisions are being changed
+  const [changingPart, setChangingPart] = useState<SectionKey | null>(null);
   const [critiqueFrom, setCritiqueFrom] = useState(0);
   // a question asked from the page (a figure, a part, a critique item) for the assistant's tab
   const [ask, setAsk] = useState<Asked | null>(null);
@@ -390,8 +387,30 @@ function DesignWorkspace({
   // a locked plan changes only on purpose: the change is recorded as a design deviation (EX-ED-20)
   const [changing, setChanging] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  // the creator, the member the question is assigned to, or a Project Manager; nobody else is offered a change
+  const userId = useAppSelector(selectAuth).user?.id;
+  const assignments = useAssignmentsQuery(projectId, workspaceId);
+  const mayChange = mayChangeDesign({
+    canManage,
+    userId,
+    createdBy: design.created_by,
+    questionKey: questionKeyOf(design.question),
+    assignments: assignments.data,
+  });
+  const members = useMembersQuery(
+    projectId,
+    { limit: 100, status: "active" },
+    { enabled: canWrite && mayChange === false },
+  );
+  const assignee = assignments.data?.find((a) => a.question_key === questionKeyOf(design.question))?.assignee_user_id;
+  const waitsFor = [design.created_by, assignee].flatMap((id) => {
+    const member = members.data?.data.find((m) => m.user_id === id);
+    return member ? [member.display_name?.trim() || member.email] : [];
+  });
   const editable =
-    canWrite && (["draft", "rejected"].includes(design.status) || (design.status === "committed" && changing));
+    canWrite &&
+    mayChange === true &&
+    (["draft", "rejected"].includes(design.status) || (design.status === "committed" && changing));
   const protocol = design.protocol;
   const name = `"${design.title}"`;
   const latest = design.versions.at(-1);
@@ -504,10 +523,20 @@ function DesignWorkspace({
     }, 250);
   });
   const mine = designRecords(stream.records, design.id);
+  const approvals = useMyApprovals(projectId, workspaceId, mine);
   // the critic may be reading because of this screen, or of someone else's: the record says
   const critic = critique.isPending || verify.isPending ? ("working" as const) : criticState(mine, design.id);
   const viewer: Viewer = { canEdit: editable, canManage, closed, critic };
-  const waits = decisionWaits(design, viewer);
+  const builds = buildsOf(mine, design.id);
+  const gate = useDesignGate({ design, builds, editable, onStep: view === "draft" });
+  const restOfGate = gate.gate ? sectionOf(gate.gate.field) : null;
+  /** Each part opens on what is saved, so nothing typed and left in another part is saved with it. */
+  const changePart = (part: SectionKey | null) => {
+    setDraft(draftOf(design));
+    setChangingPart(part);
+  };
+  const waits = decisionWaits(design, viewer) || (gate.present && !gate.open);
+  const [actionHost, setActionHost] = useState<HTMLDivElement | null>(null);
   const active = workingActors(design, mine, critic === "working");
   // the agents' latest review of the plan: started, running, or stopped with a reason
   const review = (() => {
@@ -549,99 +578,6 @@ function DesignWorkspace({
   const onApprove = () =>
     approve.mutate(undefined, { onSuccess: () => toast.success(`Design ${name} approved and locked.`) });
 
-  /** Every decision of the plan in one place, out of the way of the stages: saving builds the plan again. */
-  const decisionsPanel = protocol && (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-4">
-        <EditCard title="What is compared, in whom" note="The population, the outcome, the metric, the level">
-          <InputsStep design={design} draft={draft} setDraft={setDraft} editable={editable} facts={false} />
-          <DecisionsStep
-            design={design}
-            standard={standard}
-            draft={draft}
-            setDraft={setDraft}
-            editable={editable}
-            part="S1"
-          />
-        </EditCard>
-        <div className="flex flex-col gap-4">
-          <EditCard
-            title="When the answer is yes"
-            note="The smallest difference that matters, where it comes from, your forecast"
-          >
-            <DecisionsStep
-              design={design}
-              standard={standard}
-              draft={draft}
-              setDraft={setDraft}
-              editable={editable}
-              part="S5"
-            />
-          </EditCard>
-          <EditCard title="Which columns" note="Answer two questions per column; the platform places it">
-            <DecisionsStep
-              design={design}
-              standard={standard}
-              draft={draft}
-              setDraft={setDraft}
-              editable={editable}
-              part="S2"
-            />
-            {["compare_methods", "ablation"].includes(design.question.question_type) && (
-              <DecisionsStep
-                design={design}
-                standard={standard}
-                draft={draft}
-                setDraft={setDraft}
-                editable={editable}
-                part="S4"
-              />
-            )}
-          </EditCard>
-          <EditCard title="What you knew before" note="A confirmation on existing data needs it">
-            <DecisionsStep
-              design={design}
-              standard={standard}
-              draft={draft}
-              setDraft={setDraft}
-              editable={editable}
-              part="S3"
-            />
-          </EditCard>
-        </div>
-      </div>
-      <EditCard title="How the result is checked again" note="Leave a check out only with a reason">
-        <RobustnessScene
-          protocol={protocol}
-          decisions={draft.decisions}
-          editable={editable}
-          onChange={(forksOff) => setDraft((x) => ({ ...x, decisions: { ...x.decisions, forks_off: forksOff } }))}
-        />
-      </EditCard>
-      <EditCard title="Defaults of the standard" note="Change one only with a reason: it is recorded as a deviation">
-        <ValidationStep
-          protocol={protocol}
-          editable={editable}
-          saving={deviate.isPending}
-          onDeviate={(v) => deviate.mutate(v, { onSuccess: () => toast.success(`Changes recorded for ${name}.`) })}
-        />
-      </EditCard>
-      <EditCard title="Missing data" note="Why values are missing, in your words">
-        <MechanismForm
-          draft={draft}
-          set={(patch) => setDraft((x) => ({ ...x, decisions: { ...x.decisions, ...patch } }))}
-        />
-      </EditCard>
-      <EditCard title="Subgroups" note="Declared before any result, at most three">
-        <SubgroupForm
-          design={design}
-          draft={draft}
-          set={(patch) => setDraft((x) => ({ ...x, decisions: { ...x.decisions, ...patch } }))}
-        />
-      </EditCard>
-    </div>
-  );
-
   /** What the researcher has on screen now: sent with each question to the assistant. */
   const screen = (): AskScreen => {
     // a question asked from the page is sent once: a panel mounted again must not repeat it
@@ -675,14 +611,9 @@ function DesignWorkspace({
       .filter((k) => JSON.stringify(saved[k] ?? null) !== JSON.stringify(now[k] ?? null))
       .slice(0, 20)
       .map((field) => ({ field, saved: brief(saved[field]), draft: brief(now[field]) }));
-    const decided = new Set(
-      mine.filter((r) => r.kind === "approval.decided").map((r) => String(r.payload.call_id ?? "")),
+    const waiting = approvals.map(
+      (r) => `Approve or reject the assistant's change: ${String(r.payload.title ?? r.payload.tool ?? "a change")}`,
     );
-    const waiting = mine
-      .filter((r) => r.kind === "approval.requested" && !decided.has(String(r.payload.call_id ?? "")))
-      .map(
-        (r) => `Approve or reject the assistant's change: ${String(r.payload.title ?? r.payload.tool ?? "a change")}`,
-      );
     for (const step of STEPS) {
       if (stepTurn(design, step.key, viewer) === "yours") waiting.push(`Your turn: ${step.label}`);
     }
@@ -723,6 +654,12 @@ function DesignWorkspace({
       pendingNow={waits}
       viewer={viewer}
       draftRef={typed}
+      gate={editable ? gate.gate : null}
+      gatesWaiting={gate.waiting}
+      onReviewGate={() => {
+        panel.current?.closeIfCompact();
+        gate.review();
+      }}
     />
   );
 
@@ -737,7 +674,6 @@ function DesignWorkspace({
               projectId={projectId}
               design={design}
               run={run}
-              onChangeDecisions={editable && protocol ? () => setDecisionsOpen(true) : undefined}
               approving={approve.isPending}
               onApprove={canManage && design.status === "proposed" ? onApprove : undefined}
             />
@@ -752,385 +688,442 @@ function DesignWorkspace({
           }
         >
           <PanelBridge controls={panel} />
-          <div
-            ref={scroller}
-            className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain bg-background"
-          >
-            <AnimatePresence mode="wait" initial={false} custom={direction}>
-              <motion.div
-                key={view}
-                custom={direction}
-                variants={SLIDE}
-                initial={still ? false : "enter"}
-                animate="center"
-                exit={still ? { opacity: 0 } : "exit"}
-                transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
-                className="mx-auto flex w-full min-w-0 max-w-[1200px] flex-col gap-5 px-4 pt-3.5 pb-16 md:px-6"
-              >
-                <StepHeader
-                  design={design}
-                  view={view}
-                  viewer={viewer}
-                  teach={<TeachButton teach={teach} />}
-                  why={
-                    WHY_FIELD[view] &&
-                    protocol && (
-                      <WhyButton
-                        projectId={projectId}
-                        workspaceId={workspaceId}
-                        designId={design.id}
-                        field={WHY_FIELD[view]}
-                      />
-                    )
-                  }
-                />
-
-                {notice && <Notice icon={<Info className="size-4" />}>{notice}</Notice>}
-                {design.status === "rejected" && latest?.reason && (
-                  <Notice tone="rose" icon={<Flag className="size-4" />}>
-                    <b className="font-medium">Returned by the Project Manager: </b>
-                    {latest.reason}
-                  </Notice>
-                )}
-                {design.status === "committed" && (
-                  <Notice
-                    icon={<Lock className="size-4" />}
-                    action={
-                      canWrite &&
-                      !changing && (
-                        <Button size="sm" variant="outline" onClick={() => setChanging(true)}>
-                          Change the plan
-                        </Button>
-                      )
-                    }
-                  >
-                    {changing
-                      ? "You are changing a locked plan. When you submit, the change is recorded as a design deviation and approved again."
-                      : "Locked. Execution runs exactly this plan."}
-                  </Notice>
-                )}
-                {design.status === "committed" && !changing && run && (
-                  <HandOnPanel
-                    projectId={projectId}
-                    workspaceId={workspaceId}
+          <main className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <div
+              ref={scroller}
+              className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain bg-background"
+            >
+              <AnimatePresence mode="wait" initial={false} custom={direction}>
+                <motion.div
+                  key={view}
+                  custom={direction}
+                  variants={SLIDE}
+                  initial={still ? false : "enter"}
+                  animate="center"
+                  exit={still ? { opacity: 0 } : "exit"}
+                  transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+                  className="mx-auto flex w-full min-w-0 max-w-[1200px] flex-col gap-5 px-4 pt-3.5 pb-16 md:px-6"
+                >
+                  <StepHeader
                     design={design}
-                    run={run}
-                    records={stream.records}
-                    canWrite={mayWrite}
-                  />
-                )}
-                {(design.stale.data || design.stale.question) && (
-                  <Notice
-                    tone="amber"
-                    icon={<RefreshCw className="size-4" />}
-                    action={
-                      editable &&
-                      design.stale.data && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={refresh.isPending}
-                          onClick={() =>
-                            refresh.mutate(undefined, { onSuccess: () => toast.success(`Design ${name} refreshed.`) })
-                          }
-                        >
-                          Use the new data
-                        </Button>
+                    view={view}
+                    viewer={viewer}
+                    teach={<TeachButton teach={teach} />}
+                    why={
+                      WHY_FIELD[view] &&
+                      protocol && (
+                        <WhyButton
+                          projectId={projectId}
+                          workspaceId={workspaceId}
+                          designId={design.id}
+                          field={WHY_FIELD[view]}
+                        />
                       )
                     }
-                  >
-                    {design.stale.data
-                      ? "The Data stage published a newer version since this design was made."
-                      : "The question has a newer version since this design was made."}
-                  </Notice>
-                )}
+                  />
 
-                {view !== "draft" && !protocol && needsDecisions}
-                {view === "draft" && (
-                  <>
-                    {protocol && <DraftHead design={design} protocol={protocol} records={mine} />}
-                    {protocol ? (
-                      <BuildStream
-                        projectId={projectId}
-                        workspaceId={workspaceId}
-                        design={design}
-                        protocol={protocol}
-                        standard={standard}
-                        records={mine}
-                        editable={editable}
-                        deciding={saving}
-                        onDecide={(decisions) =>
-                          decide.mutate(
-                            { decisions, accepted: [] },
-                            { onSuccess: () => toast.success(`Plan of ${name} built again.`) },
-                          )
-                        }
-                      />
-                    ) : (
-                      <StepEditor title={editable ? "Start the plan" : "How it was set"}>
-                        <InputsStep
+                  {notice && <Notice icon={<Info className="size-4" />}>{notice}</Notice>}
+                  {canWrite && mayChange === false && members.data && (
+                    <Notice icon={<Info className="size-4" />}>{waitsForLine(waitsFor)}</Notice>
+                  )}
+                  {design.status === "rejected" && latest?.reason && (
+                    <Notice tone="rose" icon={<Flag className="size-4" />}>
+                      <b className="font-medium">Returned by the Project Manager: </b>
+                      {latest.reason}
+                    </Notice>
+                  )}
+                  {design.status === "committed" && (
+                    <Notice
+                      icon={<Lock className="size-4" />}
+                      action={
+                        canWrite &&
+                        mayChange &&
+                        !changing && (
+                          <Button size="sm" variant="outline" onClick={() => setChanging(true)}>
+                            Change the plan
+                          </Button>
+                        )
+                      }
+                    >
+                      {changing
+                        ? "You are changing a locked plan. When you submit, the change is recorded as a design deviation and approved again."
+                        : "Locked. Execution runs exactly this plan."}
+                    </Notice>
+                  )}
+                  {design.status === "committed" && !changing && run && (
+                    <HandOnPanel
+                      projectId={projectId}
+                      workspaceId={workspaceId}
+                      design={design}
+                      run={run}
+                      records={stream.records}
+                      canWrite={mayWrite}
+                    />
+                  )}
+                  {(design.stale.data || design.stale.question) && (
+                    <Notice
+                      tone="amber"
+                      icon={<RefreshCw className="size-4" />}
+                      action={
+                        editable &&
+                        design.stale.data && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={refresh.isPending}
+                            onClick={() =>
+                              refresh.mutate(undefined, { onSuccess: () => toast.success(`Design ${name} refreshed.`) })
+                            }
+                          >
+                            Use the new data
+                          </Button>
+                        )
+                      }
+                    >
+                      {design.stale.data
+                        ? "The Data stage published a newer version since this design was made."
+                        : "The question has a newer version since this design was made."}
+                    </Notice>
+                  )}
+
+                  {view !== "draft" && !protocol && needsDecisions}
+                  {view === "draft" && (
+                    <>
+                      {protocol && (
+                        <DraftHead design={design} protocol={protocol} records={mine} others={mayChange === false} />
+                      )}
+                      {protocol ? (
+                        <BuildStream
+                          projectId={projectId}
+                          workspaceId={workspaceId}
                           design={design}
-                          draft={draft}
-                          setDraft={setDraft}
-                          editable={editable}
-                          facts={false}
-                        />
-                        <DecisionsStep
-                          design={design}
+                          protocol={protocol}
                           standard={standard}
-                          draft={draft}
-                          setDraft={setDraft}
+                          records={mine}
                           editable={editable}
-                          part="S1"
+                          deciding={saving}
+                          onReview={gate.review}
+                          onChange={changePart}
+                          onRevealed={gate.onRevealed}
+                          onDecide={(decisions) =>
+                            decide.mutate(
+                              { decisions, accepted: [] },
+                              { onSuccess: () => toast.success(`Plan of ${name} built again.`) },
+                            )
+                          }
                         />
-                        {saveButton}
-                      </StepEditor>
-                    )}
-                  </>
-                )}
-                {view === "improve" && protocol && (
-                  <>
-                    <ImproveHead design={design} records={mine} />
-                    <Tabs value={improveTab} onValueChange={(v) => setImproveTab(v as "plan" | "happened")}>
-                      <TabsList>
-                        <TabsTrigger value="plan">Live</TabsTrigger>
-                        <TabsTrigger value="happened">What happened</TabsTrigger>
-                      </TabsList>
-                    </Tabs>
-                    {improveTab === "happened" ? (
-                      <section
-                        aria-label="What happened"
-                        className="rounded-2xl bg-card px-5 py-3 ring-1 ring-foreground/10"
-                      >
-                        <Timeline entries={improveEntries(mine, design.id)} />
-                      </section>
-                    ) : (
-                      <>
-                        {review.failed && !review.running && (
-                          <p className="rounded-xl bg-rose-500/8 px-4 py-3 text-rose-900 text-sm dark:text-rose-200">
-                            The agents stopped: {review.failed}. Ask them again.
-                          </p>
-                        )}
-                        {design.reviews?.plan &&
-                          design.plan_hash &&
-                          design.reviews.plan.plan_hash !== design.plan_hash && (
-                            <p className="rounded-xl bg-sky-500/8 px-4 py-3 text-sky-900 text-sm dark:text-sky-200">
-                              {review.running
-                                ? "The plan changed since the agents read it: they are reading it again."
-                                : "The plan changed since the agents read it: what follows is about an earlier version. Ask them again."}
+                      ) : (
+                        <StepEditor title={editable ? "Start the plan" : "How it was set"}>
+                          <InputsStep
+                            design={design}
+                            draft={draft}
+                            setDraft={setDraft}
+                            editable={editable}
+                            facts={false}
+                          />
+                          <DecisionsStep
+                            design={design}
+                            standard={standard}
+                            draft={draft}
+                            setDraft={setDraft}
+                            editable={editable}
+                            part="S1"
+                          />
+                          {saveButton}
+                        </StepEditor>
+                      )}
+                    </>
+                  )}
+                  {view === "improve" && protocol && (
+                    <>
+                      <ImproveHead design={design} records={mine} />
+                      <Tabs value={improveTab} onValueChange={(v) => setImproveTab(v as "plan" | "happened")}>
+                        <TabsList>
+                          <TabsTrigger value="plan">Live</TabsTrigger>
+                          <TabsTrigger value="happened">What happened</TabsTrigger>
+                        </TabsList>
+                      </Tabs>
+                      {improveTab === "happened" ? (
+                        <section
+                          aria-label="What happened"
+                          className="rounded-2xl bg-card px-5 py-3 ring-1 ring-foreground/10"
+                        >
+                          <Timeline entries={improveEntries(mine, design.id)} />
+                        </section>
+                      ) : (
+                        <>
+                          {review.failed && !review.running && (
+                            <p className="rounded-xl bg-rose-500/8 px-4 py-3 text-rose-900 text-sm dark:text-rose-200">
+                              The agents stopped: {review.failed}. Ask them again.
                             </p>
                           )}
-                        <Transcript
-                          title="The agents' debate on the plan"
+                          {design.reviews?.plan &&
+                            design.plan_hash &&
+                            design.reviews.plan.plan_hash !== design.plan_hash && (
+                              <p className="rounded-xl bg-sky-500/8 px-4 py-3 text-sky-900 text-sm dark:text-sky-200">
+                                {review.running
+                                  ? "The plan changed since the agents read it: they are reading it again."
+                                  : "The plan changed since the agents read it: what follows is about an earlier version. Ask them again."}
+                              </p>
+                            )}
+                          <Transcript
+                            title="The agents' debate on the plan"
+                            records={mine}
+                            live={stream.live}
+                            sinceSeq={review.started ? review.started : lastStart(mine, reviewTurns(design))}
+                            filter={reviewTurns(design)}
+                            review={design.reviews?.plan}
+                            editable={editable}
+                            empty={
+                              review.running
+                                ? "The methodologist is opening the plan…"
+                                : "The agents have not read this plan yet."
+                            }
+                            side={
+                              editable && (
+                                <Button
+                                  size="sm"
+                                  className="bg-blue-600 text-white hover:bg-blue-700"
+                                  disabled={askAgents.isPending || review.running}
+                                  onClick={() =>
+                                    askAgents.mutate("plan", {
+                                      onSuccess: () => toast.info(`The agents are reading the plan of ${name}.`),
+                                    })
+                                  }
+                                >
+                                  {review.running ? "Agents at work…" : "Ask the agents again"}
+                                </Button>
+                              )
+                            }
+                            onUse={(field, value) =>
+                              decide.mutate(
+                                {
+                                  decisions: { ...(design.decisions ?? draft.decisions), [field]: value } as Decisions,
+                                  accepted: [field],
+                                },
+                                {
+                                  onSuccess: () => toast.success(`Proposal used: the plan of ${name} is built again.`),
+                                },
+                              )
+                            }
+                          />
+                          <BuildDiff records={mine} designId={design.id} />
+                        </>
+                      )}
+                    </>
+                  )}
+                  {view === "check" && protocol && (
+                    <>
+                      <CheckHead protocol={protocol} />
+                      <WaitingDecision
+                        records={mine}
+                        designId={design.id}
+                        onGo={goToPart}
+                        onReview={editable ? gate.review : undefined}
+                      />
+                      <DryRunStream records={mine} designId={design.id} />
+                      <Transcript
+                        title="The assistant fixing the dry run"
+                        records={mine}
+                        live={stream.live}
+                        sinceSeq={lastStart(mine, fixTurns(design))}
+                        filter={fixTurns(design)}
+                      />
+                      <div data-cursor="dry-run">
+                        <DryRunStep
+                          projectId={projectId}
+                          workspaceId={workspaceId}
                           records={mine}
-                          live={stream.live}
-                          sinceSeq={review.started ? review.started : lastStart(mine, reviewTurns(design))}
-                          filter={reviewTurns(design)}
-                          review={design.reviews?.plan}
+                          design={design}
                           editable={editable}
-                          empty={
-                            review.running
-                              ? "The methodologist is opening the plan…"
-                              : "The agents have not read this plan yet."
-                          }
-                          side={
-                            editable && (
-                              <Button
-                                size="sm"
-                                className="bg-blue-600 text-white hover:bg-blue-700"
-                                disabled={askAgents.isPending || review.running}
-                                onClick={() =>
-                                  askAgents.mutate("plan", {
-                                    onSuccess: () => toast.info(`The agents are reading the plan of ${name}.`),
-                                  })
-                                }
-                              >
-                                {review.running ? "Agents at work…" : "Ask the agents again"}
-                              </Button>
-                            )
-                          }
-                          onUse={(field, value) =>
-                            decide.mutate(
-                              {
-                                decisions: { ...(design.decisions ?? draft.decisions), [field]: value } as Decisions,
-                                accepted: [field],
-                              },
-                              { onSuccess: () => toast.success(`Proposal used: the plan of ${name} is built again.`) },
-                            )
+                          starting={dryRun.isPending}
+                          onStart={() =>
+                            dryRun.mutate(undefined, { onSuccess: () => toast.info(`Dry run of ${name} started.`) })
                           }
                         />
-                        <BuildDiff records={mine} designId={design.id} />
-                      </>
-                    )}
-                  </>
-                )}
-                {view === "check" && protocol && (
-                  <>
-                    <CheckHead protocol={protocol} />
-                    <WaitingDecision records={mine} designId={design.id} onGo={goToPart} />
-                    <DryRunStream records={mine} designId={design.id} />
+                      </div>
+                      <DiagnosisScene protocol={protocol} />
+                    </>
+                  )}
+                  {view === "review" && protocol && <ReviewHead protocol={protocol} />}
+                  {(view === "review" || view === "improve") && protocol && (
+                    <WaitingDecision
+                      records={mine}
+                      designId={design.id}
+                      onGo={goToPart}
+                      onReview={editable ? gate.review : undefined}
+                    />
+                  )}
+                  {view === "review" && protocol && (
                     <Transcript
-                      title="The assistant fixing the dry run"
+                      title="The independent critic, as it reads the plan"
                       records={mine}
                       live={stream.live}
-                      sinceSeq={lastStart(mine, fixTurns(design))}
-                      filter={fixTurns(design)}
+                      sinceSeq={
+                        critique.isPending || verify.isPending ? critiqueFrom : lastStart(mine, criticTurns(design))
+                      }
+                      filter={criticTurns(design)}
+                      empty={
+                        critique.isPending || verify.isPending
+                          ? "The critic is opening the plan…"
+                          : "The critic has not read this version yet: run the review below."
+                      }
                     />
-                    <div data-cursor="dry-run">
-                      <DryRunStep
-                        projectId={projectId}
-                        workspaceId={workspaceId}
-                        records={mine}
+                  )}
+                  {view === "review" && protocol?.critique && protocol.critique.items.length > 0 && (
+                    <Figure
+                      n={9}
+                      title="The review, item by item: REFORMS, the analysis plan items, the leakage checklist and the critic."
+                      caption="Every square is one item. One that does not pass is fixed at its step, or, unless it must be fixed, accepted as a limit with a reason."
+                      legend={CHECKLIST_LEGEND}
+                    >
+                      <ChecklistMap items={protocol.critique.items} />
+                    </Figure>
+                  )}
+                  {view === "review" && protocol && (
+                    <div data-cursor="critique">
+                      <CritiqueStep
                         design={design}
+                        records={mine}
                         editable={editable}
-                        starting={dryRun.isPending}
-                        onStart={() =>
-                          dryRun.mutate(undefined, { onSuccess: () => toast.info(`Dry run of ${name} started.`) })
+                        saving={saving}
+                        critiquing={critic === "working"}
+                        critiqueFailed={critic === "failed"}
+                        submitting={submit.isPending}
+                        onCritique={() => {
+                          setCritiqueFrom(mine.at(-1)?.seq ?? 0);
+                          critique.mutate(undefined, { onSuccess: () => toast.success(`Critique of ${name} done.`) });
+                        }}
+                        onAnswer={(id, resolution, reason) =>
+                          answer.mutate(
+                            { id, resolution, reason },
+                            { onSuccess: () => toast.success("Answer recorded.") },
+                          )
+                        }
+                        onStatement={(text) =>
+                          state.mutate(text, { onSuccess: () => toast.success(`Statement saved for ${name}.`) })
+                        }
+                        onAsk={(item) =>
+                          askFrom(
+                            { kind: "critique_item", label: `${item.ref}, item ${item.id}`, text: item.text },
+                            `What does this critique item mean, and how should I answer it? Please draft my answer. (${item.ref}, item ${item.id}): "${item.text}"`,
+                          )
+                        }
+                        verifying={verify.isPending}
+                        onVerify={() => {
+                          setCritiqueFrom(mine.at(-1)?.seq ?? 0);
+                          verify.mutate(undefined, {
+                            onSuccess: () => toast.success(`The critic checked the fixes of ${name}.`),
+                          });
+                        }}
+                        onSubmit={() =>
+                          submit.mutate(undefined, {
+                            onSuccess: () => {
+                              toast.success(`Design ${name} submitted for approval.`);
+                              setView("approve");
+                            },
+                          })
                         }
                       />
                     </div>
-                    <DiagnosisScene protocol={protocol} />
-                  </>
-                )}
-                {view === "review" && protocol && <ReviewHead protocol={protocol} />}
-                {(view === "review" || view === "improve") && protocol && (
-                  <WaitingDecision records={mine} designId={design.id} onGo={goToPart} />
-                )}
-                {view === "review" && protocol && (
-                  <Transcript
-                    title="The independent critic, as it reads the plan"
-                    records={mine}
-                    live={stream.live}
-                    sinceSeq={
-                      critique.isPending || verify.isPending ? critiqueFrom : lastStart(mine, criticTurns(design))
-                    }
-                    filter={criticTurns(design)}
-                    empty={
-                      critique.isPending || verify.isPending
-                        ? "The critic is opening the plan…"
-                        : "The critic has not read this version yet: run the review below."
-                    }
-                  />
-                )}
-                {view === "review" && protocol?.critique && protocol.critique.items.length > 0 && (
-                  <Figure
-                    n={9}
-                    title="The review, item by item: REFORMS, the analysis plan items, the leakage checklist and the critic."
-                    caption="Every square is one item. One that does not pass is fixed at its step, or, unless it must be fixed, accepted as a limit with a reason."
-                    legend={CHECKLIST_LEGEND}
-                  >
-                    <ChecklistMap items={protocol.critique.items} />
-                  </Figure>
-                )}
-                {view === "review" && protocol && (
-                  <div data-cursor="critique">
-                    <CritiqueStep
+                  )}
+                  {view === "approve" && (
+                    <LockStream
+                      projectId={projectId}
+                      workspaceId={workspaceId}
                       design={design}
                       records={mine}
-                      editable={editable}
-                      saving={saving}
-                      critiquing={critic === "working"}
-                      critiqueFailed={critic === "failed"}
-                      submitting={submit.isPending}
-                      onCritique={() => {
-                        setCritiqueFrom(mine.at(-1)?.seq ?? 0);
-                        critique.mutate(undefined, { onSuccess: () => toast.success(`Critique of ${name} done.`) });
-                      }}
-                      onAnswer={(id, resolution, reason) =>
-                        answer.mutate(
-                          { id, resolution, reason },
-                          { onSuccess: () => toast.success("Answer recorded.") },
-                        )
-                      }
-                      onStatement={(text) =>
-                        state.mutate(text, { onSuccess: () => toast.success(`Statement saved for ${name}.`) })
-                      }
-                      onAsk={(item) =>
-                        askFrom(
-                          { kind: "critique_item", label: `${item.ref}, item ${item.id}`, text: item.text },
-                          `What does this critique item mean, and how should I answer it? Please draft my answer. (${item.ref}, item ${item.id}): "${item.text}"`,
-                        )
-                      }
-                      verifying={verify.isPending}
-                      onVerify={() => {
-                        setCritiqueFrom(mine.at(-1)?.seq ?? 0);
-                        verify.mutate(undefined, {
-                          onSuccess: () => toast.success(`The critic checked the fixes of ${name}.`),
-                        });
-                      }}
-                      onSubmit={() =>
-                        submit.mutate(undefined, {
-                          onSuccess: () => {
-                            toast.success(`Design ${name} submitted for approval.`);
-                            setView("approve");
-                          },
-                        })
-                      }
+                      canManage={canManage}
+                      approving={approve.isPending}
+                      onApprove={onApprove}
+                      onReturn={() => setReturning(true)}
+                      onReview={() => setView("review")}
                     />
-                  </div>
-                )}
-                {view === "approve" && (
-                  <LockStream
-                    projectId={projectId}
-                    workspaceId={workspaceId}
+                  )}
+                  {view === "approve" && design.family && (
+                    <FamilyCard projectId={projectId} workspaceId={workspaceId} design={design} editable={false} />
+                  )}
+                  {view === "approve" && protocol && <PlanBoard design={design} protocol={protocol} />}
+                  {view === "plan" &&
+                    (protocol ? (
+                      <>
+                        <SapCoverage protocol={protocol} />
+                        <PlanPaper projectId={projectId} workspaceId={workspaceId} design={design} />
+                      </>
+                    ) : (
+                      needsDecisions
+                    ))}
+                  <StepNav design={design} view={view} onView={go} />
+                </motion.div>
+              </AnimatePresence>
+            </div>
+            <div ref={setActionHost} className="shrink-0 empty:hidden" />
+          </main>
+          {actionHost &&
+            createPortal(
+              <DecisionGateFrame
+                host={actionHost}
+                present={gate.present}
+                open={gate.open}
+                onOpenChange={gate.setOpen}
+                waitingFor={gate.gate?.message}
+                count={gate.count}
+                focusId={GATE_TITLE_ID}
+              >
+                {gate.gate && standard && (
+                  <DesignGateBody
+                    key={gate.gate.field}
                     design={design}
-                    records={mine}
-                    canManage={canManage}
-                    approving={approve.isPending}
-                    onApprove={onApprove}
-                    onReturn={() => setReturning(true)}
-                    onReview={() => setView("review")}
+                    standard={standard}
+                    gate={gate.gate}
+                    typed={gate.typed}
+                    type={gate.type}
+                    saving={saving}
+                    onSave={(answer) =>
+                      decide.mutate(answer, {
+                        onSuccess: () => {
+                          gate.saved();
+                          toast.success(`Plan of ${name} built again.`);
+                        },
+                      })
+                    }
+                    onRest={
+                      protocol && restOfGate
+                        ? () => {
+                            gate.setOpen(false);
+                            changePart(restOfGate);
+                          }
+                        : undefined
+                    }
                   />
                 )}
-                {view === "approve" && design.family && (
-                  <FamilyCard projectId={projectId} workspaceId={workspaceId} design={design} editable={false} />
-                )}
-                {view === "approve" && protocol && <PlanBoard design={design} protocol={protocol} />}
-                {view === "plan" &&
-                  (protocol ? (
-                    <>
-                      <SapCoverage protocol={protocol} />
-                      <PlanPaper projectId={projectId} workspaceId={workspaceId} design={design} />
-                    </>
-                  ) : (
-                    needsDecisions
-                  ))}
-                <StepNav design={design} view={view} onView={go} />
-              </motion.div>
-            </AnimatePresence>
-          </div>
+              </DecisionGateFrame>,
+              actionHost,
+            )}
         </StudioLayout>
 
-        <Sheet open={decisionsOpen} onOpenChange={setDecisionsOpen}>
-          <SheetContent side="right" className="w-full gap-0 overflow-y-auto p-0 sm:max-w-2xl">
-            <SheetHeader className="border-b px-5 py-4">
-              <SheetTitle>Change decisions</SheetTitle>
-              <p className="text-muted-foreground text-sm">
-                Saving builds the plan again; the stages show what changed.
-              </p>
-            </SheetHeader>
-            <div className="flex flex-col gap-4 p-5">{decisionsPanel}</div>
-            {editable && (
-              <div className="sticky bottom-0 flex justify-end border-t bg-background/95 px-5 py-3 backdrop-blur">
-                <Button
-                  disabled={saving}
-                  onClick={() =>
-                    decide.mutate(draft, {
-                      onSuccess: () => {
-                        toast.success(`Decisions saved for ${name}: the plan is built again.`);
-                        setDecisionsOpen(false);
-                        setView("draft");
-                      },
-                    })
-                  }
-                >
-                  <Save data-icon="inline-start" />
-                  Save and build again
-                </Button>
-              </div>
-            )}
-          </SheetContent>
-        </Sheet>
+        {protocol && editable && (
+          <DecisionsSheet
+            section={changingPart}
+            onClose={() => changePart(null)}
+            design={design}
+            protocol={protocol}
+            standard={standard}
+            draft={draft}
+            setDraft={setDraft}
+            saving={saving}
+            savingDeviations={deviate.isPending}
+            onDeviate={(v) => deviate.mutate(v, { onSuccess: () => toast.success(`Changes recorded for ${name}.`) })}
+            onSave={() =>
+              decide.mutate(draft, {
+                onSuccess: () => {
+                  toast.success(`Plan of ${name} built again.`);
+                  setChangingPart(null);
+                },
+              })
+            }
+          />
+        )}
         <ReturnDialog
           open={returning}
           onOpenChange={setReturning}
