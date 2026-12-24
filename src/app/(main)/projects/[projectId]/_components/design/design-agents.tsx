@@ -121,7 +121,8 @@ export function describe(
         ],
       };
     case "turn.finished":
-      return { text: "Turn finished" };
+      if (p.status === "failed" || p.status === "interrupted") return { text: "Did not finish" };
+      return { text: p.status === "cancelled" ? "Stopped" : "Turn finished" };
     case "design.decided":
       return { text: "Decisions saved" };
     case "design.deviation":

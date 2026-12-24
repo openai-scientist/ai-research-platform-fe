@@ -1,0 +1,275 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+import Link from "next/link";
+
+import { useIsMutating, useMutation } from "@tanstack/react-query";
+import { Play } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "@/components/ui/button";
+import { showApiError } from "@/hooks/use-api";
+import { fetchExecution, type PhaseKey } from "@/lib/api/services/fetch-execution";
+import type { ProjectItem } from "@/lib/api/services/fetch-project";
+import type { StageRun } from "@/lib/api/services/stage-runs";
+import { designUrl, stageUrl } from "@/lib/projects/project-url";
+
+import { DataStudioSkeleton } from "../../workspaces/_components/data-studio/data-studio";
+import { RunBar } from "../../workspaces/_components/data-studio/run-bar";
+import type { RunDisplay } from "../../workspaces/_components/data-studio/workspace-model";
+import { StudioAside, StudioLayout } from "../../workspaces/_components/studio-layout";
+import { StudioStepPage, StudioSteps } from "../../workspaces/_components/studio-steps";
+import { DesignPanel, PanelBridge, type PanelControls } from "../design/design-frame";
+import { RunStarter } from "../run-starter";
+import { PulseDot } from "../run-studio/run-bits";
+import { ExecutionAside } from "./execution-aside";
+import {
+  confirmCopy,
+  executionSteps,
+  keptAside,
+  plain,
+  reviewerReading,
+  STEP_COPY,
+  whatNow,
+  wholeTitle,
+} from "./execution-model";
+import { Note, Panel } from "./step-parts";
+import { ConfirmStep } from "./steps/confirm-step";
+import { PackageStep } from "./steps/package-step";
+import { ReadStep } from "./steps/read-step";
+import { ReceiveStep } from "./steps/receive-step";
+import { RunStep } from "./steps/run-step";
+import type { StepProps } from "./steps/step-props";
+import { useExecution } from "./use-execution";
+
+const RUN_DOT: Record<string, string> = {
+  running: "bg-sky-500",
+  completed: "bg-emerald-500",
+  failed: "bg-rose-500",
+};
+
+/** The studio of one Execution Run: a locked plan carried out, step by step, up to the research package. */
+export function ExecutionStudio({
+  project,
+  canWrite: mayWrite,
+  workspaceId,
+  run,
+}: {
+  project: ProjectItem;
+  /** The viewer may write in this project. */
+  canWrite: boolean;
+  workspaceId: string;
+  run: StageRun;
+}) {
+  const open = run.status === "running";
+  const canWrite = open && mayWrite;
+  const { state, phases, contents, sessions, held, stream, refresh, refreshRun } = useExecution({
+    projectId: project.id,
+    workspaceId,
+    runId: run.id,
+    open,
+  });
+  const [picked, setPicked] = useState<PhaseKey | null>(null);
+  const [tab, setTab] = useState("now");
+  const panel = useRef<PanelControls | null>(null);
+  const draft = useRef("");
+
+  const assembling = useIsMutating({ mutationKey: ["execution-assemble", run.id] }) > 0;
+  const reviewing = open && reviewerReading(stream.records);
+  const failed = state.error ?? phases.error;
+  useEffect(() => {
+    if (failed) toast.error(failed.message || "Could not load this run.", { id: `execution-load:${run.id}` });
+  }, [failed, run.id]);
+
+  const goOn = useMutation({
+    mutationFn: (key: string) => fetchExecution.goOn(project.id, workspaceId, run.id, key),
+    onError: showApiError,
+    onSettled: refresh,
+  });
+
+  if (state.isPending || phases.isPending) return <DataStudioSkeleton />;
+
+  const stageHref = stageUrl(project, "execution");
+  const tag = `#${String(run.number).padStart(3, "0")}`;
+  const data = state.data;
+  const statuses = sessions.data?.map((s) => s.status) ?? [];
+  const waiting = canWrite ? Object.entries(held.data ?? {}) : [];
+  const now = data
+    ? whatNow({
+        state: data,
+        phases: phases.data,
+        finished: !open,
+        sessions: statuses,
+        held: waiting.length,
+        assembling,
+        reviewing,
+      })
+    : null;
+  const kept = data ? keptAside(data) : undefined;
+  const steps = phases.data && now ? executionSteps({ phases: phases.data, now, aside: kept }) : [];
+  const active = picked ?? phases.data?.current ?? "receive";
+  const show = (step: PhaseKey) => {
+    setPicked(step);
+    panel.current?.closeIfCompact();
+  };
+  let display: RunDisplay = "paused";
+  if (run.status === "completed") display = "completed";
+  else if (!open) display = "stopped";
+  else if (now?.tone === "working") display = "running";
+  else if (now?.tone === "yours") display = "waiting";
+
+  const family = data?.family;
+  const question = contents.data?.designs[0]?.question;
+  const facts: [string, string][] = contents.data
+    ? [
+        ["rows", contents.data.data.rows.toLocaleString("en-US")],
+        ["kept aside", (contents.data.data.sealed?.rows ?? 0).toLocaleString("en-US")],
+        ["outcome", contents.data.data.outcome ?? "–"],
+      ]
+    : [];
+  const sourceRun = run.lineage?.link;
+  // a run started on a design's cut title is shown whole
+  const title = wholeTitle(run.title, question);
+  const props: StepProps | null = data
+    ? { projectId: project.id, workspaceId, runId: run.id, state: data, contents: contents.data, canWrite, refresh }
+    : null;
+
+  return (
+    <div className="fixed inset-0 z-50">
+      <StudioLayout
+        label={title}
+        pending={statuses.includes("waiting_approval")}
+        header={
+          <RunBar
+            runLabel={`Run ${tag}`}
+            title={title}
+            status={display}
+            galleryHref={stageHref}
+            backLabel="Execution"
+            canWrite={canWrite}
+            starter={run.started_by && <RunStarter projectId={project.id} starterId={run.started_by} />}
+          />
+        }
+        sidebar={
+          <nav aria-label="Steps of the run" className="flex min-h-0 w-[15.5rem] flex-1 flex-col bg-sidebar">
+            <div className="flex shrink-0 flex-col gap-1.5 border-border/70 border-b px-2 pt-2.5 pb-2.5">
+              <div className="flex items-center gap-2 px-1.5 py-1">
+                <span className="grid size-7 shrink-0 place-items-center rounded-md border border-teal-700/25 bg-teal-500/10 text-teal-800 dark:border-teal-400/30 dark:text-teal-300">
+                  <Play aria-hidden className="size-3.5" />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <b className="truncate font-semibold text-[13px] leading-tight" title={title}>
+                    {title}
+                  </b>
+                  <span className="truncate text-[11px] text-muted-foreground">Execution · locked plan</span>
+                </span>
+              </div>
+              {question && (
+                <p
+                  className="line-clamp-3 break-words px-1.5 text-[11px] text-muted-foreground leading-snug"
+                  title={question}
+                >
+                  {question}
+                </p>
+              )}
+              <div className="flex items-center gap-1.5 px-2 py-1 text-xs">
+                <PulseDot className={RUN_DOT[run.status] ?? "bg-muted-foreground"} pulse={open} />
+                <span className="font-mono text-muted-foreground">{tag}</span>
+                <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
+              </div>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {family && <StudioSteps foldable compact steps={steps} active={active} onSelect={show} />}
+            </div>
+          </nav>
+        }
+        aside={
+          now && (
+            <StudioAside>
+              <DesignPanel>
+                <ExecutionAside
+                  projectId={project.id}
+                  workspaceId={workspaceId}
+                  runId={run.id}
+                  now={now}
+                  onStep={show}
+                  facts={facts}
+                  records={stream.records}
+                  live={stream.live}
+                  stream={stream.state}
+                  asked={data?.asked.at(-1)?.session_id ?? null}
+                  canAsk={canWrite && Boolean(family)}
+                  closed={!open ? "This run is finished: it can be read, not asked." : null}
+                  tab={tab}
+                  onTab={setTab}
+                  draftRef={draft}
+                />
+              </DesignPanel>
+            </StudioAside>
+          )
+        }
+      >
+        <PanelBridge controls={panel} />
+        {props && family && steps.length ? (
+          <StudioStepPage
+            steps={steps}
+            active={active}
+            title={STEP_COPY[active].label}
+            purpose={active === "confirm" && kept ? confirmCopy(kept).purpose : STEP_COPY[active].purpose}
+            onSelect={show}
+          >
+            {!open && <Note>This run is finished. Everything here is read only.</Note>}
+            {waiting.map(([key, text]) => (
+              <Note key={key} tone="warn">
+                <span className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="min-w-0 flex-1 basis-56">{plain(text)}</span>
+                  <Button size="xs" disabled={goOn.isPending} onClick={() => goOn.mutate(key)}>
+                    Go on
+                  </Button>
+                </span>
+              </Note>
+            ))}
+            {active === "receive" && (
+              <ReceiveStep
+                {...props}
+                designHref={(id) => (sourceRun?.source_run_id ? designUrl(project, id, sourceRun.source_run_id) : null)}
+              />
+            )}
+            {active === "run" && <RunStep {...props} />}
+            {active === "confirm" && (
+              <ConfirmStep
+                {...props}
+                // the opening itself names no one: the study record does
+                openedBy={
+                  data?.seal?.by ??
+                  stream.records.find((r) => r.kind === "execution.seal_opened")?.actor.user_id ??
+                  null
+                }
+              />
+            )}
+            {active === "read" && <ReadStep {...props} />}
+            {active === "package" && (
+              <PackageStep {...props} runTitle={title} finished={!open} refreshRun={refreshRun} reviewing={reviewing} />
+            )}
+          </StudioStepPage>
+        ) : (
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3.5 pb-16 md:px-6">
+            <div className="mx-auto w-full max-w-[1200px]">
+              <Panel title={data ? "This run has nothing to carry out" : "This run could not be loaded"}>
+                <p className="text-muted-foreground text-sm">
+                  {data
+                    ? "An Execution run starts from a locked design that was handed on and accepted. No design was handed to this one."
+                    : "Go back to Execution and open the run again."}
+                </p>
+                <Button asChild variant="outline" className="self-start">
+                  <Link href={stageHref}>Go to Execution</Link>
+                </Button>
+              </Panel>
+            </div>
+          </div>
+        )}
+      </StudioLayout>
+    </div>
+  );
+}

@@ -487,7 +487,11 @@ export function RowsScene({ design, protocol }: { design: Design; protocol: Prot
       <Figure
         n="3a"
         title="The flow of rows, from the data version to the analysis."
-        caption={`Answered on ${PART[s.part]}. The sealed rows stay unread until the plan is locked.`}
+        caption={`Answered on ${PART[s.part]}. ${
+          design.data.sealed_spent
+            ? "The sealed rows were opened before, so they give no new confirmation."
+            : "The sealed rows are not read before the plan is locked."
+        }`}
       >
         <RowFlowFigure design={design} protocol={protocol} />
       </Figure>

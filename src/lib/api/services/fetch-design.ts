@@ -573,6 +573,8 @@ export interface Design {
     outcome_kind: string;
     readiness: string;
     sealed_rows: number | null;
+    /** The sealed rows were opened before, for this or an earlier design; null when that is not known. */
+    sealed_spent?: boolean | null;
     constraints: { kind: string; columns: string[] }[];
     columns: ColumnFact[];
   };
@@ -854,8 +856,13 @@ export const fetchDesign = {
         { signal },
       ),
     ),
-  get: (projectId: string, workspaceId: string, designId: string, signal?: AbortSignal) =>
-    data<Design>(apiService.get<ApiResult<Design>>(one(projectId, workspaceId, designId), undefined, { signal })),
+  /** `runId` is needed away from the design's own page, once two design runs are open. */
+  get: (projectId: string, workspaceId: string, designId: string, signal?: AbortSignal, runId?: string) =>
+    data<Design>(
+      apiService.get<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}${runQuery(runId)}`, undefined, {
+        signal,
+      }),
+    ),
   /** A design made from a document of the Design Input Standard (logos.design-input/1.0). */
   createFromInput: (
     projectId: string,
@@ -1070,6 +1077,13 @@ export const fetchDesign = {
       apiService.post<ApiResult<{ turn_id: string }>>(
         `${projectPath(projectId)}/workspaces/${encodeURIComponent(workspaceId)}/sessions/${encodeURIComponent(sessionId)}/turns`,
         { text },
+      ),
+    ),
+  /** Hands a family of locked designs on to Execution; `familyKey` is the design's id when it was made alone. */
+  handOn: (projectId: string, workspaceId: string, familyKey: string, runId: string) =>
+    data<{ id: string; version: number }>(
+      apiService.post<ApiResult<{ id: string; version: number }>>(
+        `${base(projectId, workspaceId)}/families/${encodeURIComponent(familyKey)}/hand-on${runQuery(runId)}`,
       ),
     ),
   streamUrl: (projectId: string, workspaceId: string) =>

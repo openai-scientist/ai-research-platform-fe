@@ -92,6 +92,7 @@ function StageIcon({ item }: { item: InboxItem }) {
     return <FlaskConical className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
   if (kind === "question") return <Lightbulb className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
   if (kind === "data") return <Database className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
+  if (kind === "design") return <FlaskConical className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
   return <ShieldCheck className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
 }
 

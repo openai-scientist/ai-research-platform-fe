@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, ChevronLeft, Flag, Lightbulb, Lock } from "lucide-react";
@@ -31,7 +31,7 @@ import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { hswApi, type QuestionPhaseKey, type WorkspaceRunRecord } from "@/lib/api/services/hsw";
 import type { HswStudioSummary } from "@/lib/api/services/hsw/studio-summary";
 import { stageRuns } from "@/lib/api/services/stage-runs";
-import { stageUrl, workspaceUrl } from "@/lib/projects/project-url";
+import { stageUrl, withStageQuery } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { RunStarter } from "../../../_components/run-starter";
@@ -190,7 +190,9 @@ export function QuestionStudio({
   const [selectedHandoffId, setSelectedHandoffId] = useState<string | null>(null);
   const [dataCardDialogOpen, setDataCardDialogOpen] = useState(false);
   const [headerPinDialogOpen, setHeaderPinDialogOpen] = useState(false);
-  const homeHref = workspaceUrl(project, workspace.id);
+  // the address the run is open at: its short one, or the Workspace's with the run named
+  const pathname = usePathname();
+  const homeHref = withStageQuery(pathname, { runId: searchParams.get("runId") });
 
   useEffect(() => {
     const err = studioSummaryQuery.error;
@@ -618,7 +620,7 @@ export function QuestionStudio({
   };
 
   const navigateView = (nextView: HswWorkspaceView) => {
-    router.push(nextView === "run" ? homeHref : `${homeHref}?view=${nextView}`);
+    router.push(nextView === "run" ? homeHref : withStageQuery(homeHref, { view: nextView }));
   };
 
   const activeQueries = [phasesQuery, studioSummaryQuery];

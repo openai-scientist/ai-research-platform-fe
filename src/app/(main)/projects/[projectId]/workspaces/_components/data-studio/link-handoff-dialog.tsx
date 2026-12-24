@@ -1,0 +1,50 @@
+"use client";
+
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
+
+import { HandoffPanel } from "./handoff-panel";
+import type { HandoffSourceKind } from "./use-handoffs";
+
+/** One handoff request and what the person may decide about it, for the stages with no review screen of their own. */
+export function LinkHandoffDialog({
+  projectId,
+  link,
+  sourceKind,
+  label,
+  canWrite,
+  onClose,
+}: {
+  projectId: string;
+  link: WorkspaceLinkRecord;
+  sourceKind: HandoffSourceKind;
+  /** The source run, as the person knows it. */
+  label: string;
+  canWrite: boolean;
+  onClose: () => void;
+}) {
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Handoff from {label}</DialogTitle>
+          <DialogDescription className="wrap-break-word">
+            {link.message?.trim() ? link.message : "No message was written."}
+          </DialogDescription>
+        </DialogHeader>
+        {/* a request can only be made from a finished run */}
+        <HandoffPanel
+          key={link.id}
+          projectId={projectId}
+          sourceWorkspaceId={link.source?.workspace_id ?? ""}
+          sourceKind={sourceKind}
+          runId={link.source?.run_id ?? ""}
+          runCompleted
+          label={label}
+          canWrite={canWrite}
+          linkId={link.id}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}

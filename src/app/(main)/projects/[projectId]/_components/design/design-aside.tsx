@@ -40,9 +40,12 @@ export function workingActors(design: Design, records: StudyRecordItem[], critiq
     on.add(last && ["sandbox", "harness"].includes(String(last.payload.step)) ? "sandbox" : "platform");
   }
   let open = 0;
+  const critics = new Set<string>();
   for (const r of records) {
-    if (r.kind === "turn.started") open += 1;
-    if (r.kind === "turn.finished") open = Math.max(0, open - 1);
+    const turn = String(r.payload.turn_id);
+    if (r.kind === "turn.started" && r.payload.role === "critic") critics.add(turn);
+    else if (r.kind === "turn.started") open += 1;
+    else if (r.kind === "turn.finished" && !critics.has(turn)) open = Math.max(0, open - 1);
   }
   if (open > 0) on.add("assistant");
   if (critiquing) on.add("critic");

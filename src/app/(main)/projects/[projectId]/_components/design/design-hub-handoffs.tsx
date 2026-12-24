@@ -7,12 +7,11 @@ import { ArrowRight, Plus } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useMembersQuery } from "@/hooks/use-members-query";
 import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
 
 import { HANDOFF_STATE, HANDOFF_TONE_CLASS, handoffView } from "../../workspaces/_components/data-studio/handoff-link";
-import { HandoffPanel } from "../../workspaces/_components/data-studio/handoff-panel";
+import { LinkHandoffDialog } from "../../workspaces/_components/data-studio/link-handoff-dialog";
 import { useHandoffViewer, type useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
 import { ListState } from "../workspace-ui";
 import { dateLabel, HUB_COLUMNS, HUB_LIST, HubEmpty, HubListSkeleton } from "./design-hub-shared";
@@ -43,21 +42,25 @@ function handed(link: WorkspaceLinkRecord) {
 
 const sentAt = (link: WorkspaceLinkRecord) => link.response?.at ?? link.decision?.at ?? link.requested_at;
 
-/** The handoffs that reach Design, and (read only) those that leave it. */
+/** The handoffs that reach Design and those that leave it, each reviewed where it is listed. */
 export function DesignHandoffs({
   projectId,
   workspaceId,
   links,
   canWrite,
   onNewRun,
+  openRunId,
 }: {
   projectId: string;
   workspaceId: string; // the design workspace
   links: ReturnType<typeof useProjectLinks>;
   canWrite: boolean;
   onNewRun: (linkId: string) => void;
+  /** A run named by the address (from Needs you): its request opens at once. */
+  openRunId?: string | null;
 }) {
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [picked, setOpenId] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState(false);
   const person = useHandoffViewer(projectId);
   const viewer = { ...person, canWrite: person.canWrite && canWrite };
   const members = useMembersQuery(projectId, { limit: 100 }, { silentErrorCodes: ["ROLE_REQUIRED"] });
@@ -71,7 +74,28 @@ export function DesignHandoffs({
 
   const incoming = links.data.data.filter((l) => l.target?.workspace_id === workspaceId);
   const outgoing = links.data.data.filter((l) => l.source?.workspace_id === workspaceId);
-  const opened = incoming.find((l) => l.id === openId);
+  const named = openRunId
+    ? [...incoming, ...outgoing].find((l) => l.source?.run_id === openRunId && handoffView(l, viewer).actions.length)
+    : undefined;
+  // the request the address names is open until a dialog is closed
+  const openId = picked ?? (dismissed ? undefined : named?.id);
+  const opened = [...incoming, ...outgoing].find((l) => l.id === openId);
+  const review = (link: WorkspaceLinkRecord, name: string) => {
+    if (!link.source?.workspace_id || !link.source.run_id) return null;
+    const acts = handoffView(link, viewer).actions.some((a) => a !== "request" && a !== "self_approve");
+    return (
+      <Button
+        size="xs"
+        variant={acts ? "default" : "outline"}
+        className="h-6.5"
+        aria-label={`${acts ? "Review" : "View"} ${name}`}
+        onClick={() => setOpenId(link.id)}
+      >
+        {acts ? "Review" : "View"}
+        <ArrowRight data-icon="inline-end" className="size-3" />
+      </Button>
+    );
+  };
 
   return (
     <>
@@ -83,31 +107,17 @@ export function DesignHandoffs({
       ) : (
         <div className={HUB_LIST}>
           <HandoffColumns first="Source" />
-          {incoming.map((link) => {
-            const actions = handoffView(link, viewer).actions.filter((a) => a !== "request" && a !== "self_approve");
-            return (
-              <HandoffRow key={link.id} link={link} from={sourceName(link)} who={nameOf(link.requested_by)}>
-                {canWrite && link.status === "accepted" && link.source?.kind === "question" && (
-                  <Button size="xs" variant="outline" className="h-6.5" onClick={() => onNewRun(link.id)}>
-                    <Plus data-icon="inline-start" className="size-3" />
-                    New run
-                  </Button>
-                )}
-                {link.source?.workspace_id && link.source.run_id && (
-                  <Button
-                    size="xs"
-                    variant={actions.length > 0 ? "default" : "outline"}
-                    className="h-6.5"
-                    aria-label={`${actions.length > 0 ? "Review" : "View"} ${sourceName(link)}`}
-                    onClick={() => setOpenId(link.id)}
-                  >
-                    {actions.length > 0 ? "Review" : "View"}
-                    <ArrowRight data-icon="inline-end" className="size-3" />
-                  </Button>
-                )}
-              </HandoffRow>
-            );
-          })}
+          {incoming.map((link) => (
+            <HandoffRow key={link.id} link={link} from={sourceName(link)} who={nameOf(link.requested_by)}>
+              {canWrite && link.status === "accepted" && link.source?.kind === "question" && (
+                <Button size="xs" variant="outline" className="h-6.5" onClick={() => onNewRun(link.id)}>
+                  <Plus data-icon="inline-start" className="size-3" />
+                  New run
+                </Button>
+              )}
+              {review(link, sourceName(link))}
+            </HandoffRow>
+          ))}
         </div>
       )}
 
@@ -117,35 +127,26 @@ export function DesignHandoffs({
           <div className={HUB_LIST}>
             <HandoffColumns first="Destination" />
             {outgoing.map((link) => (
-              <HandoffRow key={link.id} link={link} from={endName(link.target)} who={nameOf(link.requested_by)} />
+              <HandoffRow key={link.id} link={link} from={endName(link.target)} who={nameOf(link.requested_by)}>
+                {review(link, sourceName(link))}
+              </HandoffRow>
             ))}
           </div>
         </section>
       )}
 
       {opened?.source?.workspace_id && opened.source.run_id && (
-        <Dialog open onOpenChange={(open) => !open && setOpenId(null)}>
-          <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
-            <DialogHeader>
-              <DialogTitle>Handoff from {sourceName(opened)}</DialogTitle>
-              <DialogDescription className="wrap-break-word">
-                {opened.message || "No message was written."}
-              </DialogDescription>
-            </DialogHeader>
-            {/* a request can only be made from a finished run */}
-            <HandoffPanel
-              key={opened.id}
-              projectId={projectId}
-              sourceWorkspaceId={opened.source.workspace_id}
-              sourceKind="question"
-              runId={opened.source.run_id}
-              runCompleted
-              label={sourceName(opened)}
-              canWrite={canWrite}
-              linkId={opened.id}
-            />
-          </DialogContent>
-        </Dialog>
+        <LinkHandoffDialog
+          projectId={projectId}
+          link={opened}
+          sourceKind={opened.source.kind === "design" ? "design" : "question"}
+          label={sourceName(opened)}
+          canWrite={canWrite}
+          onClose={() => {
+            setOpenId(null);
+            setDismissed(true);
+          }}
+        />
       )}
     </>
   );

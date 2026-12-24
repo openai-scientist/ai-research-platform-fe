@@ -46,6 +46,7 @@ import {
   dswAgentChat,
   dswProgressPhase,
 } from "@/lib/api/services/dsw";
+import type { ExecutionPhases } from "@/lib/api/services/fetch-execution";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import {
   defaultStageWorkspace,
@@ -56,8 +57,12 @@ import {
 import { type HswPhasesResponse, hswApi, type WorkspaceRunRecord } from "@/lib/api/services/hsw";
 import { type RunDataset, type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { stageRunUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
+import { stageRunUrl, stageUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
 
+import { STEP_COPY } from "../../_components/execution/execution-model";
+import { ReadyToStart } from "../../_components/execution/ready-to-start";
+import { useExecutionStage } from "../../_components/execution/use-execution-stage";
+import type { HandedDesign } from "../../_components/execution/use-handed-designs";
 import { RunStarter } from "../../_components/run-starter";
 import { deriveAllPhaseStatuses, WORKFLOW_PHASES } from "./data-studio/workflow/phase-status";
 import { StageManagement } from "./stage-management";
@@ -180,13 +185,65 @@ function deriveSessionGateState(sessions?: AgentSessionItem[] | null): {
   return { waitingApproval, activeTurn, knownIdle };
 }
 
+/** Five steps, as the Execution phases answer them. */
+function deriveExecutionProgress(run: StageRun, phases: ExecutionPhases | undefined): RunProgressInfo {
+  const list = phases?.phases ?? [];
+  const lastDone = list.findLastIndex((p) => p.state === "done");
+  // a step with nothing to do counts once the run has passed it
+  const past = (i: number) => list[i]?.state === "done" || (list[i]?.state === "not_applicable" && i < lastDone);
+  const done = list.filter((_, i) => past(i)).length;
+  const total = list.length || 5;
+  const current = list.find((p) => p.key === phases?.current);
+  const failed = run.status === "failed";
+  const allDone = list.length > 0 && done === total;
+  let label = "Not read yet";
+  if (run.status === "stopped") label = "Stopped";
+  else if (failed) label = "Run failed";
+  else if (allDone) label = `All ${total} steps complete`;
+  else if (current) label = `Step ${current.phase + 1} · ${STEP_COPY[current.key].label}`;
+  return {
+    label,
+    counter: list.length ? `${done}/${total}` : "—/5",
+    completed: allDone,
+    waitingGate: false,
+    paused: false,
+    failed,
+    segments: Array.from({ length: total }, (_, i) => ({
+      key: list[i]?.key ?? `execution-${i + 1}`,
+      label: list[i] ? STEP_COPY[list[i].key].label : `Step ${i + 1}`,
+      tone: past(i) ? "done" : run.status === "running" && list[i]?.key === phases?.current ? "active" : "idle",
+    })),
+  };
+}
+
+/** A run of Execution reads a handed design, not a dataset. */
+function HandedInput({ handed }: { handed: HandedDesign | undefined }) {
+  const design = handed?.designs[0];
+  if (!design) return <span className="text-muted-foreground text-xs">A handed design</span>;
+  const facts = [
+    `Version ${design.version}`,
+    handed.designRun && `design run #${String(handed.designRun).padStart(3, "0")}`,
+    handed.rows && `${numFmt.format(handed.rows)} rows`,
+  ].filter(Boolean);
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <span className="truncate font-medium text-foreground text-xs" title={design.title}>
+        {design.title}
+      </span>
+      <span className="truncate font-mono text-[10.5px] text-muted-foreground">{facts.join(" · ")}</span>
+    </div>
+  );
+}
+
 function deriveRunProgress(
   run: StageRun,
   dswProgress?: DataProgressResponse,
   hswPhases?: HswPhasesResponse,
   sessions?: AgentSessionItem[] | null,
+  executionPhases?: ExecutionPhases,
 ): RunProgressInfo {
   const kind = run.workspace.kind;
+  if (kind === "execution") return deriveExecutionProgress(run, executionPhases);
   const isCompleted = run.status === "completed";
   const isRunning = run.status === "running";
   const { waitingApproval, activeTurn, knownIdle } = deriveSessionGateState(sessions);
@@ -432,14 +489,16 @@ function RunCard({
   run,
   progressInfo,
   progressLoading,
+  handed,
 }: {
   projectId: string;
   run: StageRun;
   progressInfo: RunProgressInfo;
   progressLoading?: boolean;
+  handed?: HandedDesign;
 }) {
   const current = run.status === "running";
-  const hasStudio = run.workspace.kind === "data" || run.workspace.kind === "question";
+  const hasStudio = ["data", "question", "execution"].includes(run.workspace.kind ?? "");
   const status = statusMeta(run.status, progressInfo.waitingGate, progressInfo.paused);
   const datasets: RunDataset[] = run.datasets ?? [];
   const primaryInput = datasets.find((item) => item.role === "primary") ?? datasets[0];
@@ -506,7 +565,11 @@ function RunCard({
         </div>
 
         {/* Compact dataset / purpose line */}
-        {primaryInput ? (
+        {run.workspace.kind === "execution" ? (
+          <div className="rounded-lg bg-muted/35 px-2.5 py-2">
+            <HandedInput handed={handed} />
+          </div>
+        ) : primaryInput ? (
           <div className="flex flex-col gap-1.5 rounded-lg bg-muted/35 px-2.5 py-2">
             <div className="flex min-w-0 items-center justify-between gap-2">
               <span className="flex min-w-0 items-center gap-1.5">
@@ -595,14 +658,16 @@ function RunListRow({
   run,
   progressInfo,
   progressLoading,
+  handed,
 }: {
   projectId: string;
   run: StageRun;
   progressInfo: RunProgressInfo;
   progressLoading?: boolean;
+  handed?: HandedDesign;
 }) {
   const current = run.status === "running";
-  const hasStudio = run.workspace.kind === "data" || run.workspace.kind === "question";
+  const hasStudio = ["data", "question", "execution"].includes(run.workspace.kind ?? "");
   const status = statusMeta(run.status, progressInfo.waitingGate, progressInfo.paused);
   const datasets: RunDataset[] = run.datasets ?? [];
   const primaryInput = datasets.find((item) => item.role === "primary") ?? datasets[0];
@@ -655,7 +720,9 @@ function RunListRow({
 
       {/* Column 2: Input dataset or HSW source & brief */}
       <div className="min-w-0">
-        {primaryInput ? (
+        {run.workspace.kind === "execution" ? (
+          <HandedInput handed={handed} />
+        ) : primaryInput ? (
           <div className="flex flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
               <span className="flex min-w-0 items-center gap-1.5">
@@ -1052,7 +1119,7 @@ const EMPTY_RUNS: Record<WorkspaceKind, string> = {
   data: "Pick a dataset. The agent checks and cleans it with you, then publishes a Data Card.",
   question: "Start with a question or a Data Card. The agent turns it into hypotheses you can test.",
   design: "Pick a hypothesis that was handed over. The agent plans with you how to test it.",
-  execution: "A run needs a design that was approved and handed over. Finish one in Design first.",
+  execution: "A run starts from a locked design that was handed on and accepted. Hand one on in Design.",
 };
 
 export function StageHub({
@@ -1191,6 +1258,13 @@ export function StageHub({
       dswProgressByRun.set(r.id, { data: q?.data, loading: Boolean(q?.isPending && !q?.data) });
     });
   }
+  const execution = useExecutionStage({
+    enabled: kind === "execution" && Boolean(workspace),
+    projectId: project.id,
+    workspaceId: workspace?.id ?? "",
+    runs,
+    shown: pageRuns,
+  });
   const hswPhasesByRun = new Map<string, { data?: HswPhasesResponse; loading: boolean }>();
   if (kind === "question") {
     activePageRuns.forEach((r, idx) => {
@@ -1213,14 +1287,16 @@ export function StageHub({
   const skeletonCount = pageRuns.length > 0 ? pageRuns.length : PAGE_SIZE;
 
   // Automatically finalize any active run whose workflow steps have all reached 100% done (e.g. 9/9 Data or 7/7 Question).
-  const completableRuns = canWrite
-    ? activePageRuns.filter((run) => {
-        const dswData = kind === "data" ? dswProgressByRun.get(run.id)?.data : undefined;
-        const hswData = kind === "question" ? hswPhasesByRun.get(run.id)?.data : undefined;
-        const info = deriveRunProgress(run, dswData, hswData, sessionsByRun.get(run.id));
-        return info.completed;
-      })
-    : [];
+  // Execution is finished by the person only: it cannot be undone, and the package comes first.
+  const completableRuns =
+    canWrite && (kind === "data" || kind === "question")
+      ? activePageRuns.filter((run) => {
+          const dswData = kind === "data" ? dswProgressByRun.get(run.id)?.data : undefined;
+          const hswData = kind === "question" ? hswPhasesByRun.get(run.id)?.data : undefined;
+          const info = deriveRunProgress(run, dswData, hswData, sessionsByRun.get(run.id));
+          return info.completed;
+        })
+      : [];
   const completableKey = completableRuns.map((run) => `${run.workspace_id}:${run.id}`).join(",");
   const completableRunsRef = useRef(completableRuns);
   completableRunsRef.current = completableRuns;
@@ -1306,7 +1382,7 @@ export function StageHub({
           <h1 className="font-heading text-2xl font-semibold tracking-tight sm:text-3xl">{info.label}</h1>
           <p className="max-w-2xl text-muted-foreground text-sm">{info.description}</p>
         </div>
-        {canWrite && workspace && (
+        {canWrite && workspace && kind !== "execution" && (
           <Button
             disabled={history.isPending || history.isError}
             onClick={() => setCreating(true)}
@@ -1463,6 +1539,14 @@ export function StageHub({
         </div>
 
         <TabsContent value="runs" className="flex flex-col gap-4">
+          {kind === "execution" && workspace && !history.isPending && !history.isError && (
+            <ReadyToStart
+              projectId={project.id}
+              workspaceId={workspace.id}
+              links={execution.ready}
+              canWrite={canWrite}
+            />
+          )}
           {isRunsHydrating ? (
             <>
               {(kind === "data" || kind === "question") && !term && filter === "all" && (
@@ -1527,10 +1611,22 @@ export function StageHub({
                   {term || filter !== "all" ? "No matching runs" : `No ${info.label.toLowerCase()} runs yet`}
                 </EmptyTitle>
                 <EmptyDescription>
-                  {term || filter !== "all" ? "Try adjusting your search query or status filter." : EMPTY_RUNS[kind]}
+                  {term || filter !== "all"
+                    ? "Try adjusting your search query or status filter."
+                    : kind === "execution" && execution.ready.length
+                      ? "Start the run above."
+                      : EMPTY_RUNS[kind]}
                 </EmptyDescription>
               </EmptyHeader>
-              {!term && filter === "all" && canWrite && workspace && (
+              {!term && filter === "all" && kind === "execution" && !execution.ready.length && (
+                <Button asChild size="sm" variant="outline">
+                  <Link href={stageUrl(project, "design")}>
+                    Go to Design
+                    <ArrowRight data-icon="inline-end" />
+                  </Link>
+                </Button>
+              )}
+              {!term && filter === "all" && canWrite && workspace && kind !== "execution" && (
                 <Button size="sm" onClick={() => setCreating(true)}>
                   <Plus data-icon="inline-start" />
                   Start first run
@@ -1576,14 +1672,17 @@ export function StageHub({
                     {pageRuns.map((run) => {
                       const dswEntry = kind === "data" ? dswProgressByRun.get(run.id) : undefined;
                       const hswEntry = kind === "question" ? hswPhasesByRun.get(run.id) : undefined;
+                      const own = execution.of(run);
                       const progressInfo = deriveRunProgress(
                         run,
                         dswEntry?.data,
                         hswEntry?.data,
                         sessionsByRun.get(run.id),
+                        own.phases,
                       );
                       const progressLoading =
-                        run.status === "running" && (Boolean(dswEntry?.loading) || Boolean(hswEntry?.loading));
+                        own.loading ||
+                        (run.status === "running" && (Boolean(dswEntry?.loading) || Boolean(hswEntry?.loading)));
                       return (
                         <RunListRow
                           key={`${run.workspace_id}:${run.id}`}
@@ -1591,6 +1690,7 @@ export function StageHub({
                           run={run}
                           progressInfo={progressInfo}
                           progressLoading={progressLoading}
+                          handed={own.handed}
                         />
                       );
                     })}
@@ -1600,14 +1700,17 @@ export function StageHub({
                     {pageRuns.map((run) => {
                       const dswEntry = kind === "data" ? dswProgressByRun.get(run.id) : undefined;
                       const hswEntry = kind === "question" ? hswPhasesByRun.get(run.id) : undefined;
+                      const own = execution.of(run);
                       const progressInfo = deriveRunProgress(
                         run,
                         dswEntry?.data,
                         hswEntry?.data,
                         sessionsByRun.get(run.id),
+                        own.phases,
                       );
                       const progressLoading =
-                        run.status === "running" && (Boolean(dswEntry?.loading) || Boolean(hswEntry?.loading));
+                        own.loading ||
+                        (run.status === "running" && (Boolean(dswEntry?.loading) || Boolean(hswEntry?.loading)));
                       return (
                         <RunCard
                           key={`${run.workspace_id}:${run.id}`}
@@ -1615,6 +1718,7 @@ export function StageHub({
                           run={run}
                           progressInfo={progressInfo}
                           progressLoading={progressLoading}
+                          handed={own.handed}
                         />
                       );
                     })}

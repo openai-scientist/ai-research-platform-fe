@@ -12,8 +12,10 @@ import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 
 import { HswHandoffDetailDialog } from "../question-studio/hsw-workspace-views";
 import { HandoffDetailDialog } from "./handoffs-settings-views";
+import { LinkHandoffDialog } from "./link-handoff-dialog";
 import { LoadingHandoffDialog } from "./loading-handoff-dialog";
 import { useDataWorkspaces } from "./use-data-workspaces";
+import { useProjectLinks } from "./use-handoffs";
 import type { InboxItem } from "./use-project-inbox";
 import { useWorkspaceDataset } from "./use-workspace-dataset";
 import type { WorkspaceSummary } from "./workspace-model";
@@ -158,7 +160,39 @@ function QuestionInboxHandoffDialog({
   );
 }
 
-/** Opens the exact DSW or HSW handoff review dialog inline from Needs You without navigating away. */
+function LinkInboxHandoffDialog({
+  projectId,
+  item,
+  sourceKind,
+  canWrite,
+  onClose,
+}: {
+  projectId: string;
+  item: InboxItem;
+  sourceKind: "design" | "explore";
+  canWrite: boolean;
+  onClose: () => void;
+}) {
+  const links = useProjectLinks(projectId);
+  const link = links.data?.data.find((entry) => entry.id === item.linkId);
+  if (!link) {
+    if (links.isPending) return <LoadingHandoffDialog title={item.title} onClose={onClose} />;
+    return <UnavailableHandoffDialog title={item.title} href={item.href} onClose={onClose} />;
+  }
+  const stage = sourceKind === "design" ? "Design" : "Explore";
+  return (
+    <LinkHandoffDialog
+      projectId={projectId}
+      link={link}
+      sourceKind={sourceKind}
+      label={item.runTag ? `${stage} run ${item.runTag}` : stage}
+      canWrite={canWrite}
+      onClose={onClose}
+    />
+  );
+}
+
+/** Opens the handoff review of the request's own stage inline from Needs You, without navigating away. */
 export function InboxHandoffDialog({
   projectId,
   item,
@@ -182,6 +216,18 @@ export function InboxHandoffDialog({
   }
 
   const allRuns = history.data?.data ?? [];
+
+  if (item.workspaceKind === "design" || item.workspaceKind === "explore") {
+    return (
+      <LinkInboxHandoffDialog
+        projectId={projectId}
+        item={item}
+        sourceKind={item.workspaceKind}
+        canWrite={canWrite}
+        onClose={onClose}
+      />
+    );
+  }
 
   if (item.workspaceKind === "question") {
     const workspace = workspaces.data?.find((ws) => ws.id === item.workspaceId);

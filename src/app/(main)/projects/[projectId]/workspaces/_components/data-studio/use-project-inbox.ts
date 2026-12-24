@@ -31,7 +31,7 @@ export interface InboxItem {
   kind: "decision" | "approval" | "design";
   workspaceId: string;
   workspaceName: string;
-  workspaceKind?: "data" | "question" | "other";
+  workspaceKind?: "data" | "question" | "design" | "explore" | "other";
   targetWorkspaceName?: string | null;
   runId: string;
   runTag: string;
@@ -64,13 +64,21 @@ function asIsoString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
-function normalizeWorkspaceKind(kind: string | null | undefined): "data" | "question" | "other" {
-  if (kind === "data" || kind === "question") return kind;
+const STAGE_NAMES = { data: "Data", question: "Hypothesis", design: "Design", explore: "Explore", other: "Data" };
+
+function normalizeWorkspaceKind(kind: string | null | undefined): NonNullable<InboxItem["workspaceKind"]> {
+  if (kind === "data" || kind === "question" || kind === "design" || kind === "explore") return kind;
   return "other";
 }
 
-function handoffReviewHref(projectId: string, kind: "data" | "question" | "other", workspaceId: string, runId: string) {
-  const stage = kind === "question" ? "question" : "data";
+/** The stage page whose Handoffs tab shows a request that leaves from `kind`. */
+function handoffReviewHref(
+  projectId: string,
+  kind: NonNullable<InboxItem["workspaceKind"]>,
+  workspaceId: string,
+  runId: string,
+) {
+  const stage = kind === "question" || kind === "explore" ? "question" : kind === "design" ? "design" : "data";
   return withStageQuery(stageUrl(projectRefOf(projectId), stage), {
     tab: "handoffs",
     owner: workspaceId,
@@ -173,7 +181,7 @@ export function useProjectInbox(projectId: string) {
     const runTag = source.run_number != null ? `#${String(source.run_number).padStart(3, "0")}` : "";
     const state = link.status === "accepted" ? "approved" : isOpenLink(link) ? "pending" : "rejected";
     const sourceKind = normalizeWorkspaceKind(source.kind);
-    const sourceName = source.workspace_name ?? (sourceKind === "question" ? "Hypothesis" : "Data");
+    const sourceName = source.workspace_name ?? STAGE_NAMES[sourceKind];
     const targetName = link.target?.workspace_name ?? "destination";
     const title = {
       submitted: "Review workspace handoff",
@@ -210,7 +218,7 @@ export function useProjectInbox(projectId: string) {
   for (const run of history.data?.data ?? []) {
     if (linkedRunIds.has(run.id) || run.status !== "completed") continue;
     const workspaceKind = normalizeWorkspaceKind(run.workspace.kind);
-    if (workspaceKind === "other") continue;
+    if (workspaceKind !== "data" && workspaceKind !== "question") continue;
 
     const runTag = `#${String(run.number).padStart(3, "0")}`;
     const workspaceName = run.workspace.name ?? (workspaceKind === "question" ? "Hypothesis" : "Data");

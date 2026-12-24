@@ -122,6 +122,7 @@ function StageGroup({
   const selected = steps.some((step) => step.key === active);
   const waiting = steps.some((step) => step.status === "needs_you");
   const done = steps.filter((step) => step.status === "done").length;
+  const applicable = steps.filter((step) => step.status !== "not_applicable").length;
   const open = selected || waiting || expanded;
   return (
     <Collapsible open={open} onOpenChange={setExpanded} className={compact ? "mt-1.5" : "mt-2"}>
@@ -138,7 +139,7 @@ function StageGroup({
           >
             <span className="truncate">{stage}</span>
             <span className="ml-auto text-muted-foreground tabular-nums">
-              {done}/{steps.length}
+              {done}/{applicable}
             </span>
             {!selected && !waiting && <ChevronDown className={cn("size-3.5", open && "rotate-180")} aria-hidden />}
           </Button>
@@ -164,6 +165,7 @@ export function StudioSteps<K extends string>({
   const still = useReducedMotion();
   const done = steps.filter((step) => step.status === "done").length;
   const lastDone = steps.findLastIndex((step) => step.status === "done");
+  const applicable = steps.filter((step) => step.status !== "not_applicable").length;
   return (
     <div className={cn("flex shrink-0 flex-col", compact ? "px-2.5 pt-3 pb-4" : "px-3 pt-5 pb-6")}>
       <div className={cn("flex items-baseline justify-between px-2", compact ? "mb-2" : "mb-5 items-end")}>
@@ -173,7 +175,7 @@ export function StudioSteps<K extends string>({
           </span>
           <span className={cn("text-muted-foreground tabular-nums", compact ? "text-xs" : "text-sm")}>
             {" "}
-            / {steps.length}
+            / {applicable}
           </span>
         </div>
         <span className={cn("text-muted-foreground", compact ? "text-xs" : "pb-1 text-xs")}>steps done</span>

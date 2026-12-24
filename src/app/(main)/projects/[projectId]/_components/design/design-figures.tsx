@@ -180,6 +180,12 @@ const PART: Record<string, string> = {
   all_rows: "every row",
 };
 
+/** What is known of who has read the sealed rows. */
+function sealedLine(spent: boolean | null | undefined): string {
+  if (spent) return "opened before: they give no new confirmation";
+  return spent === null ? "whether they were read before is not known" : "nobody has read their outcome";
+}
+
 /** A short vertical connector between two rows of boxes. */
 function Down() {
   return <span aria-hidden className="mx-auto block h-6 w-[2px] rounded-full bg-muted-foreground/40" />;
@@ -234,7 +240,7 @@ export function RowFlowFigure({ design, protocol }: { design: Design; protocol: 
               tone={fromSealed ? "exposure" : "muted"}
               title="Sealed rows"
               value={fmt(sealed)}
-              body="nobody has read their outcome"
+              body={sealedLine(design.data.sealed_spent)}
               index={3}
               className={cn(fromSealed && "ring-2")}
             />

@@ -13,12 +13,14 @@ import { getProjectAccess } from "@/lib/auth/project-access";
 
 import type { HandoffViewer } from "./handoff-link";
 
-/** The stage a handoff leaves from: Data hands to Hypothesis, Hypothesis to Design. */
-export type HandoffSourceKind = "data" | "question";
+/** The stage a handoff leaves from: Data and Explore hand to Hypothesis, Hypothesis to Design, Design to Execution. */
+export type HandoffSourceKind = "data" | "question" | "design" | "explore";
 
 export const HANDOFF_TARGETS = {
   data: { kind: "question", name: "Hypothesis" },
   question: { kind: "design", name: "Design" },
+  design: { kind: "execution", name: "Execution" },
+  explore: { kind: "question", name: "Hypothesis" },
 } as const;
 
 export function useHandoffViewer(projectId: string): HandoffViewer & { isPending: boolean } {
@@ -73,6 +75,7 @@ export function useHandoffActions({
   runId,
   label,
   viewer,
+  items = [],
 }: {
   projectId: string;
   sourceWorkspaceId: string;
@@ -81,6 +84,8 @@ export function useHandoffActions({
   /** What the toasts call the thing handed off. */
   label: string;
   viewer: HandoffViewer;
+  /** What a new request names; empty: what the run handed on last. */
+  items?: Array<{ object_id: string; version: number }>;
 }) {
   const client = useQueryClient();
   const [saving, setSaving] = useState(false);
@@ -113,7 +118,7 @@ export function useHandoffActions({
         source_workspace_id: sourceWorkspaceId,
         target_workspace_id: targetWorkspaceId,
         run_id: runId,
-        items: [],
+        items,
         message,
         ...(sourceKind === "data"
           ? { question_intake: { mode: "dsw" as const, documents: [], public_sources: "propose_first" as const } }

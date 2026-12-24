@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { Design } from "@/lib/api/services/fetch-design";
+import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { decisionWaits, designSteps, nextStop, stepTurn, type Viewer } from "./design-steps";
+import { criticState, decisionWaits, designSteps, nextStop, stepTurn, type Viewer } from "./design-steps";
 
 const design = (status: Design["status"], steps: { step: string; state: string }[] = []) =>
   ({ status, steps, protocol: {}, plan_hash: "a", reviews: { plan: { plan_hash: "a" } } }) as unknown as Design;
@@ -63,5 +63,32 @@ describe("nextStop", () => {
     expect(nextStop(proposed, researcher)).toMatchObject({ lead: "Waiting for", pm: true });
     expect(nextStop(draft, reader)?.lead).toBe("Next step");
     expect(nextStop(draft, finished)?.lead).toBe("Not done");
+  });
+});
+
+describe("the critic at work", () => {
+  const at = Date.parse("2026-12-24T10:00:00Z");
+  const record = (seq: number, kind: string, payload: Record<string, unknown>) =>
+    ({ seq, kind, payload, object_id: "d", created_at: "2026-12-24T10:00:00Z" }) as unknown as StudyRecordItem;
+  const started = record(1, "turn.started", { turn_id: "t", role: "critic", text: "[design d]\nProtocol:\n{}" });
+  const ended = (status: string) => record(2, "turn.finished", { turn_id: "t", status });
+
+  it("is working until its turn ends, and failed when nothing was saved", () => {
+    expect(criticState([started], "d", at)).toBe("working");
+    expect(criticState([started, ended("interrupted")], "d", at)).toBe("failed");
+    expect(criticState([started, ended("done")], "d", at)).toBeNull();
+    expect(criticState([started], "other", at)).toBeNull();
+  });
+
+  it("gives nobody a turn while it reads", () => {
+    const reading: Viewer = { ...researcher, critic: "working" };
+    expect(of(draft, "review", reading)?.status).toBe("in_progress");
+    expect(designSteps(draft, reading).some((s) => s.status === "needs_you")).toBe(false);
+    expect(nextStop(draft, reading)?.lead).toBe("The critic is reading the plan");
+  });
+
+  it("does not count a step a locked plan left out", () => {
+    const locked = design("committed");
+    expect(designSteps(locked, reader).every((s) => s.status === "done" || s.status === "not_applicable")).toBe(true);
   });
 });

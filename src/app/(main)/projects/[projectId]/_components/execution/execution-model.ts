@@ -1,0 +1,618 @@
+import type { StudyRecordItem } from "@/lib/api/services/fetch-design";
+import type {
+  ExecutionContents,
+  ExecutionDesign,
+  ExecutionPhases,
+  ExecutionRun,
+  ExecutionState,
+  Part,
+  PhaseKey,
+  Reading,
+  SandboxRun,
+} from "@/lib/api/services/fetch-execution";
+import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
+
+import type { StudioStep } from "../../workspaces/_components/studio-steps";
+
+/* What the Execution screens derive from the server's answers: nothing here is kept on the client. */
+
+/** A person reads no ids: the text of a record or a reviewer, without them. */
+export function plain(text: string): string {
+  return text
+    .replace(/\b(hypothesis|question)-[0-9a-f]{8,}\b/g, "the $1")
+    .replace(/\s*\(?\b(?:id )?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b\)?/g, "")
+    .replace(/\b[0-9a-f]{32,}\b/g, "")
+    .replace(/\b(critic|data|seal):?-?[0-9a-f]{10,}(:\d+)?\b/g, "")
+    .replace(/\b([a-z]+(?:_[a-z]+)+)\b/g, (word) => (word in MODEL_NAMES ? MODEL_NAMES[word].toLowerCase() : word))
+    .replace(/ {2,}/g, " ")
+    .trim();
+}
+
+const MODEL_NAMES: Record<string, string> = {
+  linear_regression: "Linear regression",
+  logistic_regression: "Logistic regression",
+  random_forest: "Random forest",
+  gradient_boosting: "Gradient boosting",
+  mean_baseline: "Mean baseline",
+};
+
+export function modelName(code: string): string {
+  return MODEL_NAMES[code] ?? code.replaceAll("_", " ").replace(/^\w/, (c) => c.toUpperCase());
+}
+
+const METRICS: Record<string, { short: string; meaning: string }> = {
+  rmse: { short: "RMSE", meaning: "the typical error of a prediction; lower is better" },
+  mae: { short: "MAE", meaning: "the average error of a prediction; lower is better" },
+  r2: { short: "R²", meaning: "the share of the variation explained; higher is better" },
+  auc: { short: "AUC", meaning: "how well the two outcomes are told apart; higher is better" },
+  accuracy: { short: "Accuracy", meaning: "the share of predictions that are right; higher is better" },
+  brier: { short: "Brier score", meaning: "the error of the predicted chances; lower is better" },
+};
+
+export function metricOf(code: string): { short: string; meaning: string } {
+  return METRICS[code] ?? { short: code.replaceAll("_", " "), meaning: "the measure the plan locked" };
+}
+
+export function signed(value: number, digits = 2): string {
+  return `${value > 0 ? "+" : ""}${value.toFixed(digits)}`;
+}
+
+/* ---- names a person reads ------------------------------------------------------------------------------------ */
+
+type Config = ExecutionDesign["configs"][number];
+
+const listed = (words: readonly string[]) =>
+  words.length < 2 ? (words[0] ?? "") : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+
+const isColumnSet = (config: Config) => Boolean(config.arm?.startsWith("features:") && config.columns?.length);
+
+/** A set of columns by what it adds: "With study_hours", or the smallest set "attendance and pretest only". */
+export function configName(config: Config, all: readonly Config[] = []): string {
+  if (!isColumnSet(config)) return config.arm_label ?? modelName(config.model);
+  const columns = config.columns ?? [];
+  const before = all
+    .filter((c) => isColumnSet(c) && (c.columns ?? []).length < columns.length)
+    .filter((c) => c.columns?.every((column) => columns.includes(column)))
+    .sort((a, b) => (b.columns?.length ?? 0) - (a.columns?.length ?? 0))[0];
+  if (!before) return `${listed(columns)} only`;
+  return `With ${listed(columns.filter((column) => !before.columns?.includes(column)))}`;
+}
+
+/** A name inside a sentence: column names keep their own capitals. */
+export function inSentence(name: string): string {
+  if (name.startsWith("With ")) return `w${name.slice(1)}`;
+  return name.endsWith(" only") ? name : name.toLowerCase();
+}
+
+/** A line the platform wrote for itself ("… with features:known … in rmse"), without its internal keys. */
+export function itemText(text: string, designs: readonly (ExecutionDesign | undefined)[]): string {
+  const named = (id: string) => {
+    for (const design of designs) {
+      const config = design?.configs.find((c) => c.arm === `features:${id}`);
+      if (config) return inSentence(configName(config, design?.configs));
+    }
+    return `the ${id.replaceAll("_", " ")} columns`;
+  };
+  return plain(
+    text
+      .replace(/\bwith features:(\w+)/g, (_, id: string) => {
+        const name = named(id);
+        return name.startsWith("with ") ? name : `with ${name}`;
+      })
+      .replace(/\bfeatures:(\w+)/g, (_, id: string) => named(id))
+      .replace(/\b(rmse|mae|r2|auc|brier)\b/g, (code) => metricOf(code).short)
+      .replace(/\bsealed rows\b/g, "rows kept aside"),
+  );
+}
+
+/** "95% interval" only when the reading says at which level it was read. */
+export const intervalName = (alpha: number | undefined) =>
+  alpha === undefined ? "interval" : `${Math.round((1 - alpha) * 100)}% interval`;
+
+/* ---- ready to start ------------------------------------------------------------------------------------------ */
+
+/** The accepted links to Execution that no running or completed run works on (calls.md 2.1). */
+export function readyLinks(
+  links: readonly WorkspaceLinkRecord[],
+  runs: readonly ExecutionRun[],
+  workspaceId: string,
+): WorkspaceLinkRecord[] {
+  const taken = runs.filter((run) => run.status === "running" || run.status === "completed");
+  return links.filter((link) => {
+    if (link.status !== "accepted" || link.target?.workspace_id !== workspaceId) return false;
+    // a Run takes the last family of its link
+    const item = link.items?.at(-1);
+    return !taken.some(
+      (run) =>
+        run.lineage?.link?.id === link.id ||
+        run.inputs?.some((i) => i.object_id === item?.object_id && i.version === item?.version),
+    );
+  });
+}
+
+export interface HandedMember {
+  member: string;
+  title: string;
+  kind: string;
+  lock_hash: string;
+  primary?: boolean;
+}
+
+/** The designs a link handed on, as its preview names them. */
+export function handedMembers(link: WorkspaceLinkRecord | undefined): HandedMember[] {
+  const item = link?.items?.at(-1) as { preview?: { members?: HandedMember[] } } | undefined;
+  return item?.preview?.members ?? [];
+}
+
+export function keptAsideRows(link: WorkspaceLinkRecord | undefined): number | null {
+  const item = link?.items?.at(-1) as { preview?: { sealed?: { rows?: number } | null } } | undefined;
+  return item?.preview?.sealed?.rows ?? null;
+}
+
+/** The title of a run on a handed family: its main design's. */
+export function familyTitle(members: readonly HandedMember[]): string {
+  return (members.find((m) => m.primary !== false) ?? members[0])?.title ?? "Execution";
+}
+
+/* ---- the sandbox runs ---------------------------------------------------------------------------------------- */
+
+export type RunState = "running" | "done" | "failed" | "interrupted" | "waiting";
+
+export function runState(run: SandboxRun | undefined): RunState {
+  if (!run) return "waiting";
+  if (run.status !== "done") return run.status;
+  return run.failure ? "failed" : "done";
+}
+
+export function failureText(run: SandboxRun): string {
+  const failure = run.failure as { message?: string; error?: string } | string | null | undefined;
+  if (typeof failure === "string") return plain(failure);
+  const said = failure?.message ?? failure?.error;
+  if (said) return plain(said);
+  if (run.status === "interrupted") return "The run was interrupted before it finished, for example by a restart.";
+  return "The run failed without a message.";
+}
+
+/** Each design that runs on `part`, with its run when there is one. */
+export function partRuns(state: ExecutionState, part: Part) {
+  const family = state.family;
+  if (!family) return [];
+  return family.members
+    .filter((m) => family.parts[m.design_id]?.includes(part))
+    .map((m) => ({ member: m, run: state.runs.find((r) => r.design === m.design_id && r.part === part && !r.fork) }));
+}
+
+export const developmentDone = (state: ExecutionState) => {
+  const runs = partRuns(state, "development");
+  return runs.length > 0 && runs.every(({ run }) => runState(run) === "done" && run?.check?.status === "passed");
+};
+
+export const anyRunning = (state: ExecutionState | undefined) =>
+  Boolean(state?.runs.some((run) => run.status === "running"));
+
+/** Whether a retry has something to start: a run that failed or stopped, or one that never started. */
+export function needsRetry(state: ExecutionState, part: Part): boolean {
+  if (part === "sealed" && !state.seal) return false;
+  if (anyRunning(state)) return false;
+  return partRuns(state, part).some(({ run }) => runState(run) !== "done");
+}
+
+export const missingConclusions = (state: ExecutionState) =>
+  state.family?.members.filter((m) => !state.conclusions[m.member]) ?? [];
+
+/* ---- the rows kept aside ------------------------------------------------------------------------------------- */
+
+export interface KeptAside {
+  rows: number;
+  /** The plan tests something on them. */
+  planned: boolean;
+  /** This run opened them. */
+  opened: boolean;
+  /** Someone had seen them before this run did: nothing on them is new confirmation. */
+  openedBefore: boolean;
+}
+
+export function keptAside(state: ExecutionState): KeptAside {
+  const sealed = state.family?.data.sealed;
+  return {
+    rows: sealed?.rows ?? 0,
+    planned: Boolean(state.family?.confirms.length),
+    opened: Boolean(state.seal),
+    openedBefore: state.seal ? state.seal.opened_before : Boolean(sealed?.spent),
+  };
+}
+
+export function keptAsideText({ rows, planned, opened, openedBefore }: KeptAside): string {
+  const kept = `${rows.toLocaleString("en-US")} rows kept aside`;
+  if (opened)
+    return `${kept} were opened in the Confirm step.${openedBefore ? " They had been opened before, so the result is not new confirmation." : ""}`;
+  if (planned)
+    return openedBefore
+      ? `${kept} were opened before. The Confirm step still tests the locked comparisons on them, but that is not new confirmation.`
+      : `${kept} stay unread until you open them, once, in the Confirm step. A result on them counts as a test of the comparisons locked in the plan.`;
+  return openedBefore
+    ? `${kept} were opened before, in earlier work. This plan has no Confirm step for them, so its results stay a lead.`
+    : `${kept} stay unread: this plan tests nothing on them, so its results stay a lead.`;
+}
+
+export function confirmCopy({ planned, openedBefore }: KeptAside): { note: string; purpose: string } {
+  if (!planned) return { note: "Not part of this plan", purpose: "The locked plan tests nothing on rows kept aside." };
+  if (openedBefore)
+    return {
+      note: "Rows opened before",
+      purpose: "The locked comparisons are run on rows that were opened before. This is not new confirmation.",
+    };
+  return { note: STEP_COPY.confirm.note, purpose: STEP_COPY.confirm.purpose };
+}
+
+/** Whether the independent reviewer is reading now: a turn of the critic that started and has not ended. */
+export function reviewerReading(records: readonly StudyRecordItem[], now = Date.now()): boolean {
+  const open = new Map<unknown, number>();
+  for (const r of records) {
+    if (r.kind === "turn.started" && r.payload.role === "critic") open.set(r.payload.turn_id, Date.parse(r.created_at));
+    if (r.kind === "turn.finished") open.delete(r.payload.turn_id);
+  }
+  // one older than this never ended: the server that ran it is gone
+  return [...open.values()].some((started) => now - started < 15 * 60_000);
+}
+
+/* ---- the steps ----------------------------------------------------------------------------------------------- */
+
+export const STEP_COPY: Record<PhaseKey, { label: string; stage: string; note: string; purpose: string }> = {
+  receive: {
+    label: "Receive the plan",
+    stage: "Prepare",
+    note: "The locked plan",
+    purpose: "The plan as it was approved and locked. Nothing here can be changed.",
+  },
+  run: {
+    label: "Run",
+    stage: "Test",
+    note: "Development rows",
+    purpose: "The locked code runs on the development rows. What it finds is a lead, not proof.",
+  },
+  confirm: {
+    label: "Confirm",
+    stage: "Test",
+    note: "Rows kept aside, once",
+    purpose: "Rows nobody has looked at are opened once, to test the comparisons locked in the plan.",
+  },
+  read: {
+    label: "Read the results",
+    stage: "Conclude",
+    note: "Findings and conclusion",
+    purpose: "What the rules of the locked plan say, what was checked besides, and your conclusion.",
+  },
+  package: {
+    label: "Package",
+    stage: "Conclude",
+    note: "Files to hand on",
+    purpose: "Everything needed to check or repeat this work, in one download.",
+  },
+};
+
+export type Now = {
+  tone: "yours" | "working" | "waiting" | "done";
+  title: string;
+  detail: string;
+  step: PhaseKey;
+};
+
+export interface Situation {
+  state: ExecutionState;
+  phases: ExecutionPhases | undefined;
+  /** The run is finished: nothing more can be done. */
+  finished: boolean;
+  /** The statuses of the assistant's sessions. */
+  sessions: readonly string[];
+  /** Steps held in guided mode. */
+  held: number;
+  /** The package is being assembled from this screen. */
+  assembling?: boolean;
+  /** The independent reviewer is reading the work now. */
+  reviewing?: boolean;
+}
+
+/** What is happening, or whose turn it is (calls.md section 5). */
+export function whatNow({ state, phases, finished, sessions, held, assembling, reviewing }: Situation): Now {
+  const current = phases?.current ?? "receive";
+  const say = (tone: Now["tone"], title: string, detail: string, step: PhaseKey = current): Now => ({
+    tone,
+    title,
+    detail,
+    step,
+  });
+  if (!state.family) return say("waiting", "Nothing to run", "No design was handed to this run.", "receive");
+  if (finished) return say("done", "This run is finished", "It can be read, not changed.", "package");
+  const running = state.runs.filter((run) => run.status === "running");
+  if (running.length) {
+    const sealed = running.some((run) => run.part === "sealed");
+    return say(
+      "working",
+      sealed ? "Testing on the rows kept aside" : "Running on the development rows",
+      "The locked code is running. This screen updates by itself.",
+      sealed ? "confirm" : "run",
+    );
+  }
+  if (assembling)
+    return say(
+      "working",
+      "Assembling the package",
+      "A reviewer reads the conclusions first. About a minute.",
+      "package",
+    );
+  // before the conclusions are written the reviewer reads the drafts, and the person can go on
+  if (reviewing && state.reading && !missingConclusions(state).length)
+    return say(
+      "working",
+      "A reviewer is reading the work",
+      "Packaging waits for it. This screen updates by itself.",
+      "package",
+    );
+  if (sessions.includes("waiting_approval"))
+    return say("yours", "The assistant waits for you", "Open Ask the assistant to approve or reject its proposal.");
+  if (sessions.includes("running"))
+    return say("working", "The assistant is working", "It reads the results and writes to you when it is done.");
+  if (held > 0) return say("yours", "A step waits for you", "Guided mode: nothing starts until you say so.");
+  if (needsRetry(state, "development")) return say("yours", "A run did not finish", "See why, then retry it.", "run");
+  if (needsRetry(state, "sealed"))
+    return say("yours", "A confirmation run did not finish", "See why, then retry it.", "confirm");
+  if (!state.reading) {
+    if (!state.seal && state.family.confirms.length && developmentDone(state))
+      return say(
+        "yours",
+        "Your turn: confirm",
+        keptAside(state).openedBefore
+          ? "Open the rows kept aside and say why. They were opened before: this is not new confirmation."
+          : "Open the rows kept aside, once, and say why.",
+        "confirm",
+      );
+    return say("waiting", "Waiting for the results", "The platform reads them once every run is in.");
+  }
+  if (missingConclusions(state).length)
+    return say("yours", "Your turn: conclude", "Write what the results mean for each hypothesis.", "read");
+  if (!state.package) return say("yours", "Your turn: package", "Assemble the files of this run.", "package");
+  if (state.package.stale.length)
+    return say("yours", "The package is out of date", "Assemble a new version.", "package");
+  return say("yours", "The package is ready", "Download it. Finish the run when nothing more is needed.", "package");
+}
+
+export function executionSteps({
+  phases,
+  now,
+  aside,
+}: {
+  phases: ExecutionPhases;
+  now: Now;
+  aside?: KeptAside;
+}): StudioStep<PhaseKey>[] {
+  const at = phases.phases.findIndex((p) => p.key === phases.current);
+  return phases.phases.map((phase, index) => {
+    const copy = STEP_COPY[phase.key];
+    // a step already done stays done: a ready package is not a task left open
+    const yours = now.tone === "yours" && now.step === phase.key && phase.state !== "done";
+    let status: StudioStep["status"] = "not_started";
+    if (phase.state === "not_applicable") status = "not_applicable";
+    else if (yours) status = "needs_you";
+    else if (now.tone === "working" && now.step === phase.key) status = "in_progress";
+    else if (phase.state === "done") status = "done";
+    else if (phase.state === "in_progress") status = "in_progress";
+    return {
+      key: phase.key,
+      stage: copy.stage,
+      label: copy.label,
+      note: phase.key === "confirm" && aside ? confirmCopy(aside).note : copy.note,
+      status,
+      disabled: phase.state === "not_started" && index > at && !yours,
+    };
+  });
+}
+
+/* ---- the results --------------------------------------------------------------------------------------------- */
+
+export interface Comparison {
+  id: string;
+  design: ExecutionDesign | undefined;
+  member: string;
+  compared: string;
+  reference: string;
+  metric: string;
+  margin: number | null;
+  higherIsBetter: boolean;
+  confirmation: Reading | undefined;
+  lead: Reading | undefined;
+}
+
+/** One entry per comparison of the plan, with what was read on each part. */
+export function comparisons(state: ExecutionState, contents: ExecutionContents | undefined): Comparison[] {
+  const found = new Map<string, Comparison>();
+  for (const reading of state.reading?.readings ?? []) {
+    const [compared = "", reference = ""] = (reading.key.split("/").at(-1) ?? "").split("-");
+    const design = contents?.designs.find((d) => d.design === reading.design);
+    const id = `${reading.design}/${compared}-${reference}`;
+    const name = (config: string) => {
+      const c = design?.configs.find((x) => x.id === config);
+      return c ? configName(c, design?.configs) : config;
+    };
+    const entry = found.get(id) ?? {
+      id,
+      design,
+      member: reading.member,
+      compared: name(compared),
+      reference: name(reference),
+      metric: design?.metric ?? "",
+      margin: design?.rule.smallest_difference ?? null,
+      higherIsBetter: design?.rule.higher_is_better ?? false,
+      confirmation: undefined,
+      lead: undefined,
+    };
+    if (reading.part === "sealed") entry.confirmation = reading;
+    else entry.lead = reading;
+    found.set(id, entry);
+  }
+  return [...found.values()];
+}
+
+/** What each metric measures, as the end of "its ... is about 1 point higher". */
+const MEASURED: Record<string, { what: string; unit: string }> = {
+  rmse: { what: "typical error", unit: "point" },
+  mae: { what: "average error", unit: "point" },
+  r2: { what: "share of variation explained", unit: "" },
+  auc: { what: "ability to tell the two outcomes apart", unit: "" },
+  accuracy: { what: "share of right predictions", unit: "" },
+  brier: { what: "error in its predicted chances", unit: "" },
+};
+
+/**
+ * What was found, with its size, in words a newcomer reads. Which side won comes from the backend's
+ * decision; the estimate only says how far apart the two are.
+ */
+export function verdict(c: Comparison, reading: Reading): string {
+  const d = reading.decision;
+  if (!d) return reading.why_no_conclusion ? plain(reading.why_no_conclusion) : "No conclusion could be drawn.";
+  const known = MEASURED[c.metric];
+  const what = known?.what ?? (c.metric ? metricOf(c.metric).short : "result");
+  const verb = known ? "predicts" : "does";
+  const reference = inSentence(c.reference);
+  const points = (value: number) => {
+    const size = Math.abs(value);
+    const shown = String(Number(size.toFixed(size < 0.1 ? 3 : 2)));
+    return known?.unit ? `${shown} ${shown === "1" ? known.unit : `${known.unit}s`}` : shown;
+  };
+  const size = d.estimate === null ? null : points(d.estimate);
+  // on a measure where lower is better, the winner's is the lower one
+  const gap = (won: boolean) =>
+    size === null ? "" : `: its ${what} is about ${size} ${won === c.higherIsBetter ? "higher" : "lower"}`;
+  const found = `${c.compared} ${verb}`;
+  switch (d.conclusion) {
+    case "better_meaningful":
+      return `${found} better than ${reference}${gap(true)}${c.margin ? `, beyond the margin of ${c.margin} that matters` : ""}.`;
+    case "better_size_unclear": {
+      const unsure = c.margin
+        ? `, but it is not clear that the difference reaches the margin of ${c.margin}.`
+        : ". The plan sets no smallest difference that matters, so this does not say whether the gain is big enough to matter.";
+      return `${found} better than ${reference}${gap(true)}${unsure}`;
+    }
+    case "worse":
+      return `${found} worse than ${reference}${gap(false)}.`;
+    case "equivalent": {
+      const within = c.margin ? ` (within the margin of ${c.margin})` : "";
+      return `${c.compared} and ${reference} ${known ? "predict" : "do"} about the same: the difference in ${what} is too small to matter${within}.`;
+    }
+    case "inconclusive": {
+      const seen = size === null ? "" : ` The difference seen is about ${size}, too uncertain to rely on.`;
+      return `No clear answer: the data cannot tell whether ${inSentence(c.compared)} ${verb} better or worse than ${reference}.${seen}`;
+    }
+    default:
+      return `${c.compared} against ${reference}: ${plain(d.text)}.`;
+  }
+}
+
+/* ---- titles -------------------------------------------------------------------------------------------------- */
+
+/** Where the backend cuts a design's title, mid-word or not. */
+const TITLE_CUT = 120;
+
+/** At most `max` characters, ending on a whole word. */
+export function shortText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max + 1);
+  const end = head.lastIndexOf(" ");
+  return `${head.slice(0, end > 0 ? end : max).replace(/[\s,;:.]+$/, "")}…`;
+}
+
+/** A design's title as it was meant: the full text it was cut from when at hand, else its whole words. */
+export function wholeTitle(title: string, full?: string | null): string {
+  const said = title.trim();
+  if (full && full.length > said.length && full.startsWith(said)) return full;
+  if (title.length < TITLE_CUT || full === said || /[.?!]$/.test(said)) return said;
+  return shortText(said, said.length - 1);
+}
+
+type Member = NonNullable<ExecutionState["family"]>["members"][number];
+
+const questionOfDesign = (member: Member, contents: ExecutionContents | undefined) =>
+  contents?.designs.find((d) => d.design === member.design_id)?.question;
+
+export const memberTitle = (member: Member, contents: ExecutionContents | undefined) =>
+  wholeTitle(member.title, questionOfDesign(member, contents));
+
+/** "Hypothesis 1": the label the hypothesis stage gave, else its place in the family. */
+export function memberLabel(member: Member, members: readonly Member[], contents: ExecutionContents | undefined) {
+  const question = questionOfDesign(member, contents);
+  const at = contents?.question?.hypotheses?.findIndex((h) => h.statement === question) ?? -1;
+  if (member.kind !== "hypothesis") return "Design";
+  if (at >= 0) return `Hypothesis ${at + 1}`;
+  return members.length > 1 ? `Hypothesis ${members.indexOf(member) + 1}` : "Hypothesis";
+}
+
+/** A run's name where the whole sentence is already on the left: its label and the first words. */
+export const memberName = (member: Member, members: readonly Member[], contents: ExecutionContents | undefined) =>
+  `${memberLabel(member, members, contents)} · ${shortText(memberTitle(member, contents), 60)}`;
+
+/** The tag of a member's hypothesis ("H1"); none when the run has only one. */
+export function hypothesisTag(
+  design: string,
+  members: readonly Member[],
+  contents: ExecutionContents | undefined,
+): string | null {
+  const at = members.findIndex((m) => m.design_id === design);
+  if (members.length < 2 || at < 0) return null;
+  const question = questionOfDesign(members[at], contents);
+  const given = contents?.question?.hypotheses?.findIndex((h) => h.statement === question) ?? -1;
+  return `H${(given >= 0 ? given : at) + 1}`;
+}
+
+export interface HypothesisGroup<T> {
+  /** Null with one hypothesis: nothing is labelled. */
+  tag: string | null;
+  title: string;
+  items: T[];
+}
+
+/** What was read, under the hypothesis it belongs to. */
+export function byHypothesis<T>(
+  items: readonly T[],
+  designOf: (item: T) => string,
+  members: readonly Member[],
+  contents: ExecutionContents | undefined,
+): HypothesisGroup<T>[] {
+  if (members.length < 2) return items.length ? [{ tag: null, title: "", items: [...items] }] : [];
+  return members
+    .map((member) => ({
+      tag: hypothesisTag(member.design_id, members, contents),
+      // the hypothesis itself: a design's title often only repeats its tag
+      title: questionOfDesign(member, contents) ?? memberTitle(member, contents),
+      items: items.filter((item) => designOf(item) === member.design_id),
+    }))
+    .filter((group) => group.items.length)
+    .sort((a, b) => String(a.tag).localeCompare(String(b.tag), "en", { numeric: true }));
+}
+
+/* ---- plots --------------------------------------------------------------------------------------------------- */
+
+/** One axis for every plot of a metric: half its width, wide enough for all of them and their margins. */
+export function sharedEdges(
+  plots: readonly { metric: string; margin?: number | null; values: readonly (number | null | undefined)[] }[],
+): Map<string, number> {
+  const edges = new Map<string, number>();
+  for (const { metric, margin, values } of plots) {
+    const widest = Math.max(margin ?? 0, ...values.map((v) => Math.abs(v ?? 0)));
+    edges.set(metric, Math.max(edges.get(metric) ?? 0, widest * 1.15));
+  }
+  return edges;
+}
+
+export function fileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** The number of files a zip holds, read from its end record; null when it cannot be found. */
+export function zipEntries(bytes: Uint8Array): number | null {
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65535); i--) {
+    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06)
+      return bytes[i + 10] | (bytes[i + 11] << 8);
+  }
+  return null;
+}

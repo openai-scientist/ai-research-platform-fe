@@ -51,6 +51,7 @@ import { ApiError } from "@/types/api";
 
 import { DataStudioSkeleton } from "../../workspaces/_components/data-studio/data-studio";
 import { StudioAside, StudioLayout, StudioStepHeader } from "../../workspaces/_components/studio-layout";
+import { HandOnPanel } from "../execution/hand-on-panel";
 import { PulseDot } from "../run-studio/run-bits";
 import type { WorkspaceProps } from "../workspace-ui";
 import { DesignAside, designRecords, workingActors } from "./design-aside";
@@ -73,7 +74,7 @@ import { FamilyCard } from "./design-reading";
 import { savedDespiteLoss } from "./design-recover";
 import { DiagnosisScene, RobustnessScene } from "./design-scenes";
 import { DesignSidebar } from "./design-sidebar";
-import { decisionWaits, designSteps, stepTurn, type Turn, type Viewer } from "./design-steps";
+import { criticState, decisionWaits, designSteps, stepTurn, type Turn, type Viewer } from "./design-steps";
 import { BuildDiff, BuildStream, DryRunStream, MechanismForm, SubgroupForm, WaitingDecision } from "./design-stream";
 import { TeachButton, WhyButton } from "./design-teach";
 import { criticTurns, fixTurns, lastStart, reviewTurns, Transcript } from "./design-transcript";
@@ -197,6 +198,7 @@ function OpenDesign({
       outside={runId === NO_RUN}
       closed={Boolean(reason)}
       canWrite={canWrite && !reason}
+      mayWrite={canWrite}
       canManage={canManage && !reason}
       notice={notice}
       assistantClosed={assistantClosed}
@@ -344,6 +346,7 @@ function DesignWorkspace({
   outside,
   closed,
   canWrite,
+  mayWrite,
   canManage,
   notice,
   assistantClosed,
@@ -356,6 +359,8 @@ function DesignWorkspace({
   outside: boolean;
   closed: boolean;
   canWrite: boolean;
+  /** May write in the project, also where this design can only be read. */
+  mayWrite: boolean;
   canManage: boolean;
   /** Why the design is limited by its run, in one sentence. */
   notice: string | null;
@@ -390,8 +395,6 @@ function DesignWorkspace({
   const protocol = design.protocol;
   const name = `"${design.title}"`;
   const latest = design.versions.at(-1);
-  const viewer: Viewer = { canEdit: editable, canManage, closed };
-  const waits = decisionWaits(design, viewer);
   const typed = useRef("");
 
   /** Open stage 1 on one part of the plan (a decision it waits for). */
@@ -501,7 +504,11 @@ function DesignWorkspace({
     }, 250);
   });
   const mine = designRecords(stream.records, design.id);
-  const active = workingActors(design, mine, critique.isPending);
+  // the critic may be reading because of this screen, or of someone else's: the record says
+  const critic = critique.isPending || verify.isPending ? ("working" as const) : criticState(mine, design.id);
+  const viewer: Viewer = { canEdit: editable, canManage, closed, critic };
+  const waits = decisionWaits(design, viewer);
+  const active = workingActors(design, mine, critic === "working");
   // the agents' latest review of the plan: started, running, or stopped with a reason
   const review = (() => {
     const own = mine.filter((r) => r.object_id === design.id);
@@ -517,7 +524,7 @@ function DesignWorkspace({
   const aims = aimsOf(mine, {
     dryRun: design.dry_run.running,
     assistant: active.has("assistant"),
-    critic: critique.isPending,
+    critic: critic === "working",
   });
 
   const saving = decide.isPending || deviate.isPending || state.isPending || answer.isPending;
@@ -802,6 +809,16 @@ function DesignWorkspace({
                       : "Locked. Execution runs exactly this plan."}
                   </Notice>
                 )}
+                {design.status === "committed" && !changing && run && (
+                  <HandOnPanel
+                    projectId={projectId}
+                    workspaceId={workspaceId}
+                    design={design}
+                    run={run}
+                    records={stream.records}
+                    canWrite={mayWrite}
+                  />
+                )}
                 {(design.stale.data || design.stale.question) && (
                   <Notice
                     tone="amber"
@@ -1012,7 +1029,8 @@ function DesignWorkspace({
                       records={mine}
                       editable={editable}
                       saving={saving}
-                      critiquing={critique.isPending}
+                      critiquing={critic === "working"}
+                      critiqueFailed={critic === "failed"}
                       submitting={submit.isPending}
                       onCritique={() => {
                         setCritiqueFrom(mine.at(-1)?.seq ?? 0);

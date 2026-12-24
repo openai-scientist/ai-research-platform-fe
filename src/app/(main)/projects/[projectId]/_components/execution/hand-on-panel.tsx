@@ -1,0 +1,341 @@
+"use client";
+
+import { useState } from "react";
+
+import Link from "next/link";
+
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
+import { ArrowRight, Send } from "lucide-react";
+import { toast } from "sonner";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Spinner } from "@/components/ui/spinner";
+import { designKeys } from "@/lib/api/query-keys";
+import { type Design, fetchDesign, type StudyRecordItem } from "@/lib/api/services/fetch-design";
+import { defaultStageWorkspace, fetchWorkspaces } from "@/lib/api/services/fetch-workspaces";
+import { workspaceLinksApi } from "@/lib/api/services/hsw";
+import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
+import { runLabel } from "@/lib/design-runs";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { stageUrl } from "@/lib/projects/project-url";
+
+import { HANDOFF_STATE, HANDOFF_TONE_CLASS } from "../../workspaces/_components/data-studio/handoff-link";
+import { HandoffPanel } from "../../workspaces/_components/data-studio/handoff-panel";
+import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
+import { wholeTitle } from "./execution-model";
+import {
+  type Handed,
+  type HandFamily,
+  handedRecords,
+  handFamilies,
+  handOnPlan,
+  isRequested,
+  openRequest,
+  type RunDesign,
+} from "./hand-on-model";
+
+const REQUEST_MESSAGE = "Run the locked design as planned.";
+
+const say = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
+
+/** A locked design leaves Design here: handed on, the run finished, and the Project Manager asked. */
+export function HandOnPanel({
+  projectId,
+  workspaceId,
+  design,
+  run,
+  records,
+  canWrite,
+}: {
+  projectId: string;
+  workspaceId: string;
+  design: Design;
+  run: StageRun;
+  records: StudyRecordItem[];
+  canWrite: boolean;
+}) {
+  const client = useQueryClient();
+  const runOpen = run.status === "running";
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [unchosen, setUnchosen] = useState<string[]>([]);
+  const [first, setFirst] = useState<string>();
+
+  const list = useQuery({
+    queryKey: [...designKeys.list(projectId, workspaceId), run.id],
+    queryFn: ({ signal }) => fetchDesign.list(projectId, workspaceId, run.id, signal),
+    refetchOnMount: "always",
+  });
+  const locked = (list.data ?? []).filter((d) => d.status === "committed");
+  const details = useQueries({
+    queries: locked.map((d) => ({
+      queryKey: ["design-hand-on", projectId, workspaceId, d.id, d.version],
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchDesign.get(projectId, workspaceId, d.id, signal, run.id),
+    })),
+  });
+  // what the run made: its handed objects must all be in the record before anything is offered
+  const detail = useQuery({
+    queryKey: ["stage-run-detail", projectId, workspaceId, run.id, "hand-on"],
+    queryFn: ({ signal }) => stageRuns.detail(projectId, workspaceId, run.id, 0, signal, 1),
+    refetchOnMount: "always",
+  });
+  const links = useProjectLinks(projectId);
+  const workspaces = useQuery({
+    queryKey: ["handoff-target-workspaces", projectId],
+    queryFn: ({ signal }) => fetchWorkspaces.getList(projectId, signal),
+  });
+  const target = defaultStageWorkspace(workspaces.data?.data ?? [], "execution");
+
+  const handed = handedRecords(records);
+  const made =
+    (detail.data?.data.outputs as { objects?: { id: string; kind: string }[] } | null | undefined)?.objects ?? [];
+  const unread = made.some((o) => o.kind === "design.handed" && !handed.some((h) => h.objectId === o.id));
+  if (!list.data || details.some((d) => !d.data) || !detail.data || !links.data || !workspaces.data || unread) {
+    return <p className="text-muted-foreground text-sm">Reading where this design stands…</p>;
+  }
+
+  const runDesigns: RunDesign[] = list.data.map((item) => {
+    const full = details.find((d) => d.data?.id === item.id)?.data;
+    return {
+      id: item.id,
+      title: wholeTitle(item.title, item.question.text),
+      status: item.status,
+      version: item.version,
+      familyKey: full?.family?.key ?? item.id,
+      incomplete: full?.family?.members.some((m) => m.primary && !m.design_id),
+      lockedAt: full?.versions.at(-1)?.created_at,
+    };
+  });
+  // a draft carries no family key in the list: the locked designs' families name theirs
+  for (const full of details.map((d) => d.data)) {
+    for (const member of full?.family?.members ?? []) {
+      const own = runDesigns.find((d) => d.id === member.design_id);
+      if (own && full?.family) own.familyKey = full.family.key;
+    }
+  }
+  const runLinks = links.data.data.filter((l) => l.source?.run_id === run.id && l.target?.workspace_id === target?.id);
+  const families = handFamilies(runDesigns, handed, runLinks);
+  const mine = families.find((f) => f.designs.some((d) => d.id === design.id));
+  const offered = families.filter((f) => f.handed || (runOpen && f.ready));
+  const chosen = offered.map((f) => f.key).filter((key) => !unchosen.includes(key));
+  const plan = handOnPlan({ families, chosen, first, runOpen, links: runLinks });
+  const drafts = runDesigns.filter((d) => d.status !== "committed" && d.status !== "superseded");
+  const several = offered.length > 1;
+  const waitsFor = openRequest(runLinks);
+
+  const refresh = () =>
+    Promise.all(
+      [
+        ["project-links", projectId],
+        ["project-link", projectId],
+        ["stage-history", projectId],
+        ["stage-run-detail", projectId, workspaceId, run.id],
+        designKeys.list(projectId, workspaceId),
+      ].map((queryKey) => client.invalidateQueries({ queryKey })),
+    );
+
+  /** Each step is done once: what an earlier attempt finished is not in the plan. */
+  const perform = async (steps: { handOn: HandFamily[]; finish: boolean; request: HandFamily | null }) => {
+    setBusy(true);
+    try {
+      const done = new Map<string, Pick<Handed, "objectId" | "version">>();
+      for (const family of steps.handOn) {
+        const object = await fetchDesign.handOn(projectId, workspaceId, family.key, run.id);
+        done.set(family.key, { objectId: object.id, version: object.version });
+      }
+      if (steps.finish) await stageRuns.finish(projectId, workspaceId, run.id, "completed");
+      const asked = steps.request;
+      const object = asked && (done.get(asked.key) ?? asked.handed);
+      if (asked && object) {
+        const to = target?.id ?? (await fetchWorkspaces.create(projectId, "execution", "Execution")).data.id;
+        await workspaceLinksApi.requestLink(projectId, {
+          source_workspace_id: workspaceId,
+          target_workspace_id: to,
+          run_id: run.id,
+          items: [{ object_id: object.objectId, version: object.version }],
+          message: REQUEST_MESSAGE,
+        });
+        toast.success("Sent to the Project Manager", { description: asked.title });
+      } else {
+        toast.success("Design handed on", { description: wholeTitle(design.title, design.question.text) });
+      }
+      setOpen(false);
+    } catch (error) {
+      toast.error(say(error, "Could not hand this design on."));
+    } finally {
+      await refresh();
+      setBusy(false);
+    }
+  };
+
+  const pending = runOpen && Boolean(plan.handOn.length || plan.finish);
+  const accepted = families.some((f) => f.link?.status === "accepted");
+
+  return (
+    <section
+      aria-label="Hand on to Execution"
+      className="flex flex-col gap-3 rounded-2xl bg-card p-4 ring-1 ring-foreground/10"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-56">
+          <h3 className="font-semibold text-sm">Execution</h3>
+          <p className="text-muted-foreground text-sm">
+            {runOpen
+              ? "Hand this locked plan on so that Execution can run it."
+              : mine?.handed
+                ? "This plan was handed on from a finished run."
+                : "The run finished without handing this design on, so it cannot be run."}
+          </p>
+        </div>
+        {canWrite && pending && mine?.ready && (
+          <Button onClick={() => setOpen(true)} disabled={busy}>
+            <Send data-icon="inline-start" />
+            Hand on to Execution
+          </Button>
+        )}
+        {accepted && (
+          <Button asChild variant="outline">
+            <Link href={stageUrl(projectRefOf(projectId), "execution")}>
+              Open Execution
+              <ArrowRight data-icon="inline-end" />
+            </Link>
+          </Button>
+        )}
+      </div>
+      {runOpen && mine && !mine.ready && (
+        <p className="text-muted-foreground text-sm">
+          The other designs of this group must be locked before it can be handed on.
+        </p>
+      )}
+
+      {families
+        .filter((f) => f.handed && (!runOpen || f.link))
+        .map((family) => (
+          <div key={family.key} className="flex flex-col gap-2 rounded-xl bg-muted/50 p-3">
+            {(families.length > 1 || family !== mine) && <p className="font-medium text-sm">{family.title}</p>}
+            {family.link && family.handed ? (
+              <HandoffPanel
+                projectId={projectId}
+                sourceWorkspaceId={workspaceId}
+                sourceKind="design"
+                runId={run.id}
+                runCompleted={!runOpen}
+                label={family.title}
+                canWrite={canWrite && (!waitsFor || waitsFor.id === family.link.id)}
+                linkId={family.link.id}
+                items={[{ object_id: family.handed.objectId, version: family.handed.version }]}
+              />
+            ) : (
+              <>
+                <Badge variant="outline" className={cn("self-start", HANDOFF_TONE_CLASS.waiting)}>
+                  {HANDOFF_STATE.none.label}
+                </Badge>
+                {waitsFor && (
+                  <p className="text-muted-foreground text-xs">
+                    Waits for the request above to be accepted or closed: one request from a run is open at a time.
+                  </p>
+                )}
+                {canWrite && (
+                  <Button
+                    size="sm"
+                    className="self-end"
+                    disabled={busy || Boolean(waitsFor)}
+                    onClick={() => void perform({ handOn: [], finish: false, request: family })}
+                  >
+                    {busy && <Spinner data-icon="inline-start" />}
+                    Request approval
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
+        ))}
+
+      <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
+        <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Hand on to Execution?</DialogTitle>
+            <DialogDescription>
+              {runLabel(run)} will be finished and read-only afterwards. The Project Manager is then asked to approve.
+            </DialogDescription>
+          </DialogHeader>
+          {several && (
+            <FieldSet>
+              <FieldLegend variant="label">Groups of designs to hand on</FieldLegend>
+              <p className="text-muted-foreground text-sm">
+                Several groups are sent to the Project Manager one after another. A group left out cannot be handed on
+                later.
+              </p>
+              <RadioGroup value={plan.request?.key ?? ""} onValueChange={setFirst}>
+                {offered.map((family) => (
+                  <div key={family.key} className="flex flex-col gap-1.5 rounded-lg bg-muted/50 p-2.5">
+                    <Field orientation="horizontal">
+                      <Checkbox
+                        id={`hand-${family.key}`}
+                        checked={!unchosen.includes(family.key)}
+                        disabled={Boolean(family.handed) || busy}
+                        onCheckedChange={(on) =>
+                          setUnchosen((keys) =>
+                            on === true ? keys.filter((k) => k !== family.key) : [...keys, family.key],
+                          )
+                        }
+                      />
+                      <FieldLabel htmlFor={`hand-${family.key}`} className="font-normal">
+                        {family.title}
+                      </FieldLabel>
+                    </Field>
+                    {!unchosen.includes(family.key) && !isRequested(family) && !waitsFor && (
+                      <Field orientation="horizontal" className="pl-6">
+                        <RadioGroupItem id={`first-${family.key}`} value={family.key} disabled={busy} />
+                        <FieldLabel
+                          htmlFor={`first-${family.key}`}
+                          className="font-normal text-muted-foreground text-xs"
+                        >
+                          Send first
+                        </FieldLabel>
+                      </Field>
+                    )}
+                  </div>
+                ))}
+              </RadioGroup>
+            </FieldSet>
+          )}
+          {drafts.length > 0 && (
+            <div className="flex flex-col gap-1 text-sm">
+              <p>
+                {drafts.length === 1 ? "This design is" : "These designs are"} still a draft and will stay unfinished:
+              </p>
+              <ul className="max-h-40 list-disc overflow-y-auto pl-5 text-muted-foreground">
+                {drafts.map((d) => (
+                  <li key={d.id}>{d.title}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" disabled={busy} onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button disabled={busy || !plan.finish} onClick={() => void perform(plan)}>
+              {busy && <Spinner data-icon="inline-start" />}
+              Hand on and finish the run
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}

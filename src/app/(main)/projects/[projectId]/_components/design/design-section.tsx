@@ -68,7 +68,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
   const [designFilter, setDesignFilter] = useState<DesignFilter>("all");
   const [designSearch, setDesignSearch] = useState("");
   const [runFilter, setRunFilter] = useState<RunFilter>("all");
-  const [runSearch, setRunSearch] = useState("");
+  const [runSearch, setRunSearch] = useState(() => params.get("find") ?? "");
   const assignments = useAssignmentsQuery(project.id, designWorkspace?.id);
   const members = useMembersQuery(project.id, undefined, { enabled: canManage || Boolean(assignments.data?.length) });
   const memberName = (userId: string) => {
@@ -269,6 +269,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
               links={links}
               canWrite={canWrite}
               onNewRun={newRun}
+              openRunId={params.get("approve")}
             />
           </TabsContent>
         </Tabs>

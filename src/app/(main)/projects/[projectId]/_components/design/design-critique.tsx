@@ -163,7 +163,16 @@ function ItemCard({
   );
 }
 
-function criticLine(ran: boolean, independent: boolean | undefined, model: string | null | undefined): string {
+function criticLine(
+  ran: boolean,
+  independent: boolean | undefined,
+  model: string | null | undefined,
+  reading = false,
+  failed = false,
+): string {
+  if (!ran && reading) return "The critic is reading the plan. This screen updates by itself.";
+  if (!ran && failed)
+    return "The last critique did not finish, so nothing was recorded. Run it again. If the AI service was busy, wait a few minutes first.";
   if (!ran)
     return "Not run on this version yet. It reads the plan alone, never the assistant's reasoning or your chat.";
   if (independent) return `Model ${model}, another family than the assistant.`;
@@ -200,6 +209,7 @@ export function CritiqueStep({
   editable,
   saving,
   critiquing,
+  critiqueFailed = false,
   submitting,
   onCritique,
   onAnswer,
@@ -214,6 +224,8 @@ export function CritiqueStep({
   editable: boolean;
   saving: boolean;
   critiquing: boolean;
+  /** The last reading did not finish and nothing was recorded of it. */
+  critiqueFailed?: boolean;
   submitting: boolean;
   onCritique: () => void;
   onAnswer: (itemId: string, resolution: "fixed" | "limit", reason: string | null) => void;
@@ -252,7 +264,7 @@ export function CritiqueStep({
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="font-medium">Independent critic</span>
           <span className="text-muted-foreground text-sm">
-            {criticLine(ran, critique?.independent, critique?.model)}
+            {criticLine(ran, critique?.independent, critique?.model, critiquing, critiqueFailed)}
           </span>
           {read.characters != null && (
             <span className="font-mono text-muted-foreground text-xs">read the plan only, nothing else</span>
@@ -261,7 +273,7 @@ export function CritiqueStep({
         {editable && (
           <Button onClick={onCritique} disabled={critiquing || ran} variant={ran ? "outline" : "default"}>
             {critiquing ? <Spinner data-icon="inline-start" /> : <ScanSearch data-icon="inline-start" />}
-            {ran ? "Critique done" : "Run the critique"}
+            {(ran && "Critique done") || (critiquing ? "Reading the plan…" : "Run the critique")}
           </Button>
         )}
       </section>

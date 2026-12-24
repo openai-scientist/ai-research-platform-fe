@@ -1,0 +1,133 @@
+import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
+import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
+
+/* Handing a locked design to Execution: hand it on, finish the design run, ask the Project Manager.
+   Every part is read from the server, so a failed or reloaded attempt goes on where it stopped. */
+
+/** One object a design run handed on: a family of locked designs. */
+export interface Handed {
+  objectId: string;
+  version: number;
+  familyKey: string;
+  members: { designId: string; version: number }[];
+}
+
+export function handedRecords(records: readonly StudyRecordItem[]): Handed[] {
+  const found = new Map<string, Handed>();
+  for (const record of records) {
+    if (record.kind !== "object.committed" || record.object_kind !== "design.handed" || !record.object_id) continue;
+    const data = record.payload.data as
+      | { family_key?: string; members?: { design_id: string; version: number }[] }
+      | undefined;
+    if (!data?.family_key) continue;
+    // a later hand-on of the family is a new version of the same object
+    found.set(data.family_key, {
+      objectId: record.object_id,
+      version: record.version ?? 1,
+      familyKey: data.family_key,
+      members: (data.members ?? []).map((m) => ({ designId: m.design_id, version: m.version })),
+    });
+  }
+  return [...found.values()];
+}
+
+export interface RunDesign {
+  id: string;
+  title: string;
+  status: Design["status"];
+  version: number;
+  /** The family's key, or the design's own id when it was made alone. */
+  familyKey: string;
+  /** A primary hypothesis of the family that has no design yet. */
+  incomplete?: boolean;
+  /** When the plan was locked. */
+  lockedAt?: string;
+}
+
+const OPEN = ["submitted", "changes_requested", "approved"];
+const LIVE = [...OPEN, "accepted"];
+
+export interface HandFamily {
+  key: string;
+  designs: RunDesign[];
+  title: string;
+  /** Every design of it is locked: it can be handed on. */
+  ready: boolean;
+  handed: Handed | undefined;
+  link: WorkspaceLinkRecord | undefined;
+  lockedAt: string;
+}
+
+/** The families of a run, the one locked first at the top; only those with a locked design. */
+export function handFamilies(
+  designs: readonly RunDesign[],
+  handed: readonly Handed[],
+  links: readonly WorkspaceLinkRecord[],
+): HandFamily[] {
+  const groups = new Map<string, RunDesign[]>();
+  for (const design of designs) {
+    if (design.status === "superseded") continue;
+    groups.set(design.familyKey, [...(groups.get(design.familyKey) ?? []), design]);
+  }
+  return [...groups]
+    .filter(([, members]) => members.some((d) => d.status === "committed"))
+    .map(([key, members]) => {
+      const ready = members.every((d) => d.status === "committed" && !d.incomplete);
+      const record = handed.find((h) => h.familyKey === key);
+      // a plan changed and locked again after the hand-on is handed on again
+      const current =
+        record && members.every((d) => record.members.some((m) => m.designId === d.id && m.version === d.version))
+          ? record
+          : undefined;
+      const link = current
+        ? links
+            .filter((l) => l.items?.some((i) => i.object_id === current.objectId && i.version === current.version))
+            .sort((a, b) => (b.requested_at ?? "").localeCompare(a.requested_at ?? ""))[0]
+        : undefined;
+      const lockedAt =
+        members
+          .map((d) => d.lockedAt ?? "")
+          .filter(Boolean)
+          .sort()[0] ?? "";
+      return { key, designs: members, title: members[0].title, ready, handed: current, link, lockedAt };
+    })
+    .sort((a, b) => a.lockedAt.localeCompare(b.lockedAt));
+}
+
+/** An open request from this run to Execution: the backend takes one at a time. */
+export const openRequest = (links: readonly WorkspaceLinkRecord[]) => links.find((l) => OPEN.includes(l.status));
+
+export const isRequested = (family: HandFamily) => Boolean(family.link && LIVE.includes(family.link.status));
+
+export interface HandOnPlan {
+  handOn: HandFamily[];
+  finish: boolean;
+  /** The family whose approval is asked for now. */
+  request: HandFamily | null;
+}
+
+/**
+ * What is left to do for the chosen families, in order: hand each on (a finished run no longer can),
+ * finish the run, then ask for one approval: the one picked first, else the one locked first.
+ */
+export function handOnPlan({
+  families,
+  chosen,
+  first,
+  runOpen,
+  links,
+}: {
+  families: readonly HandFamily[];
+  chosen: readonly string[];
+  first?: string;
+  runOpen: boolean;
+  links: readonly WorkspaceLinkRecord[];
+}): HandOnPlan {
+  const picked = families.filter((f) => chosen.includes(f.key) && (f.handed || (runOpen && f.ready)));
+  const unasked = picked.filter((f) => !isRequested(f));
+  return {
+    handOn: picked.filter((f) => !f.handed),
+    finish: runOpen && picked.length > 0,
+    request: openRequest(links) ? null : (unasked.find((f) => f.key === first) ?? unasked[0] ?? null),
+  };
+}

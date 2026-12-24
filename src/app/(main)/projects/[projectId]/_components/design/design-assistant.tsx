@@ -40,6 +40,14 @@ const TOOL_TITLES: Record<string, string> = {
   design_dry_run: "Started the dry run",
   design_dry_run_wait: "Waited for the dry run",
   read_input: "Read a pinned input",
+  execution_study: "Read the study and its plan",
+  execution_status: "Checked the runs",
+  execution_reading: "Read the results",
+  execution_analyse: "Ran an exploratory analysis",
+  execution_request: "Sent a request to Design",
+  execution_deviation: "Proposed a departure from the plan",
+  execution_draft_conclusion: "Drafted a conclusion",
+  read_skill: "Read its instructions",
 };
 
 const SUGGESTIONS = [
@@ -217,11 +225,13 @@ export function Approvals({
   workspaceId,
   records,
   disabled,
+  source,
 }: {
   projectId: string;
   workspaceId: string;
   records: StudyRecordItem[];
   disabled: boolean;
+  source?: AssistantSource;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const decided = new Set(records.filter((r) => r.kind === "approval.decided").map((r) => String(r.payload.call_id)));
@@ -232,13 +242,17 @@ export function Approvals({
     const callId = String(r.payload.call_id);
     setBusy(callId);
     try {
-      const sessions = await fetchDesign.waitingSessions(projectId, workspaceId);
-      const session = sessions.find((x) => x.turn_id === String(r.payload.turn_id));
-      if (!session) {
-        toast.error("This change no longer waits for you.");
-        return;
+      if (source) {
+        await source.decide(r, approve);
+      } else {
+        const sessions = await fetchDesign.waitingSessions(projectId, workspaceId);
+        const session = sessions.find((x) => x.turn_id === String(r.payload.turn_id));
+        if (!session) {
+          toast.error("This change no longer waits for you.");
+          return;
+        }
+        await fetchDesign.decide(projectId, workspaceId, session.id, callId, approve);
       }
-      await fetchDesign.decide(projectId, workspaceId, session.id, callId, approve);
       toast.success(approve ? "Change approved." : "Change rejected.");
     } catch (error) {
       showApiError(error);
@@ -251,16 +265,18 @@ export function Approvals({
     <div className="flex flex-col gap-2 px-3 pt-3">
       {pending.map((r) => {
         const args = (r.payload.arguments ?? {}) as Record<string, unknown>;
-        const source = typeof args.source === "string" ? args.source : null;
-        const why = String(args.why_text ?? r.payload.why ?? "");
+        const code = typeof args.source === "string" ? args.source : null;
+        const why = source ? source.approvalText(r) : String(args.why_text ?? r.payload.why ?? "");
         const callId = String(r.payload.call_id);
         return (
           <section key={callId} className="flex flex-col gap-2 rounded-xl bg-amber-500/10 p-3 text-sm">
-            <span className="font-medium">The assistant wants to change the run function</span>
+            <span className="font-medium">
+              {source ? source.approvalTitle : "The assistant wants to change the run function"}
+            </span>
             {why && <span className="text-muted-foreground text-xs">{why}</span>}
-            {source && (
+            {code && (
               <pre className="max-h-48 overflow-auto rounded-lg bg-background p-2 font-mono text-[11px] leading-snug ring-1 ring-foreground/10">
-                {source}
+                {code}
               </pre>
             )}
             <div className="flex gap-2">
@@ -291,11 +307,27 @@ export function Approvals({
   );
 }
 
+/** Where another screen's assistant differs from the design's: how it is asked, and what it says of itself. */
+export interface AssistantSource {
+  /** Sends a question; answers with the turn that takes it. */
+  ask(text: string): Promise<string>;
+  /** The question a recorded turn was given, or null when the turn is not part of this conversation. */
+  heard(record: StudyRecordItem): { text: string; platform: boolean } | null;
+  decide(record: StudyRecordItem, approve: boolean): Promise<void>;
+  approvalTitle: string;
+  approvalText(record: StudyRecordItem): string;
+  title: string;
+  help: string;
+  placeholder: string;
+  suggestions: string[];
+}
+
 export function DesignAssistant({
   projectId,
   workspaceId,
-  designId,
-  designTitle,
+  designId = "",
+  designTitle = "",
+  source,
   records,
   live,
   stream,
@@ -307,8 +339,9 @@ export function DesignAssistant({
 }: {
   projectId: string;
   workspaceId: string;
-  designId: string;
-  designTitle: string;
+  designId?: string;
+  designTitle?: string;
+  source?: AssistantSource;
   records: StudyRecordItem[];
   live: Record<string, StreamDelta & { full: string }>;
   stream: StreamState;
@@ -335,7 +368,7 @@ export function DesignAssistant({
   const messages = useMemo<ThreadMessageLike[]>(() => {
     const asked: Sent[] = records.flatMap((r) => {
       if (r.kind !== "turn.started" || r.payload.role === "critic" || typeof r.payload.text !== "string") return [];
-      const found = questionOf(r.payload.text, prefixes);
+      const found = source ? source.heard(r) : questionOf(r.payload.text, prefixes);
       return found ? [{ turn: String(r.payload.turn_id), ...found }] : [];
     });
     const known = new Set(asked.map((m) => m.turn));
@@ -349,7 +382,7 @@ export function DesignAssistant({
       },
       assistantMessage(m.turn, records, live),
     ]);
-  }, [prefixes, sent, records, live]);
+  }, [prefixes, source, sent, records, live]);
   const running = sending || messages.some((m) => m.role === "assistant" && m.status?.type === "running");
 
   async function onNew(message: AppendMessage) {
@@ -374,13 +407,20 @@ export function DesignAssistant({
     setSending(true);
     try {
       const now = screen?.();
-      const { turn_id } = await fetchDesign.ask(projectId, workspaceId, designId, {
-        text,
-        screen: now ? { ...now, focus: focus ?? now.focus ?? null } : null,
-      });
+      const turn_id = source
+        ? await source.ask(text)
+        : (
+            await fetchDesign.ask(projectId, workspaceId, designId, {
+              text,
+              screen: now ? { ...now, focus: focus ?? now.focus ?? null } : null,
+            })
+          ).turn_id;
       setSent((list) => [...list, { turn: turn_id, text }]);
     } catch (error) {
       showApiError(error);
+      // the composer was emptied on send: give the question back, unless another is already being typed
+      const composer = runtime.thread.composer;
+      if (!composer.getState().text) composer.setText(text);
     } finally {
       setSending(false);
     }
@@ -415,14 +455,16 @@ export function DesignAssistant({
               <div className="flex items-center gap-2.5">
                 <ThinkingOrb state="breathing" size={32} aria-label="The assistant" />
                 <div className="min-w-0">
-                  <p className="font-medium text-sm">Ask about this design</p>
+                  <p className="font-medium text-sm">{source ? source.title : "Ask about this design"}</p>
                   <p className="text-muted-foreground text-xs leading-relaxed">
-                    It reads the design through its tools, never a row of data. It proposes; you decide.
+                    {source
+                      ? source.help
+                      : "It reads the design through its tools, never a row of data. It proposes; you decide."}
                   </p>
                 </div>
               </div>
               <div className="flex flex-col gap-1.5">
-                {(closed ? [] : SUGGESTIONS).map((prompt) => (
+                {(closed ? [] : (source?.suggestions ?? SUGGESTIONS)).map((prompt) => (
                   <ThreadPrimitive.Suggestion
                     key={prompt}
                     prompt={prompt}
@@ -441,7 +483,13 @@ export function DesignAssistant({
             }
           </ThreadPrimitive.Messages>
         </ThreadPrimitive.Viewport>
-        <Approvals projectId={projectId} workspaceId={workspaceId} records={records} disabled={disabled} />
+        <Approvals
+          projectId={projectId}
+          workspaceId={workspaceId}
+          records={records}
+          disabled={disabled}
+          source={source}
+        />
         <div className="flex flex-col gap-1.5 border-t p-3">
           {closed && <p className="text-muted-foreground text-sm">{closed}</p>}
           <ComposerPrimitive.Root
@@ -450,7 +498,9 @@ export function DesignAssistant({
           >
             <ComposerPrimitive.Input
               rows={1}
-              placeholder={disabled ? "You can read this design only." : "Ask about this design…"}
+              placeholder={
+                source ? source.placeholder : disabled ? "You can read this design only." : "Ask about this design…"
+              }
               className="max-h-32 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-muted-foreground"
             />
             <ComposerPrimitive.Send

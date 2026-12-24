@@ -40,6 +40,7 @@ export function HandoffPanel({
   label,
   canWrite,
   linkId,
+  items,
 }: {
   projectId: string;
   sourceWorkspaceId: string;
@@ -50,6 +51,8 @@ export function HandoffPanel({
   canWrite: boolean;
   /** The request the person opened; without it the panel shows where the run stands now. */
   linkId?: string;
+  /** What a new request names; empty: what the run handed on last. */
+  items?: Array<{ object_id: string; version: number }>;
 }) {
   const fieldId = useId();
   const person = useHandoffViewer(projectId);
@@ -64,7 +67,7 @@ export function HandoffPanel({
     null,
   );
   const [reason, setReason] = useState("");
-  const actions = useHandoffActions({ projectId, sourceWorkspaceId, sourceKind, runId, label, viewer });
+  const actions = useHandoffActions({ projectId, sourceWorkspaceId, sourceKind, runId, label, viewer, items });
 
   const allLinks = links.data?.data ?? [];
   const targetId =

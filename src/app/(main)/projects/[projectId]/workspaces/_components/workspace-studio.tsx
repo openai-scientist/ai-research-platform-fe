@@ -17,6 +17,8 @@ import { stageRuns } from "@/lib/api/services/stage-runs";
 import { useAddressRunId } from "@/lib/projects/address-scope";
 import { stageRunUrl, stageUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
 
+import { DesignRunRedirect } from "../../_components/design/design-run-redirect";
+import { ExecutionStudio } from "../../_components/execution/execution-studio";
 import { RunStarter } from "../../_components/run-starter";
 import { DataStudioSkeleton } from "./data-studio/data-studio";
 import { WorkspaceShell } from "./data-studio/workspace-shell";
@@ -167,6 +169,20 @@ export function WorkspaceStudio({
   }
   const forceActivity = oldView === "activity";
   const effectiveCanWrite = run.status === "running" && canWrite;
+  if (kind === "execution" && !forceActivity) {
+    return (
+      <ExecutionStudio
+        key={`${workspace.id}:${run.id}`}
+        project={project}
+        canWrite={canWrite}
+        workspaceId={workspace.id}
+        run={run}
+      />
+    );
+  }
+  if (kind === "design" && !forceActivity && run.status === "running") {
+    return <DesignRunRedirect project={project} workspaceId={workspace.id} run={run} />;
+  }
   if (forceActivity || (kind !== "data" && kind !== "question")) {
     if (run.status !== "running") {
       return <FrozenRunActivity key={`${workspace.id}:${run.id}`} workspace={workspace} runId={run.id} />;
