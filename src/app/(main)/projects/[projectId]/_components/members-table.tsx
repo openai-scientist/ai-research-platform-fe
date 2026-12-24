@@ -19,6 +19,7 @@ export function MembersTable({
   invitations = false,
   busy,
   editable,
+  roleEditable = editable,
   onRoleChange,
   onRemove,
   onResend,
@@ -31,6 +32,8 @@ export function MembersTable({
   invitations?: boolean;
   busy: boolean;
   editable: (member: ProjectMemberItem) => boolean;
+  /** Whose role can be changed, where that reaches further than the row's other actions. */
+  roleEditable?: (member: ProjectMemberItem) => boolean;
   onRoleChange: (member: ProjectMemberItem, role: ProjectRole) => void;
   onRemove: (member: ProjectMemberItem) => Promise<unknown>;
   onResend: (member: ProjectMemberItem) => Promise<unknown>;
@@ -54,7 +57,8 @@ export function MembersTable({
       cell: (member) => (
         <MemberRole
           member={member}
-          editable={editable(member)}
+          editable={roleEditable(member)}
+          viewerOwns={userId === ownerId}
           disabled={busy}
           onChange={(role) => onRoleChange(member, role)}
         />

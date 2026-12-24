@@ -11,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ProjectMemberItem } from "@/lib/api/services/fetch-members";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
-import { isAssignableProjectRole } from "@/lib/auth/project-access";
 import { getInitials } from "@/lib/utils";
 import { ProjectRole } from "@/types/enums";
 
@@ -72,17 +71,21 @@ export function MemberRole({
   member,
   editable,
   disabled,
+  viewerOwns = false,
   onChange,
 }: {
   member: ProjectMemberItem;
   editable: boolean;
   disabled: boolean;
+  /** The person looking owns the project, and so can take the Project Manager role back. */
+  viewerOwns?: boolean;
   onChange: (role: ProjectRole) => void;
 }) {
-  const [promoting, setPromoting] = useState(false);
+  const [next, setNext] = useState<ProjectRole | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const promoting = next === ProjectRole.ProjectManager;
   // A pending invitation keeps its role: as a Project Manager it could no longer be cancelled here.
-  if (!editable || member.status !== "active" || !isAssignableProjectRole(member.role))
-    return <RoleBadge role={member.role} />;
+  if (!editable || member.status !== "active") return <RoleBadge role={member.role} />;
   const select = (
     <RoleSelect
       label={`Role of ${nameOf(member)}`}
@@ -90,7 +93,9 @@ export function MemberRole({
       disabled={disabled}
       className={cn("h-8 w-40 border-transparent", ROLE_CLASSNAMES[member.role])}
       onChange={(role) => {
-        if (role === ProjectRole.ProjectManager) setPromoting(true);
+        if (role === member.role) return;
+        setNext(role);
+        setConfirmOpen(true);
       }}
     />
   );
@@ -98,13 +103,23 @@ export function MemberRole({
     <>
       {select}
       <ConfirmDialog
-        open={promoting}
-        onOpenChange={setPromoting}
-        title={`Make ${nameOf(member)} a Project Manager?`}
-        description="They can manage members and settings and approve datasets and handoffs. You can't change their role or remove them from this page afterwards."
-        confirmLabel="Make Project Manager"
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={`Make ${nameOf(member)} a ${promoting ? "Project Manager" : "Researcher"}?`}
+        description={
+          promoting
+            ? `They can manage members and settings and approve datasets and handoffs. ${
+                viewerOwns
+                  ? "As the owner, you can change them back to Researcher."
+                  : "You can't change their role or remove them from this page afterwards."
+              }`
+            : "They can no longer manage members and settings or approve datasets and handoffs."
+        }
+        confirmLabel={promoting ? "Make Project Manager" : "Make Researcher"}
         disabled={disabled}
-        onConfirm={() => onChange(ProjectRole.ProjectManager)}
+        onConfirm={() => {
+          if (next) onChange(next);
+        }}
       />
     </>
   );
@@ -115,6 +130,8 @@ export function MemberRow({
   you,
   owner,
   editable,
+  roleEditable = editable,
+  viewerOwns,
   disabled,
   onRoleChange,
   onRemove,
@@ -123,6 +140,8 @@ export function MemberRow({
   you: boolean;
   owner: boolean;
   editable: boolean;
+  roleEditable?: boolean;
+  viewerOwns?: boolean;
   disabled: boolean;
   onRoleChange: (role: ProjectRole) => void;
   onRemove: () => Promise<unknown>;
@@ -130,7 +149,15 @@ export function MemberRow({
   return (
     <Row
       person={<MemberIdentity member={member} you={you} owner={owner} />}
-      role={<MemberRole member={member} editable={editable} disabled={disabled} onChange={onRoleChange} />}
+      role={
+        <MemberRole
+          member={member}
+          editable={roleEditable}
+          viewerOwns={viewerOwns}
+          disabled={disabled}
+          onChange={onRoleChange}
+        />
+      }
       date={<time dateTime={member.created_at}>{day.format(new Date(member.created_at))}</time>}
       actions={editable ? <MemberActions member={member} disabled={disabled} onRemove={onRemove} /> : null}
     />

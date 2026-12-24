@@ -23,6 +23,20 @@ export function canManageProjectMember(
   );
 }
 
+/** A role change also reaches another Project Manager when the person making it owns the project. */
+export function canChangeProjectMemberRole(
+  project: { owner_user_id: string; status: ProjectStatus },
+  member: { user_id: string; role: ProjectRole },
+  viewerId: string,
+) {
+  if (canManageProjectMember(project, member)) return true;
+  return (
+    project.status !== ProjectStatus.Archived &&
+    viewerId === project.owner_user_id &&
+    member.user_id !== project.owner_user_id
+  );
+}
+
 export function getProjectAccess(role: ProjectRole | null | undefined, status: ProjectStatus) {
   const writable = status !== ProjectStatus.Archived;
   return {

@@ -4,6 +4,7 @@ import { ProjectRole, ProjectStatus } from "@/types/enums";
 
 import {
   ASSIGNABLE_PROJECT_ROLES,
+  canChangeProjectMemberRole,
   canManageProjectMember,
   getLeaveProjectBlock,
   getProjectAccess,
@@ -74,6 +75,17 @@ describe("only Researcher can be assigned", () => {
         { user_id: "another-pm", role: ProjectRole.ProjectManager },
       ),
     ).toBe(false);
+  });
+
+  it("lets the owner, and only the owner, change another PM's role", () => {
+    const project = { owner_user_id: "owner", status: ProjectStatus.Draft };
+    const otherPm = { user_id: "another-pm", role: ProjectRole.ProjectManager };
+    expect(canChangeProjectMemberRole(project, otherPm, "owner")).toBe(true);
+    expect(canChangeProjectMemberRole(project, otherPm, "third-pm")).toBe(false);
+    expect(canChangeProjectMemberRole(project, { user_id: "owner", role: ProjectRole.ProjectManager }, "owner")).toBe(
+      false,
+    );
+    expect(canChangeProjectMemberRole({ ...project, status: ProjectStatus.Archived }, otherPm, "owner")).toBe(false);
   });
 
   it("blocks member management in an archived project", () => {

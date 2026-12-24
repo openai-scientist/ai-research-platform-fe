@@ -18,7 +18,7 @@ import {
 import { useProjectAccess } from "@/hooks/use-project-access";
 import { projectKeys } from "@/lib/api/query-keys";
 import { fetchMembers, type MemberListParams, type ProjectMemberItem } from "@/lib/api/services/fetch-members";
-import { canManageProjectMember, PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
+import { canChangeProjectMemberRole, canManageProjectMember, PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
 import { ProjectRole, ProjectStatus } from "@/types/enums";
 
 import { InviteMemberDialog } from "./invite-member-dialog";
@@ -91,6 +91,7 @@ export function MembersSection({
   const busy = update.isPending || remove.isPending || resend.isPending;
   const filtered = Boolean(q) || role !== "all";
   const editable = (member: ProjectMemberItem) => writable && canManageProjectMember(project, member);
+  const roleEditable = (member: ProjectMemberItem) => writable && canChangeProjectMemberRole(project, member, userId);
 
   const changeRole = (member: ProjectMemberItem, next: ProjectRole) =>
     void perform(() => update.mutateAsync({ membershipId: member.id, role: next }), {
@@ -254,6 +255,7 @@ export function MembersSection({
                   userId={userId}
                   busy={busy}
                   editable={editable}
+                  roleEditable={roleEditable}
                   onRoleChange={changeRole}
                   onRemove={removeMember}
                   onResend={resendInvitation}
@@ -272,6 +274,8 @@ export function MembersSection({
                         you={member.user_id === userId}
                         owner={member.user_id === project.owner_user_id}
                         editable={editable(member)}
+                        roleEditable={roleEditable(member)}
+                        viewerOwns={userId === project.owner_user_id}
                         disabled={busy}
                         onRoleChange={(next) => changeRole(member, next)}
                         onRemove={() => removeMember(member)}
