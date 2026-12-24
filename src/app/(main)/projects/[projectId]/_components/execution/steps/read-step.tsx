@@ -3,14 +3,25 @@
 import { type FormEvent, useState } from "react";
 
 import { useMutation } from "@tanstack/react-query";
+import { cn } from "cn";
+import { CheckCircle2, ChevronDown, Pencil, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
+import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { showApiError } from "@/hooks/use-api";
-import { type ExecutionDesign, type Fork, fetchExecution, type Review } from "@/lib/api/services/fetch-execution";
+import {
+  type Analysis,
+  type ExecutionDesign,
+  type Fork,
+  fetchExecution,
+  type Review,
+} from "@/lib/api/services/fetch-execution";
 
+import { ActorAvatar } from "../../design/design-agents";
 import {
   byHypothesis,
   type Comparison,
@@ -29,34 +40,60 @@ import {
 } from "../execution-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot, type IntervalRow } from "../interval-plot";
-import { Chip, Note, Panel, when } from "../step-parts";
+import { Chip, Note, Panel, verdictMeta, when } from "../step-parts";
 import type { StepProps } from "./step-props";
 
 function ComparisonCard({ c, openedBefore, edge }: { c: Comparison; openedBefore: boolean; edge?: number }) {
   const main = c.confirmation ?? c.lead;
   if (!main) return null;
   const metric = metricOf(c.metric);
-  const rows: IntervalRow[] = [];
-  for (const [reading, label, faint] of [
-    [c.confirmation, "On the rows kept aside", false],
-    [c.lead, "On the development rows (a lead)", true],
-  ] as const) {
-    const d = reading?.decision;
-    if (d && d.estimate !== null)
-      rows.push({ label, estimate: d.estimate, low: d.interval?.[0] ?? null, high: d.interval?.[1] ?? null, faint });
-  }
+  const meta = verdictMeta(main.decision?.conclusion);
   const confirmed = Boolean(c.confirmation) && !openedBefore;
+
+  const rows: IntervalRow[] = [];
+  const confirmation = c.confirmation?.decision;
+  if (confirmation && confirmation.estimate !== null) {
+    rows.push({
+      label: "On the rows kept aside",
+      estimate: confirmation.estimate,
+      low: confirmation.interval?.[0] ?? null,
+      high: confirmation.interval?.[1] ?? null,
+      faint: false,
+      tone: meta.plotTone,
+    });
+  }
+  const lead = c.lead?.decision;
+  if (lead && lead.estimate !== null) {
+    rows.push({
+      label: "On the development rows (a lead)",
+      estimate: lead.estimate,
+      low: lead.interval?.[0] ?? null,
+      high: lead.interval?.[1] ?? null,
+      faint: true,
+      tone: c.confirmation ? undefined : meta.plotTone,
+    });
+  }
+
   return (
     <Panel
       title={`${c.compared} against ${inSentence(c.reference)}`}
-      aside={<Chip tone={confirmed ? "emerald" : "muted"}>{confirmed ? "Confirmed test" : "A lead, not proof"}</Chip>}
+      aside={
+        <>
+          <Chip tone={meta.tone}>{meta.label}</Chip>
+          <Chip tone={confirmed ? "emerald" : "amber"}>{confirmed ? "Confirmed test" : "Lead, not proof"}</Chip>
+        </>
+      }
+      footer={
+        <p className="text-muted-foreground text-xs">
+          {rows.length > 0 && `Dot: the difference · Bar: ${intervalName(main.decision?.alpha)} · `}
+          <strong className="font-medium text-foreground">{metric.short}</strong> is {metric.meaning}.
+        </p>
+      }
     >
-      <p className="text-sm leading-relaxed">{verdict(c, main)}</p>
-      {rows.length > 0 && <IntervalPlot rows={rows} margin={c.margin} unit={metric.short} edge={edge} />}
-      <p className="text-muted-foreground text-xs">
-        {rows.length > 0 && `Dot: the difference. Bar: its ${intervalName(main.decision?.alpha)}. `}
-        {metric.short} is {metric.meaning}.
-      </p>
+      <p className="text-foreground text-sm leading-relaxed">{verdict(c, main)}</p>
+      {rows.length > 0 && (
+        <IntervalPlot rows={rows} margin={c.margin} unit={metric.short} edge={edge} higherIsBetter={c.higherIsBetter} />
+      )}
     </Panel>
   );
 }
@@ -66,68 +103,158 @@ function ForkCheck({ f, design }: { f: Fork; design: ExecutionDesign | undefined
   const unit = metricOf(design?.metric ?? "").short;
   const noMargin = f.decision?.conclusion === "better_size_unclear" && !design?.rule.smallest_difference;
   return (
-    <li className="flex flex-col gap-1 rounded-xl bg-muted/45 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="font-medium text-sm first-letter:uppercase">
-          {f.name}
-          <span className="ml-1.5 font-normal text-muted-foreground text-xs">
-            {f.part === "sealed" ? "rows kept aside" : "development rows"}
-          </span>
-        </p>
+    <li className="flex flex-col gap-1.5 px-4 py-3.5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <p className="font-medium text-foreground text-sm first-letter:uppercase">
+            {f.name}
+            <span className="ml-2 font-normal text-muted-foreground text-xs">
+              {f.part === "sealed" ? "rows kept aside" : "development rows"}
+            </span>
+          </p>
+          {f.item && <p className="mt-0.5 text-muted-foreground text-xs">{itemText(f.item, [design])}</p>}
+        </div>
         {f.holds !== null && (
-          <Chip tone={f.holds ? "emerald" : "amber"}>{f.holds ? "Finding holds" : "Finding changes"}</Chip>
+          <Chip tone={f.holds ? "emerald" : "amber"}>
+            {f.holds ? (
+              <CheckCircle2 className="size-3" aria-hidden />
+            ) : (
+              <TriangleAlert className="size-3" aria-hidden />
+            )}
+            {f.holds ? "Finding holds" : "Finding changes"}
+          </Chip>
         )}
       </div>
-      {f.item && <p className="text-muted-foreground text-xs">{itemText(f.item, [design])}</p>}
       {f.decision?.estimate != null && (
-        <p className="text-xs tabular-nums">
+        <p className="font-mono text-[11.5px] text-muted-foreground tabular-nums">
           {noMargin ? "Better (the plan sets no smallest difference that matters)" : f.decision.text}: difference{" "}
-          {signed(f.decision.estimate)} in {unit}
+          <strong className="font-medium text-foreground">{signed(f.decision.estimate)}</strong> in {unit}
           {interval && ` (${intervalName(f.decision.alpha)} ${signed(interval[0])} to ${signed(interval[1])})`}
         </p>
       )}
-      {f.why && <p className="text-muted-foreground text-xs">{itemText(f.why, [design])}</p>}
+      {f.why && <p className="text-muted-foreground text-xs leading-relaxed">{itemText(f.why, [design])}</p>}
     </li>
   );
 }
 
+function AnalysisRow({ analysis, designs }: { analysis: Analysis; designs: readonly ExecutionDesign[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li className="px-4 py-3">
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            className="flex w-full cursor-pointer items-start justify-between gap-3 text-left text-foreground text-sm leading-relaxed"
+          >
+            <span className="min-w-0 flex-1">{plain(analysis.purpose)}</span>
+            <ChevronDown
+              className={cn("mt-1 size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")}
+              aria-hidden
+            />
+          </button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="mt-2.5 flex flex-col gap-2 border-border/60 border-t pt-2.5 text-xs">
+          {analysis.failure ? (
+            <p className="font-medium text-rose-700 dark:text-rose-300">This analysis failed.</p>
+          ) : null}
+          {analysis.result?.items && analysis.result.items.length > 0 && (
+            <div className="divide-y divide-border/60 rounded-lg border border-border/70 bg-background/70">
+              {analysis.result.items.map((item) => (
+                <p key={item.label} className="flex flex-wrap justify-between gap-x-3 px-3 py-1.5 tabular-nums">
+                  <span className="min-w-0 text-muted-foreground">{itemText(item.label, designs)}</span>
+                  <span className="font-medium font-mono text-foreground">
+                    {item.estimate === null ? "–" : item.estimate.toFixed(2)}
+                    {item.low != null && item.high != null && ` [${item.low.toFixed(2)}, ${item.high.toFixed(2)}]`}
+                  </span>
+                </p>
+              ))}
+            </div>
+          )}
+          {analysis.result?.notes && (
+            <p className="text-muted-foreground leading-relaxed">{plain(analysis.result.notes)}</p>
+          )}
+          <p className="font-mono text-[11px] text-muted-foreground">
+            {analysis.part === "sealed" ? "Rows kept aside" : "Development rows"} · {when(analysis.at)}
+          </p>
+        </CollapsibleContent>
+      </Collapsible>
+    </li>
+  );
+}
+
+/** Independent reviewer points rendered in the HSW Critique thread layout. */
 function ReviewPoints({ reviews, designs }: { reviews: Review[]; designs: readonly ExecutionDesign[] }) {
   const points = reviews.flatMap((r) => r.points);
   if (!points.length) return null;
-  const took = {
-    draft: "Answered in the draft",
-    analysis: "Checked by a further analysis",
+  const took: Record<string, string> = {
+    draft: "Answered in draft",
+    analysis: "Checked by analysis",
     request: "Sent back to Design",
   };
   return (
-    <Panel title="What the reviewer raised" note="A second model read the work and looked for mistakes.">
-      <ol className="flex flex-col gap-2">
-        {points.map((point, i) => (
-          <li key={point.id} className="flex gap-3 rounded-xl bg-muted/45 p-3">
-            <span className="font-semibold text-muted-foreground text-xs tabular-nums">{i + 1}</span>
-            <div className="min-w-0">
-              <p className="text-sm leading-relaxed">{itemText(point.text, designs)}</p>
-              <p className="mt-1 text-muted-foreground text-xs">
-                {point.taken_up_by.length
-                  ? [...new Set(point.taken_up_by.map((t) => took[t.kind as keyof typeof took] ?? "Taken up"))].join(
-                      " · ",
-                    )
-                  : "Not taken up: weigh it yourself."}
-              </p>
-            </div>
-          </li>
-        ))}
+    <Panel
+      title={
+        <span className="flex flex-wrap items-center gap-2">
+          <span>What the reviewer raised</span>
+          <span className="rounded bg-secondary px-1.5 py-px font-mono font-normal text-[11px] text-muted-foreground tabular-nums">
+            {points.length} {points.length === 1 ? "point" : "points"}
+          </span>
+        </span>
+      }
+      note="A second independent model read the work and looked for mistakes."
+      bodyClassName="p-0"
+    >
+      <ol className="divide-y divide-border/70">
+        {points.map((point, i) => {
+          const taken = [...new Set(point.taken_up_by.map((t) => took[t.kind] ?? "Taken up"))];
+          return (
+            <li key={point.id} className="px-4 py-3.5">
+              <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3">
+                <ActorAvatar actor="critic" size="md" />
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-semibold text-foreground text-xs">Critic</span>
+                      <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                        #{String(i + 1).padStart(2, "0")}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {taken.length > 0 ? (
+                        taken.map((label) => (
+                          <Chip key={label} tone="emerald" className="h-5 px-2 text-[10.5px]">
+                            {label}
+                          </Chip>
+                        ))
+                      ) : (
+                        <Chip tone="amber" className="h-5 px-2 text-[10.5px]">
+                          Weigh yourself
+                        </Chip>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-foreground/90 text-sm leading-relaxed [overflow-wrap:anywhere]">
+                    {itemText(point.text, designs)}
+                  </p>
+                </div>
+              </div>
+            </li>
+          );
+        })}
       </ol>
     </Panel>
   );
 }
 
-function Conclusion({
+function ConclusionRow({
+  tag,
   member,
   title,
   name,
   props,
 }: {
+  tag: string | null;
   member: string;
   title: string;
   /** The short name, for the toast. */
@@ -140,6 +267,7 @@ function Conclusion({
   const draft = state.drafts[member]?.text;
   const [text, setText] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
+  const [draftOpen, setDraftOpen] = useState(!saved);
   const value = text ?? saved?.text ?? "";
 
   const save = useMutation({
@@ -152,31 +280,62 @@ function Conclusion({
     },
     onError: showApiError,
   });
-  function submit(event: FormEvent) {
+
+  const gate = useRunAnswerGate();
+  async function submit(event: FormEvent) {
     event.preventDefault();
     const length = value.trim().length;
     if (length < 10) return void toast.error("Write at least 10 characters.");
     if (length > 8000) return void toast.error("Keep the conclusion under 8000 characters.");
-    save.mutate();
+    if (await gate.confirm(`your conclusion for "${name}"`)) save.mutate();
   }
+
   const writing = canWrite && (!saved || editing);
+
   return (
-    <div className="flex flex-col gap-3 rounded-xl bg-muted/45 p-3">
-      <p className="font-medium text-sm">{title}</p>
+    <li className="flex flex-col gap-3 px-4 py-4">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-start gap-2">
+          {tag && (
+            <span className="mt-0.5 shrink-0 rounded-md bg-foreground px-1.5 py-0.5 font-mono font-semibold text-[11px] text-background">
+              {tag}
+            </span>
+          )}
+          <p className="font-medium text-foreground text-sm leading-snug [overflow-wrap:anywhere]">{title}</p>
+        </div>
+        <Chip tone={saved ? "emerald" : "amber"} className="h-5 px-2 text-[10.5px]">
+          {saved ? "Saved" : "Needs conclusion"}
+        </Chip>
+      </div>
+
       {draft && (
-        <details className="text-sm" open={!saved}>
-          <summary className="cursor-pointer text-muted-foreground text-xs">Draft by the assistant</summary>
-          <p className="mt-1 whitespace-pre-wrap border-l-2 pl-3 leading-relaxed">{itemText(draft, designs)}</p>
-        </details>
+        <Collapsible open={draftOpen} onOpenChange={setDraftOpen}>
+          <CollapsibleTrigger asChild>
+            <button
+              type="button"
+              className="inline-flex cursor-pointer items-center gap-2 text-muted-foreground text-xs transition-colors hover:text-foreground"
+            >
+              <ActorAvatar actor="assistant" size="sm" />
+              <span>{draftOpen ? "Hide assistant draft" : "View assistant draft"}</span>
+              <ChevronDown className={cn("size-3.5 transition-transform", draftOpen && "rotate-180")} aria-hidden />
+            </button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="mt-2">
+            <div className="whitespace-pre-wrap border-sky-500/70 border-l-2 bg-sky-500/[0.04] py-2 pr-3 pl-3.5 text-muted-foreground text-xs leading-relaxed dark:border-sky-400/70">
+              {itemText(draft, designs)}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
       )}
-      {writing ? (
+
+      {writing && (
         <form onSubmit={submit} noValidate>
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor={`conclusion-${member}`}>Your conclusion</FieldLabel>
               <Textarea
                 id={`conclusion-${member}`}
-                rows={6}
+                rows={5}
                 value={value}
                 maxLength={8000}
                 className="bg-background"
@@ -185,6 +344,7 @@ function Conclusion({
               />
               <FieldDescription>In your words. It goes into the package under your name.</FieldDescription>
             </Field>
+            <RunAnswerNotice />
             <div className="flex flex-wrap gap-2">
               <Button type="submit" size="sm" disabled={save.isPending}>
                 {save.isPending ? "Saving…" : "Save conclusion"}
@@ -210,19 +370,20 @@ function Conclusion({
             </div>
           </FieldGroup>
         </form>
-      ) : saved ? (
-        <div className="flex flex-col items-start gap-2">
-          <p className="whitespace-pre-wrap text-sm leading-relaxed">{saved.text}</p>
+      )}
+      {!writing && saved && (
+        <div className="flex flex-col items-start gap-2.5">
+          <p className="whitespace-pre-wrap text-foreground/90 text-sm leading-relaxed">{saved.text}</p>
           {canWrite && (
-            <Button size="xs" variant="outline" onClick={() => setEditing(true)}>
+            <Button size="xs" variant="outline" className="h-7 gap-1" onClick={() => setEditing(true)}>
+              <Pencil className="size-3" aria-hidden />
               Edit conclusion
             </Button>
           )}
         </div>
-      ) : (
-        <p className="text-muted-foreground text-sm">No conclusion was written.</p>
       )}
-    </div>
+      {!writing && !saved && <p className="text-muted-foreground text-sm">No conclusion was written.</p>}
+    </li>
   );
 }
 
@@ -231,13 +392,14 @@ export function ReadStep(props: StepProps) {
   const { state, contents } = props;
   if (!state.reading)
     return (
-      <Panel title="No results to read yet">
-        <p className="text-muted-foreground text-sm">
+      <Panel title="No results to read yet" aside={<Chip tone="muted">Waiting</Chip>}>
+        <p className="text-muted-foreground text-sm leading-relaxed">
           The platform reads the results by the locked rules once every run is in
           {state.family?.confirms.length && !state.seal ? ", including the runs on the rows kept aside" : ""}.
         </p>
       </Panel>
     );
+
   const forks = state.reading.forks;
   const designs = contents?.designs ?? [];
   const read = comparisons(state, contents);
@@ -249,36 +411,66 @@ export function ReadStep(props: StepProps) {
     })),
   );
   const members = state.family?.members ?? [];
+  const savedCount = members.filter((m) => Boolean(state.conclusions[m.member])).length;
+  const forkGroups = byHypothesis(forks, (f) => f.design, members, contents);
+
   return (
-    <>
+    <div className="@container flex min-w-0 flex-col gap-4">
       {byHypothesis(read, (c) => c.id.split("/")[0], members, contents).map((group) => (
         <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
-          {group.items.map((c) => (
-            <ComparisonCard
-              key={c.id}
-              c={c}
-              openedBefore={Boolean(state.seal?.opened_before)}
-              edge={edges.get(c.metric)}
-            />
-          ))}
+          <div className="flex flex-col gap-3">
+            {group.items.map((c) => (
+              <ComparisonCard
+                key={c.id}
+                c={c}
+                openedBefore={Boolean(state.seal?.opened_before)}
+                edge={edges.get(c.metric)}
+              />
+            ))}
+          </div>
         </HypothesisGroup>
       ))}
 
       {forks.length > 0 && (
-        <Panel title="Extra checks the plan asked for" note="Locked before the results: does the finding survive them?">
-          {byHypothesis(forks, (f) => f.design, members, contents).map((group) => (
-            <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
-              <ul className="flex flex-col gap-2">
-                {group.items.map((f) => (
-                  <ForkCheck
-                    key={`${f.design}-${f.part}-${f.fork}-${f.item}`}
-                    f={f}
-                    design={designs.find((d) => d.design === f.design)}
-                  />
-                ))}
-              </ul>
-            </HypothesisGroup>
-          ))}
+        <Panel
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              <span>Extra checks the plan asked for</span>
+              <span className="rounded bg-secondary px-1.5 py-px font-mono font-normal text-[11px] text-muted-foreground tabular-nums">
+                {forks.length}
+              </span>
+            </span>
+          }
+          note="Locked before the results: does the finding survive them?"
+          bodyClassName={forkGroups.length === 1 && !forkGroups[0].tag ? "p-0" : undefined}
+        >
+          {forkGroups.length === 1 && !forkGroups[0].tag ? (
+            <ul className="divide-y divide-border/70">
+              {forkGroups[0].items.map((f) => (
+                <ForkCheck
+                  key={`${f.design}-${f.part}-${f.fork}-${f.item}`}
+                  f={f}
+                  design={designs.find((d) => d.design === f.design)}
+                />
+              ))}
+            </ul>
+          ) : (
+            <div className="flex flex-col gap-4">
+              {forkGroups.map((group) => (
+                <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
+                  <ul className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/75 bg-muted/15">
+                    {group.items.map((f) => (
+                      <ForkCheck
+                        key={`${f.design}-${f.part}-${f.fork}-${f.item}`}
+                        f={f}
+                        design={designs.find((d) => d.design === f.design)}
+                      />
+                    ))}
+                  </ul>
+                </HypothesisGroup>
+              ))}
+            </div>
+          )}
         </Panel>
       )}
 
@@ -286,33 +478,13 @@ export function ReadStep(props: StepProps) {
         <Panel
           title="The assistant's own analyses"
           note="Chosen after seeing results, so they explore. They do not test or confirm anything."
-          className="border border-dashed bg-muted/20 ring-0"
+          aside={<Chip tone="muted">Exploratory</Chip>}
+          className="border-dashed bg-muted/20"
+          bodyClassName="p-0"
         >
-          <ul className="flex flex-col gap-2">
+          <ul className="divide-y divide-border/70">
             {state.analyses.map((a) => (
-              <li key={a.seq} className="rounded-xl bg-muted/45 p-3">
-                <details>
-                  <summary className="cursor-pointer text-sm leading-relaxed">{plain(a.purpose)}</summary>
-                  <div className="mt-2 flex flex-col gap-1.5 text-xs">
-                    {a.failure ? <p className="text-rose-700 dark:text-rose-300">This analysis failed.</p> : null}
-                    {a.result?.items?.map((item) => (
-                      <p key={item.label} className="flex flex-wrap justify-between gap-x-3 tabular-nums">
-                        <span className="min-w-0 text-muted-foreground">{itemText(item.label, designs)}</span>
-                        <span>
-                          {item.estimate === null ? "–" : item.estimate.toFixed(2)}
-                          {item.low != null &&
-                            item.high != null &&
-                            ` (${item.low.toFixed(2)} to ${item.high.toFixed(2)})`}
-                        </span>
-                      </p>
-                    ))}
-                    {a.result?.notes && <p className="text-muted-foreground">{plain(a.result.notes)}</p>}
-                    <p className="text-muted-foreground">
-                      {a.part === "sealed" ? "Rows kept aside" : "Development rows"} · {when(a.at)}
-                    </p>
-                  </div>
-                </details>
-              </li>
+              <AnalysisRow key={a.seq} analysis={a} designs={designs} />
             ))}
           </ul>
         </Panel>
@@ -322,12 +494,12 @@ export function ReadStep(props: StepProps) {
         <Panel title="Departures from the plan and requests">
           {state.deviations.map((d) => (
             <Note key={`${d.design}-${d.at}`} tone="warn">
-              <b className="font-medium">Departed from the plan:</b> {plain(d.what)} {plain(d.why)}
+              <strong className="font-semibold">Departed from the plan:</strong> {plain(d.what)} {plain(d.why)}
             </Note>
           ))}
           {state.requests.map((r) => (
             <Note key={r.at}>
-              <b className="font-medium">Asked of {r.to === "design" ? "Design" : r.to}:</b> {plain(r.what)}
+              <strong className="font-semibold">Asked of {r.to === "design" ? "Design" : r.to}:</strong> {plain(r.what)}
             </Note>
           ))}
         </Panel>
@@ -335,23 +507,37 @@ export function ReadStep(props: StepProps) {
 
       <ReviewPoints reviews={state.reviews} designs={designs} />
 
-      <Panel title="Your conclusion" note="One for each hypothesis. Writing again replaces it.">
-        <Note tone="warn">
-          Before you write, check whether the comparisons above answer this hypothesis. A locked plan can compare models
-          without testing what the hypothesis claims.
-        </Note>
-        {members.map((m) => (
-          <Conclusion
-            key={m.member}
-            member={m.member}
-            title={[hypothesisTag(m.design_id, members, contents), memberTitle(m, contents).replace(/^H\d+:\s*/, "")]
-              .filter(Boolean)
-              .join(" · ")}
-            name={memberName(m, members, contents)}
-            props={props}
-          />
-        ))}
+      <Panel
+        title="Your conclusion"
+        note="One for each hypothesis. Writing again replaces it."
+        aside={
+          members.length > 0 && (
+            <Chip tone={savedCount === members.length ? "emerald" : "amber"}>
+              {savedCount}/{members.length} saved
+            </Chip>
+          )
+        }
+        bodyClassName="p-0"
+      >
+        <div className="px-4 pb-3">
+          <Note tone="warn">
+            Before you write, check whether the comparisons above answer this hypothesis. A locked plan can compare
+            models without testing what the hypothesis claims.
+          </Note>
+        </div>
+        <ul className="divide-y divide-border/70 border-border/70 border-t">
+          {members.map((m) => (
+            <ConclusionRow
+              key={m.member}
+              tag={hypothesisTag(m.design_id, members, contents)}
+              member={m.member}
+              title={memberTitle(m, contents).replace(/^H\d+:\s*/, "")}
+              name={memberName(m, members, contents)}
+              props={props}
+            />
+          ))}
+        </ul>
       </Panel>
-    </>
+    </div>
   );
 }

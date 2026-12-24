@@ -7,6 +7,8 @@ import { Download, LoaderCircle, PackageCheck } from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -14,9 +16,11 @@ import { showApiError } from "@/hooks/use-api";
 import { fetchExecution } from "@/lib/api/services/fetch-execution";
 import { ApiError } from "@/types/api";
 
-import { anyRunning, byHypothesis, fileSize, missingConclusions, plain, zipEntries } from "../execution-model";
+import { anyRunning, byHypothesis, fileSize, missingConclusions, plain } from "../execution-model";
 import { HypothesisGroup } from "../hypothesis-group";
-import { Chip, Facts, Note, Panel } from "../step-parts";
+import { readZip } from "../package-files";
+import { PackageReader } from "../package-reader";
+import { Chip, ExecutionRingCard, Facts, Note, Panel } from "../step-parts";
 import type { StepProps } from "./step-props";
 
 /** The request gave up, not the server: the package is still being made. */
@@ -77,10 +81,10 @@ export function PackageStep({
 
   // the server gives the files only as a zip: it is read once, and the download reuses it
   const zip = useQuery({
-    queryKey: ["execution-zip", projectId, workspaceId, runId, pack?.version],
+    queryKey: ["execution-package-files", projectId, workspaceId, runId, pack?.version],
     queryFn: async ({ signal }) => {
       const blob = await fetchExecution.packageZip(projectId, workspaceId, runId, signal);
-      return { blob, files: zipEntries(new Uint8Array(await blob.arrayBuffer())) };
+      return { blob, files: readZip(new Uint8Array(await blob.arrayBuffer())) };
     },
     enabled: Boolean(pack) && !waiting,
     staleTime: Number.POSITIVE_INFINITY,
@@ -104,49 +108,74 @@ export function PackageStep({
     onSettled: () => Promise.all([refresh(), refreshRun()]),
   });
 
-  function submit(event: FormEvent) {
+  const gate = useRunAnswerGate();
+  async function submit(event: FormEvent) {
     event.preventDefault();
     const length = name.trim().length;
     if (length < 3 || length > 300) return void toast.error("Give the package a title of 3 to 300 characters.");
-    assemble.mutate();
+    if (await gate.confirm(`a package to assemble, titled "${name.trim()}"`)) assemble.mutate();
   }
 
   if (!state.reading)
     return (
-      <Panel title="Not ready yet">
-        <p className="text-muted-foreground text-sm">A package is assembled once the results have been read.</p>
+      <Panel title="Not ready yet" aside={<Chip tone="muted">Waiting</Chip>}>
+        <p className="text-muted-foreground text-sm leading-relaxed">
+          A package is assembled once the results have been read.
+        </p>
       </Panel>
     );
+
   const open = missingConclusions(state).length;
   const figures = contents?.figures ?? [];
   const running = anyRunning(state);
   const reviewFailed = state.reviews.at(-1)?.state === "failed";
+  const isStale = Boolean(pack?.stale.length);
+
   return (
-    <>
+    <div className="@container flex min-w-0 flex-col gap-4">
       {waiting && (
-        <Note tone="info">
+        <Note tone="info" hideIcon>
           <span className="flex items-start gap-2.5" role="status">
-            <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin" aria-hidden />
-            {own
-              ? "Assembling the package. This takes about a minute: a reviewer reads the conclusions first. You can stay or come back later."
-              : "A reviewer is reading the work, as happens before the package is assembled. This screen updates by itself."}
+            <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin text-sky-700 dark:text-sky-300" aria-hidden />
+            <span>
+              {own
+                ? "Assembling the package. This takes about a minute: a reviewer reads the conclusions first. You can stay or come back later."
+                : "A reviewer is reading the work, as happens before the package is assembled. This screen updates by itself."}
+            </span>
           </span>
         </Note>
       )}
 
       {pack && (
-        <Panel
-          title={pack.title}
-          note="Everything needed to check or repeat this work."
-          aside={
-            pack.stale.length ? (
-              <Chip tone="amber">Out of date</Chip>
-            ) : (
-              <Chip tone="emerald">Version {pack.version}</Chip>
-            )
-          }
-        >
-          {pack.stale.length > 0 && (
+        <>
+          <ExecutionRingCard
+            passed={isStale || reviewFailed ? 1 : 2}
+            total={2}
+            centerLabel={`v${pack.version}`}
+            tone={isStale || reviewFailed ? "amber" : "teal"}
+            title={
+              <span className="flex flex-wrap items-center gap-2">
+                <span>{pack.title}</span>
+                {isStale ? (
+                  <Chip tone="amber" className="h-5 px-2 text-[10.5px]">
+                    Out of date
+                  </Chip>
+                ) : (
+                  <Chip tone="emerald" className="h-5 px-2 text-[10.5px]">
+                    Version {pack.version} · Up to date
+                  </Chip>
+                )}
+              </span>
+            }
+            subtitle="Everything needed to audit or repeat this work, bundled in one archive."
+            action={
+              <Button size="sm" disabled={download.isPending || waiting} onClick={() => download.mutate()}>
+                <Download data-icon="inline-start" /> Download ZIP
+              </Button>
+            }
+          />
+
+          {isStale && (
             <Note tone="warn">
               Something changed after version {pack.version} was made. Assemble a new version so the files match.
             </Note>
@@ -157,45 +186,64 @@ export function PackageStep({
               again. If the AI service was busy, wait a few minutes first.
             </Note>
           )}
+
           <Facts
             facts={[
-              ["version", pack.version],
-              ["files", zip.data?.files ?? "–"],
-              ["size", zip.data ? fileSize(zip.data.blob.size) : "–"],
-              ["figures", figures.length || "–"],
+              ["Version", `v${pack.version}`],
+              ["Files", zip.data?.files.length ?? "—"],
+              ["Archive size", zip.data ? fileSize(zip.data.blob.size) : "—"],
+              ["Figures", figures.length || "—"],
             ]}
           />
-          <Button className="self-start" disabled={download.isPending || waiting} onClick={() => download.mutate()}>
-            <Download data-icon="inline-start" /> Download
-          </Button>
+        </>
+      )}
+
+      {!pack && figures.length > 0 && (
+        <Panel
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              <span>Figures the package will hold</span>
+              <span className="rounded bg-secondary px-1.5 py-px font-mono font-normal text-[11px] text-muted-foreground tabular-nums">
+                {figures.length} {figures.length === 1 ? "figure" : "figures"}
+              </span>
+            </span>
+          }
+          note="Generated directly from the locked sandbox outputs."
+        >
+          <div className="flex flex-col gap-4">
+            {byHypothesis(figures, (f) => f.design, state.family?.members ?? [], contents).map((group) => (
+              <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
+                <ul className="grid @xl:grid-cols-2 grid-cols-1 gap-3">
+                  {group.items.map((f) => (
+                    <li
+                      key={`${f.design}-${f.id}`}
+                      className="flex flex-col gap-1.5 rounded-xl border border-border/75 bg-muted/20 p-3.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge
+                          variant="outline"
+                          className="h-5 border-border/80 bg-background px-1.5 font-mono font-normal text-[10px] text-muted-foreground tabular-nums"
+                        >
+                          {group.tag ? `${group.tag} · ` : ""}
+                          {f.id}
+                        </Badge>
+                        <p className="font-medium text-foreground text-xs leading-snug">{plain(f.title)}</p>
+                      </div>
+                      <p className="text-muted-foreground text-xs leading-relaxed">{plain(f.shows)}</p>
+                    </li>
+                  ))}
+                </ul>
+              </HypothesisGroup>
+            ))}
+          </div>
         </Panel>
       )}
 
-      {figures.length > 0 && (
-        <Panel title="Figures in the package">
-          {byHypothesis(figures, (f) => f.design, state.family?.members ?? [], contents).map((group) => (
-            <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
-              <ul className="grid gap-2 sm:grid-cols-2">
-                {group.items.map((f) => (
-                  <li key={`${f.design}-${f.id}`} className="rounded-xl bg-muted/45 p-3">
-                    <p className="font-medium text-sm">
-                      <span className="mr-1.5 text-muted-foreground tabular-nums">
-                        {group.tag && `${group.tag} · `}
-                        {f.id}
-                      </span>
-                      {plain(f.title)}
-                    </p>
-                    <p className="mt-0.5 text-muted-foreground text-xs leading-relaxed">{plain(f.shows)}</p>
-                  </li>
-                ))}
-              </ul>
-            </HypothesisGroup>
-          ))}
-        </Panel>
-      )}
-
-      {canWrite && (!pack || pack.stale.length > 0 || reviewFailed || title !== null) && !waiting && (
-        <Panel title={pack ? "Assemble a new version" : "Assemble the package"}>
+      {canWrite && (!pack || isStale || reviewFailed || title !== null) && !waiting && (
+        <Panel
+          title={pack ? "Assemble a new version" : "Assemble the package"}
+          note="Bundles the locked plan, sandbox outputs, figures, and written conclusions."
+        >
           {open > 0 && (
             <Note tone="warn">
               {open === 1 ? "One hypothesis has" : `${open} hypotheses have`} no conclusion yet. You can write it first,
@@ -209,6 +257,7 @@ export function PackageStep({
                 <Input id="package-title" value={name} maxLength={300} onChange={(e) => setTitle(e.target.value)} />
                 <FieldDescription>It takes about a minute.</FieldDescription>
               </Field>
+              <RunAnswerNotice />
               <Button type="submit" className="self-start" disabled={assemble.isPending}>
                 <PackageCheck data-icon="inline-start" /> Assemble package
               </Button>
@@ -220,6 +269,7 @@ export function PackageStep({
       {pack && canWrite && !finished && (
         <Panel title="Finish the run" note="When nothing more is needed. The run becomes read only and cannot reopen.">
           {running && <Note>This waits until every run has stopped.</Note>}
+          <RunAnswerNotice />
           <Button
             variant="outline"
             className="self-start"
@@ -234,10 +284,26 @@ export function PackageStep({
             title="Finish this run?"
             description="The run becomes read only. This cannot be undone, and no other run can take the same designs."
             confirmLabel="Finish run"
-            onConfirm={() => finish.mutate()}
+            onConfirm={async () => {
+              if (await gate.confirm("finish this run")) finish.mutate();
+            }}
           />
         </Panel>
       )}
-    </>
+
+      {pack && (
+        <PackageReader
+          key={pack.version}
+          packageId={`${pack.object_id}:${pack.version}`}
+          title={pack.title}
+          version={pack.version}
+          files={zip.data?.files}
+          failed={zip.isError}
+          onRetry={() => void zip.refetch()}
+          members={state.family?.members ?? []}
+          contents={contents}
+        />
+      )}
+    </div>
   );
 }

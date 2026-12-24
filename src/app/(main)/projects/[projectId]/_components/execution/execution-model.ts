@@ -305,8 +305,6 @@ export interface Situation {
   finished: boolean;
   /** The statuses of the assistant's sessions. */
   sessions: readonly string[];
-  /** Steps held in guided mode. */
-  held: number;
   /** The package is being assembled from this screen. */
   assembling?: boolean;
   /** The independent reviewer is reading the work now. */
@@ -314,7 +312,7 @@ export interface Situation {
 }
 
 /** What is happening, or whose turn it is (calls.md section 5). */
-export function whatNow({ state, phases, finished, sessions, held, assembling, reviewing }: Situation): Now {
+export function whatNow({ state, phases, finished, sessions, assembling, reviewing }: Situation): Now {
   const current = phases?.current ?? "receive";
   const say = (tone: Now["tone"], title: string, detail: string, step: PhaseKey = current): Now => ({
     tone,
@@ -353,7 +351,6 @@ export function whatNow({ state, phases, finished, sessions, held, assembling, r
     return say("yours", "The assistant waits for you", "Open Ask the assistant to approve or reject its proposal.");
   if (sessions.includes("running"))
     return say("working", "The assistant is working", "It reads the results and writes to you when it is done.");
-  if (held > 0) return say("yours", "A step waits for you", "Guided mode: nothing starts until you say so.");
   if (needsRetry(state, "development")) return say("yours", "A run did not finish", "See why, then retry it.", "run");
   if (needsRetry(state, "sealed"))
     return say("yours", "A confirmation run did not finish", "See why, then retry it.", "confirm");
@@ -606,13 +603,4 @@ export function sharedEdges(
 export function fileSize(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
-
-/** The number of files a zip holds, read from its end record; null when it cannot be found. */
-export function zipEntries(bytes: Uint8Array): number | null {
-  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65535); i--) {
-    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06)
-      return bytes[i + 10] | (bytes[i + 11] << 8);
-  }
-  return null;
 }

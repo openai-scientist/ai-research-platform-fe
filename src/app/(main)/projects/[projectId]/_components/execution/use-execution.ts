@@ -11,15 +11,7 @@ import { fetchExecution } from "@/lib/api/services/fetch-execution";
 import { anyRunning } from "./execution-model";
 
 /** Records after which the state or the steps may read differently. */
-const CHANGES = [
-  "execution.",
-  "turn.",
-  "workspace.ready",
-  "workspace.continued",
-  "object.committed",
-  "approval.",
-  "run.finished",
-];
+const CHANGES = ["execution.", "turn.", "object.committed", "approval.", "run.finished"];
 const POLL = 5000;
 
 /** One Execution Run as the server tells it, kept current by the study record with a poll to fall back on. */
@@ -61,11 +53,6 @@ export function useExecution({
     queryFn: ({ signal }) => fetchExecution.contents(projectId, workspaceId, runId, signal),
     enabled: Boolean(family),
   });
-  const held = useQuery({
-    queryKey: [...key, "ready"],
-    queryFn: ({ signal }) => fetchExecution.ready(projectId, workspaceId, runId, signal),
-    enabled: open && Boolean(family),
-  });
 
   const refresh = useCallback(
     () => client.invalidateQueries({ queryKey: ["execution", projectId, workspaceId, runId] }),
@@ -92,5 +79,5 @@ export function useExecution({
     timer.current = window.setTimeout(() => void refresh(), 600);
   });
 
-  return { state, phases, contents, sessions, held, stream, refresh, refreshRun };
+  return { state, phases, contents, sessions, stream, refresh, refreshRun };
 }

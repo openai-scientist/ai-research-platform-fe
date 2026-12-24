@@ -8,6 +8,7 @@ import { useIsMutating, useMutation } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { toast } from "sonner";
 
+import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import { showApiError } from "@/hooks/use-api";
 import { fetchExecution, type PhaseKey } from "@/lib/api/services/fetch-execution";
@@ -15,12 +16,14 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import { designUrl, stageUrl } from "@/lib/projects/project-url";
 
+import { affectTheme } from "../../workspaces/_components/data-studio/affect-theme";
 import { DataStudioSkeleton } from "../../workspaces/_components/data-studio/data-studio";
 import { RunBar } from "../../workspaces/_components/data-studio/run-bar";
 import type { RunDisplay } from "../../workspaces/_components/data-studio/workspace-model";
 import { StudioAside, StudioLayout } from "../../workspaces/_components/studio-layout";
 import { StudioStepPage, StudioSteps } from "../../workspaces/_components/studio-steps";
 import { DesignPanel, PanelBridge, type PanelControls } from "../design/design-frame";
+import type { Actor } from "../design/design-meta";
 import { RunStarter } from "../run-starter";
 import { PulseDot } from "../run-studio/run-bits";
 import { ExecutionAside } from "./execution-aside";
@@ -34,7 +37,7 @@ import {
   whatNow,
   wholeTitle,
 } from "./execution-model";
-import { Note, Panel } from "./step-parts";
+import { ExecutionContextStrip, Note, Panel } from "./step-parts";
 import { ConfirmStep } from "./steps/confirm-step";
 import { PackageStep } from "./steps/package-step";
 import { ReadStep } from "./steps/read-step";
@@ -64,7 +67,7 @@ export function ExecutionStudio({
 }) {
   const open = run.status === "running";
   const canWrite = open && mayWrite;
-  const { state, phases, contents, sessions, held, stream, refresh, refreshRun } = useExecution({
+  const { state, phases, contents, sessions, stream, refresh, refreshRun } = useExecution({
     projectId: project.id,
     workspaceId,
     runId: run.id,
@@ -74,6 +77,7 @@ export function ExecutionStudio({
   const [tab, setTab] = useState("now");
   const panel = useRef<PanelControls | null>(null);
   const draft = useRef("");
+  const gate = useRunAnswerGate();
 
   const assembling = useIsMutating({ mutationKey: ["execution-assemble", run.id] }) > 0;
   const reviewing = open && reviewerReading(stream.records);
@@ -82,32 +86,30 @@ export function ExecutionStudio({
     if (failed) toast.error(failed.message || "Could not load this run.", { id: `execution-load:${run.id}` });
   }, [failed, run.id]);
 
-  const goOn = useMutation({
-    mutationFn: (key: string) => fetchExecution.goOn(project.id, workspaceId, run.id, key),
-    onError: showApiError,
-    onSettled: refresh,
-  });
-
   if (state.isPending || phases.isPending) return <DataStudioSkeleton />;
 
   const stageHref = stageUrl(project, "execution");
   const tag = `#${String(run.number).padStart(3, "0")}`;
   const data = state.data;
   const statuses = sessions.data?.map((s) => s.status) ?? [];
-  const waiting = canWrite ? Object.entries(held.data ?? {}) : [];
   const now = data
     ? whatNow({
         state: data,
         phases: phases.data,
         finished: !open,
         sessions: statuses,
-        held: waiting.length,
         assembling,
         reviewing,
       })
     : null;
   const kept = data ? keptAside(data) : undefined;
   const steps = phases.data && now ? executionSteps({ phases: phases.data, now, aside: kept }) : [];
+  const doneCount = steps.filter((s) => s.status === "done").length;
+  const stepCount = steps.filter((s) => s.status !== "not_applicable").length;
+  let workingActor: Actor | null = null;
+  if (data?.runs.some((r) => r.status === "running")) workingActor = "sandbox";
+  else if (reviewing || assembling) workingActor = "critic";
+  else if (statuses.includes("running")) workingActor = "assistant";
   const active = picked ?? phases.data?.current ?? "receive";
   const show = (step: PhaseKey) => {
     setPicked(step);
@@ -139,6 +141,7 @@ export function ExecutionStudio({
     <div className="fixed inset-0 z-50">
       <StudioLayout
         label={title}
+        style={affectTheme}
         pending={statuses.includes("waiting_approval")}
         header={
           <RunBar
@@ -147,7 +150,6 @@ export function ExecutionStudio({
             status={display}
             galleryHref={stageHref}
             backLabel="Execution"
-            canWrite={canWrite}
             starter={run.started_by && <RunStarter projectId={project.id} starterId={run.started_by} />}
           />
         }
@@ -194,13 +196,16 @@ export function ExecutionStudio({
                   runId={run.id}
                   now={now}
                   onStep={show}
+                  doneCount={doneCount}
+                  stepCount={stepCount}
+                  workingActor={workingActor}
                   facts={facts}
                   records={stream.records}
                   live={stream.live}
                   stream={stream.state}
                   asked={data?.asked.at(-1)?.session_id ?? null}
                   canAsk={canWrite && Boolean(family)}
-                  closed={!open ? "This run is finished: it can be read, not asked." : null}
+                  closed={!open ? "Read-only run history · Finished runs cannot be asked." : null}
                   tab={tab}
                   onTab={setTab}
                   draftRef={draft}
@@ -219,17 +224,13 @@ export function ExecutionStudio({
             purpose={active === "confirm" && kept ? confirmCopy(kept).purpose : STEP_COPY[active].purpose}
             onSelect={show}
           >
-            {!open && <Note>This run is finished. Everything here is read only.</Note>}
-            {waiting.map(([key, text]) => (
-              <Note key={key} tone="warn">
-                <span className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="min-w-0 flex-1 basis-56">{plain(text)}</span>
-                  <Button size="xs" disabled={goOn.isPending} onClick={() => goOn.mutate(key)}>
-                    Go on
-                  </Button>
-                </span>
-              </Note>
-            ))}
+            <ExecutionContextStrip
+              hypothesesCount={family.members.length}
+              rows={contents.data?.data.rows}
+              outcome={contents.data?.data.outcome}
+              kept={kept}
+              finished={!open}
+            />
             {active === "receive" && (
               <ReceiveStep
                 {...props}

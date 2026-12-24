@@ -3,8 +3,11 @@
 import { type RefObject, useEffect, useMemo, useRef } from "react";
 
 import { cn } from "cn";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Clock, Info } from "lucide-react";
 
+import { useRunAnswerGate } from "@/components/run-answer-gate";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import type { StreamState } from "@/hooks/use-workspace-stream";
 import { submitWorkspaceTurn } from "@/hooks/workspace-turn";
@@ -14,13 +17,11 @@ import type { PhaseKey } from "@/lib/api/services/fetch-execution";
 
 import { StudioAgentTabs } from "../../workspaces/_components/studio-layout";
 import { ActorAvatar } from "../design/design-agents";
-import { type AssistantSource, DesignAssistant } from "../design/design-assistant";
+import type { AssistantSource } from "../design/design-assistant";
 import { ACTORS, type Actor } from "../design/design-meta";
 import { activityLines } from "./execution-activity";
+import { ExecutionAssistant } from "./execution-assistant";
 import { type Now, plain, STEP_COPY } from "./execution-model";
-
-const NEXT =
-  "flex w-full flex-col items-start gap-0.5 rounded-xl bg-foreground px-3.5 py-3 text-left text-background outline-none transition-transform hover:-translate-y-px focus-visible:ring-2 focus-visible:ring-ring [&_span]:text-inherit";
 
 /** The words the platform's own turns are shown as: their text is written for the model. */
 const PLATFORM = "[platform]";
@@ -30,11 +31,13 @@ function assistantSource({
   workspaceId,
   runId,
   asked,
+  confirm,
 }: {
   projectId: string;
   workspaceId: string;
   runId: string;
   asked: string | null;
+  confirm(what: string): Promise<boolean>;
 }): AssistantSource {
   const sessions = async () => (await dswAgentChat.listSessions(projectId, workspaceId, undefined, runId)) ?? [];
   return {
@@ -44,7 +47,7 @@ function assistantSource({
       const session =
         all.find((s) => s.id === asked) ??
         all.at(0) ??
-        (await dswAgentChat.openSession(projectId, workspaceId, { mode: null, role: "assistant" }, runId)).data;
+        (await dswAgentChat.openSession(projectId, workspaceId, { role: "assistant" }, runId)).data;
       // a new turn when the session is idle; a message only into a turn that is running
       let turn = session.turn_id;
       await submitWorkspaceTurn({
@@ -68,6 +71,7 @@ function assistantSource({
       return { text, platform: false };
     },
     decide: async (record, approve) => {
+      if (!(await confirm(approve ? "an approval of what the assistant asked for" : "a rejection"))) return false;
       const session = (await sessions()).find((s) => s.turn_id === String(record.payload.turn_id));
       if (!session) throw new Error("This request no longer waits for you.");
       await dswAgentChat.decideApprovals(
@@ -83,9 +87,9 @@ function assistantSource({
       const args = (record.payload.arguments ?? {}) as Record<string, unknown>;
       return plain([args.what, args.why ?? record.payload.why].filter((v) => typeof v === "string").join(" "));
     },
-    title: "Ask about this run",
-    help: "It reads the plan and the results, and can run exploratory analyses. It never changes the locked plan.",
-    placeholder: "Ask about this run…",
+    title: "Execution assistant",
+    help: "Ask about the locked plan, metrics, or results. It can run exploratory analyses and never changes the locked plan.",
+    placeholder: "Ask about this run: explains results, never changes the locked plan…",
     suggestions: [
       "What do these results mean, in plain words?",
       "What can I not conclude from this run?",
@@ -94,27 +98,67 @@ function assistantSource({
   };
 }
 
-const TEAM: Actor[] = ["you", "platform", "sandbox", "assistant", "critic"];
+const TEAM: Actor[] = ["you", "sandbox", "assistant", "critic", "platform"];
 
-/** Who took part and the last thing each did, as the Design studio lists its team. */
-function Roster({ records }: { records: StudyRecordItem[] }) {
+/** Who took part and the last thing each did, styled like HSW's StudioRoster. */
+function Roster({ records, now, workingActor }: { records: StudyRecordItem[]; now: Now; workingActor: Actor | null }) {
   const last = new Map(activityLines(records).map((line) => [line.actor, line.text]));
   return (
-    <ul className="flex flex-col">
-      {TEAM.map((actor) => (
-        <li key={actor} className="grid grid-cols-[32px_minmax(0,1fr)] items-start gap-2.5 rounded-xl px-2.5 py-2">
-          <span className="mt-0.5 grid size-8 place-items-center">
-            <ActorAvatar actor={actor} />
-          </span>
-          <span className="min-w-0">
-            <span className="block font-medium text-[13px]">{ACTORS[actor].name}</span>
-            <span className="line-clamp-1 text-muted-foreground text-xs leading-snug">
-              {last.get(actor) ?? "Not started"}
-            </span>
-          </span>
-        </li>
-      ))}
-    </ul>
+    <div className="flex flex-col gap-1.5">
+      <p className="px-1 font-medium text-[11px] text-muted-foreground">Team status</p>
+      <ul className="flex flex-col gap-1 rounded-xl border border-border/70 bg-background p-1.5 shadow-2xs">
+        {TEAM.map((actor) => {
+          const isYouTurn = actor === "you" && now.tone === "yours";
+          const isWorking = actor === workingActor;
+          let badge: { label: string; cls: string } | null = null;
+          if (isYouTurn) {
+            badge = {
+              label: "Your turn",
+              cls: "border-amber-500/30 bg-amber-500/12 text-amber-800 dark:text-amber-300",
+            };
+          } else if (isWorking) {
+            badge = {
+              label: actor === "critic" ? "Reviewing" : "Running",
+              cls: "border-sky-500/30 bg-sky-500/12 text-sky-800 dark:text-sky-300",
+            };
+          }
+
+          let subtitle = last.get(actor) ?? (actor === "you" ? "No decision pending" : "Not started");
+          if (isYouTurn) subtitle = now.detail;
+          else if (isWorking) subtitle = now.title;
+          return (
+            <li
+              key={actor}
+              className={cn(
+                "grid grid-cols-[28px_minmax(0,1fr)] items-start gap-2.5 rounded-lg px-2 py-1.5 transition-colors",
+                isYouTurn && "bg-amber-500/[0.08]",
+                isWorking && "bg-sky-500/[0.08]",
+              )}
+            >
+              <span className="mt-0.5 grid size-7 place-items-center">
+                <ActorAvatar actor={actor} size="md" />
+              </span>
+              <span className="min-w-0">
+                <span className="flex items-center justify-between gap-2">
+                  <span className="truncate font-medium text-[12.5px] text-foreground">{ACTORS[actor].name}</span>
+                  {badge && (
+                    <span
+                      className={cn(
+                        "inline-flex shrink-0 items-center rounded-full border px-1.5 py-px font-semibold text-[10px]",
+                        badge.cls,
+                      )}
+                    >
+                      {badge.label}
+                    </span>
+                  )}
+                </span>
+                <span className="line-clamp-1 text-[11.5px] text-muted-foreground leading-snug">{subtitle}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
@@ -127,21 +171,21 @@ function Activity({ records }: { records: StudyRecordItem[] }) {
   }, [last]);
   if (!items.length)
     return (
-      <p className="text-muted-foreground text-xs">
+      <p className="px-1 py-2 text-muted-foreground text-xs leading-relaxed">
         Nothing recorded yet. Every step appears here the moment it is written to the study record.
       </p>
     );
   return (
-    <ol className="flex flex-col gap-3">
+    <ol className="divide-y divide-border/60">
       {items.map((item) => (
-        <li key={item.seq} className="grid grid-cols-[auto_1fr] gap-2.5 text-xs">
-          <ActorAvatar actor={item.actor} size="sm" />
+        <li key={item.seq} className="grid grid-cols-[auto_1fr] gap-2.5 py-2.5 text-xs">
+          <ActorAvatar actor={item.actor} size="sm" className="mt-0.5" />
           <div className="min-w-0 [overflow-wrap:anywhere]">
             <b className={cn("font-semibold", ACTORS[item.actor].text)}>{ACTORS[item.actor].name}</b>
-            <time className="ml-1.5 text-[10.5px] text-muted-foreground tabular-nums" dateTime={item.at}>
+            <time className="ml-1.5 font-mono text-[10.5px] text-muted-foreground tabular-nums" dateTime={item.at}>
               {new Date(item.at).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
             </time>
-            <p className="mt-px leading-relaxed">{item.text}</p>
+            <p className="mt-0.5 text-foreground/90 leading-relaxed">{item.text}</p>
           </div>
         </li>
       ))}
@@ -156,6 +200,9 @@ export function ExecutionAside({
   runId,
   now,
   onStep,
+  doneCount,
+  stepCount,
+  workingActor,
   facts,
   records,
   live,
@@ -172,6 +219,9 @@ export function ExecutionAside({
   runId: string;
   now: Now;
   onStep(step: PhaseKey): void;
+  doneCount: number;
+  stepCount: number;
+  workingActor: Actor | null;
   facts: [label: string, value: string][];
   records: StudyRecordItem[];
   live: Record<string, StreamDelta & { full: string }>;
@@ -185,49 +235,181 @@ export function ExecutionAside({
   onTab(tab: string): void;
   draftRef: RefObject<string>;
 }) {
+  const { confirm } = useRunAnswerGate();
   const source = useMemo(
-    () => assistantSource({ projectId, workspaceId, runId, asked }),
-    [projectId, workspaceId, runId, asked],
+    () => assistantSource({ projectId, workspaceId, runId, asked, confirm }),
+    [projectId, workspaceId, runId, asked, confirm],
   );
   const count = activityLines(records).length;
   const decided = new Set(records.filter((r) => r.kind === "approval.decided").map((r) => r.payload.call_id));
-  const approvals = records.some((r) => r.kind === "approval.requested" && !decided.has(r.payload.call_id));
+  const approvalCount = records.filter(
+    (r) => r.kind === "approval.requested" && !decided.has(r.payload.call_id),
+  ).length;
+  const approvals = approvalCount > 0;
+  const pendingCount = approvalCount + (now.tone === "yours" && !approvals ? 1 : 0);
   const copy = STEP_COPY[now.step];
+  const progressPct = stepCount > 0 ? Math.min(100, Math.round((doneCount / stepCount) * 100)) : 0;
+
+  const openPending = () => {
+    if (approvals && canAsk) onTab("chat");
+    else onStep(now.step);
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Tabs value={tab} onValueChange={onTab} className="flex min-h-0 flex-1 flex-col gap-0">
         <StudioAgentTabs pendingNow={now.tone === "yours"} count={count} pendingChat={canAsk && approvals} />
         <TabsContent value="now" className="min-h-0 flex-1 overflow-y-auto">
-          <div className="flex flex-col gap-4 p-3">
-            <button type="button" onClick={() => onStep(now.step)} className={NEXT}>
-              <span className="font-medium text-sm">{now.title}</span>
-              <span className="text-xs leading-relaxed opacity-80">{now.detail}</span>
-              <span className="mt-1.5 flex w-full items-center justify-between gap-2 text-xs">
-                {copy.label}
-                <ArrowRight className="size-4" aria-hidden />
+          <div className="flex flex-col gap-3 p-3">
+            {/* Top status card — matches HSW WorkspaceTimeline Now tab */}
+            {now.tone === "done" && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3.5 py-2.5 text-emerald-900 text-xs dark:text-emerald-200">
+                <Check className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                <div className="min-w-0">
+                  <p className="font-semibold leading-snug">{now.title}</p>
+                  <p className="mt-0.5 leading-relaxed opacity-85">{now.detail}</p>
+                </div>
+              </div>
+            )}
+
+            {now.tone === "waiting" && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-border/80 bg-background px-3.5 py-2.5 text-xs">
+                <Clock className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <div className="min-w-0">
+                  <p className="font-semibold text-foreground leading-snug">{now.title}</p>
+                  <p className="mt-0.5 text-muted-foreground leading-relaxed">{now.detail}</p>
+                </div>
+              </div>
+            )}
+
+            {(now.tone === "yours" || now.tone === "working") && (
+              <button
+                type="button"
+                onClick={openPending}
+                className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl bg-foreground px-3.5 py-3 text-left text-background shadow-sm outline-none transition-[transform,opacity] hover:opacity-95 focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.99]"
+              >
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className="flex items-center gap-1.5 font-medium text-[11px] text-background/70">
+                    <span
+                      className={cn(
+                        "size-1.5 shrink-0 rounded-full",
+                        now.tone === "yours" ? "bg-amber-400" : "bg-sky-400",
+                      )}
+                      aria-hidden
+                    />
+                    <span className="truncate">
+                      {now.tone === "yours" ? "Next for you" : "Current step"} · {copy.label}
+                    </span>
+                  </span>
+                  <span className="font-semibold text-sm tracking-tight">{now.title}</span>
+                  <span className="line-clamp-2 text-[11.5px] text-background/75 leading-snug">{now.detail}</span>
+                </span>
+                <span
+                  aria-hidden
+                  className="grid size-7 shrink-0 place-items-center rounded-full bg-background/12 transition-transform group-hover:translate-x-0.5"
+                >
+                  <ArrowRight className="size-3.5" />
+                </span>
+              </button>
+            )}
+
+            {stream !== "live" && now.tone !== "done" && (
+              <span
+                role="status"
+                className="flex items-center gap-2 rounded-lg border border-amber-500/25 bg-amber-500/8 px-3 py-1.5 text-amber-900 text-xs dark:text-amber-200"
+              >
+                <Spinner className="size-3" />
+                Reconnecting…
               </span>
-            </button>
-            <Roster records={records} />
-            {facts.length > 0 && (
-              <dl className="grid grid-cols-3 gap-2 px-1">
-                {facts.map(([label, value]) => (
-                  <div key={label} className="flex min-w-0 flex-col rounded-xl bg-muted/50 px-3 py-2">
-                    <dd className="truncate font-semibold text-sm tabular-nums" title={value}>
-                      {value}
-                    </dd>
-                    <dt className="text-[11px] text-muted-foreground">{label}</dt>
+            )}
+
+            {/* 3-column progress stats (mirrors HSW Steps done / Pending / Activity) */}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-background px-3 py-2.5 shadow-2xs">
+                <div>
+                  <p className="truncate font-semibold text-base tabular-nums leading-tight">
+                    {stepCount > 0 ? `${doneCount}/${stepCount}` : "—"}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">Steps done</p>
+                </div>
+                {stepCount > 0 && (
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-foreground/75 transition-[width]"
+                      style={{ width: `${progressPct}%` }}
+                    />
                   </div>
-                ))}
-              </dl>
+                )}
+              </div>
+
+              {pendingCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={openPending}
+                  className="flex cursor-pointer flex-col justify-between rounded-xl border border-border/70 bg-background px-3 py-2.5 text-left shadow-2xs transition-colors hover:border-foreground/20 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="truncate font-semibold text-base tabular-nums leading-tight">{pendingCount}</span>
+                  <span className="mt-0.5 text-[11px] text-muted-foreground">Pending</span>
+                </button>
+              ) : (
+                <div className="flex flex-col justify-between rounded-xl border border-border/70 bg-background px-3 py-2.5 shadow-2xs">
+                  <p className="truncate font-semibold text-base tabular-nums leading-tight">0</p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">Pending</p>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onTab("activity")}
+                className="flex cursor-pointer flex-col justify-between rounded-xl border border-border/70 bg-background px-3 py-2.5 text-left shadow-2xs transition-colors hover:border-foreground/20 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span className="truncate font-semibold text-base tabular-nums leading-tight">{count}</span>
+                <span className="mt-0.5 text-[11px] text-muted-foreground">Activity</span>
+              </button>
+            </div>
+
+            <Roster records={records} now={now} workingActor={workingActor} />
+
+            {/* Collapsible Run context (matches HSW Workspace context) */}
+            {facts.length > 0 && (
+              <Collapsible className="group overflow-hidden rounded-xl border border-border/70 bg-background shadow-2xs">
+                <CollapsibleTrigger asChild>
+                  <button
+                    type="button"
+                    className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left font-medium text-foreground text-xs transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Info className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                      <span className="truncate">Run context</span>
+                    </span>
+                    <ChevronDown
+                      className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180"
+                      aria-hidden
+                    />
+                  </button>
+                </CollapsibleTrigger>
+                <CollapsibleContent className="border-border/60 border-t px-3 py-2">
+                  <dl className="divide-y divide-border/60 text-xs">
+                    {facts.map(([label, value]) => (
+                      <div key={label} className="flex items-center justify-between gap-2 py-1.5">
+                        <dt className="text-muted-foreground capitalize">{label}</dt>
+                        <dd className="truncate font-medium font-mono text-foreground tabular-nums" title={value}>
+                          {value}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </CollapsibleContent>
+              </Collapsible>
             )}
           </div>
         </TabsContent>
-        <TabsContent value="activity" className="min-h-0 flex-1 overflow-y-auto p-3">
+        <TabsContent value="activity" className="min-h-0 flex-1 overflow-y-auto px-3 py-1">
           <Activity records={records} />
         </TabsContent>
         {/* kept mounted, so a question being typed outlives a look at another tab */}
         <TabsContent value="chat" forceMount className="min-h-0 flex-1 data-[state=inactive]:hidden">
-          <DesignAssistant
+          <ExecutionAssistant
             projectId={projectId}
             workspaceId={workspaceId}
             source={source}

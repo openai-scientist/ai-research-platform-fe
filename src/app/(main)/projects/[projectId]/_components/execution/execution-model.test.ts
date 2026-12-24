@@ -32,7 +32,6 @@ import {
   verdict,
   whatNow,
   wholeTitle,
-  zipEntries,
 } from "./execution-model";
 import data from "./execution-samples.json";
 
@@ -42,7 +41,6 @@ const situation = (n: string, extra: Partial<Situation> = {}): Situation => ({
   ...samples[n],
   finished: false,
   sessions: [],
-  held: 0,
   ...extra,
 });
 
@@ -72,7 +70,7 @@ describe("what happens now", () => {
 describe("a run with nothing handed to it", () => {
   it("reads as empty, not as broken", () => {
     const state = fullState({ family: null, note: "Accept a link first." });
-    expect(whatNow({ state, phases: undefined, finished: false, sessions: [], held: 0 })).toMatchObject({
+    expect(whatNow({ state, phases: undefined, finished: false, sessions: [] })).toMatchObject({
       tone: "waiting",
       step: "receive",
     });
@@ -271,14 +269,6 @@ describe("words on screen", () => {
       record(3, "execution.run_done", null),
     ] as never);
     expect(lines.map((l) => l.actor)).toEqual(["critic", "sandbox"]);
-  });
-
-  it("counts the files of a zip from its end record", () => {
-    const end = new Uint8Array(22);
-    end.set([0x50, 0x4b, 0x05, 0x06]);
-    end[10] = 44;
-    expect(zipEntries(end)).toBe(44);
-    expect(zipEntries(new Uint8Array(30))).toBeNull();
   });
 });
 

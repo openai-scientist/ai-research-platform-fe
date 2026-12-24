@@ -9,6 +9,39 @@ export interface IntervalRow {
   high: number | null;
   /** Quieter: a lead or an exploration, not the confirmed finding. */
   faint?: boolean;
+  /** Optional semantic emphasis for verdicts. */
+  tone?: "good" | "bad" | "warn" | "neutral";
+}
+
+function barColors(row: IntervalRow) {
+  if (row.faint && !row.tone) {
+    return {
+      bar: "bg-foreground/40",
+      dot: "bg-foreground/75 ring-2 ring-background",
+    };
+  }
+  switch (row.tone) {
+    case "good":
+      return {
+        bar: row.faint ? "bg-teal-600/65 dark:bg-teal-400/65" : "bg-teal-600 dark:bg-teal-400",
+        dot: "bg-teal-600 ring-2 ring-background dark:bg-teal-400",
+      };
+    case "bad":
+      return {
+        bar: row.faint ? "bg-rose-600/65 dark:bg-rose-400/65" : "bg-rose-600 dark:bg-rose-400",
+        dot: "bg-rose-600 ring-2 ring-background dark:bg-rose-400",
+      };
+    case "warn":
+      return {
+        bar: row.faint ? "bg-amber-500/65 dark:bg-amber-400/65" : "bg-amber-500 dark:bg-amber-400",
+        dot: "bg-amber-500 ring-2 ring-background dark:bg-amber-400",
+      };
+    default:
+      return {
+        bar: "bg-foreground",
+        dot: "bg-foreground ring-2 ring-background",
+      };
+  }
 }
 
 /** Differences with their intervals on one axis, with the zero line and the margin that matters. */
@@ -17,6 +50,7 @@ export function IntervalPlot({
   margin,
   unit,
   edge: shared,
+  higherIsBetter,
 }: {
   rows: IntervalRow[];
   margin?: number | null;
@@ -24,6 +58,8 @@ export function IntervalPlot({
   unit: string;
   /** Half the axis, when several plots are read side by side. */
   edge?: number;
+  /** Optional direction hint so readers know which side of zero favors the compared model. */
+  higherIsBetter?: boolean;
 }) {
   const values = rows.flatMap((r) => [r.estimate, r.low ?? r.estimate, r.high ?? r.estimate]);
   const own = Math.max(...values.map(Math.abs), margin ?? 0) * 1.15;
@@ -36,56 +72,96 @@ export function IntervalPlot({
       return `${r.label}: ${signed(r.estimate)}${range}`;
     })
     .join(". ");
+
+  const axisEdge = Number(edge.toFixed(edge < 1 ? 2 : 1));
+
   return (
-    <figure className="flex min-w-0 flex-col gap-2">
-      <div className="flex flex-col gap-3" role="img" aria-label={summary}>
-        {rows.map((r) => (
-          <div key={r.label} className="flex min-w-0 flex-col gap-1">
-            <div className="flex flex-wrap justify-between gap-x-3 text-xs">
-              <span className={cn("min-w-0", r.faint && "text-muted-foreground")}>{r.label}</span>
-              <span className="shrink-0 font-medium tabular-nums">
-                {signed(r.estimate)}
+    <figure className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/75 bg-muted/20 p-3.5">
+      <div className="flex flex-col gap-3.5" role="img" aria-label={summary}>
+        {rows.map((r) => {
+          const colors = barColors(r);
+          return (
+            <div key={r.label} className="flex min-w-0 flex-col gap-1.5">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs">
+                <span className={cn("min-w-0 font-medium", r.faint ? "text-muted-foreground" : "text-foreground")}>
+                  {r.label}
+                </span>
+                <span className="shrink-0 font-mono font-semibold text-foreground tabular-nums">
+                  {signed(r.estimate)}
+                  {r.low !== null && r.high !== null && (
+                    <span className="ml-1.5 font-normal text-muted-foreground">
+                      [{signed(r.low)}, {signed(r.high)}]
+                    </span>
+                  )}
+                </span>
+              </div>
+
+              <div className="relative h-6 overflow-hidden rounded-lg border border-border/60 bg-background/70">
+                {margin ? (
+                  <span
+                    className="absolute inset-y-0 border-amber-500/80 border-x border-dashed bg-amber-500/12"
+                    style={{ left: at(-margin), width: `${(margin / edge) * 100}%` }}
+                  />
+                ) : null}
+                <span className="absolute inset-y-0 w-px bg-foreground/45" style={{ left: at(0) }} />
                 {r.low !== null && r.high !== null && (
-                  <span className="ml-1 font-normal text-muted-foreground">
-                    ({signed(r.low)} to {signed(r.high)})
-                  </span>
+                  <>
+                    <span
+                      className={cn("absolute top-1/2 h-[3px] -translate-y-1/2 rounded-full", colors.bar)}
+                      style={{ left: at(r.low), width: `${((r.high - r.low) / (2 * edge)) * 100}%` }}
+                    />
+                    <span
+                      className={cn("absolute top-1/2 h-2.5 w-[1.5px] -translate-y-1/2 rounded-full", colors.bar)}
+                      style={{ left: at(r.low) }}
+                    />
+                    <span
+                      className={cn("absolute top-1/2 h-2.5 w-[1.5px] -translate-y-1/2 rounded-full", colors.bar)}
+                      style={{ left: at(r.high) }}
+                    />
+                  </>
                 )}
-              </span>
-            </div>
-            <div className="relative h-5 overflow-hidden rounded-md bg-muted/50">
-              {margin ? (
-                <span
-                  className="absolute inset-y-0 border-amber-500 border-x border-dashed bg-amber-500/10"
-                  style={{ left: at(-margin), width: `${(margin / edge) * 100}%` }}
-                />
-              ) : null}
-              <span className="absolute inset-y-0 w-px bg-foreground/50" style={{ left: at(0) }} />
-              {r.low !== null && r.high !== null && (
                 <span
                   className={cn(
-                    "absolute top-1/2 h-0.5 -translate-y-1/2 rounded-full",
-                    r.faint ? "bg-foreground/35" : "bg-foreground",
+                    "absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full shadow-2xs",
+                    colors.dot,
                   )}
-                  style={{ left: at(r.low), width: `${((r.high - r.low) / (2 * edge)) * 100}%` }}
+                  style={{ left: at(r.estimate) }}
                 />
-              )}
-              <span
-                className={cn(
-                  "absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full",
-                  r.faint ? "bg-foreground/45" : "bg-foreground",
-                )}
-                style={{ left: at(r.estimate) }}
-              />
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
-      <figcaption className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
-        <span>Difference in {unit}. The solid line is no difference.</span>
+
+      <div className="flex items-center justify-between border-border/60 border-t pt-2 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+        <span>
+          −{axisEdge}
+          {higherIsBetter === false && (
+            <span className="ml-1.5 font-sans text-teal-700 dark:text-teal-300">Lower (better)</span>
+          )}
+          {higherIsBetter === true && <span className="ml-1.5 font-sans text-rose-700 dark:text-rose-300">Lower</span>}
+        </span>
+        <span className="font-semibold text-foreground/75">0</span>
+        <span>
+          {higherIsBetter === true && (
+            <span className="mr-1.5 font-sans text-teal-700 dark:text-teal-300">Higher (better)</span>
+          )}
+          {higherIsBetter === false && (
+            <span className="mr-1.5 font-sans text-rose-700 dark:text-rose-300">Higher</span>
+          )}
+          +{axisEdge}
+        </span>
+      </div>
+
+      <figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+        <span>Difference in {unit}. The center line marks zero difference.</span>
         {margin ? (
           <span className="inline-flex items-center gap-1.5">
-            <span className="size-2.5 border border-amber-500 border-dashed bg-amber-500/10" aria-hidden />
-            Within {margin} of it is too small to matter.
+            <span
+              className="size-2.5 rounded-[2px] border border-amber-500 border-dashed bg-amber-500/15"
+              aria-hidden
+            />
+            Shaded zone (±{margin}) is too small to matter.
           </span>
         ) : null}
       </figcaption>

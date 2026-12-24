@@ -304,15 +304,6 @@ export const fetchExecution = {
         signal,
       })
     ).data,
-  /** In guided mode nothing starts by itself: the steps that wait, by key. */
-  ready: (projectId: string, workspaceId: string, runId: string, signal?: AbortSignal) =>
-    data<Record<string, string>>(
-      apiService.get<ApiResult<Record<string, string>>>(scoped(projectId, workspaceId, "/ready", runId), undefined, {
-        signal,
-      }),
-    ),
-  goOn: (projectId: string, workspaceId: string, runId: string, key: string) =>
-    data<unknown>(apiService.post<ApiResult<unknown>>(scoped(projectId, workspaceId, "/continue", runId), { key })),
   streamUrl: (projectId: string, workspaceId: string, runId: string) =>
     scoped(projectId, workspaceId, "/events", runId),
 };
