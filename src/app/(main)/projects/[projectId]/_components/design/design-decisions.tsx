@@ -23,6 +23,7 @@ import type {
   VariableAnswer,
 } from "@/lib/api/services/fetch-design";
 
+import { patchSide, sideColumns } from "./design-groups";
 import { QUESTION_TYPES, words } from "./design-labels";
 
 export interface Draft {
@@ -279,23 +280,10 @@ export function DecisionsStep({
   }
 
   const side = (key: "a" | "b") => {
-    const filter = d.groups?.[key]?.[0] ?? { column: usable[0]?.name ?? "", op: "==" as const, value: "" };
+    const filter = d.groups?.[key]?.[0] ?? { column: "", op: "==" as const, value: "" };
     const label = (key === "a" ? d.groups?.a_label : d.groups?.b_label) ?? "";
-    const update = (patch: Partial<RowFilter>, newLabel?: string) => {
-      const groups = d.groups ?? {
-        a: [{ column: usable[0]?.name ?? "", op: "==" as const, value: "" }],
-        b: [{ column: usable[0]?.name ?? "", op: "==" as const, value: "" }],
-        a_label: "Group A",
-        b_label: "Group B",
-      };
-      set({
-        groups: {
-          ...groups,
-          [key]: [{ ...filter, ...patch }],
-          [`${key}_label`]: newLabel ?? (key === "a" ? groups.a_label : groups.b_label),
-        },
-      });
-    };
+    const update = (patch: Partial<RowFilter>, newLabel?: string) =>
+      set({ groups: patchSide(d.groups, key, patch, newLabel) });
     return (
       <FieldSet className="gap-2">
         <FieldLegend variant="label">{key === "a" ? "Side A" : "Side B"}</FieldLegend>
@@ -313,9 +301,13 @@ export function DecisionsStep({
             disabled={!editable}
             onChange={(e) => update({ column: e.target.value })}
           >
-            {usable.map((c) => (
-              <NativeSelectOption key={c.name} value={c.name}>
-                {c.name}
+            {!filter.column && <NativeSelectOption value="">Choose a column</NativeSelectOption>}
+            {sideColumns(
+              usable.map((c) => c.name),
+              filter.column,
+            ).map((name) => (
+              <NativeSelectOption key={name} value={name}>
+                {name}
               </NativeSelectOption>
             ))}
           </NativeSelect>

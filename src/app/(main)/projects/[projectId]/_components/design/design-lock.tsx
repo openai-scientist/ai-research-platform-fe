@@ -11,7 +11,7 @@ import { useApiQuery } from "@/hooks/use-api";
 import type { Design, HandedExperiment, Protocol, StudyRecordItem } from "@/lib/api/services/fetch-design";
 import { fetchDesign } from "@/lib/api/services/fetch-design";
 
-import { hypothesisBadge, words } from "./design-labels";
+import { critiqueCounts, hypothesisBadge, words } from "./design-labels";
 
 /* Stage 5 as the researcher watches it: the plan submitted, checked, decided by the Project Manager, locked and
    handed on; what Execution receives is shown as Execution will read it. Stage 6 opens on how the plan covers what
@@ -161,14 +161,19 @@ export function LockStream({
   } else if (returned && status === "rejected") {
     decideLine = `Returned ${clock(returned.created_at)}: ${String(returned.payload.reason ?? "")}`;
   }
+  const points = critiqueCounts(design.protocol?.critique?.items ?? []);
+  const unanswered = points.optional - points.optionalAnswered;
+  const answeredLine = unanswered
+    ? `every required critique point answered and the statement signed. ${unanswered} optional ${unanswered === 1 ? "point was" : "points were"} left unanswered.`
+    : "every critique point answered and the statement signed.";
   const steps: { key: string; icon: ReactNode; title: string; line: string; state: State; body?: ReactNode }[] = [
     {
       key: "submit",
       icon: <Send className="size-3.5" aria-hidden />,
       title: "The researcher submits the plan",
       line: submitted
-        ? `Submitted ${clock(proposed?.created_at)}, with every critique point answered and the statement signed.`
-        : "Submit from the review once every point is answered and the statement is written.",
+        ? `Submitted ${clock(proposed?.created_at)}, with ${answeredLine}`
+        : "Submit from the review once every required point is answered and the statement is written.",
       state: submitted ? "done" : "now",
       body:
         !submitted && design.submit_blockers.length > 0 ? (

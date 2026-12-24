@@ -825,6 +825,9 @@ async function data<T>(promise: Promise<{ data: ApiResult<T> }>): Promise<T> {
   return (await promise).data.data;
 }
 
+/** A call that waits for a model to answer: longer than the client's 30 s, within the rewrite proxy's 240 s. */
+export const MODEL_TIMEOUT_MS = 180_000;
+
 const runQuery = (runId: string | undefined) => (runId ? `?run_id=${encodeURIComponent(runId)}` : "");
 
 export const fetchDesign = {
@@ -974,12 +977,24 @@ export const fetchDesign = {
     ),
   /** The critic checks the items marked fixed against the plan as it is now. */
   verifyFixes: (projectId: string, workspaceId: string, designId: string) =>
-    data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/critique/verify`)),
+    data<Design>(
+      apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/critique/verify`, undefined, {
+        timeout: MODEL_TIMEOUT_MS,
+      }),
+    ),
   critique: (projectId: string, workspaceId: string, designId: string) =>
-    data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/critique`)),
+    data<Design>(
+      apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/critique`, undefined, {
+        timeout: MODEL_TIMEOUT_MS,
+      }),
+    ),
   /** The step's agents: the methodologist proposes, the skeptic challenges, code checks. */
   reviewStep: (projectId: string, workspaceId: string, designId: string, step: string) =>
-    data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/steps/${step}/review`)),
+    data<Design>(
+      apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/steps/${step}/review`, undefined, {
+        timeout: MODEL_TIMEOUT_MS,
+      }),
+    ),
   answer: (
     projectId: string,
     workspaceId: string,

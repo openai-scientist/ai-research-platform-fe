@@ -12,6 +12,8 @@ import type {
   RowFilter,
 } from "@/lib/api/services/fetch-design";
 
+import { hypothesisBadge } from "./design-labels";
+
 export const TITLE_MAX = 120;
 
 const COMPARATIVE: readonly QuestionType[] = ["compare_groups", "compare_methods", "ablation", "predict", "forecast"];
@@ -340,13 +342,15 @@ export function designJobs(
   title: string,
 ): DesignJob[] {
   const fields = buildFields(draft, form, chosen);
+  // The family holds only the chosen hypotheses, in the handoff's order, and each design's badge counts in it.
+  const family = draft.fields.hypotheses.filter((h) => chosen.includes(h.id)).map((h) => ({ hypothesis: h.id }));
   return chosen.map((id) => {
     const label = hypothesisLabel(draft, id);
     return {
       hypothesisId: id,
       label,
       body: {
-        title: clampTitle(chosen.length > 1 ? `${label}: ${title.trim()}` : title),
+        title: clampTitle(chosen.length > 1 ? `${hypothesisBadge(id, family)}: ${title.trim()}` : title),
         hypothesis_id: id,
         sha256: draft.sha256,
         fields,

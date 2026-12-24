@@ -159,7 +159,7 @@ export const STAGES: StageMeta[] = [
         key: "review",
         number: "4",
         label: "Independent review",
-        purpose: "Another model reads the plan alone; you answer every point and sign your statement.",
+        purpose: "Another model reads the plan alone; you fix what must be fixed and sign your statement.",
         reads: "Checked plan",
         writes: "Review & statement",
         cast: ["platform", "critic", "you"],
@@ -167,7 +167,7 @@ export const STAGES: StageMeta[] = [
         work: [
           w("platform", "checklist", "Run the checklist", "REFORMS, the analysis plan items and the leakage list"),
           w("critic", "critic", "Read the plan", "Reads only the plan and notes what is weak"),
-          w("you", "answer", "Answer & submit", "Fix or accept each point, write your statement, submit"),
+          w("you", "answer", "Answer & submit", "Fix what is required, write your statement, submit"),
         ],
       },
     ],

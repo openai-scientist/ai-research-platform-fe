@@ -9,7 +9,7 @@ import { motion, useReducedMotion } from "motion/react";
 import type { Decisions, Design, Problem, Protocol, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { AskButton } from "./design-ask";
-import { minutes, words } from "./design-labels";
+import { critiqueCounts, minutes, words } from "./design-labels";
 import { buildsOf } from "./design-stream";
 
 /* How each stage made what it hands on, the way the run's experiment design tells it: a line and counts at the top,
@@ -431,18 +431,18 @@ export function CheckHead({ protocol }: { protocol: Protocol }) {
 
 export function ReviewHead({ protocol }: { protocol: Protocol }) {
   const items = protocol.critique?.items ?? [];
-  const open = items.filter((i) => i.verdict !== "pass" && !i.resolution).length;
-  const answered = items.filter((i) => i.resolution).length;
+  const points = critiqueCounts(items);
+  const toFix = points.required - points.requiredAnswered;
   const critic = items.filter((i) => i.source === "critic").length;
   return (
     <PhaseHead
       title="How the plan was reviewed"
-      line="Code runs the reporting checklists item by item; another model reads only the plan, never the chat, and notes what is weak. You fix each point at its step or accept it as a limit with a reason."
+      line="Code runs the reporting checklists item by item; another model reads only the plan, never the chat, and notes what is weak. A point that must be fixed is fixed at its step; any other may be fixed or accepted as a limit with a reason."
       counts={[
         { label: "Items checked", value: items.length },
         { label: "From the critic", value: critic },
-        { label: "Answered", value: answered },
-        { label: "Still to answer", value: open, tone: open ? "text-amber-700 dark:text-amber-300" : undefined },
+        { label: "Still to fix", value: toFix, tone: toFix ? "text-amber-700 dark:text-amber-300" : undefined },
+        { label: "Optional, open", value: points.optional - points.optionalAnswered },
       ]}
     />
   );

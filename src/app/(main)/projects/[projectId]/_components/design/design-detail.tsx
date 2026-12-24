@@ -35,9 +35,16 @@ import {
 } from "@/hooks/use-design-query";
 import { useWorkspaceStream } from "@/hooks/use-workspace-stream";
 import { designKeys } from "@/lib/api/query-keys";
-import { type AskScreen, type Decisions, type Design, fetchDesign } from "@/lib/api/services/fetch-design";
+import {
+  type AskScreen,
+  type Decisions,
+  type Design,
+  fetchDesign,
+  MODEL_TIMEOUT_MS,
+} from "@/lib/api/services/fetch-design";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import { readOnlyReason, runLabel } from "@/lib/design-runs";
+import { ApiError } from "@/types/api";
 
 import { DataStudioSkeleton } from "../../workspaces/_components/data-studio/data-studio";
 import { StudioAside, StudioLayout, StudioStepHeader } from "../../workspaces/_components/studio-layout";
@@ -53,6 +60,7 @@ import { cleaned, DecisionsStep, type Draft, draftOf, InputsStep } from "./desig
 import { DryRunStep } from "./design-dry-run";
 import { CHECKLIST_LEGEND, ChecklistMap, Figure } from "./design-figures";
 import { DesignBackLink, DesignBar, DesignPanel, PanelBridge, type PanelControls } from "./design-frame";
+import { groupsMissingColumn } from "./design-groups";
 import { designUrl, NO_RUN } from "./design-links";
 import { LockStream, SapCoverage } from "./design-lock";
 import { type DesignView, firstOpen, locked, STEPS, type StepState, stageOf, stepMeta } from "./design-meta";
@@ -60,6 +68,7 @@ import { PlanPaper } from "./design-paper";
 import { CheckHead, DraftHead, ImproveHead, improveEntries, ReviewHead, Timeline } from "./design-phases";
 import { ValidationStep } from "./design-plan";
 import { FamilyCard } from "./design-reading";
+import { savedDespiteLoss } from "./design-recover";
 import { DiagnosisScene, RobustnessScene } from "./design-scenes";
 import { DesignSidebar } from "./design-sidebar";
 import { decisionWaits, designSteps, stepTurn, type Turn, type Viewer } from "./design-steps";
@@ -405,21 +414,40 @@ function DesignWorkspace({
     scroller.current?.scrollTo({ top: 0 });
   }, [view]);
 
-  const decide = useDesignChange(projectId, workspaceId, design.id, (v: Draft) =>
-    fetchDesign.putDecisions(projectId, workspaceId, design.id, {
+  const decide = useDesignChange(projectId, workspaceId, design.id, async (v: Draft) => {
+    if (groupsMissingColumn(v.decisions.groups))
+      throw new ApiError(0, "DECISIONS_INCOMPLETE", "Choose the column of both sides before saving.");
+    return fetchDesign.putDecisions(projectId, workspaceId, design.id, {
       decisions: cleaned(v.decisions),
       base_seq: design.base_seq,
       accepted: v.accepted,
-    }),
-  );
+    });
+  });
   const deviate = useDesignChange(projectId, workspaceId, design.id, (v: Design["deviations"]) =>
     fetchDesign.putDeviations(projectId, workspaceId, design.id, v, design.base_seq),
   );
   const state = useDesignChange(projectId, workspaceId, design.id, (text: string) =>
     fetchDesign.putStatement(projectId, workspaceId, design.id, text, design.base_seq),
   );
+  /** A critic's call is saved by the backend even when its answer is lost on the way: read the design again. */
+  const fromCritic = (call: () => Promise<Design>, saved: (now: Design) => boolean) =>
+    savedDespiteLoss({
+      call,
+      saved,
+      read: () =>
+        queryClient.fetchQuery({
+          queryKey: designKeys.detail(projectId, workspaceId, design.id),
+          queryFn: () => fetchDesign.get(projectId, workspaceId, design.id),
+          staleTime: 0,
+        }),
+      onLost: () => toast.info("Connection interrupted", { description: `Waiting for the critic on ${name}.` }),
+      windowMs: MODEL_TIMEOUT_MS,
+    });
   const critique = useDesignChange(projectId, workspaceId, design.id, () =>
-    fetchDesign.critique(projectId, workspaceId, design.id),
+    fromCritic(
+      () => fetchDesign.critique(projectId, workspaceId, design.id),
+      (now) => now.critique.runs > 0,
+    ),
   );
   const answer = useDesignChange(
     projectId,
@@ -436,7 +464,13 @@ function DesignWorkspace({
     fetchDesign.reviewStep(projectId, workspaceId, design.id, step),
   );
   const verify = useDesignChange(projectId, workspaceId, design.id, () =>
-    fetchDesign.verifyFixes(projectId, workspaceId, design.id),
+    fromCritic(
+      () => fetchDesign.verifyFixes(projectId, workspaceId, design.id),
+      (now) =>
+        (now.protocol?.critique?.items ?? [])
+          .filter((i) => i.source === "critic" && i.resolution === "fixed")
+          .every((i) => now.fix_checks?.[i.id]),
+    ),
   );
   const submit = useDesignChange(projectId, workspaceId, design.id, () =>
     fetchDesign.submit(projectId, workspaceId, design.id),
@@ -963,7 +997,7 @@ function DesignWorkspace({
                   <Figure
                     n={9}
                     title="The review, item by item: REFORMS, the analysis plan items, the leakage checklist and the critic."
-                    caption="Every square is one item. Each one that does not pass is fixed at its step, or accepted as a limit with a reason."
+                    caption="Every square is one item. One that does not pass is fixed at its step, or, unless it must be fixed, accepted as a limit with a reason."
                     legend={CHECKLIST_LEGEND}
                   >
                     <ChecklistMap items={protocol.critique.items} />

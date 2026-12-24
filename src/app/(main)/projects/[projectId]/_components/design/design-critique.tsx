@@ -15,12 +15,16 @@ import { Textarea } from "@/components/ui/textarea";
 import type { CritiqueItem, Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { PulseDot } from "../run-studio/run-bits";
-import { words } from "./design-labels";
+import { critiqueCounts, words } from "./design-labels";
 
 const STATE_WORDS: Record<string, { label: string; dot: string; text: string }> = {
   blocking: { label: "Must be fixed", dot: "bg-rose-500", text: "text-rose-700 dark:text-rose-300" },
-  fix: { label: "Fix it, or accept it as a limit", dot: "bg-rose-400", text: "text-rose-700 dark:text-rose-300" },
-  limit: { label: "Answer it", dot: "bg-amber-500", text: "text-amber-800 dark:text-amber-300" },
+  fix: {
+    label: "Optional: fix it, or accept it as a limit",
+    dot: "bg-rose-400",
+    text: "text-rose-700 dark:text-rose-300",
+  },
+  limit: { label: "Optional: answer it", dot: "bg-amber-500", text: "text-amber-800 dark:text-amber-300" },
   done: { label: "Answered", dot: "bg-emerald-500", text: "text-emerald-700 dark:text-emerald-400" },
 };
 
@@ -226,7 +230,7 @@ export function CritiqueStep({
   const [statement, setStatement] = useState(design.statement ?? "");
   const items = (critique?.items ?? []).filter((i) => i.verdict !== "pass");
   const passed = (critique?.items ?? []).filter((i) => i.verdict === "pass");
-  const handled = items.filter((i) => i.resolution !== null).length;
+  const counts = critiqueCounts(items);
   const unchecked = items.filter(
     (i) => i.source === "critic" && i.resolution === "fixed" && !design.fix_checks?.[i.id],
   ).length;
@@ -267,15 +271,24 @@ export function CritiqueStep({
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="font-medium">What the review found</h3>
             <span className="text-muted-foreground text-sm">
-              {handled} of {items.length} answered
+              {counts.required
+                ? `${counts.requiredAnswered} of ${counts.required} required points answered`
+                : "No point is required"}
+              {counts.optional > 0 && ` · ${counts.optionalAnswered} of ${counts.optional} optional answered`}
             </span>
           </div>
-          <Progress value={(handled / items.length) * 100} aria-label="Critique items answered" />
+          {counts.required > 0 && (
+            <Progress
+              value={(counts.requiredAnswered / counts.required) * 100}
+              aria-label="Required critique points answered"
+            />
+          )}
           {editable && onVerify && unchecked > 0 && (
             <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-500/[0.08] px-4 py-3 text-sm ring-1 ring-amber-500/30">
               <span className="min-w-0 flex-1">
                 {unchecked} fix{unchecked === 1 ? "" : "es"} wait for the critic: a fix counts once the critic, reading
-                the plan as it is now, finds the plan addresses it.
+                the plan as it is now, finds the plan addresses it. A check holds only for the plan exactly as the
+                critic read it, so any change to the plan, however small, asks for a new one.
               </span>
               <Button size="sm" disabled={verifying} onClick={onVerify}>
                 {verifying ? <Spinner data-icon="inline-start" /> : <ShieldCheck data-icon="inline-start" />}

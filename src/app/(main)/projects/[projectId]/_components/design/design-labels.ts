@@ -1,4 +1,4 @@
-import type { DesignStatus, DesignStep, QuestionType } from "@/lib/api/services/fetch-design";
+import type { CritiqueItem, DesignStatus, DesignStep, QuestionType } from "@/lib/api/services/fetch-design";
 
 export const QUESTION_TYPES: Record<QuestionType, { label: string; hint: string }> = {
   compare_groups: { label: "Compare two groups", hint: "Is the outcome different between two groups?" },
@@ -124,4 +124,20 @@ export function hypothesisBadge(id: unknown, family?: readonly { hypothesis: str
   if (id.length <= 8) return id;
   const at = family?.findIndex((member) => member.hypothesis === id) ?? -1;
   return at < 0 ? null : `H${at + 1}`;
+}
+
+/**
+ * The points of a review that did not pass. Only a blocking one holds up the submission (the backend's
+ * `critique_problems`), and only by being fixed; the others may be answered or left.
+ */
+export function critiqueCounts(items: readonly Pick<CritiqueItem, "verdict" | "blocking" | "resolution">[]) {
+  const open = items.filter((i) => i.verdict !== "pass");
+  const required = open.filter((i) => i.blocking);
+  const optional = open.filter((i) => !i.blocking);
+  return {
+    required: required.length,
+    requiredAnswered: required.filter((i) => i.resolution === "fixed").length,
+    optional: optional.length,
+    optionalAnswered: optional.filter((i) => i.resolution !== null).length,
+  };
 }

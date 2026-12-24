@@ -95,6 +95,22 @@ describe("the create body", () => {
     expect(jobs[1].body.title).toHaveLength(120);
   });
 
+  it("numbers titles among the chosen hypotheses, also when a failed one is retried", async () => {
+    const C = "hypothesis-cccccccccccccccc";
+    const three = structuredClone(draft);
+    three.hypotheses.push({ ...three.hypotheses[0], id: C });
+    three.fields.hypotheses.push(hypothesis(C));
+    const jobs = designJobs(three, initialForm(three), [A, C], "Grades");
+    expect(jobs.map((j) => j.body.title)).toEqual(["H1: Grades", "H2: Grades"]);
+    // the dialog still names them by their place in the handoff
+    expect(jobs.map((j) => j.label)).toEqual(["H1", "H3"]);
+
+    const done = new Map([[A, "design-a"]]);
+    const create = vi.fn(async (job: (typeof jobs)[number]) => job.body.title);
+    await createInOrder(designJobs(three, initialForm(three), [A, C], "Grades"), done, create);
+    expect(done.get(C)).toBe("H2: Grades");
+  });
+
   it("omits empty optional values and keeps a typed prediction", () => {
     const empty = edited({ prediction: "  ", horizon: "" });
     empty.intendedUse = " ";
