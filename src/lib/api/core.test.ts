@@ -228,6 +228,49 @@ describe("session API client", () => {
     }
   });
 
+  describe("the run of a design page", () => {
+    const design = "/projects/p/workspaces/w/design/designs/d";
+    const at = (search: string) => vi.stubGlobal("window", { location: { pathname: "/projects/p/design/d", search } });
+    const sent = () => adapter.mock.calls.at(-1)?.[0].params;
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("goes with the design and session calls of the project", async () => {
+      at("?runId=r");
+      api.setCsrfToken("csrf");
+      await api.get(design);
+      expect(sent()).toEqual({ run_id: "r" });
+      await api.post("/projects/p/workspaces/w/sessions", {});
+      expect(sent()).toEqual({ run_id: "r" });
+      await api.post(`${design}/submit`);
+      expect(sent()).toEqual({ run_id: "r" });
+    });
+
+    it("leaves other calls and other projects alone", async () => {
+      at("?runId=r");
+      for (const url of ["/projects/p/workspaces", "/projects/p/workspaces/w/runs", "/projects/p/history"]) {
+        await api.get(url);
+        expect(sent()).toBeUndefined();
+      }
+      await api.get("/projects/other/workspaces/w/design/designs/d");
+      expect(sent()).toBeUndefined();
+    });
+
+    it("keeps a run the caller named", async () => {
+      at("?runId=r");
+      await api.get(design, { run_id: "mine" });
+      expect(sent()).toEqual({ run_id: "mine" });
+    });
+
+    it("sends none with reads only", async () => {
+      at("?runId=none");
+      api.setCsrfToken("csrf");
+      await api.get(design);
+      expect(sent()).toEqual({ run_id: "none" });
+      await api.post(`${design}/submit`);
+      expect(sent()).toBeUndefined();
+    });
+  });
+
   describe("a run that closes under a request", () => {
     const url = "/projects/p/workspaces/w/data/progress?run_id=r";
     let said: MockInstance;

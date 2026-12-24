@@ -11,7 +11,7 @@ import { useApiQuery } from "@/hooks/use-api";
 import type { Design, HandedExperiment, Protocol, StudyRecordItem } from "@/lib/api/services/fetch-design";
 import { fetchDesign } from "@/lib/api/services/fetch-design";
 
-import { words } from "./design-labels";
+import { hypothesisBadge, words } from "./design-labels";
 
 /* Stage 5 as the researcher watches it: the plan submitted, checked, decided by the Project Manager, locked and
    handed on; what Execution receives is shown as Execution will read it. Stage 6 opens on how the plan covers what
@@ -84,7 +84,11 @@ function HandedOn({ projectId, workspaceId, design }: { projectId: string; works
               const w = programWords(x);
               return (
                 <tr key={x.experiment_id} className="border-b align-top last:border-0">
-                  <td className="py-2 pr-3 font-medium">{x.hypothesis_ids.join(", ")}</td>
+                  <td className="py-2 pr-3 font-medium">
+                    {x.hypothesis_ids
+                      .map((id) => hypothesisBadge(id, design.family?.members) ?? "Hypothesis")
+                      .join(", ")}
+                  </td>
                   <td className="py-2 pr-3">{w.what}</td>
                   <td className="py-2 pr-3">{w.group}</td>
                   <td className="py-2 pr-3">

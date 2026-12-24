@@ -1,11 +1,16 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "next/navigation";
 
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { NO_RUN } from "@/app/(main)/projects/[projectId]/_components/design/design-links";
 import { designKeys } from "@/lib/api/query-keys";
 import { type Design, fetchDesign, type WorkspaceItem } from "@/lib/api/services/fetch-design";
+import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
+import { mergeDesigns, type ProjectDesign } from "@/lib/design-runs";
 
-import { useApiMutation, useApiQuery } from "./use-api";
+import { shouldRetryApiQuery, useApiErrorToast, useApiMutation, useApiQuery } from "./use-api";
 
 /** The project's Workspaces: the design screens need the design one and the data ones it can pin. */
 export function useProjectWorkspacesQuery(projectId: string) {
@@ -27,12 +32,56 @@ export function useDesignStandardQuery(projectId: string, workspaceId: string | 
   );
 }
 
-export function useDesignListQuery(projectId: string, workspaceId: string | undefined) {
-  return useApiQuery(
-    designKeys.list(projectId, workspaceId ?? ""),
-    (signal) => fetchDesign.list(projectId, workspaceId ?? "", signal),
-    { enabled: Boolean(workspaceId) },
+/** The runs of the design workspace, the newest first. */
+export function useDesignRunsQuery(projectId: string, workspaceId: string | undefined) {
+  const query = useQuery({
+    queryKey: ["stage-history", projectId],
+    queryFn: ({ signal }) => stageRuns.history(projectId, signal),
+    enabled: typeof window !== "undefined" && Boolean(workspaceId),
+    retry: shouldRetryApiQuery,
+    refetchInterval: 30_000,
+  });
+  useApiErrorToast(["stage-history", projectId], query.error);
+  const runs: StageRun[] = (query.data?.data ?? []).filter(
+    (run) => run.workspace.kind === "design" && run.workspace.id === workspaceId,
   );
+  return { runs, isPending: query.isPending, isFetching: query.isFetching, isError: query.isError, query };
+}
+
+/**
+ * Every design of the project: the backend reads one run at a time, so each run's list is read by
+ * itself, plus the designs made outside any run. One run that cannot be read hides only its own.
+ */
+export function useProjectDesignsQuery(projectId: string, workspaceId: string | undefined) {
+  const history = useDesignRunsQuery(projectId, workspaceId);
+  // should the runs not load, what was made outside them is still shown
+  const scopes: (StageRun | null)[] = history.isPending ? [] : [...history.runs, null];
+  const lists = useQueries({
+    queries: scopes.map((run) => ({
+      queryKey: [...designKeys.list(projectId, workspaceId ?? ""), run?.id ?? NO_RUN],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        fetchDesign.list(projectId, workspaceId ?? "", run?.id ?? NO_RUN, signal),
+      enabled: typeof window !== "undefined" && Boolean(workspaceId),
+      retry: shouldRetryApiQuery,
+    })),
+  });
+  // one toast, whichever run failed first
+  useApiErrorToast(designKeys.list(projectId, workspaceId ?? ""), lists.find((l) => l.error)?.error ?? null);
+  const designs: ProjectDesign[] = mergeDesigns(scopes.map((run, i) => ({ run, designs: lists[i]?.data })));
+  return {
+    designs,
+    runs: history.runs,
+    runsFailed: history.isError,
+    /** The runs whose designs could not be read. */
+    failedRuns: new Set(scopes.flatMap((run, i) => (run && lists[i]?.isError ? [run.id] : []))),
+    isPending: history.isPending || lists.some((l) => l.isPending),
+    isFetching: history.isFetching || lists.some((l) => l.isFetching),
+    isError: lists.length > 0 && lists.every((l) => l.isError),
+    refetch: async () => {
+      await history.query.refetch();
+      await Promise.all(lists.map((l) => l.refetch()));
+    },
+  };
 }
 
 /** One design. While a dry run is running it is read again every few seconds until its result is written. */
@@ -90,18 +139,21 @@ export function useAssignmentsQuery(projectId: string, workspaceId: string | und
   );
 }
 
-export function useCompareQuery(projectId: string, workspaceId: string, a: string, b: string) {
+/** Two designs of the same run (``none``: both made outside any run). */
+export function useCompareQuery(projectId: string, workspaceId: string, runId: string, a: string, b: string) {
   return useApiQuery(
     designKeys.compare(projectId, workspaceId, a, b),
-    (signal) => fetchDesign.compare(projectId, workspaceId, a, b, signal),
+    (signal) => fetchDesign.compare(projectId, workspaceId, runId, a, b, signal),
     { enabled: Boolean(a && b && a !== b) },
   );
 }
 
 /** The family of hypotheses a design was made with: each with its design as it stands, and how they combine. */
 export function useFamilyQuery(projectId: string, workspaceId: string, key: string | undefined) {
+  // two runs may hold designs of the same input: each run's family is its own
+  const runId = useSearchParams().get("runId") ?? NO_RUN;
   return useApiQuery(
-    designKeys.family(projectId, workspaceId, key ?? ""),
+    [...designKeys.family(projectId, workspaceId, key ?? ""), runId],
     () => fetchDesign.family(projectId, workspaceId, key ?? ""),
     { enabled: Boolean(key) },
   );

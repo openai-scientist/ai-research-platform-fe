@@ -7,10 +7,19 @@ import { motion, useReducedMotion } from "motion/react";
 
 import type { StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { ACTORS, type Actor } from "./design-meta";
+import { ACTORS, type Actor, STEPS } from "./design-meta";
 
 /** Where an agent's pointer goes: the first of its targets the screen shows (a `data-cursor` value). */
 export type CursorAim = { actor: Actor; targets: string[] };
+
+/** The shared steps list and panel tabs carry no `data-cursor`, so those two anchors are found by their labels. */
+function selectorOf(target: string): string {
+  const own = `[data-cursor="${CSS.escape(target)}"]`;
+  if (target === "ask-tab") return `${own}, [role="tab"][id$="-trigger-chat"]`;
+  const step = STEPS.find((s) => `step:${s.key}` === target);
+  if (!step) return own;
+  return `nav[aria-label="Steps of the design"] button[aria-label^="${CSS.escape(step.label)}, "]`;
+}
 
 /**
  * An actor's pointer, like a collaborator's cursor in a shared doc, as the run shows its agents: it glides to the
@@ -35,7 +44,7 @@ function Pointer({
     const find = () =>
       key
         .split("|")
-        .map((t) => host.querySelector<HTMLElement>(`[data-cursor="${CSS.escape(t)}"]`))
+        .map((t) => host.querySelector<HTMLElement>(selectorOf(t)))
         .find((el) => el && el.getClientRects().length > 0) ?? null;
     const measure = () => {
       const el = find();

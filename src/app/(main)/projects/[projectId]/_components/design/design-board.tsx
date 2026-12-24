@@ -9,7 +9,7 @@ import { motion, useReducedMotion } from "motion/react";
 import type { Design, Protocol } from "@/lib/api/services/fetch-design";
 
 import { AnimatedNumber } from "../run-studio/animated-number";
-import { words } from "./design-labels";
+import { hypothesisBadge, words } from "./design-labels";
 import { FigurePlanList, ReadingsTable } from "./design-reading";
 
 /* The plan as one board, the way the run's experiment design shows it: a strip of facts, which rows the test reads,
@@ -46,9 +46,8 @@ function missingPower(method: string): string {
   return method === "pending" ? "after the dry run" : "set a margin";
 }
 
-function hypothesisId(design: Design): string {
-  const id = design.question.hypothesis?.id;
-  return typeof id === "string" ? id : "H";
+function badgeOf(design: Design): string | null {
+  return hypothesisBadge(design.question.hypothesis?.id, design.family?.members);
 }
 
 /* ---- the strip of facts -------------------------------------------------------------------------------------- */
@@ -78,37 +77,39 @@ export function PlanFacts({ design, protocol }: { design: Design; protocol: Prot
   const rows =
     s?.rows_used ?? (s?.part === "exploration_rows" ? s.rows_total - (design.data.sealed_rows ?? 0) : s?.rows_total);
   const g = protocol.diagnosis;
+  const badge = badgeOf(design);
+  const level = protocol.level === "confirmation" ? "Confirmatory" : "Exploratory";
+  // by the width of the middle column, which the side panels narrow
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-      <Tile
-        dark
-        label="Hypothesis"
-        value={hypothesisId(design)}
-        note={protocol.level === "confirmation" ? "Confirmatory" : "Exploratory"}
-      />
-      <Tile
-        label="Method"
-        value={method}
-        note={protocol.matrix.length > 1 ? `${protocol.matrix.length} configurations` : undefined}
-      />
-      <Tile
-        label="Verdict rule"
-        value={a.rule.sesoi != null ? `±${a.rule.sesoi}` : "Sign only"}
-        note={
-          a.comparisons > 1 ? `${a.comparisons} comparisons, ${words(a.multiplicity).toLowerCase()}` : "one comparison"
-        }
-      />
-      <Tile
-        label="Rows tested"
-        value={rows != null ? <AnimatedNumber value={rows} /> : "–"}
-        note={s?.part === "sealed_part" ? "sealed until Execution" : (s?.split ?? undefined)}
-      />
-      <Tile label="Extra analyses" value={kept} note="re-test the result another way" />
-      <Tile
-        label="Power at the margin"
-        value={g?.power_at_sesoi != null ? pct(g.power_at_sesoi) : "–"}
-        note={powerNote(g)}
-      />
+    <div className="@container">
+      <div className="grid grid-cols-2 gap-3 @lg:grid-cols-3 @4xl:grid-cols-6">
+        <Tile dark label="Hypothesis" value={badge ?? level} note={badge ? level : undefined} />
+        <Tile
+          label="Method"
+          value={method}
+          note={protocol.matrix.length > 1 ? `${protocol.matrix.length} configurations` : undefined}
+        />
+        <Tile
+          label="Verdict rule"
+          value={a.rule.sesoi != null ? `±${a.rule.sesoi}` : "Sign only"}
+          note={
+            a.comparisons > 1
+              ? `${a.comparisons} comparisons, ${words(a.multiplicity).toLowerCase()}`
+              : "one comparison"
+          }
+        />
+        <Tile
+          label="Rows tested"
+          value={rows != null ? <AnimatedNumber value={rows} /> : "–"}
+          note={s?.part === "sealed_part" ? "sealed until Execution" : (s?.split ?? undefined)}
+        />
+        <Tile label="Extra analyses" value={kept} note="re-test the result another way" />
+        <Tile
+          label="Power at the margin"
+          value={g?.power_at_sesoi != null ? pct(g.power_at_sesoi) : "–"}
+          note={powerNote(g)}
+        />
+      </div>
     </div>
   );
 }
@@ -354,13 +355,18 @@ function PowerBar({ protocol }: { protocol: Protocol }) {
 }
 
 export function HypothesisCard({ design, protocol }: { design: Design; protocol: Protocol }) {
+  const badge = badgeOf(design);
   return (
     <section className="overflow-hidden rounded-2xl bg-card ring-1 ring-foreground/10">
       <header className="flex items-start gap-3 border-b px-4 py-3.5 sm:px-5">
-        <span className="grid h-6 min-w-6 place-items-center rounded-md bg-foreground px-1.5 font-semibold text-background text-xs">
-          {hypothesisId(design)}
-        </span>
-        <p className="min-w-0 flex-1 font-medium text-[15px] leading-snug">{design.question.text}</p>
+        {badge && (
+          <span className="grid h-6 min-w-6 place-items-center rounded-md bg-foreground px-1.5 font-semibold text-background text-xs">
+            {badge}
+          </span>
+        )}
+        <p className="font-(family-name:--font-lora) min-w-0 flex-1 font-normal text-[15px] leading-snug">
+          {design.question.text}
+        </p>
         <span
           className={cn(
             "shrink-0 rounded-full px-2.5 py-0.5 text-xs",

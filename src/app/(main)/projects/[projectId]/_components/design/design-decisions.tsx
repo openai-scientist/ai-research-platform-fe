@@ -66,6 +66,12 @@ export function cleaned(d: Decisions): Decisions {
   if (d.sesoi_source?.trim()) out.sesoi_source = d.sesoi_source.trim();
   if (d.forecast != null && !Number.isNaN(d.forecast)) out.forecast = d.forecast;
   if (d.forks_off?.length) out.forks_off = d.forks_off;
+  // saving replaces every decision, so one left out here would be lost
+  if (d.feature_sets?.length) out.feature_sets = d.feature_sets;
+  if (d.missing_mechanism) out.missing_mechanism = d.missing_mechanism;
+  if (d.missing_reason?.trim()) out.missing_reason = d.missing_reason.trim();
+  const subgroups = (d.subgroups ?? []).filter((x) => x.column && x.reason.trim().length >= 3);
+  if (subgroups.length) out.subgroups = subgroups;
   return out;
 }
 

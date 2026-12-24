@@ -55,7 +55,7 @@ export function Figure({
       <div className="overflow-hidden rounded-2xl bg-card ring-1 ring-foreground/10">{children}</div>
       <figcaption className="flex flex-col gap-1.5 px-1">
         <span className="flex items-start justify-between gap-3">
-          <span className="font-serif text-[15px] leading-snug">
+          <span data-caption className="font-(family-name:--font-lora) font-normal text-[15px] leading-snug">
             <span className="font-semibold">Figure {n}.</span> {title}
           </span>
           <AskButton

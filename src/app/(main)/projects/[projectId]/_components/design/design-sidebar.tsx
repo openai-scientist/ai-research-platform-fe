@@ -1,142 +1,73 @@
 "use client";
 
-import type { ReactNode } from "react";
-
-import { cn } from "cn";
-import { Check, Lock } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
+import { FlaskConical } from "lucide-react";
 
 import type { Design } from "@/lib/api/services/fetch-design";
+import type { StageRun } from "@/lib/api/services/stage-runs";
 
-import { type DesignView, locked, STAGES, type StepState, stepState } from "./design-meta";
+import { StudioSteps } from "../../workspaces/_components/studio-steps";
+import { PulseDot } from "../run-studio/run-bits";
+import { QUESTION_TYPES } from "./design-labels";
+import type { DesignView } from "./design-meta";
+import { designSteps, type Viewer } from "./design-steps";
 
-/* The steps as one vertical rail: a node per step on a single line, the line filled as far as the work is done, the
-   current step marked by a pill that slides to it. Each step says one thing under its name: what you must do now, or
-   what it hands on. */
-
-const NODE: Record<StepState | "you", string> = {
-  done: "bg-foreground text-background ring-foreground",
-  running: "bg-sky-500 text-white ring-sky-500",
-  open: "bg-background text-foreground ring-foreground/40",
-  gate: "bg-amber-500 text-white ring-amber-500",
-  you: "bg-amber-500 text-white ring-amber-500",
-  waiting: "bg-background text-muted-foreground ring-border",
+const RUN_DOT: Record<string, string> = {
+  running: "bg-sky-500",
+  completed: "bg-emerald-500",
+  failed: "bg-rose-500",
 };
 
 export function DesignSidebar({
   design,
   view,
   onView,
+  run,
+  outside,
+  viewer,
 }: {
   design: Design;
   view: DesignView;
   onView(view: DesignView): void;
+  run: StageRun | undefined;
+  /** The design was made outside any run. */
+  outside: boolean;
+  viewer: Viewer;
 }) {
-  const still = useReducedMotion();
-  const steps = STAGES.flatMap((s) => s.steps);
-  const states = new Map(steps.map((s) => [s.key, stepState(design, s.key)]));
-  const done = steps.filter((s) => states.get(s.key) === "done").length;
-  const lastDone = steps.reduce((at, s, i) => (states.get(s.key) === "done" ? i : at), -1);
-  let index = 0;
+  const type = QUESTION_TYPES[design.question.question_type].label;
   return (
-    <nav aria-label="Steps of the design" className="flex min-h-0 flex-col overflow-y-auto px-3 pt-5 pb-6">
-      <div className="mb-5 flex items-end justify-between px-2">
-        <div>
-          <span className="font-semibold text-3xl tabular-nums tracking-tight">{done}</span>
-          <span className="text-muted-foreground text-sm tabular-nums"> / {steps.length}</span>
+    <nav aria-label="Steps of the design" className="flex min-h-0 w-[15.5rem] flex-1 flex-col bg-sidebar">
+      <div className="flex shrink-0 flex-col gap-1.5 border-border/70 border-b px-2 pt-2.5 pb-2.5">
+        <div className="flex items-center gap-2 px-1.5 py-1">
+          <span className="grid size-7 shrink-0 place-items-center rounded-md border border-teal-700/25 bg-teal-500/10 text-teal-800 dark:border-teal-400/30 dark:text-teal-300">
+            <FlaskConical aria-hidden className="size-3.5" />
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col">
+            <b className="truncate font-semibold text-[13px] leading-tight" title={design.title}>
+              {design.title}
+            </b>
+            <span className="truncate text-[11px] text-muted-foreground">
+              {type} · Standard {design.protocol?.standard ?? "–"}
+            </span>
+          </span>
         </div>
-        <span className="pb-1 text-muted-foreground text-xs">steps done</span>
+        <p
+          className="line-clamp-3 break-words px-1.5 text-[11px] text-muted-foreground leading-snug"
+          title={design.question.text}
+        >
+          {design.question.text}
+        </p>
+        {outside && <p className="px-2 py-1 text-muted-foreground text-xs">Made outside a run</p>}
+        {run && (
+          <div className="flex items-center gap-1.5 px-2 py-1 text-xs">
+            <PulseDot className={RUN_DOT[run.status] ?? "bg-muted-foreground"} pulse={run.status === "running"} />
+            <span className="font-mono text-muted-foreground">#{String(run.number).padStart(3, "0")}</span>
+            <span className="min-w-0 flex-1 truncate font-medium">{run.title}</span>
+          </div>
+        )}
       </div>
-      {STAGES.map((stage) => (
-        <section key={stage.key} className="flex flex-col">
-          <h3 className="mt-3 mb-1 px-2 text-[11px] text-muted-foreground">{stage.label}</h3>
-          <ol className="flex flex-col">
-            {stage.steps.map((step) => {
-              const i = index++;
-              const state = states.get(step.key) ?? "waiting";
-              const shut = locked(design, step.key);
-              const needsYou = !shut && (state === "gate" || (state === "open" && step.waitsFor === "you"));
-              const on = step.key === view;
-              const filled = i < lastDone;
-              let note = step.writes;
-              if (shut) note = "Locked until the step before is done";
-              else if (needsYou) note = step.waitsFor === "pm" ? "Waiting for the Project Manager" : "Your turn";
-              else if (state === "running") note = "Working…";
-              let mark: ReactNode = step.number;
-              if (state === "done") mark = <Check className="size-3.5" strokeWidth={3} aria-hidden />;
-              else if (shut) mark = <Lock className="size-3" aria-hidden />;
-              let node: keyof typeof NODE = state;
-              if (shut) node = "waiting";
-              else if (needsYou) node = "you";
-              return (
-                <li key={step.key} className="relative">
-                  {i < steps.length - 1 && (
-                    <span
-                      aria-hidden
-                      className={cn(
-                        "absolute top-8 bottom-[-6px] left-[23px] w-[2px] rounded-full",
-                        filled ? "bg-foreground" : "bg-border",
-                      )}
-                    />
-                  )}
-                  <button
-                    type="button"
-                    data-cursor={`step:${step.key}`}
-                    aria-current={on ? "step" : undefined}
-                    disabled={shut}
-                    onClick={() => onView(step.key)}
-                    className="relative grid w-full grid-cols-[32px_minmax(0,1fr)] items-center gap-2.5 rounded-xl px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-55"
-                  >
-                    {on && (
-                      <motion.span
-                        layoutId="design-step-active"
-                        className="absolute inset-0 rounded-xl bg-foreground/[0.07]"
-                        transition={still ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 36 }}
-                      />
-                    )}
-                    <span
-                      className={cn(
-                        "relative z-10 grid size-7 place-items-center justify-self-center rounded-full font-semibold text-[11px] tabular-nums ring-2 transition-transform",
-                        NODE[node],
-                        on && "scale-110",
-                      )}
-                    >
-                      {mark}
-                      {state === "running" && !still && (
-                        <motion.span
-                          aria-hidden
-                          className="absolute inset-0 rounded-full ring-2 ring-sky-500"
-                          animate={{ scale: [1, 1.45], opacity: [0.7, 0] }}
-                          transition={{ duration: 1.4, repeat: Number.POSITIVE_INFINITY }}
-                        />
-                      )}
-                    </span>
-                    <span className="relative min-w-0">
-                      <span
-                        className={cn(
-                          "block truncate text-[13.5px] leading-5",
-                          on ? "font-semibold" : "font-medium",
-                          state === "waiting" && !on && "text-muted-foreground",
-                        )}
-                      >
-                        {step.label}
-                      </span>
-                      <span
-                        className={cn(
-                          "block truncate text-[11.5px] leading-4",
-                          needsYou ? "font-medium text-amber-700 dark:text-amber-300" : "text-muted-foreground",
-                        )}
-                      >
-                        {note}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
-      ))}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <StudioSteps foldable compact steps={designSteps(design, viewer)} active={view} onSelect={onView} />
+      </div>
     </nav>
   );
 }

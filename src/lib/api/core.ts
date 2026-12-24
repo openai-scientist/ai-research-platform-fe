@@ -101,28 +101,41 @@ function extractResponseErrorFields(
 
 const WORKSPACE_WIDE_SEGMENTS = new Set(["runs", "inputs", "skills", "exposures", "events", "configuration"]);
 
+/** Which workspace calls the page in the address bar binds to its `?runId=`, or null. */
+function studioRunPath(pathname: string): { projectId: string; workspaceId: string | null } | null {
+  const workspace = /^\/projects\/([^/]+)\/workspaces\/([^/]+)$/.exec(pathname);
+  if (workspace) return { projectId: workspace[1], workspaceId: workspace[2] };
+  // one design: its page names the run, not the workspace
+  const design = /^\/projects\/([^/]+)\/design\/[^/]+$/.exec(pathname);
+  return design ? { projectId: design[1], workspaceId: null } : null;
+}
+
 /**
- * When viewing a live studio run (`/projects/{pid}/workspaces/{wid}?runId={rid}`),
- * automatically attaches `run_id` to workspace-scoped API calls targeting that same
- * workspace unless the caller already specified `run_id` or hits a workspace-wide route.
+ * When viewing a live studio run (`/projects/{pid}/workspaces/{wid}?runId={rid}`) or a design
+ * (`/projects/{pid}/design/{designId}?runId={rid}`), automatically attaches `run_id` to the
+ * workspace-scoped API calls of that page unless the caller already specified `run_id` or hits a
+ * workspace-wide route. A design page binds only the design and session routes. `runId=none`
+ * (made outside any run) is sent with reads only.
  */
 function injectStudioRunScope(config: AxiosRequestConfig): void {
   if (typeof window === "undefined" || !window.location) return;
-  const pathMatch = /^\/projects\/([^/]+)\/workspaces\/([^/]+)$/.exec(window.location.pathname);
-  if (!pathMatch) return;
+  const page = studioRunPath(window.location.pathname);
+  if (!page) return;
   const runId = new URLSearchParams(window.location.search).get("runId");
   if (!runId) return;
 
-  const [, activeProjectId, activeWorkspaceId] = pathMatch;
   const rawUrl = config.url ?? "";
   const [pathnameOnly, queryPart] = rawUrl.split("?");
-  const prefix = `/projects/${activeProjectId}/workspaces/${activeWorkspaceId}/`;
-  if (!pathnameOnly.startsWith(prefix)) return;
+  const call = /^\/projects\/([^/]+)\/workspaces\/([^/]+)\/(.+)$/.exec(pathnameOnly);
+  if (!call || call[1] !== page.projectId) return;
+  if (page.workspaceId !== null && call[2] !== page.workspaceId) return;
 
-  const rest = pathnameOnly.slice(prefix.length).split("/").filter(Boolean);
+  const rest = call[3].split("/").filter(Boolean);
   if (rest.length === 0 || WORKSPACE_WIDE_SEGMENTS.has(rest[0])) return;
+  if (page.workspaceId === null && rest[0] !== "design" && rest[0] !== "sessions") return;
   const method = (config.method ?? "get").toUpperCase();
   if (method === "GET" && rest.length === 2 && rest[0] === "data" && rest[1] === "schema") return;
+  if (runId === "none" && method !== "GET") return;
 
   const existingQuery = queryPart ? new URLSearchParams(queryPart) : null;
   const existingParams =

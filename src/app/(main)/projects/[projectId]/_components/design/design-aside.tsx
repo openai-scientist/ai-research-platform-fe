@@ -1,19 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef } from "react";
 
 import { cn } from "cn";
 import { ArrowRight } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import type { StreamState } from "@/hooks/use-workspace-stream";
 import type { AskScreen, Design, StreamDelta, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
+import { StudioAgentTabs } from "../../workspaces/_components/studio-layout";
 import { TypedLine, WorkOrb } from "../run-studio/run-bits";
 import { ActorAvatar, describe } from "./design-agents";
 import { type Asked, DesignAssistant } from "./design-assistant";
-import { ACTORS, type Actor, actorOf, type DesignView, firstOpen, stepMeta, viewOf } from "./design-meta";
+import { ACTORS, type Actor, actorOf, type DesignView, stepMeta, viewOf } from "./design-meta";
+import { nextStop, type Viewer } from "./design-steps";
 
 const TEAM: Actor[] = ["you", "platform", "sandbox", "assistant", "critic", "pm"];
 
@@ -102,23 +104,21 @@ function Roster({
 }
 
 /** The one thing to do next, as a button that goes there. */
-function NextStop({ design, onView }: { design: Design; onView(view: DesignView): void }) {
-  const next = firstOpen(design);
-  if (design.status === "committed")
-    return <p className="px-2.5 text-muted-foreground text-xs">Locked: Execution runs exactly this plan.</p>;
-  if (design.status === "proposed")
+function NextStop({ design, viewer, onView }: { design: Design; viewer: Viewer; onView(view: DesignView): void }) {
+  const next = nextStop(design, viewer);
+  if (!next) return <p className="px-2.5 text-muted-foreground text-xs">Locked: Execution runs exactly this plan.</p>;
+  if (next.pm)
     return (
-      <button type="button" onClick={() => onView("approve")} className={NEXT}>
-        <span className="text-muted-foreground text-xs">Waiting for</span>
+      <button type="button" onClick={() => onView(next.view)} className={NEXT}>
+        <span className="text-muted-foreground text-xs">{next.lead}</span>
         <span className="font-medium text-sm">The Project Manager</span>
       </button>
     );
-  const target: DesignView = next;
   return (
-    <button type="button" onClick={() => onView(target)} className={NEXT}>
-      <span className="text-muted-foreground text-xs">Next for you</span>
+    <button type="button" onClick={() => onView(next.view)} className={NEXT}>
+      <span className="text-muted-foreground text-xs">{next.lead}</span>
       <span className="flex items-center justify-between gap-2 font-medium text-sm">
-        {stepMeta(target).number}. {stepMeta(target).label}
+        {stepMeta(next.view).number}. {stepMeta(next.view).label}
         <ArrowRight className="size-4" aria-hidden />
       </span>
     </button>
@@ -218,8 +218,14 @@ export function DesignAside({
   stream,
   active,
   canWrite,
+  assistantClosed,
   ask,
   screen,
+  tab,
+  onTab,
+  pendingNow,
+  viewer,
+  draftRef,
 }: {
   projectId: string;
   workspaceId: string;
@@ -231,33 +237,30 @@ export function DesignAside({
   stream: StreamState;
   active: Set<Actor>;
   canWrite: boolean;
+  /** Why the assistant cannot be asked here; null when it can. */
+  assistantClosed: string | null;
   ask?: Asked | null;
   /** What the researcher has on screen now, sent with each question to the assistant. */
   screen?: () => AskScreen;
+  /** Held by the screen: the panel is unmounted while a narrow screen has it closed. */
+  tab: string;
+  onTab(tab: string): void;
+  /** The design waits for this viewer's decision. */
+  pendingNow: boolean;
+  viewer: Viewer;
+  /** The question being typed, kept above the panel. */
+  draftRef: RefObject<string>;
 }) {
-  const [tab, setTab] = useState("now");
-  // a question asked from the page opens the assistant's tab
-  useEffect(() => {
-    if (ask) setTab("ask");
-  }, [ask]);
   const count = records.filter((r) => describe(r)).length;
+  const decided = new Set(records.filter((r) => r.kind === "approval.decided").map((r) => r.payload.call_id));
+  const approvals = records.some((r) => r.kind === "approval.requested" && !decided.has(r.payload.call_id));
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-0">
-        <TabsList variant="line" className="w-full justify-start border-b px-3">
-          <TabsTrigger value="now" className="flex-none">
-            Now
-          </TabsTrigger>
-          <TabsTrigger value="activity" className="flex-none">
-            Activity <span className="font-mono text-[10.5px] text-muted-foreground">{count}</span>
-          </TabsTrigger>
-          <TabsTrigger value="ask" className="flex-none" data-cursor="ask-tab">
-            Ask the assistant
-          </TabsTrigger>
-        </TabsList>
+      <Tabs value={tab} onValueChange={onTab} className="flex min-h-0 flex-1 flex-col gap-0">
+        <StudioAgentTabs pendingNow={pendingNow} count={count} pendingChat={canWrite && approvals} />
         <TabsContent value="now" className="min-h-0 flex-1 overflow-y-auto">
           <div className="flex flex-col gap-4 p-3">
-            <NextStop design={design} onView={onView} />
+            <NextStop design={design} viewer={viewer} onView={onView} />
             <Roster records={records} live={live} active={active} />
             <DataLine design={design} />
           </div>
@@ -265,7 +268,8 @@ export function DesignAside({
         <TabsContent value="activity" className="min-h-0 flex-1 overflow-y-auto p-3">
           <Activity records={records} onView={onView} />
         </TabsContent>
-        <TabsContent value="ask" className="min-h-0 flex-1">
+        {/* kept mounted, so a question being typed outlives a look at another tab */}
+        <TabsContent value="chat" forceMount className="min-h-0 flex-1 data-[state=inactive]:hidden">
           <DesignAssistant
             projectId={projectId}
             workspaceId={workspaceId}
@@ -275,8 +279,10 @@ export function DesignAside({
             live={live}
             stream={stream}
             disabled={!canWrite}
+            closed={assistantClosed}
             pending={ask}
             screen={screen}
+            draftRef={draftRef}
           />
         </TabsContent>
       </Tabs>

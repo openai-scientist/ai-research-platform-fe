@@ -3,6 +3,7 @@
 import { useState } from "react";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
@@ -23,7 +24,8 @@ import {
 } from "@/lib/api/services/fetch-design";
 
 import { AskButton } from "./design-ask";
-import { STATUS, words } from "./design-labels";
+import { hypothesisBadge, STATUS, words } from "./design-labels";
+import { designUrl } from "./design-links";
 
 /* Step 5 written out before any result, as a reader of the plan meets it: how each result will be read (an interval
    drawn against zero and the smallest difference that matters), the figures the report will show, and how the
@@ -325,6 +327,8 @@ export function FigurePlanList({ figures }: { figures: FigurePlan[] }) {
 
 /** The hypotheses handed on with this one, to move between their designs. */
 export function FamilySwitch({ projectId, design }: { projectId: string; design: Design }) {
+  // the hypotheses of one input were designed together, in this design's run
+  const runId = useSearchParams().get("runId");
   const members = design.family?.members ?? [];
   if (members.length < 2) return null;
   const mine = String((design.question.hypothesis as { id?: string } | null)?.id ?? "");
@@ -340,18 +344,13 @@ export function FamilySwitch({ projectId, design }: { projectId: string; design:
         if (on || !m.design_id) {
           return (
             <span key={m.hypothesis} className={cls} title={m.statement} aria-current={on ? "page" : undefined}>
-              {m.hypothesis}
+              {hypothesisBadge(m.hypothesis, members)}
             </span>
           );
         }
         return (
-          <Link
-            key={m.hypothesis}
-            href={`/projects/${projectId}/design/${m.design_id}`}
-            className={cls}
-            title={m.statement}
-          >
-            {m.hypothesis}
+          <Link key={m.hypothesis} href={designUrl(projectId, m.design_id, runId)} className={cls} title={m.statement}>
+            {hypothesisBadge(m.hypothesis, members)}
           </Link>
         );
       })}
@@ -389,6 +388,7 @@ export function FamilyCard({
 }) {
   const key = design.family?.key;
   const query = useFamilyQuery(projectId, workspaceId, key);
+  const runId = useSearchParams().get("runId");
   const queryClient = useQueryClient();
   const family = query.data;
   const [choice, setChoice] = useState<FamilyCombine | null>(null);
@@ -435,7 +435,7 @@ export function FamilyCard({
                 <td className="py-2.5 pr-3">
                   <span className="flex items-start gap-2">
                     <span className="mt-px rounded-md bg-foreground px-1.5 py-0.5 font-semibold text-[11px] text-background">
-                      {h.hypothesis}
+                      {hypothesisBadge(h.hypothesis, family.hypotheses)}
                     </span>
                     <span className="min-w-0">
                       {h.statement}
@@ -452,7 +452,7 @@ export function FamilyCard({
                 <td className="py-2.5">
                   {h.design_id && h.hypothesis !== mine ? (
                     <Link
-                      href={`/projects/${projectId}/design/${h.design_id}`}
+                      href={designUrl(projectId, h.design_id, runId)}
                       className="text-blue-700 underline-offset-2 hover:underline dark:text-blue-300"
                     >
                       {h.status ? STATUS[h.status].label : "Open"}

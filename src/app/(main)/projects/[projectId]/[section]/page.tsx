@@ -46,7 +46,7 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
 
   return (
     <div className="flex flex-col gap-6">
-      {section !== "members" && section !== "connections" && section !== "files" && section !== "settings" && header}
+      {!["members", "connections", "files", "settings", "design"].includes(section) && header}
       <WorkspaceSection
         project={project}
         section={section}

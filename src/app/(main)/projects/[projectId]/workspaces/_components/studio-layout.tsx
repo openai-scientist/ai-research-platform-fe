@@ -187,7 +187,8 @@ export function StudioAside({ children, onReturnFocus }: { children: ReactNode; 
           }}
           side="bottom"
           aria-describedby={undefined}
-          className="h-[85dvh] gap-0 bg-sidebar p-0"
+          // the same variant as the sheet's own `h-auto`, which would win over a plain height
+          className="gap-0 overflow-hidden bg-sidebar p-0 data-[side=bottom]:h-[85dvh]"
         >
           <SheetTitle className="shrink-0 border-b px-4 py-3">Agents and activity</SheetTitle>
           <div className="flex min-h-0 flex-1 flex-col">{children}</div>

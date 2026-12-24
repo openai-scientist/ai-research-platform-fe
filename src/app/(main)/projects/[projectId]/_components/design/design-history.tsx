@@ -22,10 +22,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useApiMutation } from "@/hooks/use-api";
 import { useCompareQuery } from "@/hooks/use-design-query";
 import { designKeys } from "@/lib/api/query-keys";
-import { type DesignListItem, fetchDesign } from "@/lib/api/services/fetch-design";
+import { fetchDesign } from "@/lib/api/services/fetch-design";
 import type { ProjectMemberItem } from "@/lib/api/services/fetch-members";
+import { type ProjectDesign, runLabel } from "@/lib/design-runs";
 
 import { settingWords, words } from "./design-labels";
+import { NO_RUN } from "./design-links";
 
 const FIELD_LABELS: Record<string, string> = {
   sesoi: "Smallest difference that matters",
@@ -81,11 +83,16 @@ export function CompareDialog({
   onOpenChange: (open: boolean) => void;
   projectId: string;
   workspaceId: string;
-  designs: DesignListItem[];
+  /** Each shares its run with at least one other. */
+  designs: ProjectDesign[];
 }) {
   const [a, setA] = useState(designs[0]?.id ?? "");
-  const [b, setB] = useState(designs[1]?.id ?? "");
-  const compare = useCompareQuery(projectId, workspaceId, a, b);
+  const [chosen, setB] = useState("");
+  const run = designs.find((d) => d.id === a)?.run;
+  // the backend reads one run at a time: the second design comes from the run of the first
+  const others = designs.filter((d) => d.id !== a && d.run?.id === run?.id);
+  const b = others.some((d) => d.id === chosen) ? chosen : (others[0]?.id ?? "");
+  const compare = useCompareQuery(projectId, workspaceId, run?.id ?? NO_RUN, a, b);
   const title = (id: string) => designs.find((d) => d.id === id)?.title ?? "";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -99,23 +106,22 @@ export function CompareDialog({
         <div className="grid gap-3 sm:grid-cols-2">
           {(
             [
-              ["compare-a", "First design", a, setA],
-              ["compare-b", "Second design", b, setB],
+              ["compare-a", "First design", a, setA, designs],
+              ["compare-b", "Second design", b, setB, others],
             ] as const
-          ).map(([id, label, value, set]) => (
+          ).map(([id, label, value, set, options]) => (
             <Field key={id} className="gap-1.5">
               <FieldLabel htmlFor={id}>{label}</FieldLabel>
               <NativeSelect id={id} value={value} onChange={(e) => set(e.target.value)}>
-                {designs.map((d) => (
+                {options.map((d) => (
                   <NativeSelectOption key={d.id} value={d.id}>
-                    {d.title} (v{d.version})
+                    {d.title} (v{d.version}){d.run ? ` · ${runLabel(d.run)}` : ""}
                   </NativeSelectOption>
                 ))}
               </NativeSelect>
             </Field>
           ))}
         </div>
-        {a === b && <p className="text-muted-foreground text-sm">Choose two different designs.</p>}
         {compare.isFetching && <Spinner aria-label="Comparing" />}
         {compare.data && compare.data.differences.length === 0 && (
           <p className="text-muted-foreground text-sm">The two designs make the same plan.</p>

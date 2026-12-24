@@ -92,6 +92,8 @@ export interface Decisions {
   sesoi_source?: string | null;
   forecast?: number | null;
   forks_off?: { id: string; reason: string }[];
+  /** Nested sets of columns one model reads, smallest first. */
+  feature_sets?: { id: string; label: string; columns: string[] }[];
   missing_mechanism?: "mcar" | "mar" | "mnar" | null;
   missing_reason?: string | null;
   subgroups?: { column: string; reason: string; direction?: string }[];
@@ -610,6 +612,84 @@ export interface Design {
   } | null;
 }
 
+export type ColumnRole =
+  | "outcome"
+  | "exposure"
+  | "candidate_predictor"
+  | "covariate"
+  | "id"
+  | "time"
+  | "unit_key"
+  | "weight"
+  | "other";
+export type ColumnMeasured = "before_time_zero" | "at_time_zero" | "after_time_zero" | "at_outcome" | "unknown";
+export type Claim = "descriptive" | "associational" | "predictive" | "exploratory";
+export type Direction = "increase" | "decrease" | "differ" | "no_difference" | "none";
+
+/** The fields of the Design Input Standard a handoff draft carries; others are sent back as they came. */
+export interface DraftColumn {
+  name: string;
+  meaning: string;
+  kind: "numeric" | "binary" | "categorical" | "ordinal" | "date" | "text" | "id";
+  role: ColumnRole;
+  measured: ColumnMeasured;
+  [key: string]: unknown;
+}
+
+export interface DraftData {
+  rows: number;
+  unit: string;
+  unit_keys?: string[];
+  one_row_per_unit?: boolean | null;
+  time_order_column?: string | null;
+  dictionary: DraftColumn[];
+  sealed?: { method: string; rows: number; opened: boolean } | null;
+  [key: string]: unknown;
+}
+
+export interface DraftHypothesisFields {
+  id: string;
+  question_type: QuestionType;
+  claim: Claim;
+  population: { text: string; [key: string]: unknown };
+  contrast: {
+    kind: "groups" | "models" | "arms" | "components" | "feature_sets" | "none";
+    text: string;
+    groups?: Decisions["groups"];
+    [key: string]: unknown;
+  };
+  direction: Direction;
+  origin: { kind: "theory" | "literature" | "exploration"; [key: string]: unknown };
+  outcome?: { column: string; positive_class?: unknown; horizon?: string | null } | null;
+  [key: string]: unknown;
+}
+
+export interface HandoffDraft {
+  sha256: string;
+  hypotheses: {
+    id: string;
+    statement: string | null;
+    look: string | null;
+    prediction: string | null;
+    refuted_if: string | null;
+    /** The columns the hypothesis predicts with, and those of them it takes as already known. */
+    predictors?: string[];
+    baseline?: string[];
+  }[];
+  fields: {
+    data: DraftData | null;
+    hypotheses: DraftHypothesisFields[];
+    researcher: { prior_knowledge: string; intended_use?: string; [key: string]: unknown };
+  };
+}
+
+export interface HandoffDesignBody {
+  title: string;
+  hypothesis_id: string;
+  sha256: string;
+  fields: Record<string, unknown>;
+}
+
 export interface DesignListItem {
   id: string;
   title: string;
@@ -662,6 +742,23 @@ export interface Difference {
   field: string;
   a: unknown;
   b: unknown;
+}
+
+/** A design that was submitted at least once, whichever run it is in, and where it stands. */
+export interface DesignReview {
+  id: string;
+  title: string | null;
+  status: DesignStatus;
+  run_id: string | null;
+  run_number: number | null;
+  /** Its run still takes a decision. */
+  open: boolean;
+  submitted_by: string;
+  submitted_at: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  /** The reader is a Project Manager who may approve it now. */
+  can_approve: boolean;
 }
 
 export interface Assignment {
@@ -728,6 +825,8 @@ async function data<T>(promise: Promise<{ data: ApiResult<T> }>): Promise<T> {
   return (await promise).data.data;
 }
 
+const runQuery = (runId: string | undefined) => (runId ? `?run_id=${encodeURIComponent(runId)}` : "");
+
 export const fetchDesign = {
   workspaces: (projectId: string, signal?: AbortSignal) =>
     data<WorkspaceItem[]>(
@@ -741,9 +840,14 @@ export const fetchDesign = {
     data<Standard>(
       apiService.get<ApiResult<Standard>>(`${base(projectId, workspaceId)}/standard`, undefined, { signal }),
     ),
-  list: (projectId: string, workspaceId: string, signal?: AbortSignal) =>
+  /** The designs of one run (``none``: those made outside any run). */
+  list: (projectId: string, workspaceId: string, runId: string, signal?: AbortSignal) =>
     data<DesignListItem[]>(
-      apiService.get<ApiResult<DesignListItem[]>>(`${base(projectId, workspaceId)}/designs`, undefined, { signal }),
+      apiService.get<ApiResult<DesignListItem[]>>(
+        `${base(projectId, workspaceId)}/designs`,
+        { run_id: runId },
+        { signal },
+      ),
     ),
   get: (projectId: string, workspaceId: string, designId: string, signal?: AbortSignal) =>
     data<Design>(apiService.get<ApiResult<Design>>(one(projectId, workspaceId, designId), undefined, { signal })),
@@ -752,12 +856,43 @@ export const fetchDesign = {
     projectId: string,
     workspaceId: string,
     body: { title: string; hypothesis_id: string; input: Record<string, unknown> },
-  ) => data<Design>(apiService.post<ApiResult<Design>>(`${base(projectId, workspaceId)}/designs/from-input`, body)),
+    runId?: string,
+  ) =>
+    data<Design>(
+      apiService.post<ApiResult<Design>>(`${base(projectId, workspaceId)}/designs/from-input${runQuery(runId)}`, body),
+    ),
+  /** The draft of the design fields of each snapshot an accepted Hypothesis handoff hands on. */
+  handoffDraft: (projectId: string, workspaceId: string, linkId: string, signal?: AbortSignal) =>
+    data<HandoffDraft[]>(
+      apiService.get<ApiResult<HandoffDraft[]>>(
+        `${base(projectId, workspaceId)}/handoff/${encodeURIComponent(linkId)}/draft`,
+        // read from the handing-over stage, before a run is chosen
+        { run_id: "none" },
+        { signal },
+      ),
+    ),
+  /** A design of one hypothesis of an accepted handoff, with the fields the researcher reviewed. */
+  createFromHandoff: (
+    projectId: string,
+    workspaceId: string,
+    linkId: string,
+    body: HandoffDesignBody,
+    runId?: string,
+  ) =>
+    data<Design>(
+      apiService.post<ApiResult<Design>>(
+        `${base(projectId, workspaceId)}/handoff/${encodeURIComponent(linkId)}/designs${runQuery(runId)}`,
+        body,
+        // pinning the data reads it: a short timeout would invite a second design
+        { timeout: 600_000 },
+      ),
+    ),
   /** A design for each hypothesis of an input document, read together as one family. */
   createFamilyFromInput: (
     projectId: string,
     workspaceId: string,
     body: { title: string; hypothesis_ids?: string[]; input: Record<string, unknown> },
+    runId?: string,
   ) =>
     data<{
       family: string;
@@ -770,7 +905,7 @@ export const fetchDesign = {
           created: { hypothesis: string; id: string }[];
           refused: { hypothesis: string; message: string }[];
         }>
-      >(`${base(projectId, workspaceId)}/designs/from-input/family`, body),
+      >(`${base(projectId, workspaceId)}/designs/from-input/family${runQuery(runId)}`, body),
     ),
   family: (projectId: string, workspaceId: string, key: string) =>
     data<Family>(
@@ -872,13 +1007,17 @@ export const fetchDesign = {
     ),
   why: (projectId: string, workspaceId: string, designId: string, field: string, signal?: AbortSignal) =>
     data<Why>(apiService.get<ApiResult<Why>>(`${one(projectId, workspaceId, designId)}/why`, { field }, { signal })),
-  compare: (projectId: string, workspaceId: string, a: string, b: string, signal?: AbortSignal) =>
+  compare: (projectId: string, workspaceId: string, runId: string, a: string, b: string, signal?: AbortSignal) =>
     data<{ a: string; b: string; differences: Difference[] }>(
       apiService.get<ApiResult<{ a: string; b: string; differences: Difference[] }>>(
         `${base(projectId, workspaceId)}/designs/${encodeURIComponent(a)}/compare/${encodeURIComponent(b)}`,
-        undefined,
+        { run_id: runId },
         { signal },
       ),
+    ),
+  reviews: (projectId: string, workspaceId: string, signal?: AbortSignal) =>
+    data<DesignReview[]>(
+      apiService.get<ApiResult<DesignReview[]>>(`${base(projectId, workspaceId)}/reviews`, undefined, { signal }),
     ),
   assignments: (projectId: string, workspaceId: string, signal?: AbortSignal) =>
     data<Assignment[]>(

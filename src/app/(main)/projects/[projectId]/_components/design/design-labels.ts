@@ -114,3 +114,14 @@ export function minutes(seconds: number): string {
   if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s`;
   return `${(seconds / 60).toFixed(seconds < 600 ? 1 : 0)} min`;
 }
+
+/**
+ * H1, H2… for a hypothesis. A short id is the document's own label and stays; a long one is numbered by its place
+ * among the design's family members, and has no label when the design came alone.
+ */
+export function hypothesisBadge(id: unknown, family?: readonly { hypothesis: string }[] | null): string | null {
+  if (typeof id !== "string" || !id) return null;
+  if (id.length <= 8) return id;
+  const at = family?.findIndex((member) => member.hypothesis === id) ?? -1;
+  return at < 0 ? null : `H${at + 1}`;
+}

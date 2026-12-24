@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   type AppendMessage,
@@ -300,8 +300,10 @@ export function DesignAssistant({
   live,
   stream,
   disabled,
+  closed,
   pending,
   screen,
+  draftRef,
 }: {
   projectId: string;
   workspaceId: string;
@@ -311,13 +313,18 @@ export function DesignAssistant({
   live: Record<string, StreamDelta & { full: string }>;
   stream: StreamState;
   disabled: boolean;
+  /** Why no question can be asked here (no run to work in), said to the person. */
+  closed?: string | null;
   /** A question asked from elsewhere on the screen, sent once by its id. */
   pending?: Asked | null;
   /** What the researcher has on screen now, sent with each question. */
   screen?: () => AskScreen;
+  /** The unsent question, held by the screen: this panel is unmounted while a narrow screen has it closed. */
+  draftRef: RefObject<string>;
 }) {
   const [sent, setSent] = useState<Sent[]>([]);
   const [sending, setSending] = useState(false);
+  const unasked = disabled || Boolean(closed);
 
   // The conversation about this design is read back from the study record: each turn records the question it was
   // asked, so a reload or another device shows the same thread. A question just sent shows until its record arrives.
@@ -357,7 +364,7 @@ export function DesignAssistant({
   const asked = useRef<number | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: send once per asked question
   useEffect(() => {
-    if (!pending || asked.current === pending.id || disabled) return;
+    if (!pending || asked.current === pending.id || unasked) return;
     asked.current = pending.id;
     void send(pending.text, pending.focus);
   }, [pending?.id]);
@@ -382,10 +389,19 @@ export function DesignAssistant({
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages,
     isRunning: running,
-    isDisabled: disabled,
+    isDisabled: unasked,
     convertMessage: (m) => m,
     onNew,
   });
+
+  // put back what was being typed, never sending it; sending empties the composer, and so the kept text
+  useEffect(() => {
+    const composer = runtime.thread.composer;
+    composer.setText(draftRef.current);
+    return composer.subscribe(() => {
+      draftRef.current = composer.getState().text;
+    });
+  }, [runtime, draftRef]);
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -406,7 +422,7 @@ export function DesignAssistant({
                 </div>
               </div>
               <div className="flex flex-col gap-1.5">
-                {SUGGESTIONS.map((prompt) => (
+                {(closed ? [] : SUGGESTIONS).map((prompt) => (
                   <ThreadPrimitive.Suggestion
                     key={prompt}
                     prompt={prompt}
@@ -427,7 +443,11 @@ export function DesignAssistant({
         </ThreadPrimitive.Viewport>
         <Approvals projectId={projectId} workspaceId={workspaceId} records={records} disabled={disabled} />
         <div className="flex flex-col gap-1.5 border-t p-3">
-          <ComposerPrimitive.Root className="flex items-end gap-2 rounded-xl bg-background p-1.5 ring-1 ring-foreground/10 focus-within:ring-ring">
+          {closed && <p className="text-muted-foreground text-sm">{closed}</p>}
+          <ComposerPrimitive.Root
+            hidden={Boolean(closed)}
+            className="flex items-end gap-2 rounded-xl bg-background p-1.5 ring-1 ring-foreground/10 focus-within:ring-ring"
+          >
             <ComposerPrimitive.Input
               rows={1}
               placeholder={disabled ? "You can read this design only." : "Ask about this design…"}
@@ -440,7 +460,7 @@ export function DesignAssistant({
               <ArrowUp className="size-4" />
             </ComposerPrimitive.Send>
           </ComposerPrimitive.Root>
-          <p className="flex items-center gap-1.5 text-muted-foreground text-xs">
+          <p hidden={Boolean(closed)} className="flex items-center gap-1.5 text-muted-foreground text-xs">
             <PulseDot className={stream === "live" ? "bg-emerald-500" : "bg-amber-500"} pulse={stream === "live"} />
             {stream === "live" ? "Live: the answer streams as it is written" : "Connecting to the live stream…"}
           </p>

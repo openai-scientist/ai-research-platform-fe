@@ -93,6 +93,9 @@ export const designKeys = {
     ["projects", "detail", projectId, "design", workspaceId, "standard"] as const,
   list: (projectId: string, workspaceId: string) =>
     ["projects", "detail", projectId, "design", workspaceId, "list"] as const,
+  /** Under the list, so whatever changes a design reads both again. */
+  reviews: (projectId: string, workspaceId: string) =>
+    ["projects", "detail", projectId, "design", workspaceId, "list", "reviews"] as const,
   detail: (projectId: string, workspaceId: string, designId: string) =>
     ["projects", "detail", projectId, "design", workspaceId, "detail", designId] as const,
   family: (projectId: string, workspaceId: string, key: string) =>

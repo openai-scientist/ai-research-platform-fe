@@ -61,7 +61,7 @@ export function InputsBoard({ design }: { design: Design }) {
             {QUESTION_TYPES[q.question_type].label}
           </Badge>
         </div>
-        <p className="font-heading text-lg leading-snug">{q.text}</p>
+        <p className="font-(family-name:--font-lora) font-normal text-lg leading-snug">{q.text}</p>
         <div className="flex flex-wrap gap-1.5 text-xs">
           <Badge variant="secondary">{FORMED[q.looked] ?? FORMED.unknown}</Badge>
           {q.external && <Badge variant="outline">Typed in by hand, not checked</Badge>}
