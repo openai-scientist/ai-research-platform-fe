@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
-import { usePathname, useSearchParams } from "next/navigation";
-
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
@@ -31,6 +29,7 @@ import {
   type TutorScreenPayload,
   type WorkspaceStreamStatus,
 } from "@/lib/api/services/dsw";
+import { useAddressRunId, useAddressScope } from "@/lib/projects/address-scope";
 import { ApiError } from "@/types/api";
 
 import { submitWorkspaceTurn } from "./workspace-turn";
@@ -240,10 +239,9 @@ export function useWorkspaceAgent({
   inheritWorkspaceMode?: boolean;
 }): WorkspaceAgentController {
   const queryClient = useQueryClient();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const studioPath = `/projects/${encodeURIComponent(projectId)}/workspaces/${encodeURIComponent(workspaceId)}`;
-  const runId = pathname === studioPath ? searchParams.get("runId") : null;
+  const address = useAddressScope();
+  const addressRunId = useAddressRunId();
+  const runId = address?.projectId === projectId && address.workspaceId === workspaceId ? addressRunId : null;
   const sessionScopeKey = runId ? `${workspaceId}:${runId}` : workspaceId;
   const [timeline, dispatch] = useReducer(reducer, INITIAL_TIMELINE_STATE);
   const overrideReservations = useRef(new Map<string, number>());

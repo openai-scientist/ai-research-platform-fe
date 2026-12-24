@@ -1,6 +1,7 @@
 import type { DesignReview } from "@/lib/api/services/fetch-design";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { designUrl } from "@/lib/projects/project-url";
 
-import { designUrl } from "../../../_components/design/design-links";
 import type { InboxItem } from "./use-project-inbox";
 
 /** What a submitted design asks of this person, as a row of Needs you; null when nothing is left to say. */
@@ -21,7 +22,7 @@ export function designInboxItem(
     runTag: review.run_number === null ? "" : `#${String(review.run_number).padStart(3, "0")}`,
     detail: review.title ?? "Untitled design",
     updatedAt: review.decided_at ?? review.submitted_at,
-    href: designUrl(projectId, review.id, review.run_id),
+    href: designUrl(projectRefOf(projectId), review.id, review.run_id),
   };
   const decidedByMe = userId !== null && review.decided_by === userId;
   switch (review.status) {

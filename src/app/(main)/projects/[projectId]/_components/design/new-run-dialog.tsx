@@ -29,12 +29,12 @@ import { designKeys } from "@/lib/api/query-keys";
 import { fetchDesign, type HandoffDraft } from "@/lib/api/services/fetch-design";
 import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 import { isOpenRun, type ProjectDesign, runLabel } from "@/lib/design-runs";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { designUrl, stageUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
 import { WizardStepper } from "../../workspaces/_components/wizard-stepper";
-import { stageUrl } from "../../workspaces/_components/workspace-links";
-import { designUrl } from "./design-links";
 import {
   createInOrder,
   type DraftForm,
@@ -266,7 +266,7 @@ export function NewRunDialog({
     else toast.success("Run started", { description: `${target.title} · ${designsMade}` });
     reset();
     onOpenChange(false);
-    router.push(designUrl(projectId, designId, target.id));
+    router.push(designUrl(projectRefOf(projectId), designId, target.id));
   }
 
   function markField(field: string) {
@@ -481,7 +481,7 @@ export function NewRunDialog({
                       </EmptyHeader>
                       <EmptyContent>
                         <Button asChild variant="outline">
-                          <Link href={stageUrl(projectId, "question")}>Go to Hypothesis</Link>
+                          <Link href={stageUrl(projectRefOf(projectId), "question")}>Go to Hypothesis</Link>
                         </Button>
                       </EmptyContent>
                     </Empty>

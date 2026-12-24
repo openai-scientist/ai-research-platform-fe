@@ -25,9 +25,9 @@ import { designKeys } from "@/lib/api/query-keys";
 import { fetchDesign } from "@/lib/api/services/fetch-design";
 import type { ProjectMemberItem } from "@/lib/api/services/fetch-members";
 import { type ProjectDesign, runLabel } from "@/lib/design-runs";
+import { NO_RUN } from "@/lib/projects/project-url";
 
 import { settingWords, words } from "./design-labels";
-import { NO_RUN } from "./design-links";
 
 const FIELD_LABELS: Record<string, string> = {
   sesoi: "Smallest difference that matters",

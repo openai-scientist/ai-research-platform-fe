@@ -17,8 +17,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { type StudyRecordItem, subscribeWorkspaceEvents } from "@/lib/api/services/dsw";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { type RunDataset, stageRuns } from "@/lib/api/services/stage-runs";
-
-import { stageUrl } from "./workspace-links";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { stageUrl } from "@/lib/projects/project-url";
 
 const numFmt = new Intl.NumberFormat("en-US");
 
@@ -181,7 +181,7 @@ function ActivityFrame({
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-5 px-4 py-6 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button asChild variant="ghost" size="sm" className="-ml-2 text-muted-foreground hover:text-foreground">
-          <Link href={stageUrl(workspace.project_id, workspace.kind)}>
+          <Link href={stageUrl(projectRefOf(workspace.project_id), workspace.kind)}>
             <ArrowLeft data-icon="inline-start" className="size-3.5" />
             Back to stage
           </Link>

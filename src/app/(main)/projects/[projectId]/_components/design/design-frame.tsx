@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import type { Design } from "@/lib/api/services/fetch-design";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import { runLabel } from "@/lib/design-runs";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { stageUrl } from "@/lib/projects/project-url";
 
 import { useStudioPanel } from "../../workspaces/_components/studio-layout";
 import { RunStarter } from "../run-starter";
@@ -35,7 +37,7 @@ export function DesignBackLink({ projectId }: { projectId: string }) {
       size="xs"
       className="h-7 shrink-0 px-1.5 text-muted-foreground text-xs hover:text-foreground"
     >
-      <Link href={`/projects/${projectId}/design`}>
+      <Link href={stageUrl(projectRefOf(projectId), "design")}>
         <ChevronLeft data-icon="inline-start" className="size-3.5" />
         <span className="max-sm:sr-only">Design</span>
       </Link>

@@ -16,11 +16,11 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 import { getProjectAccess } from "@/lib/auth/project-access";
+import { projectUrl, stageUrl } from "@/lib/projects/project-url";
 import { ProjectStatus } from "@/types/enums";
 
 import { ProjectStatusBadge } from "../../_components/project-status-badge";
 import { useProjectInbox } from "../workspaces/_components/data-studio/use-project-inbox";
-import { stageUrl } from "../workspaces/_components/workspace-links";
 import { BudgetUsageCard } from "./budget-usage-card";
 import { ExperimentActivityCard } from "./experiment-activity-card";
 import { GettingStartedCard } from "./getting-started-card";
@@ -47,7 +47,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
     (signal) => fetchWorkspaceSettings.usage(initialProject.id, undefined, signal),
     { enabled: access.canAccessSettings },
   );
-  const baseUrl = `/projects/${project.id}`;
+  const baseUrl = projectUrl(project);
   if (!access.canRead) return null;
   const canWrite = !projectQuery.isError && access.canWrite;
   // A completed project can still take data, but a new run needs it reopened first.
@@ -83,7 +83,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
         )}
         {canWrite && !completed && (
           <Button asChild>
-            <Link prefetch={false} href={stageUrl(project.id, "question")}>
+            <Link prefetch={false} href={stageUrl(project, "question")}>
               <MessageCircleQuestionMark data-icon="inline-start" />
               New research question
             </Link>
@@ -142,7 +142,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
     ),
     pausedRunIds: new Set(inbox.pausedRuns.filter((run) => run.mine).map((run) => run.id)),
   });
-  const runsHref = dashboard.runsHref ?? stageUrl(project.id, "question");
+  const runsHref = dashboard.runsHref ?? stageUrl(project, "question");
   // Runs of the stages have no budget of their own, so there is nothing to show beside the chart.
   const showBudget = dashboard.latestRunBudget !== null;
 

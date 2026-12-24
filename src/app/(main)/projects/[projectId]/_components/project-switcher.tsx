@@ -18,6 +18,7 @@ import {
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
 import type { ProjectSummary } from "@/lib/projects/project-data";
 import { PROJECT_STATUS_LABELS } from "@/lib/projects/project-status";
+import { projectUrl } from "@/lib/projects/project-url";
 import { getInitials } from "@/lib/utils";
 
 import { CreateProjectDialog } from "../../_components/create-project-dialog";
@@ -76,11 +77,7 @@ export function ProjectSwitcher({
 
                   return (
                     <DropdownMenuItem key={project.id} asChild className="gap-2 p-2">
-                      <Link
-                        prefetch={false}
-                        href={`/projects/${project.id}`}
-                        aria-current={isActive ? "page" : undefined}
-                      >
+                      <Link prefetch={false} href={projectUrl(project)} aria-current={isActive ? "page" : undefined}>
                         <div className="flex size-6 shrink-0 items-center justify-center rounded-md border font-medium text-[10px]">
                           {getInitials(project.name)}
                         </div>

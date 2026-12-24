@@ -31,6 +31,7 @@ import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { hswApi, type QuestionPhaseKey, type WorkspaceRunRecord } from "@/lib/api/services/hsw";
 import type { HswStudioSummary } from "@/lib/api/services/hsw/studio-summary";
 import { stageRuns } from "@/lib/api/services/stage-runs";
+import { stageUrl, workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { RunStarter } from "../../../_components/run-starter";
@@ -48,7 +49,6 @@ import { StudioLayout } from "../studio-layout";
 import { type StudioStep, StudioStepPage, StudioSteps } from "../studio-steps";
 import { useStudioLoading } from "../use-studio-loading";
 import { askScreen, questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
-import { stageUrl, workspaceUrl } from "../workspace-links";
 import { adaptHswGate } from "./hsw-gate-adapter";
 import { deriveHswLiveChoreography } from "./hsw-live-choreography";
 import { deriveHswLiveFeed } from "./hsw-live-effects";
@@ -190,7 +190,7 @@ export function QuestionStudio({
   const [selectedHandoffId, setSelectedHandoffId] = useState<string | null>(null);
   const [dataCardDialogOpen, setDataCardDialogOpen] = useState(false);
   const [headerPinDialogOpen, setHeaderPinDialogOpen] = useState(false);
-  const homeHref = workspaceUrl(project.id, workspace.id);
+  const homeHref = workspaceUrl(project, workspace.id);
 
   useEffect(() => {
     const err = studioSummaryQuery.error;
@@ -624,7 +624,7 @@ export function QuestionStudio({
   const activeQueries = [phasesQuery, studioSummaryQuery];
   const loading = useStudioLoading(phasesQuery.isPending, agent);
   const missingQueries = activeQueries.filter((query) => query.isError && !query.data);
-  const galleryHref = stageUrl(project.id, "question");
+  const galleryHref = stageUrl(project, "question");
   const pinnedData = progressQuery.data?.data;
 
   const renderComposer = (mode: string) => {

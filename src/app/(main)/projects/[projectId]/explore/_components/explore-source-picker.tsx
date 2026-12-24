@@ -49,6 +49,8 @@ import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import type { DocumentClassificationType, ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 import { displayFilename } from "@/lib/display-filename";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
 
 import { PackageBadge, ResourceRoleBadge } from "../../_components/dataset-package-badge";
 import { useDatasetVersionPreview } from "../../_components/dataset-sheet-utils";
@@ -1670,7 +1672,7 @@ export function ExploreSourcePicker({
   const hasOfflineDocuments = !papersEnabled && (reviewDocuments.length > 0 || otherDocuments.length > 0);
   const hasAnyDocuments = visiblePapers.length > 0 || reviewDocuments.length > 0 || otherDocuments.length > 0;
   const hasAnySources = sources.length > 0 || (papersEnabled && hasAnyDocuments) || hasOfflineDocuments;
-  const documentsHref = `/projects/${encodeURIComponent(projectId)}/files`;
+  const documentsHref = projectUrl(projectRefOf(projectId), "/files");
 
   return (
     <TooltipProvider>

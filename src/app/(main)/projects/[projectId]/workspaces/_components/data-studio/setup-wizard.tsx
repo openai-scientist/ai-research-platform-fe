@@ -42,6 +42,7 @@ import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { versionColumnCount } from "@/lib/dataset-version-size";
+import { projectUrl } from "@/lib/projects/project-url";
 
 import { useDatasetVersionPreview } from "../../../_components/dataset-sheet-utils";
 import { AddDataDialog, type AddDataTab } from "./add-data-dialog";
@@ -1026,7 +1027,7 @@ export function SetupWizard({
                   </Button>
                 )}
                 <Button asChild size="sm" variant="ghost">
-                  <Link href={`/projects/${project.id}/explore`}>
+                  <Link href={projectUrl(project, "/explore")}>
                     Open in Explore
                     <ArrowUpRight data-icon="inline-end" />
                   </Link>

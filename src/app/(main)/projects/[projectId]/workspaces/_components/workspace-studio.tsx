@@ -14,6 +14,8 @@ import { useWorkspacesQuery } from "@/hooks/use-workspaces-query";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { isWorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import { stageRuns } from "@/lib/api/services/stage-runs";
+import { useAddressRunId } from "@/lib/projects/address-scope";
+import { stageRunUrl, stageUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
 
 import { RunStarter } from "../../_components/run-starter";
 import { DataStudioSkeleton } from "./data-studio/data-studio";
@@ -21,7 +23,6 @@ import { WorkspaceShell } from "./data-studio/workspace-shell";
 import { QuestionStudio } from "./question-studio/question-studio";
 import { useCanWrite } from "./use-can-write";
 import { FrozenRunActivity, LegacyWorkspaceActivity } from "./workspace-activity";
-import { stageUrl, withStageQuery, workspaceUrl } from "./workspace-links";
 
 export function WorkspaceStudio({
   project,
@@ -35,7 +36,7 @@ export function WorkspaceStudio({
   const canWrite = useCanWrite(project);
   const router = useRouter();
   const params = useSearchParams();
-  const runId = params.get("runId");
+  const runId = useAddressRunId();
   const oldView = params.get("view");
   // Run history and the other workspace-wide views live on the stage page, never inside a run's studio.
   const managementView =
@@ -43,7 +44,7 @@ export function WorkspaceStudio({
   const query = useWorkspacesQuery(project.id);
   const workspace = query.data?.find((item) => item.id === workspaceId);
   const kind = workspace && isWorkspaceKind(workspace.kind) ? workspace.kind : null;
-  const stageHref = stageUrl(project.id, kind ?? "data");
+  const stageHref = stageUrl(project, kind ?? "data");
   const approveParam = params.get("approve");
   const managementHref =
     managementView && kind
@@ -107,9 +108,7 @@ export function WorkspaceStudio({
             </EmptyHeader>
             <div className="flex flex-wrap justify-center gap-2">
               <Button asChild>
-                <Link href={`${workspaceUrl(project.id, workspace.id)}?runId=${encodeURIComponent(active.id)}`}>
-                  Open run
-                </Link>
+                <Link href={stageRunUrl(project, active)}>Open run</Link>
               </Button>
               <Button asChild variant="outline">
                 <Link href={stageHref}>Back to stage</Link>
@@ -147,9 +146,7 @@ export function WorkspaceStudio({
                     />
                   </div>
                   <Button asChild size="xs" className="shrink-0">
-                    <Link href={`${workspaceUrl(project.id, workspace.id)}?runId=${encodeURIComponent(item.id)}`}>
-                      Open run
-                    </Link>
+                    <Link href={stageRunUrl(project, item)}>Open run</Link>
                   </Button>
                 </li>
               ))}

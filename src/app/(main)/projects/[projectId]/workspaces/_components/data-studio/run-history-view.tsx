@@ -11,10 +11,11 @@ import { EmptyState } from "@/components/affectui/empty-state-clean";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { DataConstraint } from "@/lib/api/services/dsw";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspacesUrl } from "@/lib/projects/project-url";
 
 import { StatusPill } from "../../../_components/run-studio/run-bits";
 import { StudioAside, useStudioPanel } from "../studio-layout";
-import { workspacesUrl } from "../workspace-links";
 import type { RunItem } from "./dossier-model";
 import { deriveReadinessView } from "./readiness-model";
 import { startedAt } from "./run-adapter";
@@ -560,7 +561,7 @@ export function RunsTable({
   summary: WorkspaceSummary;
   dataset: ReturnType<typeof useWorkspaceDataset>;
 }) {
-  const base = workspacesUrl(projectId);
+  const base = workspacesUrl(projectRefOf(projectId));
   if (summary.runs.length === 0) {
     return (
       <div className="rounded-xl border bg-card p-6">

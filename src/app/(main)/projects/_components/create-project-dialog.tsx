@@ -21,6 +21,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useCreateProjectMutation } from "@/hooks/use-projects-query";
+import { projectUrl } from "@/lib/projects/project-url";
 
 const formSchema = z.object({
   name: z
@@ -60,7 +61,7 @@ export function CreateProjectDialog({
       const result = await createProject.mutateAsync(data);
       toast.success("Project created", { description: data.name });
       handleOpenChange(false);
-      router.push(`/projects/${result.data.id}`);
+      router.push(projectUrl(result.data));
     } catch {
       // The shared mutation hook displays the backend error through Sonner.
     }

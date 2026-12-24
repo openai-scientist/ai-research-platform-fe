@@ -36,6 +36,8 @@ import { dswAgentChat, ensureWorkspaceOpened } from "@/lib/api/services/dsw";
 import { fetchDataAsk, formatJobErrorMessage, jobErrorCode, type SealMethod } from "@/lib/api/services/fetch-data-ask";
 import { type ProjectWorkspace, WORKSPACE_KIND_INFO, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import { versionColumnCount } from "@/lib/dataset-version-size";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { useDatasetVersionPreview } from "../../_components/dataset-sheet-utils";
@@ -48,7 +50,6 @@ import { rememberSeal, saveSetupNote } from "./data-studio/workspace-adapter";
 import { formatCount } from "./data-studio/workspace-model";
 import { DialogPopoverContent } from "./dialog-popover-content";
 import { RowSplitPreview } from "./row-split-preview";
-import { workspaceUrl } from "./workspace-links";
 
 type SetupIntent = "predict" | "explore";
 type SubmitStage = "creating" | "checking" | "sealing" | null;
@@ -228,7 +229,7 @@ export function CreateWorkspaceDialog({
         toast.success("Workspace created", { description: createdWorkspace.name });
         resetForm();
         onOpenChange(false);
-        router.push(workspaceUrl(projectId, createdWorkspace.id));
+        router.push(workspaceUrl(projectRefOf(projectId), createdWorkspace.id));
         return;
       }
 
@@ -308,8 +309,8 @@ export function CreateWorkspaceDialog({
       });
       const destination =
         intent === "predict"
-          ? `${workspaceUrl(projectId, createdWorkspace.id)}?view=run`
-          : workspaceUrl(projectId, createdWorkspace.id);
+          ? `${workspaceUrl(projectRefOf(projectId), createdWorkspace.id)}?view=run`
+          : workspaceUrl(projectRefOf(projectId), createdWorkspace.id);
       resetForm();
       onOpenChange(false);
       router.push(destination);
@@ -326,7 +327,7 @@ export function CreateWorkspaceDialog({
         );
         resetForm();
         onOpenChange(false);
-        router.push(workspaceUrl(projectId, createdWorkspace.id));
+        router.push(workspaceUrl(projectRefOf(projectId), createdWorkspace.id));
       }
     } finally {
       setStage(null);

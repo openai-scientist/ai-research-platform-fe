@@ -11,6 +11,8 @@ import { showConnectionError, useConnectionAccess } from "@/hooks/use-data-conne
 import { collectPages } from "@/lib/api/infinite-pagination";
 import { connectionKeys } from "@/lib/api/query-keys";
 import { type ConnectionItem, fetchDataConnections } from "@/lib/api/services/fetch-data-connections";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import {
@@ -165,7 +167,8 @@ export function useGoogleConnectionCallback(
         toast.success("Google connection reauthorized. You can import or refresh data again.");
         // Google always comes back to the connections page: return to where Reconnect was pressed.
         const back = request.returnTo;
-        if (back?.startsWith(`/projects/${projectId}/`) && back !== window.location.pathname) router.push(back);
+        if (back?.startsWith(projectUrl(projectRefOf(projectId), "/")) && back !== window.location.pathname)
+          router.push(back);
       } catch (error) {
         const restart =
           error instanceof ApiError &&

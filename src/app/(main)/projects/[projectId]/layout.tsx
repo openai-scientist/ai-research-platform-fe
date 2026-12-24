@@ -8,6 +8,7 @@ import { cn } from "cn";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { canCreateProject } from "@/lib/auth/auth-config";
+import { RememberProjectRefs } from "@/lib/projects/remember-project-refs";
 import { getAuthenticatedUser } from "@/server/auth";
 import { getWorkspaceProject, getWorkspaceProjects } from "@/server/projects";
 import { getPreference } from "@/server/server-actions";
@@ -28,7 +29,7 @@ export default async function Layout({
   const defaultOpen = cookieStore.get("sidebar_state")?.value !== "false";
   const { projectId } = await params;
   const [user, variant, collapsible] = await Promise.all([
-    getAuthenticatedUser(projectId),
+    getAuthenticatedUser(),
     getPreference("sidebar_variant"),
     getPreference("sidebar_collapsible"),
   ]);
@@ -48,6 +49,7 @@ export default async function Layout({
         } as React.CSSProperties
       }
     >
+      <RememberProjectRefs projects={[project, ...projects].map(({ id, slug }) => ({ id, slug }))} />
       <RememberLastProject projectId={project.id} userId={user.id} />
       <RunWorkspaceHost projectId={project.id} />
       <ProjectSidebar

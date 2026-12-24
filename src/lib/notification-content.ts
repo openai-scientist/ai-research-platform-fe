@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 
 import type { NotificationItem } from "@/lib/api/services/fetch-notifications";
-import { researchRunUrl } from "@/lib/research-workspace";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl, researchRunUrl } from "@/lib/projects/project-url";
 import { NotificationKind } from "@/types/enums";
 
 /** The note reads "approved", "changes requested: why" or "rejected: why". */
@@ -31,9 +32,9 @@ function handoffDecision(note: string | null | undefined) {
 export function getNotificationContent(notification: NotificationItem) {
   const project = notification.project_name;
   const actor = notification.actor_display_name;
-  const projectHref = `/projects/${encodeURIComponent(notification.project_id)}`;
+  const projectHref = projectUrl(projectRefOf(notification.project_id));
   const runHref = notification.run_id
-    ? researchRunUrl(notification.project_id, notification.run_id)
+    ? researchRunUrl(projectRefOf(notification.project_id), notification.run_id)
     : `${projectHref}/experiments`;
 
   const datasetHref = notification.dataset_id

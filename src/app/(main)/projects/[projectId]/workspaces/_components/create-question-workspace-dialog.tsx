@@ -44,13 +44,14 @@ import { useCreateWorkspaceMutation, workspacesKey } from "@/hooks/use-workspace
 import { dswAgentChat } from "@/lib/api/services/dsw";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { hswApi, linkAndPinDataWorkspace } from "@/lib/api/services/hsw";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspaceUrl } from "@/lib/projects/project-url";
 
 import { useDataWorkspaces } from "./data-studio/use-data-workspaces";
 import { useHandoffViewer } from "./data-studio/use-handoffs";
 import type { DerivedPhaseState } from "./data-studio/workflow/types";
 import { formatCount, mostUrgent, runPosition, type WorkspaceSummary } from "./data-studio/workspace-model";
 import { DialogPopoverContent } from "./dialog-popover-content";
-import { workspaceUrl } from "./workspace-links";
 
 const QUESTION_STEPS = ["Workspace & data", "Problem & scope", "Review & open"] as const;
 const HSW_PHASES = ["Context", "Question", "Literature", "Synthesis", "Hypothesis", "Critique", "Handoff"] as const;
@@ -423,7 +424,7 @@ function CreateQuestionWorkspaceDialogBody({
       setSubmitting(false);
       onClose();
       onCreated?.(ws);
-      router.push(workspaceUrl(projectId, ws.id));
+      router.push(workspaceUrl(projectRefOf(projectId), ws.id));
     } catch (err) {
       toast.error(err instanceof Error && err.message ? err.message : "Could not create Hypothesis workspace.");
       setSubmitting(false);

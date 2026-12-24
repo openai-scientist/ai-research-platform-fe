@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 
 import { fetchRuns } from "@/lib/api/services/fetch-runs";
+import { projectUrl } from "@/lib/projects/project-url";
 import { isActiveRun } from "@/lib/research-workspace";
 import { useRunStudio } from "@/lib/run-stream/run-store";
 
@@ -36,17 +37,17 @@ export function ExperimentsSection({ project, canWrite }: WorkspaceProps) {
           attachRun(project.id, run, isActiveRun(run.status));
           openWorkspace(run.id);
         }
-        router.replace(`/projects/${encodeURIComponent(project.id)}/experiments`);
+        router.replace(projectUrl(project, "/experiments"));
       })
       .catch((error: unknown) => {
         if (!current) return;
         toast.error(error instanceof Error ? error.message : "Unable to open the run. Please try again.");
-        router.replace(`/projects/${encodeURIComponent(project.id)}/experiments`);
+        router.replace(projectUrl(project, "/experiments"));
       });
     return () => {
       current = false;
     };
-  }, [project.id, selectedRun, router, attachRun, openWorkspace]);
+  }, [selectedRun, router, attachRun, openWorkspace, project]);
   if (selectedRun) return null;
   return <RunStudio projectId={project.id} canWrite={canWrite} />;
 }

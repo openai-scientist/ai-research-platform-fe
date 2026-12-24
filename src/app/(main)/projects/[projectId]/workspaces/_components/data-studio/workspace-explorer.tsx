@@ -10,11 +10,12 @@ import { ChevronDown, Circle, Database, Flag, GitBranch, Lock, Plus, Send, Setti
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspacesUrl, workspaceUrl } from "@/lib/projects/project-url";
 
 import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
 import { dataSteps, StudioSteps } from "../studio-steps";
-import { workspacesUrl, workspaceUrl } from "../workspace-links";
 import type { RunItem } from "./dossier-model";
 import { dswTone } from "./studio-tone";
 import type { DerivedPhaseState, WorkflowPhaseKey } from "./workflow/types";
@@ -62,8 +63,8 @@ export function WorkspaceExplorer({
   const router = useRouter();
   const [runsExpanded, setRunsExpanded] = useState(false);
 
-  const base = workspacesUrl(projectId);
-  const home = workspaceUrl(projectId, summary.home.id);
+  const base = workspacesUrl(projectRefOf(projectId));
+  const home = workspaceUrl(projectRefOf(projectId), summary.home.id);
   // The open run says it waits in its header, steps and sidebar; only the others need a link here.
   const waiting = summary.runs.filter((run) => run.state === "waiting" && run.run.id !== openRun?.run.id);
   const set = summary.setupDone;

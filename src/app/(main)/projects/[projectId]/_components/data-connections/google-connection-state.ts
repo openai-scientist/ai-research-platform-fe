@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import { getApiBaseUrl } from "@/lib/api/config";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
 
 const GOOGLE_RETURN_PAGES = ["connections", "datasets", "explore"] as const;
 export type GoogleReturnPage = (typeof GOOGLE_RETURN_PAGES)[number];
@@ -60,7 +62,7 @@ export function googleCallbackElsewhere(projectId: string, userId: string, page:
     const stored = sessionStorage.getItem(storageKey(projectId, userId));
     const result = stored ? intentSchema.safeParse(JSON.parse(stored)) : null;
     if (!result?.success || result.data.action !== "create" || result.data.returnTo === page) return null;
-    return `/projects/${encodeURIComponent(projectId)}/${result.data.returnTo}${url.search}`;
+    return projectUrl(projectRefOf(projectId), `/${result.data.returnTo}${url.search}`);
   } catch {
     return null;
   }

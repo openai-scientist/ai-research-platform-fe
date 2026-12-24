@@ -16,8 +16,9 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspacesUrl, workspaceUrl } from "@/lib/projects/project-url";
 
-import { workspacesUrl, workspaceUrl } from "../workspace-links";
 import { dswTone } from "./studio-tone";
 import type { DerivedPhaseState } from "./workflow/types";
 import {
@@ -95,8 +96,8 @@ function resolveWorkspaceMeta(
   const href = urgent
     ? activeRunHref(projectId, urgent)
     : isCompleted
-      ? `${workspaceUrl(projectId, summary.home.id)}?view=handoffs`
-      : workspaceUrl(projectId, summary.home.id);
+      ? `${workspaceUrl(projectRefOf(projectId), summary.home.id)}?view=handoffs`
+      : workspaceUrl(projectRefOf(projectId), summary.home.id);
   const datasetName = dataset?.name ?? (linked ? "Workspace dataset" : "No dataset selected");
 
   return {
@@ -117,7 +118,7 @@ function resolveWorkspaceMeta(
 }
 
 function activeRunHref(projectId: string, { summary, run, waiting }: NonNullable<ReturnType<typeof mostUrgent>>) {
-  const url = runUrl(workspacesUrl(projectId), run, summary.home.id);
+  const url = runUrl(workspacesUrl(projectRefOf(projectId)), run, summary.home.id);
   return waiting ? url + (run.legacy ? "&" : "?") + "decision=1" : url;
 }
 

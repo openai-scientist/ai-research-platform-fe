@@ -24,13 +24,19 @@ import {
   type ProjectActivity,
 } from "@/lib/api/services/fetch-workspace-settings";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
-import { researchRunUrl } from "@/lib/research-workspace";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import {
+  designUrl,
+  projectUrl,
+  researchRunUrl,
+  stageUrl,
+  withStageQuery,
+  workspaceUrl,
+} from "@/lib/projects/project-url";
 import { getInitials } from "@/lib/utils";
 
-import { stageUrl, withStageQuery, workspaceUrl } from "../workspaces/_components/workspace-links";
 import { ActivityDateFilters, type ActivityDates } from "./activity-date-filters";
 import { projectDayBoundary } from "./activity-date-range";
-import { designUrl } from "./design/design-links";
 import { saveProjectFile } from "./project-file-download";
 import { timeZoneLabel } from "./workspace-settings-format";
 import { WorkspaceSettingsLoading, WorkspaceSettingsReload } from "./workspace-settings-state";
@@ -112,20 +118,20 @@ export const ACTIONS: Record<string, string> = {
 export function resourceHref(event: ProjectActivity) {
   const { resource, project_id } = event;
   if (!resource.available || !resource.id) return null;
-  const base = `/projects/${encodeURIComponent(project_id)}`;
+  const base = projectUrl(projectRefOf(project_id));
   switch (resource.type) {
     case "research_run":
-      return researchRunUrl(project_id, resource.id);
+      return researchRunUrl(projectRefOf(project_id), resource.id);
     case "dataset":
       return `${base}/datasets/${encodeURIComponent(resource.id)}`;
     case "stage_run":
       return (resource.stage === "data" || resource.stage === "question") && resource.workspace_id
-        ? `${workspaceUrl(project_id, resource.workspace_id)}?runId=${encodeURIComponent(resource.id)}`
-        : stageUrl(project_id, resource.stage);
+        ? `${workspaceUrl(projectRefOf(project_id), resource.workspace_id)}?runId=${encodeURIComponent(resource.id)}`
+        : stageUrl(projectRefOf(project_id), resource.stage);
     case "handoff":
-      return withStageQuery(stageUrl(project_id, resource.stage), { tab: "handoffs" });
+      return withStageQuery(stageUrl(projectRefOf(project_id), resource.stage), { tab: "handoffs" });
     case "design":
-      return designUrl(project_id, resource.id, resource.run_id);
+      return designUrl(projectRefOf(project_id), resource.id, resource.run_id);
     case "project":
       return base;
     default:

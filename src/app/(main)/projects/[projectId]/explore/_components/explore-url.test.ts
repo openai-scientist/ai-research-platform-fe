@@ -4,7 +4,7 @@ import { explorePaperUrl, parseExploreBootstrapPaperId, stripExploreBootstrapQue
 
 describe("paper Explore links", () => {
   it("encodes project and file identifiers and parses the paper parameter", () => {
-    expect(explorePaperUrl("project /1", "paper /1")).toBe("/projects/project%20%2F1/explore?paper=paper+%2F1");
+    expect(explorePaperUrl({ id: "project /1" }, "paper /1")).toBe("/projects/project%20%2F1/explore?paper=paper+%2F1");
     expect(parseExploreBootstrapPaperId({ paper: " paper /1 " })).toBe("paper /1");
     expect(parseExploreBootstrapPaperId({ paper: "  " })).toBeNull();
   });

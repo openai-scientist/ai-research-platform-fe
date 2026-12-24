@@ -60,6 +60,8 @@ import {
   type WorkspaceRunRecord,
 } from "@/lib/api/services/hsw";
 import type { StageRun } from "@/lib/api/services/stage-runs";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { RunStarter } from "../../../_components/run-starter";
@@ -72,7 +74,6 @@ import { useHandoffTargets, useProjectLinks } from "../data-studio/use-handoffs"
 import { useStudioPanel } from "../studio-layout";
 import type { StudioStep } from "../studio-steps";
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
-import { workspaceUrl } from "../workspace-links";
 import { parseCarriedLimitation, renderLimitationHighlights } from "./hsw-handoff-tab";
 
 export function formatRunTag(number: number): string {
@@ -225,7 +226,7 @@ export function HswContractAside({
 
         {pinnedData?.workspace_id && (
           <Link
-            href={workspaceUrl(projectId, pinnedData.workspace_id)}
+            href={workspaceUrl(projectRefOf(projectId), pinnedData.workspace_id)}
             className="flex items-center justify-between gap-2 rounded-lg border border-teal-700/20 bg-teal-500/[0.06] px-2.5 py-1.5 text-xs transition-colors hover:bg-teal-500/12 dark:border-teal-400/25"
           >
             <span className="flex items-center gap-1.5 text-muted-foreground">
@@ -1089,8 +1090,8 @@ function HswHandoffDetailDialogBody({
   }, [phases?.limitations, critiqueObjections]);
 
   const step7Href = selectedEntry.runId
-    ? `${workspaceUrl(projectId, selectedEntry.workspaceId)}?runId=${encodeURIComponent(selectedEntry.runId)}`
-    : workspaceUrl(projectId, selectedEntry.workspaceId);
+    ? `${workspaceUrl(projectRefOf(projectId), selectedEntry.workspaceId)}?runId=${encodeURIComponent(selectedEntry.runId)}`
+    : workspaceUrl(projectRefOf(projectId), selectedEntry.workspaceId);
 
   const status =
     HANDOFF_STATE[
@@ -1400,7 +1401,7 @@ function HswHandoffDetailDialogBody({
                 </span>
                 {pinnedData.workspace_id && (
                   <Link
-                    href={workspaceUrl(projectId, pinnedData.workspace_id)}
+                    href={workspaceUrl(projectRefOf(projectId), pinnedData.workspace_id)}
                     className="inline-flex items-center gap-1 font-mono text-[11px] text-teal-800 hover:underline dark:text-teal-300"
                   >
                     Data workspace
@@ -1689,7 +1690,7 @@ export function HswSettingsView({
               <div className="flex flex-wrap items-center gap-2 sm:pt-1">
                 {pinnedData?.workspace_id ? (
                   <Link
-                    href={workspaceUrl(projectId, pinnedData.workspace_id)}
+                    href={workspaceUrl(projectRefOf(projectId), pinnedData.workspace_id)}
                     className="inline-flex items-center gap-1.5 font-medium text-sm text-teal-800 hover:underline dark:text-teal-300"
                   >
                     <Database className="size-3.5" aria-hidden />

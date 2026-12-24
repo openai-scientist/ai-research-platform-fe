@@ -55,13 +55,14 @@ import {
 } from "@/lib/api/services/fetch-workspaces";
 import { type HswPhasesResponse, hswApi, type WorkspaceRunRecord } from "@/lib/api/services/hsw";
 import { type RunDataset, type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { stageRunUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
 
 import { RunStarter } from "../../_components/run-starter";
 import { deriveAllPhaseStatuses, WORKFLOW_PHASES } from "./data-studio/workflow/phase-status";
 import { StageManagement } from "./stage-management";
 import { StartRunDialog } from "./start-run-dialog";
 import { useCanWrite } from "./use-can-write";
-import { workspaceUrl } from "./workspace-links";
 
 const numFmt = new Intl.NumberFormat("en-US");
 const PAGE_SIZE = 5;
@@ -443,7 +444,7 @@ function RunCard({
   const datasets: RunDataset[] = run.datasets ?? [];
   const primaryInput = datasets.find((item) => item.role === "primary") ?? datasets[0];
   const secondaryInputs = datasets.filter((item) => item !== primaryInput);
-  const href = `${workspaceUrl(projectId, run.workspace_id)}?runId=${encodeURIComponent(run.id)}`;
+  const href = stageRunUrl(projectRefOf(projectId), run);
   const displayTitle = run.title || `Run ${formatRunNumber(run.number)}`;
 
   return (
@@ -606,7 +607,7 @@ function RunListRow({
   const datasets: RunDataset[] = run.datasets ?? [];
   const primaryInput = datasets.find((item) => item.role === "primary") ?? datasets[0];
   const secondaryInputs = datasets.filter((item) => item !== primaryInput);
-  const href = `${workspaceUrl(projectId, run.workspace_id)}?runId=${encodeURIComponent(run.id)}`;
+  const href = stageRunUrl(projectRefOf(projectId), run);
   const displayTitle = run.title || `Run ${formatRunNumber(run.number)}`;
 
   return (
@@ -885,8 +886,8 @@ function LatestStageRunCard({
   const datasets: RunDataset[] = run.datasets ?? [];
   const primaryInput = datasets.find((item) => item.role === "primary") ?? datasets[0];
   const secondaryInputs = datasets.filter((item) => item !== primaryInput);
-  const baseHref = `${workspaceUrl(projectId, run.workspace_id)}?runId=${encodeURIComponent(run.id)}`;
-  const href = progressInfo.waitingGate ? `${baseHref}&decision=1` : baseHref;
+  const baseHref = stageRunUrl(projectRefOf(projectId), run);
+  const href = progressInfo.waitingGate ? withStageQuery(baseHref, { decision: "1" }) : baseHref;
   const hasStudio = run.workspace.kind === "data" || run.workspace.kind === "question";
   const steps = deriveLatestSteps(kind, progressInfo);
   const currentIdx = steps.findIndex((s) => s.state !== "done");
@@ -1295,7 +1296,7 @@ export function StageHub({
   ];
 
   const handleStarted = (run: WorkspaceRunRecord) => {
-    router.push(`${workspaceUrl(project.id, run.workspace_id)}?runId=${encodeURIComponent(run.id)}`);
+    router.push(`${workspaceUrl(project, run.workspace_id)}?runId=${encodeURIComponent(run.id)}`);
   };
 
   return (

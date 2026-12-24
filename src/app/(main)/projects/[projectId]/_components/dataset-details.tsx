@@ -76,10 +76,10 @@ import {
 } from "@/lib/api/services/fetch-datasets";
 import { versionColumnCount } from "@/lib/dataset-version-size";
 import { displayDatasetName } from "@/lib/display-filename";
+import { projectUrl, stageUrl } from "@/lib/projects/project-url";
 import { ProjectRole } from "@/types/enums";
 
 import { resolveDatasetExploreAction, resolveVersionExploreAction } from "../explore/_components/explore-url";
-import { stageUrl } from "../workspaces/_components/workspace-links";
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { DatasetConnectionActions, DatasetConnectionSource } from "./data-connections/dataset-connection-source";
 import { useDatasetApproval } from "./dataset-approval";
@@ -294,7 +294,7 @@ export function DatasetDetails({
       }
     }
     toast.success(sourceRemoved ? "Dataset and its source deleted" : "Dataset deleted", { description: item.name });
-    router.push(`/projects/${project.id}/datasets`);
+    router.push(projectUrl(project, "/datasets"));
     await Promise.all(
       [projectKeys.detail(project.id), projectKeys.lists(), adminKeys.all, connectionKeys.project(project.id)].map(
         (queryKey) => queryClient.invalidateQueries({ queryKey }),
@@ -308,12 +308,7 @@ export function DatasetDetails({
         <BreadcrumbList>
           <BreadcrumbItem className="min-w-0">
             <BreadcrumbLink asChild>
-              <Link
-                prefetch={false}
-                href={`/projects/${project.id}`}
-                className="max-w-48 truncate"
-                title={project.name}
-              >
+              <Link prefetch={false} href={projectUrl(project)} className="max-w-48 truncate" title={project.name}>
                 {project.name}
               </Link>
             </BreadcrumbLink>
@@ -321,7 +316,7 @@ export function DatasetDetails({
           <BreadcrumbSeparator />
           <BreadcrumbItem>
             <BreadcrumbLink asChild>
-              <Link prefetch={false} href={`/projects/${project.id}/datasets`}>
+              <Link prefetch={false} href={projectUrl(project, "/datasets")}>
                 Datasets
               </Link>
             </BreadcrumbLink>
@@ -364,7 +359,7 @@ export function DatasetDetails({
               <div className="flex max-w-full flex-wrap items-center gap-2">
                 {resolvedLatest && (
                   <Button asChild>
-                    <Link prefetch={false} href={stageUrl(project.id, "data")}>
+                    <Link prefetch={false} href={stageUrl(project, "data")}>
                       <FlaskConical data-icon="inline-start" />
                       Open in Data Studio
                     </Link>

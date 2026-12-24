@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 
 import { getProjectAccess } from "@/lib/auth/project-access";
+import { projectUrl } from "@/lib/projects/project-url";
 import { getAuthenticatedUser } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 
@@ -25,20 +26,20 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
   const access = getProjectAccess(project.my_role, project.status);
 
   if (config.managerOnly && !access.canAccessSettings) {
-    redirect(`/projects/${project.id}`);
+    redirect(projectUrl(project));
   }
 
   if (section === "activity" && !access.canViewActivity) {
-    redirect(`/projects/${project.id}`);
+    redirect(projectUrl(project));
   }
 
   // A Project Manager reads the full log inside Settings.
   if (section === "activity" && access.canAccessSettings) {
-    redirect(`/projects/${project.id}/settings?tab=activity`);
+    redirect(projectUrl(project, "/settings?tab=activity"));
   }
 
   if (section === "members" && access.canAccessSettings) {
-    redirect(`/projects/${project.id}/settings?tab=access`);
+    redirect(projectUrl(project, "/settings?tab=access"));
   }
 
   const readOnly = !access.canWrite;

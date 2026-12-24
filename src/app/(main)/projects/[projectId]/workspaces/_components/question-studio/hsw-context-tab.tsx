@@ -30,6 +30,8 @@ import {
   type QuestionProgressResponse,
   type ResearchQuestionItem,
 } from "@/lib/api/services/hsw";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspaceUrl } from "@/lib/projects/project-url";
 
 import {
   AgentSpotlightBadge,
@@ -37,7 +39,6 @@ import {
   useChangedKeys,
 } from "../data-studio/sheet/live-agent-choreography";
 import { stripInternalIdsFromCopy, summarizeQuestionRefs } from "../data-studio/timeline-reducer";
-import { workspaceUrl } from "../workspace-links";
 import { IntakeDialog, ProposeQuestionDialog } from "./hsw-dialogs";
 import {
   ConfirmedDecisionsStrip,
@@ -304,7 +305,7 @@ export function HswContextTab({
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {linkedData?.workspace_id ? (
             <Link
-              href={workspaceUrl(projectId, linkedData.workspace_id)}
+              href={workspaceUrl(projectRefOf(projectId), linkedData.workspace_id)}
               className="inline-flex items-center gap-1.5 rounded-full border border-teal-700/25 bg-teal-500/10 px-2.5 py-0.5 font-medium text-teal-900 transition-colors hover:bg-teal-500/15 dark:border-teal-400/30 dark:text-teal-200"
             >
               <Lock className="size-3 text-teal-700 dark:text-teal-300" aria-hidden />

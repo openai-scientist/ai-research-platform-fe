@@ -17,8 +17,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { hswRootKey } from "@/hooks/use-hsw-workflow";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { hswApi, type QuestionPhasesResponse, type QuestionProgressResponse } from "@/lib/api/services/hsw";
-
-import { workspaceUrl } from "../workspace-links";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspaceUrl } from "@/lib/projects/project-url";
 
 type ViewMode = "grid" | "list";
 type QuestionGalleryFilter = "blocked" | "all" | "active" | "draft" | "handed";
@@ -345,7 +345,7 @@ export function QuestionWorkspacesGallery({
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {visible.map((item) => {
             if (item.loading) return <Skeleton key={item.workspace.id} className="h-48 w-full rounded-xl" />;
-            const href = workspaceUrl(projectId, item.workspace.id);
+            const href = workspaceUrl(projectRefOf(projectId), item.workspace.id);
             return (
               <Link
                 key={item.workspace.id}
@@ -447,7 +447,7 @@ export function QuestionWorkspacesGallery({
               {visible.map((item) => (
                 <tr key={item.workspace.id} className="transition-colors hover:bg-muted/30">
                   <td className="px-4 py-3 font-medium text-foreground">
-                    <Link href={workspaceUrl(projectId, item.workspace.id)} className="hover:underline">
+                    <Link href={workspaceUrl(projectRefOf(projectId), item.workspace.id)} className="hover:underline">
                       {item.workspace.name}
                     </Link>
                   </td>
@@ -478,7 +478,7 @@ export function QuestionWorkspacesGallery({
                   </td>
                   <td className="px-4 py-3 text-right">
                     <Link
-                      href={workspaceUrl(projectId, item.workspace.id)}
+                      href={workspaceUrl(projectRefOf(projectId), item.workspace.id)}
                       className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
                     >
                       Open

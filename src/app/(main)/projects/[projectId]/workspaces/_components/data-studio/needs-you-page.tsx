@@ -30,10 +30,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { stageUrl } from "@/lib/projects/project-url";
 
 import { timeAgo } from "../../../_components/dataset-format";
 import { useCanWrite } from "../use-can-write";
-import { stageUrl } from "../workspace-links";
 import { InboxHandoffDialog } from "./inbox-handoff-dialog";
 import { type InboxItem, type PausedRun, useProjectInbox } from "./use-project-inbox";
 
@@ -181,8 +182,8 @@ export function NeedsYouView({
     );
   }, [filter, items, term]);
 
-  const dataHref = stageUrl(projectId, "data");
-  const questionHref = stageUrl(projectId, "question");
+  const dataHref = stageUrl(projectRefOf(projectId), "data");
+  const questionHref = stageUrl(projectRefOf(projectId), "question");
   const columns = 6;
 
   let waitingCaption = counts.all > 0 ? "Action required to continue" : "No answers or approvals waiting";

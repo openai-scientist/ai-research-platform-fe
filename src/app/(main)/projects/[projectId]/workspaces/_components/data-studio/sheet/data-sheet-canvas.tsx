@@ -31,6 +31,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cleanResourceStem, STACK_SOURCE_COLUMN } from "@/lib/api/services/dataset-package-schemas";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
 
 import { scrollGridToColumn } from "../../../../_components/dataset-sheet-utils";
 import { AnimatedNumber } from "../../../../_components/run-studio/animated-number";
@@ -944,7 +946,7 @@ export function DataSheetCanvas({
               totalColumns={columns.length}
               datasetHref={
                 collectionProvenance.datasetId
-                  ? `/projects/${projectId}/datasets/${collectionProvenance.datasetId}`
+                  ? projectUrl(projectRefOf(projectId), `/datasets/${collectionProvenance.datasetId}`)
                   : null
               }
               highlightedSource={previewingPart ? null : highlightedSourcePart}
@@ -1309,7 +1311,7 @@ export function DataSheetCanvas({
               versionId={collectionProvenance.versionId}
               part={previewingPart}
               mainLabel={mainPartLabel}
-              datasetHref={`/projects/${projectId}/datasets/${collectionProvenance.datasetId}`}
+              datasetHref={projectUrl(projectRefOf(projectId), `/datasets/${collectionProvenance.datasetId}`)}
               onBack={() => setPreviewingPart(null)}
             />
           ) : (

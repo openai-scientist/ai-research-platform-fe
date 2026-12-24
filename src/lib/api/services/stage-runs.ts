@@ -6,7 +6,7 @@ import { workspacePath } from "./fetch-workspaces";
 import type { WorkspaceRunRecord } from "./hsw";
 
 export interface StageRun extends WorkspaceRunRecord {
-  workspace: { id: string; kind: string | null; name: string | null };
+  workspace: { id: string; kind: string | null; name: string | null; primary?: boolean };
   datasets?: RunDataset[];
   inputs?: unknown[];
   plan?: Record<string, unknown> | null;

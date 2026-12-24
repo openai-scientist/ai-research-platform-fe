@@ -8,9 +8,10 @@ import { designKeys } from "@/lib/api/query-keys";
 import { dswAgentChat } from "@/lib/api/services/dsw";
 import { fetchDesign } from "@/lib/api/services/fetch-design";
 import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { stageRunUrl, stageUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
-import { stageUrl, withStageQuery, workspaceUrl } from "../workspace-links";
 import { designInboxItem } from "./design-inbox";
 import { HANDOFF_STATE, isMyLink, isOpenLink, isOwnOrUnknown } from "./handoff-link";
 import { useHandoffViewer, useProjectLinks } from "./use-handoffs";
@@ -70,7 +71,7 @@ function normalizeWorkspaceKind(kind: string | null | undefined): "data" | "ques
 
 function handoffReviewHref(projectId: string, kind: "data" | "question" | "other", workspaceId: string, runId: string) {
   const stage = kind === "question" ? "question" : "data";
-  return withStageQuery(stageUrl(projectId, stage), {
+  return withStageQuery(stageUrl(projectRefOf(projectId), stage), {
     tab: "handoffs",
     owner: workspaceId,
     approve: runId,
@@ -135,7 +136,7 @@ export function useProjectInbox(projectId: string) {
         stage: run.workspace.kind === "question" ? "Hypothesis" : "Data",
         title: run.title || "Untitled run",
         startedAt: run.started_at ?? null,
-        href: `${workspaceUrl(projectId, run.workspace.id)}?runId=${encodeURIComponent(run.id)}`,
+        href: stageRunUrl(projectRefOf(projectId), run),
         mine: isOwnOrUnknown(run.started_by, viewer),
       });
     }
@@ -158,7 +159,7 @@ export function useProjectInbox(projectId: string) {
       detail: `Agent is waiting for your input on ${runTag}`,
       statusLabel: "Needs decision",
       updatedAt: run.started_at ?? null,
-      href: `${workspaceUrl(projectId, run.workspace.id)}?runId=${encodeURIComponent(run.id)}&decision=1`,
+      href: withStageQuery(stageRunUrl(projectRefOf(projectId), run), { decision: "1" }),
       state: "open",
       mine: isOwnOrUnknown(run.started_by, viewer),
     });

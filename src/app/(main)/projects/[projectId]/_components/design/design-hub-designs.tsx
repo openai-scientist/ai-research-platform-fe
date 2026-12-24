@@ -17,6 +17,8 @@ import {
   readOnlyReason,
   runLabel,
 } from "@/lib/design-runs";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { listedDesignUrl, NO_RUN } from "@/lib/projects/project-url";
 
 import { RunStarter } from "../run-starter";
 import { ListState } from "../workspace-ui";
@@ -24,7 +26,6 @@ import { FeaturedDesign, FeaturedDesignSkeleton } from "./design-hub-featured";
 import { HUB_COLUMNS, HUB_LIST, HubEmpty, HubListSkeleton, StatusBadge } from "./design-hub-shared";
 import { currentStage, designTone, facts, STAGE_TONE, stagesOf } from "./design-hub-status";
 import { QUESTION_TYPES } from "./design-labels";
-import { designUrl, NO_RUN } from "./design-links";
 import type { Viewer } from "./design-steps";
 
 export type DesignFilter = "all" | DesignGroup;
@@ -82,6 +83,8 @@ export function DesignsTab({
   const term = search.trim().toLocaleLowerCase();
   const narrowed = Boolean(term) || filter !== "all";
 
+  // named against every design, not only those a filter leaves visible
+  const hrefOf = (design: ProjectDesign) => listedDesignUrl(projectRefOf(projectId), design, designs);
   const viewerOf = (design: ProjectDesign): Viewer => ({
     canEdit: canWrite,
     canManage,
@@ -125,7 +128,9 @@ export function DesignsTab({
           )}
         </HubEmpty>
       )}
-      {latest && <FeaturedDesign projectId={projectId} design={latest} viewer={viewerOf(latest)} />}
+      {latest && (
+        <FeaturedDesign projectId={projectId} href={hrefOf(latest)} design={latest} viewer={viewerOf(latest)} />
+      )}
       {[...groups.entries()].map(([key, items]) => {
         const shared = questionGroup(designs.filter((d) => d.question.key === key));
         const text = shared.text ?? "Hypotheses from one handoff";
@@ -163,6 +168,7 @@ export function DesignsTab({
                 <DesignRow
                   key={design.id}
                   projectId={projectId}
+                  href={hrefOf(design)}
                   design={design}
                   viewer={viewerOf(design)}
                   showQuestion={shared.text === null}
@@ -178,17 +184,18 @@ export function DesignsTab({
 
 function DesignRow({
   projectId,
+  href,
   design,
   viewer,
   showQuestion,
 }: {
   projectId: string;
+  href: string;
   design: ProjectDesign;
   viewer: Viewer;
   /** The heading above cannot say this design's question. */
   showQuestion: boolean;
 }) {
-  const href = designUrl(projectId, design.id, design.run?.id);
   const stages = stagesOf(design, viewer);
   const at = currentStage(stages, design.status);
   const summary = facts(design);

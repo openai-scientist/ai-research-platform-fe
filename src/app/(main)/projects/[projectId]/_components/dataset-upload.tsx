@@ -32,6 +32,8 @@ import { connectionProvider } from "@/lib/api/services/fetch-data-connections";
 import { type CollectionProgress, type DatasetUploadOutcome, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { type CollectionInspection, inspectDatasetCollection } from "@/lib/api/services/inspect-dataset-collection";
 import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
 
 import { ConnectionLogo } from "./data-connections/connection-display";
 import { DatasetCollectionDialog } from "./dataset-collection-dialog";
@@ -341,7 +343,7 @@ export function DatasetUpload({
       setCollectionName("");
       setStage("choose");
       setInspection(null);
-      router.push(`/projects/${projectId}/datasets/${targetDatasetId}`);
+      router.push(projectUrl(projectRefOf(projectId), `/datasets/${targetDatasetId}`));
     } catch (error) {
       if (controller.signal.aborted || axios.isCancel(error)) {
         // Browser abort cannot guarantee server rollback; refresh project datasets before any manual retry.

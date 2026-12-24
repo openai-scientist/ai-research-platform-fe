@@ -2,10 +2,9 @@
 
 import { createContext, createElement, type ReactNode, useCallback, useContext, useEffect, useMemo } from "react";
 
-import { usePathname, useSearchParams } from "next/navigation";
-
 import { useQueryClient } from "@tanstack/react-query";
 
+import { useAddressRunId, useAddressScope } from "@/lib/projects/address-scope";
 import { ApiError } from "@/types/api";
 
 interface WorkspaceRunScopeValue {
@@ -36,18 +35,17 @@ export function isRunScopeError(error: unknown): boolean {
 
 /** Returns the selected studio `runId` when on the workspace studio URL, or an enclosing `WorkspaceRunScopeProvider`. */
 export function useWorkspaceRunId(projectId: string, workspaceId: string): string | null {
-  const pathname = usePathname();
-  const runId = useSearchParams().get("runId");
+  const address = useAddressScope();
+  const runId = useAddressRunId();
   const ctx = useContext(WorkspaceRunScopeContext);
-  const studioPath = `/projects/${encodeURIComponent(projectId)}/workspaces/${encodeURIComponent(workspaceId)}`;
-  if (pathname === studioPath) return runId;
+  if (address?.projectId === projectId && address.workspaceId === workspaceId) return runId;
   if (ctx && ctx.projectId === projectId && ctx.workspaceId === workspaceId) return ctx.runId;
   return null;
 }
 
 export function useDataRunScope() {
-  const pathname = usePathname();
-  const runId = useSearchParams().get("runId");
+  const address = useAddressScope();
+  const runId = useAddressRunId();
   const ctx = useContext(WorkspaceRunScopeContext);
   const queryClient = useQueryClient();
 
@@ -63,11 +61,10 @@ export function useDataRunScope() {
 
   return useCallback(
     (projectId: string, workspaceId: string) => {
-      const studioPath = `/projects/${encodeURIComponent(projectId)}/workspaces/${encodeURIComponent(workspaceId)}`;
-      if (pathname === studioPath) return runId;
+      if (address?.projectId === projectId && address.workspaceId === workspaceId) return runId;
       if (ctx && ctx.projectId === projectId && ctx.workspaceId === workspaceId) return ctx.runId;
       return null;
     },
-    [ctx, pathname, runId],
+    [address, ctx, runId],
   );
 }

@@ -2,10 +2,10 @@ import type { ManagerResearchData } from "@/lib/api/services/fetch-manager";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { type RunItem, runTitle } from "@/lib/api/services/fetch-runs";
 import type { StageRun } from "@/lib/api/services/stage-runs";
-import { researchRunUrl } from "@/lib/research-workspace";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl, researchRunUrl, stageRunUrl, stageUrl, workspaceUrl } from "@/lib/projects/project-url";
 import { RunStatus } from "@/types/enums";
 
-import { stageUrl, workspaceUrl } from "../workspaces/_components/workspace-links";
 import type { ProjectDashboard } from "./project-dashboard-data";
 
 const MAX_ATTENTION_ITEMS = 5;
@@ -68,7 +68,7 @@ function fromStageRun(projectId: string, run: StageRun, waiting: boolean, paused
   const stage = STAGE_NAMES[kind] ?? run.workspace.name ?? "Research";
   const dataset = run.datasets?.find((item) => item.role === "primary") ?? run.datasets?.[0];
   const startedAt = run.started_at ?? "";
-  const listHref = stageUrl(projectId, kind);
+  const listHref = stageUrl(projectRefOf(projectId), kind);
   return {
     id: run.id,
     name: `${stage} #${String(run.number).padStart(3, "0")}`,
@@ -83,10 +83,7 @@ function fromStageRun(projectId: string, run: StageRun, waiting: boolean, paused
     datasetVersion: dataset?.dataset_name ? `${dataset.dataset_name} v${dataset.number}` : null,
     budget: null,
     // Only Data and Hypothesis have a studio for one run; the others open on their stage.
-    href:
-      kind === "data" || kind === "question"
-        ? `${workspaceUrl(projectId, run.workspace.id)}?runId=${encodeURIComponent(run.id)}`
-        : listHref,
+    href: kind === "data" || kind === "question" ? stageRunUrl(projectRefOf(projectId), run) : listHref,
     listHref,
     kind,
   };
@@ -108,8 +105,8 @@ function fromResearchRun(projectId: string, run: RunItem, number: number, datase
     datasetVersion:
       dataset && run.dataset_version_number !== null ? `${dataset} v${run.dataset_version_number}` : dataset,
     budget: latestRunBudget(run),
-    href: researchRunUrl(projectId, run.id),
-    listHref: `/projects/${projectId}/experiments`,
+    href: researchRunUrl(projectRefOf(projectId), run.id),
+    listHref: projectUrl(projectRefOf(projectId), "/experiments"),
   };
 }
 
@@ -125,8 +122,10 @@ function nextStageMove(projectId: string, run: OverviewRun): { label: string; hr
     case RunStatus.Stopped:
       return { label: "Start a new run", href: run.listHref };
     case RunStatus.Completed:
-      if (run.kind === "data") return { label: "Ask a research question", href: stageUrl(projectId, "question") };
-      if (run.kind === "question") return { label: "Design the experiment", href: stageUrl(projectId, "design") };
+      if (run.kind === "data")
+        return { label: "Ask a research question", href: stageUrl(projectRefOf(projectId), "question") };
+      if (run.kind === "question")
+        return { label: "Design the experiment", href: stageUrl(projectRefOf(projectId), "design") };
       return { label: "Read the results", href: run.href };
     default:
       return { label: "Follow the run", href: run.href };
@@ -215,7 +214,7 @@ export function toManagerDashboard(
     : {
         label: latest ? nextMove(latest.status) : "Start a research run",
         href: !latest
-          ? stageUrl(project.id, "question")
+          ? stageUrl(project, "question")
           : latest.status === RunStatus.Stopped
             ? latest.listHref
             : latest.href,
@@ -265,7 +264,7 @@ export function toManagerDashboard(
       stage: latest?.stage ?? null,
       href: latest?.href,
     },
-    runsHref: latest?.listHref ?? stageUrl(project.id, "question"),
+    runsHref: latest?.listHref ?? stageUrl(project, "question"),
     candidateHypotheses: { total: 0, selected: 0 },
     nextMove: next.label,
     nextMoveHref: next.href,

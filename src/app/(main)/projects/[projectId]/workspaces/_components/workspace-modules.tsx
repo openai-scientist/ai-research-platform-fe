@@ -6,6 +6,8 @@ import { usePathname } from "next/navigation";
 import { Flag } from "lucide-react";
 
 import { SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
 
 import { useProjectInbox } from "./data-studio/use-project-inbox";
 
@@ -14,7 +16,7 @@ export function NeedsYouNavItem({ projectId }: { projectId: string }) {
   const pathname = usePathname();
   const { open } = useProjectInbox(projectId);
   const { isMobile, setOpenMobile } = useSidebar();
-  const href = `/projects/${projectId}/needs-you`;
+  const href = projectUrl(projectRefOf(projectId), "/needs-you");
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild tooltip="Needs you" isActive={pathname === href}>

@@ -45,6 +45,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { getProjectAccess, PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
 import { PROJECT_STATUS_LABELS } from "@/lib/projects/project-status";
+import { projectUrl } from "@/lib/projects/project-url";
 import { ProjectRole, ProjectStatus } from "@/types/enums";
 
 import { ProjectAvatar } from "./project-avatar";
@@ -139,7 +140,7 @@ function ProjectActionsMenu({
     project.status === ProjectStatus.Archived && project.my_role === ProjectRole.ProjectManager && Boolean(onRestore);
 
   async function copyLink() {
-    const url = `${window.location.origin}/projects/${project.id}`;
+    const url = `${window.location.origin}${projectUrl(project)}`;
     try {
       await navigator.clipboard.writeText(url);
       toast.success("Project link copied", { description: project.name });
@@ -164,19 +165,19 @@ function ProjectActionsMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-48" onClick={(event) => event.stopPropagation()}>
-        <DropdownMenuItem onSelect={() => router.push(`/projects/${project.id}`)}>
+        <DropdownMenuItem onSelect={() => router.push(projectUrl(project))}>
           <ExternalLink aria-hidden="true" />
           Open workspace
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => router.push(`/projects/${project.id}/dataset`)}>
+        <DropdownMenuItem onSelect={() => router.push(projectUrl(project, "/dataset"))}>
           <Database aria-hidden="true" />
           Data
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => router.push(`/projects/${project.id}/hypothesis`)}>
+        <DropdownMenuItem onSelect={() => router.push(projectUrl(project, "/hypothesis"))}>
           <Lightbulb aria-hidden="true" />
           Hypothesis
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => router.push(`/projects/${project.id}/design`)}>
+        <DropdownMenuItem onSelect={() => router.push(projectUrl(project, "/design"))}>
           <FlaskConical aria-hidden="true" />
           Design
         </DropdownMenuItem>
@@ -575,7 +576,7 @@ export function ProjectsBrowser({
                 {needsReviewProjects.slice(0, 3).map((project) => (
                   <li key={project.id}>
                     <Link
-                      href={`/projects/${project.id}/needs-you`}
+                      href={projectUrl(project, "/needs-you")}
                       prefetch={false}
                       className="group flex items-center gap-2.5 rounded-md px-2 py-2 transition-colors hover:bg-muted/60"
                     >
@@ -684,7 +685,7 @@ export function ProjectsBrowser({
                       <ProjectAvatar projectId={project.id} name={project.name} />
                       <div className="min-w-0">
                         <Link
-                          href={`/projects/${project.id}`}
+                          href={projectUrl(project)}
                           prefetch={false}
                           className="line-clamp-2 break-words font-semibold text-foreground text-sm outline-none after:absolute after:inset-0 focus-visible:underline group-hover:underline"
                           title={project.name}
@@ -759,7 +760,7 @@ export function ProjectsBrowser({
                         <ProjectAvatar projectId={project.id} name={project.name} />
                         <div className="min-w-0">
                           <Link
-                            href={`/projects/${project.id}`}
+                            href={projectUrl(project)}
                             prefetch={false}
                             className="line-clamp-2 break-words font-semibold text-foreground text-sm leading-snug outline-none after:absolute after:inset-0 focus-visible:underline group-hover:underline"
                             title={project.name}

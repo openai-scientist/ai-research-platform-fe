@@ -9,15 +9,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspaceUrl } from "@/lib/projects/project-url";
 
-import { workspaceUrl } from "../workspace-links";
 import { type RunItem, runDatasetName, runLine, runMeta } from "./home-model";
 import { dswTone } from "./studio-tone";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
 
 export function runHref(run: RunItem) {
-  return workspaceUrl(run.run.project_id, run.run.id) + (run.legacy ? "?studio=1" : "");
+  return workspaceUrl(projectRefOf(run.run.project_id), run.run.id) + (run.legacy ? "?studio=1" : "");
 }
 
 /** The dataset a run worked on, as Explore shows a session's datasets. */

@@ -34,9 +34,9 @@ import {
 } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { displayFilename } from "@/lib/display-filename";
+import { stageUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
-import { stageUrl } from "../workspaces/_components/workspace-links";
 import { DatasetCsvPreview } from "./dataset-csv-preview";
 import { DatasetFileTabs, type FileTab } from "./dataset-file-tabs";
 import { formatSize, timeAgo } from "./dataset-format";

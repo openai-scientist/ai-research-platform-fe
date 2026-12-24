@@ -1,4 +1,6 @@
 import { getProjectAccess, PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
 import { ProjectRole, ProjectStatus } from "@/types/enums";
 
 /** What one prerequisite looks like to the person starting a run. */
@@ -263,7 +265,7 @@ function capacityRow(base: string, facts: ReadinessFacts, viewer: Viewer): Readi
 
 /** The admission checklist, in admission order: permission, data, model and credential, configuration, budget last. */
 export function evaluateReadiness(facts: ReadinessFacts): Readiness {
-  const base = `/projects/${encodeURIComponent(facts.projectId)}`;
+  const base = projectUrl(projectRefOf(facts.projectId));
   const viewer = viewerOf(facts.project);
   const rows: ReadinessRow[] = [
     accessRow(base, facts.project),

@@ -9,8 +9,8 @@ import { ArrowRight, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { stageRuns } from "@/lib/api/services/stage-runs";
-
-import { stageUrl } from "../workspaces/_components/workspace-links";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl, stageUrl } from "@/lib/projects/project-url";
 
 type Step = {
   title: string;
@@ -42,7 +42,7 @@ export function GettingStartedCard({
   const runs = history.data?.data ?? [];
   const dataCardReady = runs.some((run) => run.workspace?.kind === "data" && run.status === "completed");
   const questionStarted = runs.some((run) => run.workspace?.kind === "question");
-  const base = `/projects/${projectId}`;
+  const base = projectUrl(projectRefOf(projectId));
   const steps: Step[] = [
     {
       title: "Upload your data",
@@ -55,14 +55,14 @@ export function GettingStartedCard({
       title: "Prepare a Data Card",
       text: "A Data run checks and cleans the data with the agent, then publishes a Data Card.",
       done: dataCardReady,
-      href: stageUrl(projectId, "data"),
+      href: stageUrl(projectRefOf(projectId), "data"),
       action: "Start a Data run",
     },
     {
       title: "Ask a research question",
       text: "A Hypothesis run turns the Data Card and the literature into a question and hypotheses.",
       done: questionStarted,
-      href: stageUrl(projectId, "question"),
+      href: stageUrl(projectRefOf(projectId), "question"),
       action: "Start a Hypothesis run",
     },
   ];

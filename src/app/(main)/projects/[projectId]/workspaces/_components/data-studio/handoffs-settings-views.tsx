@@ -49,11 +49,12 @@ import {
 import { useWorkspaceConfigQuery } from "@/hooks/use-workspace-configuration";
 import { dswHandoff, dswStepsParamsVersions, type ParamsIntegrityBound } from "@/lib/api/services/dsw";
 import type { StageRun } from "@/lib/api/services/stage-runs";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspacesUrl, workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { SettingsGroup, SettingsHeading, SettingsRow, useUnsavedWarning } from "../../../_components/settings-panel";
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
-import { workspacesUrl, workspaceUrl } from "../workspace-links";
 import { publishedVersionOf } from "./card-schema";
 import { HANDOFF_STATE, HANDOFF_TONE_CLASS, runHandoffState } from "./handoff-link";
 import { HandoffPanel } from "./handoff-panel";
@@ -134,7 +135,7 @@ function buildDswHandoffEntries(
   summary: WorkspaceSummary,
   stageRunsList?: readonly StageRun[],
 ): DswHandoffEntry[] {
-  const base = workspacesUrl(projectId);
+  const base = workspacesUrl(projectRefOf(projectId));
   const out: DswHandoffEntry[] = [];
   const seen = new Set<string>();
   // The stage's run and the workspace summary's run are the same run under two ids: one row per
@@ -165,7 +166,7 @@ function buildDswHandoffEntries(
       rows: primary?.rows ?? null,
       columns: null,
       readinessLabel: "Published",
-      packageHref: `${workspaceUrl(projectId, run.workspace_id)}?runId=${encodeURIComponent(run.id)}&phase=handoff`,
+      packageHref: `${workspaceUrl(projectRefOf(projectId), run.workspace_id)}?runId=${encodeURIComponent(run.id)}&phase=handoff`,
       legacyRun: null,
     });
   }
@@ -217,7 +218,7 @@ export function HandoffsView({
   onSelect: (runId: string) => void;
   onNewRun?: () => void;
 }) {
-  const base = workspacesUrl(projectId);
+  const base = workspacesUrl(projectRefOf(projectId));
   const links = useProjectLinks(projectId);
   const { targets } = useHandoffTargets(projectId, "data");
   const handoffState = (id: string) =>

@@ -24,7 +24,8 @@ import { Empty, EmptyDescription, EmptyHeader } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { AdminOverviewData, OverviewBreakdown } from "@/lib/api/services/admin-monitoring-types";
-import { researchRunUrl } from "@/lib/research-workspace";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { researchRunUrl } from "@/lib/projects/project-url";
 
 import { timeAgo } from "../../projects/[projectId]/_components/dataset-format";
 
@@ -401,7 +402,7 @@ function RecentRuns({ data, loading }: { data?: AdminOverviewData; loading: bool
             return (
               <li key={run.id}>
                 <Link
-                  href={researchRunUrl(run.project_id, run.id)}
+                  href={researchRunUrl(projectRefOf(run.project_id), run.id)}
                   className="flex items-start gap-3 px-4 py-3 outline-none transition-colors hover:bg-muted/40 focus-visible:bg-muted/40"
                 >
                   <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", color.dot)} aria-hidden="true" />

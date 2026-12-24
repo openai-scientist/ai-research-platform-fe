@@ -37,6 +37,8 @@ import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datase
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { versionDataBytes } from "@/lib/dataset-version-size";
 import { displayDatasetName } from "@/lib/display-filename";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
 import { getInitials } from "@/lib/utils";
 import { ApiError } from "@/types/api";
 
@@ -434,7 +436,7 @@ export function DatasetLibrary({
           {rows.map((dataset) => {
             const version = dataset.latest_version;
             const on = selected.has(dataset.id);
-            const details = `/projects/${projectId}/datasets/${dataset.id}`;
+            const details = projectUrl(projectRefOf(projectId), `/datasets/${dataset.id}`);
             const exploreAction = resolveDatasetExploreAction({
               projectId,
               dataset,

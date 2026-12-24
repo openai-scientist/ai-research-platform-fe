@@ -22,9 +22,10 @@ import { EmptyState } from "@/components/affectui/empty-state-clean";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspacesUrl } from "@/lib/projects/project-url";
 
 import { StudioAside, useStudioPanel } from "../studio-layout";
-import { workspacesUrl } from "../workspace-links";
 import { deriveHoldoutSplit } from "./run-history-view";
 import { dswTone } from "./studio-tone";
 import type { useWorkspaceDataset } from "./use-workspace-dataset";
@@ -412,7 +413,7 @@ export function VersionsView({
   onAsideTabChange?: (tab: VersionAsideTab) => void;
   onNewRun?: () => void;
 }) {
-  const base = workspacesUrl(projectId);
+  const base = workspacesUrl(projectRefOf(projectId));
   const panel = useStudioPanel();
   const nodes = buildLineage(summary, dataset.versions, dataset.usage);
   const defaultSelected =

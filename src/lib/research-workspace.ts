@@ -12,8 +12,3 @@ export function blocksNewRun(status: ProjectStatus) {
     ProjectStatus.Archived,
   ].includes(status);
 }
-
-/** A run opens in its workspace in the research flow. */
-export function researchRunUrl(projectId: string, runId: string) {
-  return `/projects/${encodeURIComponent(projectId)}/experiments?run=${encodeURIComponent(runId)}`;
-}

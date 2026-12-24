@@ -1,14 +1,15 @@
 import { cache } from "react";
 
-import { cookies } from "next/headers";
-import { notFound, redirect } from "next/navigation";
+import { cookies, headers } from "next/headers";
+import { notFound, permanentRedirect, redirect } from "next/navigation";
 
 import { getServerApiBaseUrl } from "@/lib/api/server-config";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
-import { AUTH_COOKIE_NAME } from "@/lib/auth/auth-config";
+import { AUTH_COOKIE_NAME, REQUEST_PATH_HEADER } from "@/lib/auth/auth-config";
+import { projectUrl } from "@/lib/projects/project-url";
 import { ApiError, type ApiResponse } from "@/types/api";
 
-async function readProjectApi<T>(path: string) {
+export async function readProjectApi<T>(path: string) {
   const session = (await cookies()).get(AUTH_COOKIE_NAME)?.value;
   const response = await fetch(`${getServerApiBaseUrl()}${path}`, {
     headers: { Cookie: `${AUTH_COOKIE_NAME}=${session ?? ""}` },
@@ -36,27 +37,32 @@ export const getWorkspaceProjects = cache(async () => {
   return projects;
 });
 
-export const getWorkspaceProject = cache(async (id: string) => {
-  // Old bookmarks used project names as slugs; backend projects use UUIDs.
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
-    const projects = await getWorkspaceProjects();
-    const matches = projects.filter((item) => {
-      const slug = item.name
-        .toLowerCase()
-        .trim()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "");
-      return slug === id;
-    });
-    if (matches.length === 1) redirect(`/projects/${matches[0].id}`);
-    notFound();
-  }
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** An address naming the project by id (an old email, notification or bookmark) moves to its slug. */
+async function toSlugAddress(id: string, project: ProjectItem) {
+  if (!project.slug) return;
+  const [path, ...query] = ((await headers()).get(REQUEST_PATH_HEADER) ?? "").split("?");
+  const [, projects, named, ...rest] = path.split("/");
+  if (projects !== "projects" || named !== id) return;
+  const search = new URLSearchParams(query.join("?"));
+  search.delete("_rsc");
+  const tail = rest.map((part) => `/${part}`).join("");
+  permanentRedirect(projectUrl(project, `${tail}${search.size > 0 ? `?${search}` : ""}`));
+}
+
+/** The project an address names, by slug or by id; its API calls use `project.id`. */
+export const getWorkspaceProject = cache(async (address: string) => {
+  const byId = UUID.test(address);
+  let project: ProjectItem;
   try {
-    const project = (await readProjectApi<ProjectItem>(`/projects/${encodeURIComponent(id)}`)).data;
-    if (!project.my_role) redirect("/projects");
-    return project;
+    const path = byId ? encodeURIComponent(address) : `by-slug/${encodeURIComponent(address)}`;
+    project = (await readProjectApi<ProjectItem>(`/projects/${path}`)).data;
   } catch (error) {
     if (error instanceof ApiError && error.code === "NOT_FOUND") notFound();
     throw error;
   }
+  if (!project.my_role) redirect("/projects");
+  if (byId) await toSlugAddress(address, project);
+  return project;
 });

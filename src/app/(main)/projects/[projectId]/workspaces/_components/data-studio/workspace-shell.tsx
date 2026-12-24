@@ -9,9 +9,9 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import type { RunDetail } from "@/lib/api/services/stage-runs";
+import { stageUrl } from "@/lib/projects/project-url";
 
 import { dataSteps, StudioSteps } from "../studio-steps";
-import { stageUrl } from "../workspace-links";
 import { publishedVersionOf } from "./card-schema";
 import { DataStudio, DataStudioSkeleton } from "./data-studio";
 
@@ -33,7 +33,7 @@ export function WorkspaceShell({
     "id" | "number" | "title" | "status" | "purpose" | "goal_review" | "datasets" | "plan" | "outputs" | "started_by"
   >;
 }) {
-  const stageHref = stageUrl(project.id, "data");
+  const stageHref = stageUrl(project, "data");
   const runTag = `#${String(run.number).padStart(3, "0")}`;
   const isRunning = run.status === "running";
   const isCompleted = run.status === "completed";

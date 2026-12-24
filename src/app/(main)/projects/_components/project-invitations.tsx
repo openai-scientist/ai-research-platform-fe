@@ -16,6 +16,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { useAnswerInvitationMutation } from "@/hooks/use-invitations-query";
 import { invitationKeys } from "@/lib/api/query-keys";
 import { fetchInvitations, type InvitationItem } from "@/lib/api/services/fetch-invitations";
+import { projectUrl } from "@/lib/projects/project-url";
 import { useAppSelector } from "@/lib/redux/hooks";
 import { selectAuth } from "@/lib/redux/slices/auth-slice";
 import { ApiError } from "@/types/api";
@@ -111,7 +112,7 @@ export function ProjectInvitations({
             <CardDescription>Invitation accepted. You're ready to collaborate.</CardDescription>
             <CardAction className="col-start-1 row-span-1 row-start-3 justify-self-start sm:col-start-2 sm:row-span-2 sm:row-start-1 sm:self-center sm:justify-self-end">
               <Button asChild size="sm">
-                <Link href={"/projects/" + encodeURIComponent(accepted.id)}>
+                <Link href={projectUrl(accepted)}>
                   Open project
                   <ArrowRight data-icon="inline-end" />
                 </Link>

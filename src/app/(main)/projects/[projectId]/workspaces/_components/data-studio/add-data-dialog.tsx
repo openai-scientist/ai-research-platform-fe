@@ -32,6 +32,7 @@ import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
 import { versionColumnCount } from "@/lib/dataset-version-size";
+import { projectUrl } from "@/lib/projects/project-url";
 
 import {
   CONNECTION_PROVIDERS,
@@ -538,7 +539,7 @@ export function AddDataDialog({
                                 Connect Google Sheets, BigQuery, PostgreSQL, or MySQL first, then import here.
                               </p>
                               <Button asChild size="sm" variant="outline">
-                                <Link href={`/projects/${project.id}/connections`}>
+                                <Link href={projectUrl(project, "/connections")}>
                                   <Plus data-icon="inline-start" />
                                   Connect a data source
                                 </Link>

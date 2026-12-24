@@ -13,7 +13,6 @@ import { RunStarter } from "../run-starter";
 import { StatusBadge } from "./design-hub-shared";
 import { currentStage, designTone, facts, STAGE_TONE, stagesOf } from "./design-hub-status";
 import { QUESTION_TYPES } from "./design-labels";
-import { designUrl } from "./design-links";
 import type { Viewer } from "./design-steps";
 
 const FRAME: Partial<Record<ProjectDesign["status"], string>> = {
@@ -28,14 +27,15 @@ const FRAME: Partial<Record<ProjectDesign["status"], string>> = {
 /** The design that needs attention first, shown as the stage hub shows its latest run. */
 export function FeaturedDesign({
   projectId,
+  href,
   design,
   viewer,
 }: {
   projectId: string;
+  href: string;
   design: ProjectDesign;
   viewer: Viewer;
 }) {
-  const href = designUrl(projectId, design.id, design.run?.id);
   const stages = stagesOf(design, viewer);
   const at = currentStage(stages, design.status);
   return (

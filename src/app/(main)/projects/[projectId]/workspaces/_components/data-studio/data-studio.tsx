@@ -31,6 +31,8 @@ import { type DataJob, fetchDataAsk, formatJobErrorMessage, jobErrorCode } from 
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { type RunDetail, stageRuns } from "@/lib/api/services/stage-runs";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { RunStarter } from "../../../_components/run-starter";
@@ -38,7 +40,6 @@ import { exploreUrl } from "../../../explore/_components/explore-url";
 import { StudioLayout } from "../studio-layout";
 import { useStudioLoading } from "../use-studio-loading";
 import { askScreen, questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
-import { workspaceUrl } from "../workspace-links";
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./add-data-dialog";
 import { affectTheme } from "./affect-theme";
 import { runName } from "./data-runs";
@@ -1036,7 +1037,8 @@ export function DataStudio({
   const runStopped = serverRunStatus === "stopped" || serverRunStatus === "abandoned";
   const runTerminalStatus = runFailed ? "failed" : runStopped ? "stopped" : null;
   const runBarStatus = runFailed ? "failed" : runStopped ? "stopped" : runStatus[status.kind];
-  const exploreHref = checked && !broken && loadedVersionId ? exploreUrl(projectId, loadedVersionId) : null;
+  const exploreHref =
+    checked && !broken && loadedVersionId ? exploreUrl(projectRefOf(projectId), loadedVersionId) : null;
 
   const meta = PHASE_META_BY_KEY[liveWorkingPhase ?? authoritativePhase ?? activePhaseKey];
   const latestActiveLiveStep =
@@ -1172,7 +1174,7 @@ export function DataStudio({
                   name: runName(homeWorkspace.id, text.split("\n")[0]),
                 });
                 recordStart(fork.id);
-                href = workspaceUrl(projectId, fork.id);
+                href = workspaceUrl(projectRefOf(projectId), fork.id);
                 const { data: session } = await dswAgentChat.openSession(projectId, fork.id, { mode: agent.mode });
                 await dswAgentChat.sendTurn(
                   projectId,
@@ -1335,7 +1337,11 @@ export function DataStudio({
                 <ChoosePhase
                   phaseStates={phaseStates}
                   project={project}
-                  homeHref={homeWorkspace.id !== workspace.id ? workspaceUrl(projectId, homeWorkspace.id) : undefined}
+                  homeHref={
+                    homeWorkspace.id !== workspace.id
+                      ? workspaceUrl(projectRefOf(projectId), homeWorkspace.id)
+                      : undefined
+                  }
                   workspace={workspace}
                   canWrite={canWrite}
                   progress={fallbackEmptyProgress}

@@ -11,8 +11,9 @@ import { invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
 import { useCreateWorkspaceMutation } from "@/hooks/use-workspaces-query";
 import { type AgentMode, dswAgentChat } from "@/lib/api/services/dsw";
 import { fetchDataAsk, formatJobErrorMessage } from "@/lib/api/services/fetch-data-ask";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspaceUrl } from "@/lib/projects/project-url";
 
-import { workspaceUrl } from "../workspace-links";
 import { runName } from "./data-runs";
 import { recordStart } from "./run-adapter";
 import { rememberSeal } from "./workspace-adapter";
@@ -49,7 +50,7 @@ export function useStartRun(projectId: string) {
         name: runName(input.workspaceId, input.goal.split("\n")[0].slice(0, 120)),
       });
       recordStart(run.id);
-      href = workspaceUrl(projectId, run.id);
+      href = workspaceUrl(projectRefOf(projectId), run.id);
       setBusy("Reading " + input.versionLabel + "…");
       const { data: job } = await fetchDataAsk.runChecks(projectId, run.id, {
         dataset_version_id: input.versionId,

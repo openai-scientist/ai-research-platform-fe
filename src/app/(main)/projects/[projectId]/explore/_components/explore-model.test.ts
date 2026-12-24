@@ -371,8 +371,8 @@ describe("thread source labels and composer context chip", () => {
   });
 
   it("builds Explore URLs with optional pre-selected dataset version", () => {
-    expect(exploreUrl("proj-1")).toBe("/projects/proj-1/explore");
-    expect(exploreUrl("proj-1", "ver-42")).toBe("/projects/proj-1/explore?load=ver-42");
+    expect(exploreUrl({ id: "proj-1" })).toBe("/projects/proj-1/explore");
+    expect(exploreUrl({ id: "proj-1" }, "ver-42")).toBe("/projects/proj-1/explore?load=ver-42");
   });
 });
 

@@ -697,6 +697,8 @@ export interface DesignListItem {
   version: number;
   created_by: string | null;
   question: { key: string; text: string };
+  /** "H1"; null when the design was typed in without one. */
+  hypothesis?: string | null;
   level: string | null;
   runs: number | null;
   locked_hash: string | null;

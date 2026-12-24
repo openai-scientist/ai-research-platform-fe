@@ -29,6 +29,7 @@ import {
 import { authKeys, projectKeys } from "@/lib/api/query-keys";
 import { fetchProject, type ProjectItem } from "@/lib/api/services/fetch-project";
 import { PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
+import { projectUrl } from "@/lib/projects/project-url";
 import { ProjectStatus } from "@/types/enums";
 
 import { ProjectStatusBadge } from "../../_components/project-status-badge";
@@ -196,7 +197,7 @@ function TransferOwnership({ project, userId, disabled }: { project: ProjectItem
             onClick={async () => {
               if (!(await perform(() => transfer.mutateAsync(to), "Project ownership transferred"))) return;
               setOpen(false);
-              router.replace(`/projects/${project.id}`);
+              router.replace(projectUrl(project));
               router.refresh();
             }}
           >

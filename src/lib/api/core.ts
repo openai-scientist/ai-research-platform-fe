@@ -2,6 +2,7 @@ import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse 
 import { toast } from "sonner";
 
 import { PUBLIC_AUTH_PATHS, SESSION_INVALID_CODES } from "@/lib/auth/auth-config";
+import { addressScopeAt } from "@/lib/projects/address-registry";
 import { ApiError, type ApiFailure, type ApiResult, type RequestParams } from "@/types/api";
 
 import { getApiBaseUrl } from "./config";
@@ -111,17 +112,17 @@ function studioRunPath(pathname: string): { projectId: string; workspaceId: stri
 }
 
 /**
- * When viewing a live studio run (`/projects/{pid}/workspaces/{wid}?runId={rid}`) or a design
- * (`/projects/{pid}/design/{designId}?runId={rid}`), automatically attaches `run_id` to the
+ * When viewing a live studio run or a design (the ids its page registered, else read from
+ * `/projects/{pid}/workspaces/{wid}?runId={rid}` or `/projects/{pid}/design/{designId}?runId={rid}`), automatically attaches `run_id` to the
  * workspace-scoped API calls of that page unless the caller already specified `run_id` or hits a
  * workspace-wide route. A design page binds only the design and session routes. `runId=none`
  * (made outside any run) is sent with reads only.
  */
 function injectStudioRunScope(config: AxiosRequestConfig): void {
   if (typeof window === "undefined" || !window.location) return;
-  const page = studioRunPath(window.location.pathname);
+  const page = addressScopeAt(window.location.pathname) ?? studioRunPath(window.location.pathname);
   if (!page) return;
-  const runId = new URLSearchParams(window.location.search).get("runId");
+  const runId = ("runId" in page && page.runId) || new URLSearchParams(window.location.search).get("runId");
   if (!runId) return;
 
   const rawUrl = config.url ?? "";

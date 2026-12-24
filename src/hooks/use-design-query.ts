@@ -1,14 +1,13 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
-
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { NO_RUN } from "@/app/(main)/projects/[projectId]/_components/design/design-links";
 import { designKeys } from "@/lib/api/query-keys";
 import { type Design, fetchDesign, type WorkspaceItem } from "@/lib/api/services/fetch-design";
 import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 import { mergeDesigns, type ProjectDesign } from "@/lib/design-runs";
+import { useAddressRunId } from "@/lib/projects/address-scope";
+import { NO_RUN } from "@/lib/projects/project-url";
 
 import { shouldRetryApiQuery, useApiErrorToast, useApiMutation, useApiQuery } from "./use-api";
 
@@ -151,7 +150,7 @@ export function useCompareQuery(projectId: string, workspaceId: string, runId: s
 /** The family of hypotheses a design was made with: each with its design as it stands, and how they combine. */
 export function useFamilyQuery(projectId: string, workspaceId: string, key: string | undefined) {
   // two runs may hold designs of the same input: each run's family is its own
-  const runId = useSearchParams().get("runId") ?? NO_RUN;
+  const runId = useAddressRunId() ?? NO_RUN;
   return useApiQuery(
     [...designKeys.family(projectId, workspaceId, key ?? ""), runId],
     () => fetchDesign.family(projectId, workspaceId, key ?? ""),

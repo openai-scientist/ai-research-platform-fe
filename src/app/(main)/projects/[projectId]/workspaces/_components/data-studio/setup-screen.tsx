@@ -8,10 +8,10 @@ import { Check, ChevronLeft, ShieldCheck } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
+import { stageUrl } from "@/lib/projects/project-url";
 
 import { StudioLayout } from "../studio-layout";
 import { dataOutputs, dataStages, type StudioStep, StudioSteps } from "../studio-steps";
-import { stageUrl } from "../workspace-links";
 import { type SetupFlow, useSetupFlow } from "./setup-flow";
 import { SetupSteward } from "./setup-steward";
 import { SetupWizard } from "./setup-wizard";
@@ -210,7 +210,7 @@ export function SetupShell({
   headerAction?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const backHref = stageUrl(project.id, "data");
+  const backHref = stageUrl(project, "data");
   return (
     <StudioLayout
       label={`${summary.name} workspace setup`}

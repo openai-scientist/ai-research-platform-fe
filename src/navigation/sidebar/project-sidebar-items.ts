@@ -13,6 +13,8 @@ import {
   Workflow,
 } from "lucide-react";
 
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
 import { ProjectRole } from "@/types/enums";
 
 import type { NavGroup, NavMainLinkItem } from "./sidebar-items";
@@ -20,7 +22,7 @@ import type { NavGroup, NavMainLinkItem } from "./sidebar-items";
 export const PROJECT_RESEARCH_GROUP_ID = 2;
 
 export function getProjectSidebarItems(projectId: string): NavGroup[] {
-  const baseUrl = `/projects/${projectId}`;
+  const baseUrl = projectUrl(projectRefOf(projectId));
 
   return [
     {
@@ -101,7 +103,7 @@ export function getProjectSidebarItems(projectId: string): NavGroup[] {
 }
 
 export function getProjectFooterItems(projectId: string, role: ProjectRole | null): NavMainLinkItem[] {
-  const baseUrl = `/projects/${projectId}`;
+  const baseUrl = projectUrl(projectRefOf(projectId));
 
   return [
     ...(role === ProjectRole.ProjectManager

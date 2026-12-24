@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 
-import { stageUrl } from "./_components/workspace-links";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { stageUrl } from "@/lib/projects/project-url";
 
 function forwardedSearch(search: Record<string, string | string[] | undefined>): string {
   const params = new URLSearchParams();
@@ -29,5 +30,5 @@ export default async function Page({
   const targetKind =
     rawModule === "question" || rawModule === "design" || rawModule === "execution" ? rawModule : "data";
 
-  redirect(`${stageUrl(projectId, targetKind)}${forwardedSearch(search)}`);
+  redirect(`${stageUrl(projectRefOf(projectId), targetKind)}${forwardedSearch(search)}`);
 }

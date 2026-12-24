@@ -10,6 +10,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { DatasetVersionUsage } from "@/lib/api/services/fetch-datasets";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { researchRunUrl } from "@/lib/projects/project-url";
 
 import { MemberByline } from "./member-byline";
 
@@ -90,7 +92,7 @@ export function VersionRuns({ projectId, usage }: { projectId: string; usage: Da
           <li key={`${run.id}:${run.role}`} className="flex min-w-0 items-baseline gap-1.5">
             <Link
               prefetch={false}
-              href={`/projects/${projectId}/experiments?run=${encodeURIComponent(run.id)}`}
+              href={researchRunUrl(projectRefOf(projectId), run.id)}
               className="min-w-0 truncate underline-offset-4 hover:underline"
               title={run.label ?? "Research run"}
             >

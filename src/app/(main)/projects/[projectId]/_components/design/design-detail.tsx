@@ -3,7 +3,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
@@ -44,6 +44,9 @@ import {
 } from "@/lib/api/services/fetch-design";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import { readOnlyReason, runLabel } from "@/lib/design-runs";
+import { useAddressRunId } from "@/lib/projects/address-scope";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { designUrl, NO_RUN, stageUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { DataStudioSkeleton } from "../../workspaces/_components/data-studio/data-studio";
@@ -61,7 +64,6 @@ import { DryRunStep } from "./design-dry-run";
 import { CHECKLIST_LEGEND, ChecklistMap, Figure } from "./design-figures";
 import { DesignBackLink, DesignBar, DesignPanel, PanelBridge, type PanelControls } from "./design-frame";
 import { groupsMissingColumn } from "./design-groups";
-import { designUrl, NO_RUN } from "./design-links";
 import { LockStream, SapCoverage } from "./design-lock";
 import { type DesignView, firstOpen, locked, STEPS, type StepState, stageOf, stepMeta } from "./design-meta";
 import { PlanPaper } from "./design-paper";
@@ -110,7 +112,7 @@ type DetailProps = WorkspaceProps & { designId: string };
 export function DesignDetail(props: DetailProps) {
   const workspaces = useProjectWorkspacesQuery(props.project.id);
   const workspaceId = workspaces.data?.find((w) => w.kind === "design")?.id;
-  const runId = useSearchParams().get("runId");
+  const runId = useAddressRunId();
   if (workspaces.isPending) return <DataStudioSkeleton />;
   if (!workspaceId) return <NotFound projectId={props.project.id} />;
   if (!runId) return <FindRun {...props} workspaceId={workspaceId} />;
@@ -134,7 +136,7 @@ function NotFound({ projectId }: { projectId: string }) {
           </EmptyHeader>
           <EmptyContent>
             <Button asChild variant="outline">
-              <Link href={`/projects/${projectId}/design`}>Back to Design</Link>
+              <Link href={stageUrl(projectRefOf(projectId), "design")}>Back to Design</Link>
             </Button>
           </EmptyContent>
         </Empty>
@@ -148,7 +150,7 @@ function FindRun({ project, designId, workspaceId }: DetailProps & { workspaceId
   const router = useRouter();
   const { designs, isPending, isFetching } = useProjectDesignsQuery(project.id, workspaceId);
   const found = designs.find((d) => d.id === designId);
-  const to = found ? designUrl(project.id, designId, found.run?.id) : null;
+  const to = found ? designUrl(project, designId, found.run?.id) : null;
   useEffect(() => {
     if (to) router.replace(to);
   }, [router, to]);

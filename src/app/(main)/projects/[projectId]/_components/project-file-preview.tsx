@@ -21,6 +21,7 @@ import { useDownloadProjectFileMutation } from "@/hooks/use-project-files-query"
 import { requestContentName } from "@/lib/api/services/content-name-suggestion";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import { isClassifiableDocumentKind, type ProjectFileItem } from "@/lib/api/services/fetch-project-files";
+import { projectRefOf } from "@/lib/projects/project-ref";
 
 import { ExplorePaperGuide } from "../explore/_components/explore-paper-guide";
 import { explorePaperUrl } from "../explore/_components/explore-url";
@@ -294,7 +295,7 @@ export default function ProjectFilePreview({
             (isConfirmedPaper || paper.document_type === "document") &&
             ["searchable", "profiling", "ready"].includes(paper.status) && (
               <Button variant="outline" asChild>
-                <Link href={explorePaperUrl(projectId, file.id)}>Open in Explore</Link>
+                <Link href={explorePaperUrl(projectRefOf(projectId), file.id)}>Open in Explore</Link>
               </Button>
             )}
           {effectiveView === "preview" && preview.kind === "excel" && preview.sheets.length > 0 ? (

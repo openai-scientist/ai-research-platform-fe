@@ -63,6 +63,8 @@ import {
 import { type RunPreview, type RunSplit, type RunStart, type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 import { workspaceConfigurationApi } from "@/lib/api/services/workspace-configuration";
 import { versionColumnCount } from "@/lib/dataset-version-size";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { stageUrl, withStageQuery } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./data-studio/add-data-dialog";
@@ -92,7 +94,6 @@ import {
 } from "./question-studio/start-question-agent";
 import { RowSplitPreview } from "./row-split-preview";
 import { WizardStepper } from "./wizard-stepper";
-import { stageUrl, withStageQuery } from "./workspace-links";
 
 const numFmt = new Intl.NumberFormat("en-US");
 const splitMethods = SEAL_METHOD_OPTIONS.filter((option) => option.value !== "none");
@@ -1898,7 +1899,9 @@ export function StartRunDialog({
                                 Approve it in the Data stage's Handoffs, then come back to pin it here.
                               </span>
                               <Button asChild size="sm" variant="outline" className="shrink-0">
-                                <Link href={withStageQuery(stageUrl(projectId, "data"), { tab: "handoffs" })}>
+                                <Link
+                                  href={withStageQuery(stageUrl(projectRefOf(projectId), "data"), { tab: "handoffs" })}
+                                >
                                   Review handoffs
                                 </Link>
                               </Button>

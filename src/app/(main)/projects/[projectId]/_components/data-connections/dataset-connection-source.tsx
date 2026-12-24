@@ -33,6 +33,8 @@ import {
   fetchDatasets,
   type ImportConnectionSource,
 } from "@/lib/api/services/fetch-datasets";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { WorkspaceFormDialog } from "../workspace-form-dialog";
@@ -131,7 +133,7 @@ function ReplacementConnection({
           </Button>
         )}
         <Button asChild variant="outline">
-          <Link href={`/projects/${projectId}/connections`}>Manage connections</Link>
+          <Link href={projectUrl(projectRefOf(projectId), "/connections")}>Manage connections</Link>
         </Button>
       </FieldGroup>
     </WorkspaceFormDialog>

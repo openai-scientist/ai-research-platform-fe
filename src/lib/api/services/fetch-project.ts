@@ -10,6 +10,8 @@ export { ProjectStatus } from "@/types/enums";
 
 export interface ProjectItem {
   id: string;
+  /** Its name in page addresses; API paths use `id`. */
+  slug?: string;
   name: string;
   description: string | null;
   domain: string | null;
