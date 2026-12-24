@@ -2,6 +2,7 @@ import {
   ArrowRightLeft,
   CircleDollarSign,
   Flag,
+  FlaskConical,
   MessageSquare,
   PackageOpen,
   PlugZap,
@@ -140,6 +141,22 @@ export function getNotificationContent(notification: NotificationItem) {
         icon: ArrowRightLeft,
         text: `${actor ?? "A member"} ${answer} an approved handoff in ${project}.`,
         href: handoffHref,
+      };
+    }
+    case NotificationKind.DesignSubmitted:
+      return {
+        icon: FlaskConical,
+        text: `${actor ?? "A member"} submitted a design in ${project} for approval${notification.note ? `: ${notification.note}` : "."}`,
+        href: handoffHref,
+      };
+    case NotificationKind.DesignDecided: {
+      const reason = notification.note?.startsWith("returned: ") ? notification.note.slice("returned: ".length) : null;
+      return {
+        icon: FlaskConical,
+        text: reason
+          ? `Your design in ${project} was returned: ${reason}`
+          : `Your design in ${project} was approved and locked.`,
+        href: reason ? handoffHref : `${projectHref}/design`,
       };
     }
     case NotificationKind.ApprovalRequested:

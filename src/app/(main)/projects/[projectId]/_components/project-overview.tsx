@@ -133,7 +133,12 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
   const dashboard = toManagerDashboard(project, research.data, {
     runs: history.data.data,
     waitingRunIds: new Set(
-      inbox.items.filter((item) => item.kind === "decision" && item.mine).map((item) => item.runId),
+      inbox.items
+        // a design to approve or to revise holds its run up like a question of the agent does
+        .filter(
+          (item) => item.mine && (item.kind === "decision" || (item.kind === "design" && item.state === "pending")),
+        )
+        .map((item) => item.runId),
     ),
     pausedRunIds: new Set(inbox.pausedRuns.filter((run) => run.mine).map((run) => run.id)),
   });

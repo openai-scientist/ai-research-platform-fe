@@ -68,6 +68,7 @@ function fromStageRun(projectId: string, run: StageRun, waiting: boolean, paused
   const stage = STAGE_NAMES[kind] ?? run.workspace.name ?? "Research";
   const dataset = run.datasets?.find((item) => item.role === "primary") ?? run.datasets?.[0];
   const startedAt = run.started_at ?? "";
+  const listHref = stageUrl(projectId, kind);
   return {
     id: run.id,
     name: `${stage} #${String(run.number).padStart(3, "0")}`,
@@ -81,8 +82,12 @@ function fromStageRun(projectId: string, run: StageRun, waiting: boolean, paused
     stage,
     datasetVersion: dataset?.dataset_name ? `${dataset.dataset_name} v${dataset.number}` : null,
     budget: null,
-    href: `${workspaceUrl(projectId, run.workspace.id)}?runId=${encodeURIComponent(run.id)}`,
-    listHref: stageUrl(projectId, kind),
+    // Only Data and Hypothesis have a studio for one run; the others open on their stage.
+    href:
+      kind === "data" || kind === "question"
+        ? `${workspaceUrl(projectId, run.workspace.id)}?runId=${encodeURIComponent(run.id)}`
+        : listHref,
+    listHref,
     kind,
   };
 }
@@ -112,7 +117,7 @@ function fromResearchRun(projectId: string, run: RunItem, number: number, datase
 function nextStageMove(projectId: string, run: OverviewRun): { label: string; href: string } {
   switch (run.status) {
     case RunStatus.AwaitingReview:
-      return { label: "Answer the agent", href: run.href };
+      return { label: run.kind === "design" ? "Open the waiting design" : "Answer the agent", href: run.href };
     case RunStatus.Paused:
       return { label: "Continue the run", href: run.href };
     case RunStatus.Failed:
@@ -146,6 +151,18 @@ function nextMove(status: RunStatus) {
     case RunStatus.Stopped:
       return "Start a new run";
   }
+}
+
+const OPEN_STATUSES: readonly RunStatus[] = [
+  RunStatus.Queued,
+  RunStatus.Running,
+  RunStatus.AwaitingReview,
+  RunStatus.Paused,
+];
+
+/** The run the project is on: the newest one still open, else the newest. `runs` is newest first. */
+function currentRun(runs: readonly OverviewRun[]) {
+  return runs.find((run) => OPEN_STATUSES.includes(run.status)) ?? runs.at(0);
 }
 
 /** `data_ready` → "Data ready". */
@@ -192,7 +209,7 @@ export function toManagerDashboard(
       fromStageRun(project.id, run, stages.waitingRunIds.has(run.id), Boolean(stages.pausedRunIds?.has(run.id))),
     ),
   ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const latest = runs.at(0);
+  const latest = currentRun(runs);
   const next = latest?.kind
     ? nextStageMove(project.id, latest)
     : {

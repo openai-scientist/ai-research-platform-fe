@@ -4,11 +4,14 @@ import { useCallback } from "react";
 
 import { useQueries, useQuery } from "@tanstack/react-query";
 
+import { designKeys } from "@/lib/api/query-keys";
 import { dswAgentChat } from "@/lib/api/services/dsw";
+import { fetchDesign } from "@/lib/api/services/fetch-design";
 import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 import { ApiError } from "@/types/api";
 
 import { stageUrl, withStageQuery, workspaceUrl } from "../workspace-links";
+import { designInboxItem } from "./design-inbox";
 import { HANDOFF_STATE, isMyLink, isOpenLink, isOwnOrUnknown } from "./handoff-link";
 import { useHandoffViewer, useProjectLinks } from "./use-handoffs";
 
@@ -24,7 +27,7 @@ const SILENT_INBOX_CODES = [
 
 export interface InboxItem {
   id: string;
-  kind: "decision" | "approval";
+  kind: "decision" | "approval" | "design";
   workspaceId: string;
   workspaceName: string;
   workspaceKind?: "data" | "question" | "other";
@@ -104,6 +107,20 @@ export function useProjectInbox(projectId: string) {
       refetchInterval: 30000,
       retry: false,
       meta: { silentErrorCodes: SILENT_INBOX_CODES },
+    })),
+  });
+
+  // Designs are made in runs, so a project without a design run has none to ask about.
+  const designWorkspaces = [
+    ...new Set(
+      (history.data?.data ?? []).filter((run) => run.workspace.kind === "design").map((run) => run.workspace.id),
+    ),
+  ];
+  const reviews = useQueries({
+    queries: designWorkspaces.map((workspaceId) => ({
+      queryKey: designKeys.reviews(projectId, workspaceId),
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchDesign.reviews(projectId, workspaceId, signal),
+      refetchInterval: 30000,
     })),
   });
 
@@ -226,11 +243,18 @@ export function useProjectInbox(projectId: string) {
     });
   }
 
-  const refetch = useCallback(async () => {
-    await Promise.all([history.refetch(), links.refetch(), ...sessions.map((q) => q.refetch())]);
-  }, [history, links, sessions]);
+  designWorkspaces.forEach((workspaceId, index) => {
+    for (const review of reviews[index]?.data ?? []) {
+      const item = designInboxItem(projectId, workspaceId, review, viewer.userId);
+      if (item) items.push(item);
+    }
+  });
 
-  const isError = history.isError || links.isError;
+  const refetch = useCallback(async () => {
+    await Promise.all([history.refetch(), links.refetch(), ...[...sessions, ...reviews].map((q) => q.refetch())]);
+  }, [history, links, sessions, reviews]);
+
+  const isError = history.isError || links.isError || reviews.some((query) => query.isError);
   return {
     items,
     /** What waits on this person; the sidebar counts it. */
@@ -238,8 +262,12 @@ export function useProjectInbox(projectId: string) {
     pausedRuns,
     /** Open runs whose agent is working or waits for an answer. */
     activeRunsCount: runs.length - pausedRuns.length,
-    isPending: viewer.isPending || history.isPending || links.isPending || sessions.some((query) => query.isPending),
-    isFetching: history.isFetching || links.isFetching || sessions.some((query) => query.isFetching),
+    isPending:
+      viewer.isPending ||
+      history.isPending ||
+      links.isPending ||
+      [...sessions, ...reviews].some((query) => query.isPending),
+    isFetching: history.isFetching || links.isFetching || [...sessions, ...reviews].some((query) => query.isFetching),
     isError,
     refetch,
   };

@@ -11,6 +11,7 @@ import {
   Database,
   Eye,
   Flag,
+  FlaskConical,
   GitMerge,
   History,
   Lightbulb,
@@ -42,7 +43,7 @@ type Scope = "mine" | "everyone";
 const FILTERS: readonly { value: Filter; label: string }[] = [
   { value: "all", label: "All open" },
   { value: "decisions", label: "Run decisions" },
-  { value: "approvals", label: "Handoff approvals" },
+  { value: "approvals", label: "Approvals" },
   { value: "resolved", label: "Resolved" },
 ];
 
@@ -52,7 +53,7 @@ export function pick(items: readonly InboxItem[], filter: Filter) {
   if (filter === "resolved") return items.filter((item) => !isOpen(item));
   const open = items.filter(isOpen);
   if (filter === "decisions") return open.filter((item) => item.kind === "decision");
-  if (filter === "approvals") return open.filter((item) => item.kind === "approval");
+  if (filter === "approvals") return open.filter((item) => item.kind !== "decision");
   return open;
 }
 
@@ -84,7 +85,10 @@ function statusMeta(item: InboxItem): { label: string; className: string; dotCla
   };
 }
 
-function StageIcon({ kind }: { kind?: InboxItem["workspaceKind"] }) {
+function StageIcon({ item }: { item: InboxItem }) {
+  const kind = item.workspaceKind;
+  if (item.kind === "design")
+    return <FlaskConical className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
   if (kind === "question") return <Lightbulb className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
   if (kind === "data") return <Database className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
   return <ShieldCheck className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
@@ -212,9 +216,9 @@ export function NeedsYouView({
     },
     {
       key: "approvals",
-      label: "Handoff approvals",
+      label: "Approvals",
       value: counts.approvals,
-      caption: "Cross-stage handoffs to review",
+      caption: "Handoffs and designs to review",
       icon: GitMerge,
       accent: counts.approvals > 0 ? "sky" : "muted",
     },
@@ -222,7 +226,7 @@ export function NeedsYouView({
       key: "resolved",
       label: "Resolved",
       value: counts.resolved,
-      caption: "Approved or rejected handoffs",
+      caption: "Handoffs and designs decided",
       icon: History,
       accent: "muted",
     },
@@ -261,7 +265,7 @@ export function NeedsYouView({
               ))}
           </div>
           <p className="max-w-3xl text-muted-foreground text-sm">
-            Agent decisions, handoff approvals, and resolved reviews across this project.
+            Agent decisions, handoffs and designs to approve, and resolved reviews across this project.
           </p>
         </div>
 
@@ -384,8 +388,8 @@ export function NeedsYouView({
             <InputGroupInput
               type="search"
               value={search}
-              placeholder="Search runs or handoffs…"
-              aria-label="Search runs or handoffs"
+              placeholder="Search runs, handoffs or designs…"
+              aria-label="Search runs, handoffs or designs"
               onChange={(event) => setSearch(event.target.value)}
             />
           </InputGroup>
@@ -416,7 +420,7 @@ export function NeedsYouView({
 
             {!loading && shown.length === 0 && (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={columns} className="py-14">
+                <TableCell colSpan={columns} className="whitespace-normal py-14">
                   <div className="flex flex-col items-center justify-center text-center">
                     <span
                       className={cn(
@@ -443,7 +447,7 @@ export function NeedsYouView({
                           : filter === "decisions"
                             ? "No run decisions waiting"
                             : filter === "approvals"
-                              ? "No handoff approvals waiting"
+                              ? "No approvals waiting"
                               : pausedRuns.length > 0
                                 ? "No decisions or approvals waiting"
                                 : "You are all caught up"}
@@ -452,7 +456,7 @@ export function NeedsYouView({
                       {term
                         ? `No items match “${term}”. Try another keyword or clear your search.`
                         : filter === "resolved"
-                          ? "Approved and rejected workspace handoffs appear here. Answered run decisions remain in each run's timeline."
+                          ? "Decided handoffs and locked designs appear here. Answered run decisions remain in each run's timeline."
                           : activeRunsCount > 0
                             ? `${activeRunsCount} active ${activeRunsCount === 1 ? "run is" : "runs are"} working and will ask here when they need you.`
                             : "Nothing across this project is waiting for your decision or approval right now."}
@@ -508,7 +512,9 @@ export function NeedsYouView({
                       ? XCircle
                       : item.kind === "decision"
                         ? Flag
-                        : GitMerge;
+                        : item.kind === "design"
+                          ? FlaskConical
+                          : GitMerge;
                 const iconTone =
                   item.state === "open"
                     ? "text-amber-600 dark:text-amber-400"
@@ -553,7 +559,7 @@ export function NeedsYouView({
 
                     <TableCell className="hidden xl:table-cell">
                       <div className="flex items-center gap-2 text-sm">
-                        <StageIcon kind={item.workspaceKind} />
+                        <StageIcon item={item} />
                         <span className="truncate">{item.workspaceName}</span>
                         {item.targetWorkspaceName && (
                           <>

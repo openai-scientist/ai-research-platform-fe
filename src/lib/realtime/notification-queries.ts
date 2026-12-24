@@ -54,6 +54,9 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
     case NotificationKind.LinkDecided:
     case NotificationKind.LinkAnswered:
       return [{ queryKey: ["project-links", projectId] }, { queryKey: ["stage-history", projectId] }, ...audit];
+    case NotificationKind.DesignSubmitted:
+    case NotificationKind.DesignDecided:
+      return [{ queryKey: ["projects", "detail", projectId, "design"] }, ...audit];
     case NotificationKind.ApprovalRequested:
       return audit;
     case NotificationKind.ReleaseShared:

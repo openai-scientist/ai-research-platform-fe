@@ -83,6 +83,18 @@ describe("manager dashboard with stage runs", () => {
     expect(result.warnings).toEqual([]);
   });
 
+  it("shows the run still open, not a newer one that was stopped", () => {
+    const open = stageRun("s3", "design", "running", "2026-12-03T08:00:00Z", { purpose: "Open design" });
+    const stopped = stageRun("s4", "design", "stopped", "2026-12-04T08:00:00Z", { number: 2 });
+    const stages = { runs: [stopped, open, data], waitingRunIds: new Set<string>() };
+    const result = toManagerDashboard(project, none, stages);
+    expect(result.run).toMatchObject({ id: "Design #001", status: RunStatus.Running, href: "/projects/demo/design" });
+    expect(result.nextMove).toBe("Follow the run");
+    expect(result.recentExperiments.map((item) => item.id)).toEqual(["s4", "s3", "s1"]);
+    const waiting = toManagerDashboard(project, none, { ...stages, waitingRunIds: new Set(["s3"]) });
+    expect(waiting.nextMove).toBe("Open the waiting design");
+  });
+
   it("asks for the answer a run waits for", () => {
     const result = toManagerDashboard(project, none, { runs: [question], waitingRunIds: new Set(["s2"]) });
     expect(result.experimentStats).toMatchObject({ running: 0, needsReview: 1 });

@@ -42,6 +42,17 @@ describe("notification content", () => {
     expect(getNotificationContent(notice(NotificationKind.LinkAnswered, note)).text).toBe(text);
   });
 
+  it.each([
+    ["approved", "Your design in Study was approved and locked.", "/projects/p/design"],
+    [
+      "returned: State the check: again",
+      "Your design in Study was returned: State the check: again",
+      "/projects/p/needs-you",
+    ],
+  ])("says how a design was decided: %s", (note, text, href) => {
+    expect(getNotificationContent(notice(NotificationKind.DesignDecided, note))).toMatchObject({ text, href });
+  });
+
   it("opens the Needs you page for handoffs", () => {
     expect(getNotificationContent(notice(NotificationKind.LinkRequested)).href).toBe("/projects/p/needs-you");
   });

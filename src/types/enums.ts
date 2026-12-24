@@ -62,4 +62,6 @@ export enum NotificationKind {
   LinkRequested = "link_requested",
   LinkDecided = "link_decided",
   LinkAnswered = "link_answered",
+  DesignSubmitted = "design_submitted",
+  DesignDecided = "design_decided",
 }

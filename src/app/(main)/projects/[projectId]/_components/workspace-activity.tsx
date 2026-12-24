@@ -27,9 +27,12 @@ import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { researchRunUrl } from "@/lib/research-workspace";
 import { getInitials } from "@/lib/utils";
 
+import { stageUrl, withStageQuery, workspaceUrl } from "../workspaces/_components/workspace-links";
 import { ActivityDateFilters, type ActivityDates } from "./activity-date-filters";
 import { projectDayBoundary } from "./activity-date-range";
+import { designUrl } from "./design/design-links";
 import { saveProjectFile } from "./project-file-download";
+import { timeZoneLabel } from "./workspace-settings-format";
 import { WorkspaceSettingsLoading, WorkspaceSettingsReload } from "./workspace-settings-state";
 
 const CATEGORIES: Record<ActivityCategory, string> = {
@@ -56,6 +59,22 @@ export const ACTIONS: Record<string, string> = {
   "run.decision.send_back": "sent research results back",
   "run.decision.rerun": "requested a rerun",
   "run.decision.stop": "requested a run to stop",
+  "stage_run.started": "started a run",
+  "stage_run.completed": "completed a run",
+  "stage_run.failed": "ended a run as failed",
+  "stage_run.stopped": "stopped a run",
+  "stage_run.abandoned": "abandoned a run",
+  "handoff.requested": "requested a handoff",
+  "handoff.changes_requested": "asked for changes to a handoff",
+  "handoff.approved": "approved a handoff",
+  "handoff.rejected": "rejected a handoff",
+  "handoff.accepted": "accepted a handoff",
+  "handoff.declined": "declined a handoff",
+  "handoff.withdrawn": "withdrew a handoff",
+  "design.created": "created a design",
+  "design.submitted": "submitted a design",
+  "design.returned": "returned a design",
+  "design.locked": "approved and locked a design",
   "comment.created": "added a comment",
   "comment.deleted": "deleted a comment",
   "dataset.created": "added a dataset",
@@ -99,6 +118,14 @@ export function resourceHref(event: ProjectActivity) {
       return researchRunUrl(project_id, resource.id);
     case "dataset":
       return `${base}/datasets/${encodeURIComponent(resource.id)}`;
+    case "stage_run":
+      return (resource.stage === "data" || resource.stage === "question") && resource.workspace_id
+        ? `${workspaceUrl(project_id, resource.workspace_id)}?runId=${encodeURIComponent(resource.id)}`
+        : stageUrl(project_id, resource.stage);
+    case "handoff":
+      return withStageQuery(stageUrl(project_id, resource.stage), { tab: "handoffs" });
+    case "design":
+      return designUrl(project_id, resource.id, resource.run_id);
     case "project":
       return base;
     default:
@@ -177,11 +204,13 @@ export function WorkspaceActivity({
     <section ref={fit.ref} className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         {hideTitle ? (
-          <p className="text-muted-foreground text-sm">Recorded activity in this project · {timezone}</p>
+          <p className="text-muted-foreground text-sm">Recorded activity in this project · {timeZoneLabel(timezone)}</p>
         ) : (
           <div className="flex flex-col gap-2">
             <h2 className="font-semibold text-lg">Activity</h2>
-            <p className="text-muted-foreground text-sm">Recorded activity in this project · {timezone}</p>
+            <p className="text-muted-foreground text-sm">
+              Recorded activity in this project · {timeZoneLabel(timezone)}
+            </p>
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2">

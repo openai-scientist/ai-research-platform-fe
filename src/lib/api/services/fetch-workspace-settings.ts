@@ -35,7 +35,16 @@ export interface ProjectActivity {
   category: ActivityCategory;
   action: string;
   actor: { user_id: string | null; display_name: string; avatar_url: string | null; type: "user" | "system" };
-  resource: { type: string; id: string | null; display_name: string; available: boolean };
+  /** `stage`, `workspace_id` and `run_id` come with a stage run, a handoff or a design. */
+  resource: {
+    type: string;
+    id: string | null;
+    stage?: string | null;
+    workspace_id?: string | null;
+    run_id?: string | null;
+    display_name: string;
+    available: boolean;
+  };
   summary: string;
   changes: { field: string; before: unknown; after: unknown }[];
   created_at: string;
