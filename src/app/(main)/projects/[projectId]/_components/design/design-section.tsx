@@ -19,6 +19,7 @@ import {
   useProjectWorkspacesQuery,
 } from "@/hooks/use-design-query";
 import { useMembersQuery } from "@/hooks/use-members-query";
+import type { StageRun } from "@/lib/api/services/stage-runs";
 import { comparable, isOpenRun, runLabel } from "@/lib/design-runs";
 
 import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
@@ -28,8 +29,8 @@ import { AssignDialog, CompareDialog } from "./design-history";
 import { type DesignFilter, DesignsTab, designFilters } from "./design-hub-designs";
 import { DesignHandoffs } from "./design-hub-handoffs";
 import { HubToolbar } from "./design-hub-shared";
-import { DesignRuns, type RunFilter, runFilters, StartRunDialog } from "./design-runs";
-import { NewDesignDialog } from "./new-design-dialog";
+import { DesignRuns, type RunFilter, runFilters } from "./design-runs";
+import { NewRunDialog } from "./new-run-dialog";
 
 const TABS = ["designs", "runs", "handoffs"] as const;
 type Tab = (typeof TABS)[number];
@@ -56,12 +57,13 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
   useApiErrorToast(["project-links", project.id], links.error);
   const [creating, setCreating] = useState(false);
   const [fromLink, setFromLink] = useState<string>();
-  const newDesign = (linkId?: string) => {
+  const [boundRun, setBoundRun] = useState<StageRun>();
+  const newRun = (linkId?: string, run?: StageRun) => {
     setFromLink(linkId);
+    setBoundRun(run);
     setCreating(true);
   };
   const [comparing, setComparing] = useState(false);
-  const [starting, setStarting] = useState(false);
   const [assigning, setAssigning] = useState<{ key: string; text: string } | null>(null);
   const [designFilter, setDesignFilter] = useState<DesignFilter>("all");
   const [designSearch, setDesignSearch] = useState("");
@@ -117,9 +119,13 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
               </Button>
             )}
             {canWrite && (
-              <Button className="whitespace-nowrap" onClick={() => newDesign()}>
+              <Button
+                className="whitespace-nowrap"
+                disabled={list.isPending || list.runsFailed}
+                onClick={() => newRun()}
+              >
                 <Plus data-icon="inline-start" />
-                New design
+                New run
               </Button>
             )}
           </div>
@@ -211,14 +217,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
                 search={runSearch}
                 onSearch={setRunSearch}
                 placeholder="Search runs…"
-              >
-                {canWrite && (
-                  <Button size="sm" variant="outline" className="h-7.5" onClick={() => setStarting(true)}>
-                    <Plus data-icon="inline-start" />
-                    Start run
-                  </Button>
-                )}
-              </HubToolbar>
+              />
             )}
           </div>
 
@@ -237,7 +236,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
               canManage={canManage}
               runs={runs}
               onAssign={canManage ? setAssigning : undefined}
-              onNewDesign={() => newDesign()}
+              onNewRun={() => newRun()}
             />
           </TabsContent>
           <TabsContent value="runs" className="flex flex-col gap-4">
@@ -254,7 +253,8 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
               retry={list.refetch}
               designsPending={list.isFetching}
               canWrite={canWrite}
-              onStart={() => setStarting(true)}
+              onStart={() => newRun()}
+              onChoose={(run) => newRun(undefined, run)}
               onShowDesigns={(run) => {
                 setDesignFilter("all");
                 setDesignSearch(runLabel(run));
@@ -268,7 +268,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
               workspaceId={designWorkspace.id}
               links={links}
               canWrite={canWrite}
-              onNewDesign={newDesign}
+              onNewRun={newRun}
             />
           </TabsContent>
         </Tabs>
@@ -294,17 +294,17 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
           members={members.data?.data ?? []}
         />
       )}
-      {designWorkspace && starting && (
-        <StartRunDialog projectId={project.id} workspaceId={designWorkspace.id} onClose={() => setStarting(false)} />
-      )}
       {designWorkspace && canWrite && (
-        <NewDesignDialog
+        <NewRunDialog
           open={creating}
           onOpenChange={setCreating}
           projectId={project.id}
           workspaceId={designWorkspace.id}
-          openRuns={runs.filter(isOpenRun)}
+          runs={runs}
+          designs={designs}
+          boundRun={boundRun}
           initialLinkId={fromLink}
+          onShowHandoffs={() => changeTab("handoffs")}
         />
       )}
     </div>

@@ -14,7 +14,6 @@ import {
   problemField,
   questionGroups,
   readColumns,
-  sharesColumns,
 } from "./new-design-draft";
 
 const A = "hypothesis-aaaaaaaaaaaaaaaa";
@@ -184,7 +183,6 @@ describe("what a prediction compares", () => {
         { id: "with_new", label: "With the new columns", columns: ["club", "hours"] },
       ],
     });
-    expect(sharesColumns(withColumns, form, [A, B])).toBe(true);
   });
 
   it("compares with an empty baseline when all is new, and refuses when nothing is", () => {
@@ -194,7 +192,6 @@ describe("what a prediction compares", () => {
       kind: "models",
       text: "A model that reads club, hours against a baseline that reads no column",
     });
-    expect(sharesColumns(withColumns, form, [A, B])).toBe(false);
     form.hypotheses[A].baseline = ["club", "hours"];
     expect(formProblems(withColumns, form, [A]).map((p) => p.field)).toEqual([`${A}.baseline`]);
   });

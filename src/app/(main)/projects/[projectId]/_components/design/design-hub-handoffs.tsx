@@ -49,13 +49,13 @@ export function DesignHandoffs({
   workspaceId,
   links,
   canWrite,
-  onNewDesign,
+  onNewRun,
 }: {
   projectId: string;
   workspaceId: string; // the design workspace
   links: ReturnType<typeof useProjectLinks>;
   canWrite: boolean;
-  onNewDesign: (linkId: string) => void;
+  onNewRun: (linkId: string) => void;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const person = useHandoffViewer(projectId);
@@ -88,9 +88,9 @@ export function DesignHandoffs({
             return (
               <HandoffRow key={link.id} link={link} from={sourceName(link)} who={nameOf(link.requested_by)}>
                 {canWrite && link.status === "accepted" && link.source?.kind === "question" && (
-                  <Button size="xs" variant="outline" className="h-6.5" onClick={() => onNewDesign(link.id)}>
+                  <Button size="xs" variant="outline" className="h-6.5" onClick={() => onNewRun(link.id)}>
                     <Plus data-icon="inline-start" className="size-3" />
-                    New design
+                    New run
                   </Button>
                 )}
                 {link.source?.workspace_id && link.source.run_id && (

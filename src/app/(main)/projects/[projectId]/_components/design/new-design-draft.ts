@@ -1,4 +1,4 @@
-/** What "New design" makes of a handoff draft: the form, its checks and the bodies it sends. */
+/** What "New run" makes of a handoff draft: the form, its checks and the bodies it sends. */
 
 import type {
   Claim,
@@ -110,12 +110,6 @@ export function comparison(columns: readonly string[], baseline: readonly string
     ? `A model that also reads ${tested.join(", ")} against one that reads only ${known.join(", ")}`
     : `A model that reads ${tested.join(", ")} against a baseline that reads no column`;
   return { known, tested, text };
-}
-
-/** Whether every chosen hypothesis reads the same columns, so what is new is asked once. */
-export function sharesColumns(draft: HandoffDraft, form: DraftForm, chosen: readonly string[]): boolean {
-  const [first, ...rest] = chosen.map((id) => `${readColumns(draft, form, id)}|${form.hypotheses[id].baseline}`);
-  return rest.length > 0 && !first.startsWith("|") && rest.every((x) => x === first);
 }
 
 function contrastKind(draft: DraftHypothesisFields, type: QuestionType): DraftHypothesisFields["contrast"]["kind"] {

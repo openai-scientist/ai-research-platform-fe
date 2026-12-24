@@ -60,7 +60,7 @@ export function DesignsTab({
   canManage,
   runs,
   onAssign,
-  onNewDesign,
+  onNewRun,
 }: {
   projectId: string;
   designs: readonly ProjectDesign[];
@@ -77,7 +77,7 @@ export function DesignsTab({
   runs: readonly StageRun[];
   /** Only for a manager. */
   onAssign?: (question: { key: string; text: string }) => void;
-  onNewDesign: () => void;
+  onNewRun: () => void;
 }) {
   const term = search.trim().toLocaleLowerCase();
   const narrowed = Boolean(term) || filter !== "all";
@@ -114,13 +114,13 @@ export function DesignsTab({
           description={
             narrowed
               ? "Try adjusting your search query or status filter."
-              : "A design starts from an accepted Hypothesis handoff."
+              : "Start a run to choose a hypothesis from the Hypothesis stage and design its test."
           }
         >
           {!narrowed && canWrite && (
-            <Button size="sm" onClick={onNewDesign}>
+            <Button size="sm" onClick={onNewRun}>
               <Plus data-icon="inline-start" />
-              New design
+              New run
             </Button>
           )}
         </HubEmpty>

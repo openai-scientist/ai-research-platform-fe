@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { ArrowRight, Plus } from "lucide-react";
+import { ArrowRight, Play, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -17,8 +17,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { useApiMutation } from "@/hooks/use-api";
 import { designKeys } from "@/lib/api/query-keys";
@@ -81,7 +80,8 @@ function runTone(status: StageRun["status"]): Tone {
   return { ...TONES.muted, label: words(status) };
 }
 
-const COLUMNS = "lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_6.5rem_6.25rem_12rem]";
+const COLUMNS =
+  "lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_6.5rem_6.25rem_12rem] xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_6.5rem_6.25rem_20rem]";
 
 /** Every run of the design workspace, open and finished, and how to finish one. */
 export function DesignRuns({
@@ -98,6 +98,7 @@ export function DesignRuns({
   designsPending,
   canWrite,
   onStart,
+  onChoose,
   onShowDesigns,
 }: {
   projectId: string;
@@ -114,6 +115,8 @@ export function DesignRuns({
   designsPending: boolean;
   canWrite: boolean;
   onStart: () => void;
+  /** Choose what to test in an open run. */
+  onChoose: (run: StageRun) => void;
   onShowDesigns: (run: StageRun) => void;
 }) {
   const [finishing, setFinishing] = useState<StageRun | null>(null);
@@ -196,16 +199,33 @@ export function DesignRuns({
                 <div className="flex items-center">
                   <StatusBadge tone={runTone(run.status)} />
                 </div>
-                <div className="flex flex-wrap items-center justify-end gap-1.5 lg:flex-nowrap">
+                <div className="flex flex-wrap items-center justify-end gap-1.5">
                   {canWrite && isOpenRun(run) && (
                     <Button size="xs" variant="ghost" className="h-6.5" onClick={() => setFinishing(run)}>
                       Finish run
                     </Button>
                   )}
-                  <Button size="xs" variant="outline" className="h-6.5" onClick={() => onShowDesigns(run)}>
-                    View designs
-                    <ArrowRight data-icon="inline-end" className="size-3" />
-                  </Button>
+                  {canWrite && isOpenRun(run) && !failedRuns.has(run.id) && !designsPending && (
+                    <Button
+                      size="xs"
+                      variant={count === 0 ? "default" : "ghost"}
+                      className="h-6.5"
+                      onClick={() => onChoose(run)}
+                    >
+                      {count === 0 ? (
+                        <Play data-icon="inline-start" className="size-3" />
+                      ) : (
+                        <Plus data-icon="inline-start" />
+                      )}
+                      {count === 0 ? "Choose what to test" : "Add hypothesis"}
+                    </Button>
+                  )}
+                  {(count > 0 || !canWrite || !isOpenRun(run)) && (
+                    <Button size="xs" variant="outline" className="h-6.5" onClick={() => onShowDesigns(run)}>
+                      View designs
+                      <ArrowRight data-icon="inline-end" className="size-3" />
+                    </Button>
+                  )}
                 </div>
               </article>
             );
@@ -224,67 +244,6 @@ export function DesignRuns({
         />
       )}
     </>
-  );
-}
-
-export function StartRunDialog({
-  projectId,
-  workspaceId,
-  onClose,
-}: {
-  projectId: string;
-  workspaceId: string;
-  onClose: () => void;
-}) {
-  const [title, setTitle] = useState("");
-  const [purpose, setPurpose] = useState("");
-  const start = useRunChange<{ title: string; purpose?: string }>(projectId, workspaceId, (body) =>
-    stageRuns.start(projectId, workspaceId, body),
-  );
-  function submit() {
-    const name = title.trim();
-    if (!name) {
-      toast.error("Give the run a title.");
-      return;
-    }
-    start.mutate({ title: name, ...(purpose.trim() ? { purpose: purpose.trim() } : {}) }, () => {
-      toast.success("Run started", { description: name });
-      onClose();
-    });
-  }
-  return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle>Start run</DialogTitle>
-          <DialogDescription>Designs are made and worked on inside a run.</DialogDescription>
-        </DialogHeader>
-        <FieldGroup className="gap-4">
-          <Field className="gap-1.5">
-            <FieldLabel htmlFor="run-title">Title</FieldLabel>
-            <Input id="run-title" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
-          </Field>
-          <Field className="gap-1.5">
-            <FieldLabel htmlFor="run-purpose">Purpose (optional)</FieldLabel>
-            <Textarea
-              id="run-purpose"
-              rows={3}
-              maxLength={2000}
-              value={purpose}
-              onChange={(e) => setPurpose(e.target.value)}
-            />
-          </Field>
-        </FieldGroup>
-        <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline">Cancel</Button>
-          </DialogClose>
-          <Button onClick={submit} disabled={start.isPending}>
-            {start.isPending ? "Starting..." : "Start run"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 
