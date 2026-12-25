@@ -30,7 +30,7 @@ import { workspaceLinksApi } from "@/lib/api/services/hsw";
 import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 import { runLabel } from "@/lib/design-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { stageRunUrl, stageUrl } from "@/lib/projects/project-url";
+import { designUrl, stageRunUrl, stageUrl } from "@/lib/projects/project-url";
 
 import { HANDOFF_STATE, HANDOFF_TONE_CLASS } from "../../workspaces/_components/data-studio/handoff-link";
 import { HandoffPanel } from "../../workspaces/_components/data-studio/handoff-panel";
@@ -136,6 +136,10 @@ export function HandOnPanel({
   const chosen = offered.map((f) => f.key).filter((key) => !unchosen.includes(key));
   const plan = handOnPlan({ families, chosen, first, runOpen, links: runLinks });
   const drafts = runDesigns.filter((d) => d.status !== "committed" && d.status !== "superseded");
+  // what still keeps this design's group from being handed on
+  const unlocked = mine?.designs.filter((d) => d.status !== "committed") ?? [];
+  const undesigned =
+    details.find((d) => d.data?.id === design.id)?.data?.family?.members.filter((m) => m.primary && !m.design_id) ?? [];
   const several = offered.length > 1;
   const waitsFor = openRequest(runLinks);
 
@@ -226,9 +230,25 @@ export function HandOnPanel({
         )}
       </div>
       {runOpen && mine && !mine.ready && (
-        <p className="text-muted-foreground text-sm">
-          The other designs of this group must be locked before it can be handed on.
-        </p>
+        <div className="flex flex-col gap-1 text-sm">
+          <p>This group is handed on together, once every design in it is locked. Still missing:</p>
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-muted-foreground">
+            {unlocked.map((d) => (
+              <li key={d.id}>
+                <Link
+                  href={designUrl(projectRefOf(projectId), d.id, run.id)}
+                  className="text-foreground underline underline-offset-4"
+                >
+                  {d.title}
+                </Link>
+                {d.status === "proposed" ? " waits for the Project Manager's approval" : " is not locked yet"}
+              </li>
+            ))}
+            {undesigned.map((m) => (
+              <li key={m.hypothesis}>{m.statement} has no design yet</li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {families

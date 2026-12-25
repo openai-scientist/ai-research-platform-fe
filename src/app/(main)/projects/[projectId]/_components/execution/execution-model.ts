@@ -503,15 +503,31 @@ export interface Comparison {
   compared: string;
   reference: string;
   metric: string;
+  /** The unit the outcome is measured in ("ms"), when the data's dictionary names one. */
+  unit: string | null;
   margin: number | null;
   higherIsBetter: boolean;
   confirmation: Reading | undefined;
   lead: Reading | undefined;
 }
 
+/** A dictionary's unit as it reads behind a number, or null when it says nothing sure ("currency unspecified"). */
+export function unitWord(unit: string | null | undefined): string | null {
+  const said = unit?.split(/[,;(]/)[0].trim() ?? "";
+  if (
+    !said ||
+    said.length > 24 ||
+    /unspecified|unknown|unclear|unitless|dimensionless|^(none|n\/a|-)$/i.test(unit ?? "")
+  )
+    return null;
+  // a difference between two percentages is counted in points
+  return /^(percent|percentage|%|pct)$/i.test(said) ? "percentage points" : said;
+}
+
 /** One entry per comparison of the plan, with what was read on each part. */
 export function comparisons(state: ExecutionState, contents: ExecutionContents | undefined): Comparison[] {
   const found = new Map<string, Comparison>();
+  const units = new Map(contents?.data?.dictionary?.map((entry) => [entry.column, entry.unit]));
   // before the results are read, a first conclusion holds what the development rows said
   const readings = state.reading?.readings ?? Object.values(state.initial).flatMap((c) => c.readings);
   for (const reading of readings) {
@@ -529,6 +545,7 @@ export function comparisons(state: ExecutionState, contents: ExecutionContents |
       compared: name(compared),
       reference: name(reference),
       metric: design?.metric ?? "",
+      unit: unitWord(units.get(design?.estimand?.outcome ?? contents?.data?.outcome ?? "")),
       margin: design?.rule.smallest_difference ?? null,
       higherIsBetter: design?.rule.higher_is_better ?? false,
       confirmation: undefined,
@@ -541,14 +558,14 @@ export function comparisons(state: ExecutionState, contents: ExecutionContents |
   return [...found.values()];
 }
 
-/** What each metric measures, as the end of "its ... is about 1 point higher". */
-const MEASURED: Record<string, { what: string; unit: string }> = {
-  rmse: { what: "typical error", unit: "point" },
-  mae: { what: "average error", unit: "point" },
-  r2: { what: "share of variation explained", unit: "" },
-  auc: { what: "ability to tell the two outcomes apart", unit: "" },
-  accuracy: { what: "share of right predictions", unit: "" },
-  brier: { what: "error in its predicted chances", unit: "" },
+/** What each metric measures, as the end of "its ... is about 1 higher", and whether it is in the outcome's own unit. */
+const MEASURED: Record<string, { what: string; inUnit?: true }> = {
+  rmse: { what: "typical error", inUnit: true },
+  mae: { what: "average error", inUnit: true },
+  r2: { what: "share of variation explained" },
+  auc: { what: "ability to tell the two outcomes apart" },
+  accuracy: { what: "share of right predictions" },
+  brier: { what: "error in its predicted chances" },
 };
 
 /**
@@ -562,29 +579,30 @@ export function verdict(c: Comparison, reading: Reading): string {
   const what = known?.what ?? (c.metric ? metricOf(c.metric).short : "result");
   const verb = known ? "predicts" : "does";
   const reference = inSentence(c.reference);
-  const points = (value: number) => {
+  const inUnit = (value: number | string) => (known?.inUnit && c.unit ? `${value} ${c.unit}` : String(value));
+  const measured = (value: number) => {
     const size = Math.abs(value);
-    const shown = String(Number(size.toFixed(size < 0.1 ? 3 : 2)));
-    return known?.unit ? `${shown} ${shown === "1" ? known.unit : `${known.unit}s`}` : shown;
+    return inUnit(Number(size.toFixed(size < 0.1 ? 3 : 2)));
   };
-  const size = d.estimate === null ? null : points(d.estimate);
+  const size = d.estimate === null ? null : measured(d.estimate);
+  const margin = c.margin ? inUnit(c.margin) : null;
   // on a measure where lower is better, the winner's is the lower one
   const gap = (won: boolean) =>
     size === null ? "" : `: its ${what} is about ${size} ${won === c.higherIsBetter ? "higher" : "lower"}`;
   const found = `${c.compared} ${verb}`;
   switch (d.conclusion) {
     case "better_meaningful":
-      return `${found} better than ${reference}${gap(true)}${c.margin ? `, beyond the margin of ${c.margin} that matters` : ""}.`;
+      return `${found} better than ${reference}${gap(true)}${c.margin ? `, beyond the margin of ${margin} that matters` : ""}.`;
     case "better_size_unclear": {
       const unsure = c.margin
-        ? `, but it is not clear that the difference reaches the margin of ${c.margin}.`
+        ? `, but it is not clear that the difference reaches the margin of ${margin}.`
         : ". The plan sets no smallest difference that matters, so this does not say whether the gain is big enough to matter.";
       return `${found} better than ${reference}${gap(true)}${unsure}`;
     }
     case "worse":
       return `${found} worse than ${reference}${gap(false)}.`;
     case "equivalent": {
-      const within = c.margin ? ` (within the margin of ${c.margin})` : "";
+      const within = c.margin ? ` (within the margin of ${margin})` : "";
       return `${c.compared} and ${reference} ${known ? "predict" : "do"} about the same: the difference in ${what} is too small to matter${within}.`;
     }
     case "inconclusive": {

@@ -284,7 +284,13 @@ export interface ExecutionFigure {
 export interface ExecutionContents {
   assembled: boolean;
   title: string;
-  data: { rows: number; outcome: string | null; sealed: { rows: number } | null };
+  data: {
+    rows: number;
+    outcome: string | null;
+    sealed: { rows: number } | null;
+    /** What each column means, as the data stage handed it on. */
+    dictionary?: { column: string; unit?: string | null }[];
+  };
   /** The research question as the hypothesis stage handed it on. */
   question?: {
     hypotheses?: { statement: string }[];

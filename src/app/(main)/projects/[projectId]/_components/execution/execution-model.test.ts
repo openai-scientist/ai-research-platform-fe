@@ -30,6 +30,7 @@ import {
   type Situation,
   sharedEdges,
   shortText,
+  unitWord,
   verdict,
   whatNow,
   wholeTitle,
@@ -145,7 +146,7 @@ describe("results", () => {
     const [first] = comparisons(samples["08"].state, contents);
     expect(first).toMatchObject({ compared: "Random forest", reference: "Linear regression", margin: 1 });
     expect(first.confirmation && verdict(first, first.confirmation)).toBe(
-      "Random forest predicts worse than linear regression: its typical error is about 0.95 points higher.".replace(
+      "Random forest predicts worse than linear regression: its typical error is about 0.95 higher.".replace(
         "0.95",
         String(Number(Math.abs(first.confirmation?.decision?.estimate ?? 0).toFixed(2))),
       ),
@@ -161,30 +162,51 @@ describe("the verdict", () => {
     conclusion: string,
     estimate: number,
     margin: number | null,
+    unit: string | null = null,
   ) => {
-    const c = { compared: "Random forest", reference: "Linear regression", metric, margin, higherIsBetter };
+    const c = { compared: "Random forest", reference: "Linear regression", metric, unit, margin, higherIsBetter };
     const decision = { key: "C2-C1", conclusion, text: "", interval: null, estimate };
     return verdict(c as Comparison, { decision } as Parameters<typeof verdict>[1]);
   };
 
   it("says better, for lower-is-better and higher-is-better measures", () => {
     expect(said("rmse", false, "better_meaningful", 1.5, 1)).toBe(
-      "Random forest predicts better than linear regression: its typical error is about 1.5 points lower, beyond the margin of 1 that matters.",
+      "Random forest predicts better than linear regression: its typical error is about 1.5 lower, beyond the margin of 1 that matters.",
     );
     expect(said("auc", true, "better_meaningful", 0.08, 0.02)).toBe(
       "Random forest predicts better than linear regression: its ability to tell the two outcomes apart is about 0.08 higher, beyond the margin of 0.02 that matters.",
     );
     expect(said("rmse", false, "better_size_unclear", 0.4, 1)).toBe(
-      "Random forest predicts better than linear regression: its typical error is about 0.4 points lower, but it is not clear that the difference reaches the margin of 1.",
+      "Random forest predicts better than linear regression: its typical error is about 0.4 lower, but it is not clear that the difference reaches the margin of 1.",
     );
     expect(said("auc", true, "better_size_unclear", 0.04, null)).toBe(
       "Random forest predicts better than linear regression: its ability to tell the two outcomes apart is about 0.04 higher. The plan sets no smallest difference that matters, so this does not say whether the gain is big enough to matter.",
     );
   });
 
+  it("names the outcome's unit for an error in that unit only", () => {
+    expect(said("rmse", false, "better_meaningful", 12.34, 5, "ms")).toBe(
+      "Random forest predicts better than linear regression: its typical error is about 12.34 ms lower, beyond the margin of 5 ms that matters.",
+    );
+    expect(said("auc", true, "worse", 0.05, null, "ms")).toBe(
+      "Random forest predicts worse than linear regression: its ability to tell the two outcomes apart is about 0.05 lower.",
+    );
+  });
+
+  it.each([
+    ["ms", "ms"],
+    ["years, inferred", "years"],
+    ["percent", "percentage points"],
+    ["currency unspecified", null],
+    ["score points, scale unspecified", null],
+    [null, null],
+  ])("reads the dictionary's unit %s as %s", (unit, word) => {
+    expect(unitWord(unit)).toBe(word);
+  });
+
   it("says worse, for both kinds of measure", () => {
     expect(said("rmse", false, "worse", 1.02, 1)).toBe(
-      "Random forest predicts worse than linear regression: its typical error is about 1.02 points higher.",
+      "Random forest predicts worse than linear regression: its typical error is about 1.02 higher.",
     );
     expect(said("accuracy", true, "worse", 0.05, null)).toBe(
       "Random forest predicts worse than linear regression: its share of right predictions is about 0.05 lower.",
@@ -202,7 +224,7 @@ describe("the verdict", () => {
 
   it("says there is no clear answer", () => {
     expect(said("rmse", false, "inconclusive", 0.3, 1)).toBe(
-      "No clear answer: the data cannot tell whether random forest predicts better or worse than linear regression. The difference seen is about 0.3 points, too uncertain to rely on.",
+      "No clear answer: the data cannot tell whether random forest predicts better or worse than linear regression. The difference seen is about 0.3, too uncertain to rely on.",
     );
     expect(said("auc", true, "inconclusive", 0.03, 0.02)).toBe(
       "No clear answer: the data cannot tell whether random forest predicts better or worse than linear regression. The difference seen is about 0.03, too uncertain to rely on.",
