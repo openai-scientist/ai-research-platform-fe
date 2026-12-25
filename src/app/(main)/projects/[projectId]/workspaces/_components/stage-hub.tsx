@@ -1158,9 +1158,12 @@ export function StageHub({
     queryKey: ["stage-history", project.id],
     queryFn: ({ signal }) => stageRuns.history(project.id, signal),
   });
-  // `?new=1` opens the new run at once, with `dataset` or the source run (`from`) already chosen
+  // `?new=1` opens the new run at once, with `dataset`, the source run (`from`) or an answer of
+  // Explore (`finding`) already taken in
   const [preset, setPreset] = useState(() =>
-    params.get("new") === "1" ? { datasetId: params.get("dataset"), sourceRunId: params.get("from") } : null,
+    params.get("new") === "1"
+      ? { datasetId: params.get("dataset"), sourceRunId: params.get("from"), finding: params.get("finding") }
+      : null,
   );
   const [creating, setCreating] = useState(preset !== null && kind !== "execution");
   useEffect(() => {
@@ -1861,6 +1864,7 @@ export function StageHub({
           open={creating}
           initialDatasetId={preset?.datasetId}
           initialSourceRunId={preset?.sourceRunId}
+          initialFinding={preset?.finding}
           onOpenChange={(open) => {
             setCreating(open);
             if (!open) setPreset(null);

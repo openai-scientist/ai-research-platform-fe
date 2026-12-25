@@ -953,6 +953,7 @@ export function ExploreDetailPanel({
             step={step}
             stepNumber={chainItem.number}
             parentNumber={chainItem.parentNumber}
+            projectId={projectId}
             schemaColumns={schemaColumns}
             canWrite={canAsk}
             askDisabled={askDisabled}

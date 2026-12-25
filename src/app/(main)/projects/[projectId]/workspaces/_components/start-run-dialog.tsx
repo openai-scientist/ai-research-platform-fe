@@ -21,6 +21,7 @@ import {
   Plug,
   RefreshCw,
   Sparkles,
+  TriangleAlert,
   Upload,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -46,11 +47,14 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import { useApiQuery } from "@/hooks/use-api";
 import { useWorkspaceSchemaQuery } from "@/hooks/use-data-studio";
 import { useDatasetDetailQuery, useInfiniteDatasets, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
+import { exploreKeys } from "@/hooks/use-explore";
 import { useProjectDocumentsQuery } from "@/hooks/use-project-files-query";
 import { invalidateWorkspaceConfig } from "@/hooks/use-workspace-configuration";
 import { dswHandoff } from "@/lib/api/services/dsw";
+import { fetchExplore } from "@/lib/api/services/fetch-explore";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { type ProjectWorkspace, WORKSPACE_KIND_INFO, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import {
@@ -68,6 +72,8 @@ import { projectRefOf } from "@/lib/projects/project-ref";
 import { projectUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
+import { type Finding, findingGoal, findingOf, parseFinding } from "../../explore/_components/explore-finding";
+import { confirmationNotice } from "./confirmation-notice";
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./data-studio/add-data-dialog";
 import { SEAL_METHOD_OPTIONS } from "./data-studio/seal-dialog";
 import { deriveSealHoverPreview } from "./data-studio/sheet/sheet-model";
@@ -308,6 +314,44 @@ function RunColumnPicker({
   );
 }
 
+function isAbout(item: { sourceRun?: StageRun }, datasetId: string | null | undefined): boolean {
+  return Boolean(datasetId && item.sourceRun?.datasets?.some((dataset) => dataset.dataset_id === datasetId));
+}
+
+/** What the chosen setup means for confirming a result later, before the run starts. */
+function ConfirmationNote({ text }: { text: string }) {
+  return (
+    <p className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/[0.06] px-3.5 py-2.5 text-amber-900 text-xs leading-relaxed dark:text-amber-200">
+      <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <span>{text}</span>
+    </p>
+  );
+}
+
+/** The answer of Explore this run is started to test. */
+function FindingNote({ finding, prepareHref }: { finding: Finding; prepareHref: string | null }) {
+  return (
+    <div className="flex flex-col gap-1 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-xs leading-relaxed">
+      <p className="text-muted-foreground">From Explore{finding.dataset && ` · ${finding.dataset}`}</p>
+      <p className="line-clamp-3 text-foreground text-sm">{finding.text}</p>
+      {finding.sawEveryRow && (
+        <p className="text-muted-foreground">
+          This was seen in all rows of the data. A test on the same rows proves less than a test on new data.
+        </p>
+      )}
+      {prepareHref && (
+        <p className="text-amber-800 dark:text-amber-300">
+          This dataset has no accepted Data Card yet.{" "}
+          <Link href={prepareHref} className="underline underline-offset-4">
+            Prepare it first
+          </Link>
+          , or test the finding on the data chosen below.
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** 3-step guided New Run dialog aligned with CreateWorkspaceDialog & NewRunForm. */
 export function StartRunDialog({
   project,
@@ -317,6 +361,7 @@ export function StartRunDialog({
   open,
   initialDatasetId,
   initialSourceRunId,
+  initialFinding,
   onOpenChange,
   onStarted,
 }: {
@@ -329,6 +374,8 @@ export function StartRunDialog({
   initialDatasetId?: string | null;
   /** The run whose accepted handoff to have chosen when the dialog opens. */
   initialSourceRunId?: string | null;
+  /** The answer of Explore the run is started to test (`findingParam`). */
+  initialFinding?: string | null;
   onOpenChange: (open: boolean) => void;
   onStarted: (run: WorkspaceRunRecord) => void;
 }) {
@@ -524,12 +571,23 @@ export function StartRunDialog({
 
   // The Data Card asked for, else the newest accepted one, is picked for the researcher.
   useEffect(() => {
-    if (!isQuestion || linksQuery.isPending) return;
-    if (acceptedDataLinks.length >= 1 && !selectedLinkId) {
-      const asked = acceptedDataLinks.find((link) => link.source?.run_id === initialSourceRunId);
-      setSelectedLinkId((asked ?? acceptedDataLinks[0]).id);
+    // which dataset a handoff is about is known once the runs are read
+    if (!isQuestion || linksQuery.isPending || (initialDatasetId && stageHistoryQuery.isPending)) return;
+    if (acceptedDataLinkItems.length >= 1 && !selectedLinkId) {
+      const asked =
+        acceptedDataLinkItems.find(({ link }) => link.source?.run_id === initialSourceRunId) ??
+        acceptedDataLinkItems.find((item) => isAbout(item, initialDatasetId));
+      setSelectedLinkId((asked ?? acceptedDataLinkItems[0]).link.id);
     }
-  }, [acceptedDataLinks, initialSourceRunId, isQuestion, linksQuery.isPending, selectedLinkId]);
+  }, [
+    acceptedDataLinkItems,
+    initialDatasetId,
+    initialSourceRunId,
+    isQuestion,
+    linksQuery.isPending,
+    selectedLinkId,
+    stageHistoryQuery.isPending,
+  ]);
 
   const schema = useWorkspaceSchemaQuery(
     projectId,
@@ -649,6 +707,22 @@ export function StartRunDialog({
     askedTaken.current = true;
     if (!datasetId) handleSelectDataset(asked.id, asked.name);
   }, [asked]);
+
+  const findingAt = parseFinding(initialFinding);
+  const findingStep = useApiQuery(
+    [...exploreKeys.session(projectId, findingAt?.sessionId ?? ""), "finding", findingAt?.stepId],
+    (signal) => fetchExplore.getStep(projectId, findingAt?.sessionId ?? "", findingAt?.stepId ?? "", signal),
+    { enabled: open && findingAt !== null },
+  ).data?.data;
+  const finding = useMemo(() => (findingStep ? findingOf(findingStep) : null), [findingStep]);
+  const findingTaken = useRef(false);
+  useEffect(() => {
+    if (!finding || findingTaken.current) return;
+    findingTaken.current = true;
+    // what the researcher already typed stays
+    setTitle((typed) => (typed.trim() && typed !== asked?.name ? typed : finding.title));
+    setPurpose((typed) => (typed.trim() ? typed : findingGoal(finding, isData ? "data" : "question")));
+  }, [finding, asked?.name, isData]);
 
   const handleDataImported = (selection: LoadWorkspaceSelection) => {
     setAddDataTab(null);
@@ -1071,6 +1145,21 @@ export function StartRunDialog({
   const aimMeta = AIM_OPTIONS.find((item) => item.value === aim) ?? AIM_OPTIONS[0];
 
   const mainDialogOpen = open && addDataTab === null;
+  const notice = isData
+    ? confirmationNotice({
+        aim,
+        outcome,
+        rows: totalRows ?? null,
+        percent: manualSplit && validPercent ? percent : null,
+      })
+    : null;
+  // the finding was read from data no accepted handoff holds
+  const findingElsewhere =
+    isQuestion &&
+    Boolean(finding && initialDatasetId) &&
+    !linksQuery.isPending &&
+    !stageHistoryQuery.isPending &&
+    !acceptedDataLinkItems.some((item) => isAbout(item, initialDatasetId));
 
   return (
     <>
@@ -1201,6 +1290,21 @@ export function StartRunDialog({
                 className="flex flex-col gap-4.5"
               >
                 {/* DATA STAGE WIZARD */}
+                {step === 0 && finding && (
+                  <FindingNote
+                    finding={finding}
+                    prepareHref={
+                      findingElsewhere
+                        ? withStageQuery(stageUrl(projectRefOf(projectId), "data"), {
+                            new: "1",
+                            dataset: initialDatasetId,
+                            finding: initialFinding,
+                          })
+                        : null
+                    }
+                  />
+                )}
+
                 {isData && step === 0 && (
                   <>
                     <Field>
@@ -1549,6 +1653,7 @@ export function StartRunDialog({
 
                 {isData && step === 2 && (
                   <>
+                    {notice && <ConfirmationNote text={notice} />}
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-xl border border-teal-600/20 bg-teal-500/[0.035] px-3.5 py-2.5 text-xs dark:border-teal-400/25">
                       <span className="text-muted-foreground">
                         Run: <strong className="font-medium text-foreground">{title.trim()}</strong>
@@ -1733,6 +1838,8 @@ export function StartRunDialog({
                     )}
                   </>
                 )}
+
+                {isData && step === 1 && notice && <ConfirmationNote text={notice} />}
 
                 {/* QUESTION STAGE WIZARD */}
                 {isQuestion && step === 0 && (

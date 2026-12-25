@@ -35,6 +35,7 @@ import {
   summarizeStepTables,
 } from "./explore-model";
 import { FormattedRichText } from "./explore-rich-text";
+import { FindingActions } from "./finding-actions";
 import { type ColumnMark, csvFileName, toCsv } from "./thread-tree";
 
 const SURFACE = "rounded-xl border border-border/80 bg-muted/20 dark:border-border/65 dark:bg-muted/15";
@@ -94,6 +95,7 @@ export function StepResult({
   step,
   stepNumber,
   parentNumber,
+  projectId,
   tabs = null,
   schemaColumns = [],
   canWrite = false,
@@ -116,6 +118,8 @@ export function StepResult({
   step: ExploreStep;
   stepNumber: string;
   parentNumber: string | null;
+  /** Given when the answer can be taken on into a research run. */
+  projectId?: string;
   tabs?: ReactNode;
   schemaColumns?: readonly SchemaColumn[];
   canWrite?: boolean;
@@ -539,6 +543,8 @@ export function StepResult({
               The query returned no rows.
             </div>
           )}
+
+          {projectId && canWrite && <FindingActions projectId={projectId} step={step} />}
         </div>
       </div>
     </div>
