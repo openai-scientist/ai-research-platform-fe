@@ -17,6 +17,7 @@ describe("project sidebar sections", () => {
       { id: "project-hypothesis", title: "Hypothesis", url: "/projects/project/hypothesis" },
       { id: "project-design", title: "Design", url: "/projects/project/design" },
       { id: "project-execution", title: "Execution", url: "/projects/project/execution" },
+      { id: "project-report", title: "Research report", url: "/projects/project/report" },
     ]);
 
     const items = groups.flatMap((group) => group.items);

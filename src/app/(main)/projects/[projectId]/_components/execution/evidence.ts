@@ -26,7 +26,7 @@ const ANSWERS: Record<string, { label: string; tone: ChipTone; text: string }> =
 export const answerMeta = (answer: string) =>
   ANSWERS[answer] ?? { label: "No answer", tone: "muted" as const, text: "No result came out for this hypothesis." };
 
-export function worthOf(answer: HypothesisAnswer): { label: string; tone: ChipTone } | null {
+export function worthOf(answer: Pick<HypothesisAnswer, "level">): { label: string; tone: ChipTone } | null {
   switch (answer.level) {
     case "confirmation":
       return { label: "Confirmed test", tone: "emerald" };
@@ -93,7 +93,7 @@ const GROUP_OF: Record<string, LimitGroup["key"]> = {
 const FOUND = /^data stage found (.+?) (?:on|in) (.+)$/;
 
 /** One limit as a sentence for a reader; null when it says nothing they can use. */
-function limitText(l: Limitation, designs: readonly ExecutionDesign[]): string | null {
+export function limitText(l: Limitation, designs: readonly ExecutionDesign[]): string | null {
   if (l.source === "diagnosis") {
     const chance = l.power_at_the_margin;
     return chance == null

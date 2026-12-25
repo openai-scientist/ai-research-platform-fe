@@ -1,0 +1,214 @@
+import type { HandoverRow, ReportSection, ResearchReport } from "@/lib/api/services/fetch-research";
+import type { WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
+import type { StageRun } from "@/lib/api/services/stage-runs";
+
+import { limitText } from "../../_components/execution/evidence";
+import { itemText } from "../../_components/execution/execution-model";
+import { type ChipTone, verdictMeta } from "../../_components/execution/step-parts";
+
+/* The backend writes the report for a careful reader and repeats itself once per hypothesis and stage.
+   Here each thing is said once, in the words of the screens. */
+
+export const STAGE_NAME: Record<WorkspaceKind, string> = {
+  data: "Data preparation",
+  question: "Hypothesis",
+  design: "Design",
+  execution: "Execution",
+};
+
+/** What the backend wrote, without ids, codes and field names. */
+function words(text: string): string {
+  return (
+    itemText(text, [])
+      // the ids of papers, alone in brackets or in a list
+      .replace(/ ?\((?:p-[0-9a-f]{6,}(?:, )?)+\)/g, "")
+      // two facts that read as a contradiction: one is of earlier work, the other of this run
+      .replace(/\brows kept aside were already opened\b/g, "rows kept aside were already opened in earlier work")
+      .replace(/\brows kept aside were never opened\b/g, "rows kept aside were not used in this run")
+      .replace(/\b(better_meaningful|better_size_unclear|worse|equivalent|inconclusive)\b/g, (code) =>
+        verdictMeta(code).label.toLowerCase(),
+      )
+      .replace(/\bsealed rows\b/g, "rows kept aside")
+      .replace(/\b(\d+) sealed\b/g, "$1 kept-aside")
+      .replace(/(changed its meaning) \([^)]*\)/, "$1")
+      .replace(/ ?\(level: \w+\)/g, "")
+      .replace(/ ?\([A-Z]{2}-[A-Z]{2}-\d+\)/g, "")
+      .replace(/ \(by code\)$/, "")
+      .replace(/^((?:Dataset|Question|Design) → \w+: .+?: (?:dropped|changed|unclear|added)) \([\s\S]*$/, "$1")
+      .replace(/\bDataset(?= →)/g, "Data preparation")
+      .replace(/\bQuestion(?= →)|(?<=→ )Question\b/g, "Hypothesis")
+      .replace(/\baction if the answer is A\b/, "what to do if the answer is yes")
+      .replace(/\baction if the answer is B\b/, "what to do if the answer is no")
+      .trim()
+  );
+}
+
+/** One sentence of the backend, as a sentence of the page. */
+export function say(text: string): string {
+  const said = words(text);
+  return said.charAt(0).toUpperCase() + said.slice(1);
+}
+
+export interface Said {
+  text: string;
+  why: string | null;
+  /** "H1": the hypotheses it is about, when the backend names them. */
+  tags: string[];
+  stage: WorkspaceKind | null;
+  unsourced: boolean;
+}
+
+/** Each sentence once: one said of two designs in the same words carries both tags. */
+export function once(
+  items: readonly { text: string; why?: string | null; stage?: WorkspaceKind | null; unsourced?: boolean }[],
+): Said[] {
+  const found = new Map<string, Said>();
+  for (const item of items) {
+    // a design's title is its tag and a name: "H1: Study of reaction_ms: ..."
+    const named = item.text.match(/^(H\d+): [^:]{1,120}: ([\s\S]+)$/);
+    const text = say(named?.[2] ?? item.text);
+    const entry = found.get(text) ?? {
+      text,
+      why: item.why ? say(item.why) : null,
+      tags: [],
+      stage: item.stage ?? null,
+      unsourced: Boolean(item.unsourced),
+    };
+    if (named && !entry.tags.includes(named[1])) entry.tags.push(named[1]);
+    found.set(text, entry);
+  }
+  return [...found.values()];
+}
+
+/** What to check before relying on the answer; what a handover lost has a place of its own. */
+export const warnings = (report: ResearchReport) => once(report.breaks.filter((b) => b.kind !== "handover"));
+
+/** The lines of the draft; what a handover lost is told in its own tab. */
+export const draftLines = (section: ReportSection) =>
+  once(section.sentences.filter((s) => !/^(Dataset|Question|Design) → /.test(s.text)));
+
+/* ---- between the stages ---- */
+
+const STATES: { state: string; label: string; tone: ChipTone }[] = [
+  { state: "changed", label: "Changed", tone: "amber" },
+  { state: "dropped", label: "Dropped", tone: "rose" },
+  { state: "unclear", label: "Check it", tone: "amber" },
+  { state: "added", label: "Added", tone: "sky" },
+  { state: "not testable", label: "Could not be tested", tone: "muted" },
+  { state: "not taken up", label: "Not taken up", tone: "muted" },
+  { state: "not given", label: "Never stated", tone: "muted" },
+];
+
+export interface Change {
+  what: string;
+  label: string;
+  tone: ChipTone;
+  given: string | null;
+  received: string | null;
+  why: string | null;
+}
+
+/** A value as a person reads it; null for a code or a pointer into a record. */
+function value(raw: unknown): string | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const text = Array.isArray(raw) ? raw.map(String).join(", ") : String(raw);
+  if (/^read in look-|^raised (?:after|before) looking$|^[a-z]+(_[a-z]+)+$/.test(text)) return null;
+  return words(text).replace(/: None$/, "");
+}
+
+function whyOf(row: HandoverRow): string | null {
+  const why = row.why ?? "";
+  return !why || why === "by code" || why === "same_as_the_main_analysis" || why.startsWith("Design recorded")
+    ? null
+    : say(why);
+}
+
+export function changes(rows: readonly HandoverRow[]): { kept: number; changed: Change[] } {
+  const seen = new Set<string>();
+  const changed = STATES.flatMap(({ state, label, tone }) =>
+    rows
+      .filter((row) => row.state === state)
+      .flatMap((row): Change[] => {
+        const what = say(row.what.replace(/^fork \w+: /, "Other analysis: ").replace(/^split_by_group: /, "Split by "));
+        const key = `${state}|${what}`;
+        if (seen.has(key)) return [];
+        seen.add(key);
+        return [{ what, label, tone, given: value(row.given), received: value(row.received), why: whyOf(row) }];
+      }),
+  );
+  return { kept: rows.filter((row) => row.state === "kept" || row.state === "check passed").length, changed };
+}
+
+/* ---- the limits ---- */
+
+const THEMES: Record<string, string> = {
+  "read it as written: no theme fits": "Other limits",
+  "the sealed rows: exploration, not confirmation": "Why this is a lead, not proof",
+  "the unit of observation and repeated rows": "Repeated rows",
+  "what is known: the literature read": "The papers read",
+  "what the data checks found in the columns": "Problems found in the data",
+  "what the independent review asks of the literature": "Papers the reviewer missed",
+  "leads and other questions not followed": "Leads not followed",
+};
+
+export function limitsByTheme(report: ResearchReport): { title: string; items: string[] }[] {
+  const rows = report.limitations.rows;
+  const checks = rows.flatMap((r) => (r.source === "dry_run" && r.text ? [r.text] : []));
+  const themes = new Map<string, string[]>();
+  const seen = new Set<string>();
+  for (const row of rows) {
+    // the name of a check says what should hold; the plan repeats it with what was found
+    if (row.source === "dry_run") continue;
+    const check = checks.find((c) => row.text?.startsWith(`${c} `));
+    const text = limitText(check ? { ...row, text: row.text?.slice(check.length + 1) } : row, []);
+    const said = text && say(text);
+    if (!said || seen.has(said)) continue;
+    seen.add(said);
+    const title = THEMES[row.theme] ?? row.theme.charAt(0).toUpperCase() + row.theme.slice(1);
+    themes.set(title, [...(themes.get(title) ?? []), said]);
+  }
+  return [...themes]
+    .map(([title, items]) => ({ title, items }))
+    .sort((a, b) => Number(a.title === "Other limits") - Number(b.title === "Other limits"));
+}
+
+/* ---- the columns and the stages ---- */
+
+const ROLES: Record<string, string> = {
+  feature: "Used to predict",
+  outcome: "Outcome",
+  excluded: "Left out",
+  unused: "Not used",
+  group: "Groups compared",
+};
+
+export const roleOf = (role: string | null) =>
+  role ? (ROLES[role] ?? itemText(role.replaceAll("_", " "), [])) : "Not in a plan yet";
+
+const USES: Record<string, { label: string; tone: ChipTone }> = {
+  exploration: { label: "Lead, not proof", tone: "amber" },
+  confirmation: { label: "Confirmed test", tone: "emerald" },
+};
+
+/** The kinds whose newest run is still open: what they made so far is not their last word. */
+export function openStages(runs: readonly StageRun[]): ReadonlySet<string> {
+  const newest = new Map<string, StageRun>();
+  for (const run of runs) {
+    const kind = run.workspace.kind ?? "data";
+    const known = newest.get(kind);
+    if (!known || (run.started_at ?? "") > (known.started_at ?? "")) newest.set(kind, run);
+  }
+  return new Set([...newest].filter(([, run]) => !run.finished_at).map(([kind]) => kind));
+}
+
+export function stageUse(
+  kind: WorkspaceKind,
+  use: string | null,
+  open: boolean,
+): { label: string; tone: ChipTone } | null {
+  if (open) return { label: "In progress", tone: "sky" };
+  if (!use) return null;
+  if (use.startsWith("not ready")) return { label: "Handed on as a draft", tone: "amber" };
+  if (kind === "execution") return USES[use] ?? null;
+  return { label: "Done", tone: "emerald" };
+}

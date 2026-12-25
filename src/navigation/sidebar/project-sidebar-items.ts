@@ -1,4 +1,5 @@
 import {
+  BookOpenText,
   Database,
   FileText,
   FlaskConical,
@@ -65,6 +66,13 @@ export function getProjectSidebarItems(projectId: string): NavGroup[] {
           title: "Execution",
           url: `${baseUrl}/execution`,
           icon: Play,
+          activeMatch: "prefix",
+        },
+        {
+          id: "project-report",
+          title: "Research report",
+          url: `${baseUrl}/report`,
+          icon: BookOpenText,
           activeMatch: "prefix",
         },
       ],
