@@ -10,6 +10,7 @@ import type {
   FindingItem,
   FindingStatus,
 } from "@/lib/api/services/dsw";
+import { NON_PROBLEM_KINDS } from "@/lib/api/services/dsw/studio-summary";
 import { ApiError } from "@/types/api";
 
 import {
@@ -18,16 +19,6 @@ import {
   describeStudioError,
   type StudioInlineError,
 } from "../../data-studio-errors";
-
-export const NON_PROBLEM_KINDS = new Set([
-  "clear",
-  "skipped",
-  "outcome_profile",
-  "noise_reference",
-  "outcome_association",
-  "leakage_signal",
-  "leakage_reference",
-]);
 
 export type FindingSeverity = "high" | "medium" | "low";
 

@@ -78,6 +78,7 @@ export function ExploreScene({
     previewLoading,
     schema,
     declaredOutcome,
+    outcomeUnlocked,
     sealed,
     exploratoryOnly,
     forbiddenColumns,
@@ -90,6 +91,7 @@ export function ExploreScene({
     reducedMotion,
   } = controller;
 
+  const lockedOutcome = declaredOutcome && !outcomeUnlocked ? declaredOutcome : null;
   const observations = studioSummary?.eda.observations ?? [];
   const savedCharts = useMemo(
     () =>
@@ -272,6 +274,7 @@ export function ExploreScene({
           columns={typedColumnSpecs}
           rows={previewRows}
           forbiddenColumns={forbiddenColumns}
+          lockedColumn={lockedOutcome}
           description={correlationDescription}
         />
       </SceneSectionBox>
@@ -515,9 +518,11 @@ export function ExploreScene({
               </div>
             ) : (
               <p className="rounded-lg border border-dashed border-border/80 bg-muted/20 px-3 py-4 text-muted-foreground text-xs">
-                {declaredOutcome
-                  ? "No numeric predictor correlations available for this outcome in the current preview."
-                  : "Declare a numeric outcome column in Step 3 to view top outcome correlations."}
+                {lockedOutcome
+                  ? `${lockedOutcome} is locked, so its relationships are not shown yet. When the run reaches this step, you are asked before it opens.`
+                  : declaredOutcome
+                    ? "No numeric predictor correlations available for this outcome in the current preview."
+                    : "Declare a numeric outcome column in Step 3 to view top outcome correlations."}
               </p>
             )}
           </div>

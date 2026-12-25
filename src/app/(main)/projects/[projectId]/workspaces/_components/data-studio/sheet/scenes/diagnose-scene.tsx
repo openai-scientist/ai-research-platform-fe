@@ -416,7 +416,7 @@ export function DiagnoseScene({
               className="h-6 px-2 text-[11px] text-muted-foreground"
               onClick={() => setOtherResultsOpen(true)}
             >
-              {normalized.otherResultsCount} clear / skipped
+              {normalized.otherResultsCount} other results
             </Button>
           )}
         </div>

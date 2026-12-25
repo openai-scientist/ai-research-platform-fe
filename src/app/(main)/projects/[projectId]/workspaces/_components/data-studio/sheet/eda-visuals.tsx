@@ -771,12 +771,15 @@ export function CorrelationHeatmap({
   rows,
   description,
   forbiddenColumns,
+  lockedColumn,
   maxCols = 8,
 }: {
   columns: readonly { name: string; type?: string | null }[];
   rows: PreviewRows;
   description?: string;
   forbiddenColumns?: ReadonlySet<string> | readonly string[];
+  /** The outcome while it is not open yet: its values are hidden, so its cells say why they are empty. */
+  lockedColumn?: string | null;
   maxCols?: number;
 }) {
   const [includeForbidden, setIncludeForbidden] = useState(false);
@@ -1093,7 +1096,7 @@ export function CorrelationHeatmap({
                       )}
                     >
                       <span className="inline-flex items-center justify-center gap-1">
-                        {col.forbidden && (
+                        {(col.forbidden || col.name === lockedColumn) && (
                           <Lock className="size-2.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
                         )}
                         <span>{col.name}</span>
@@ -1116,7 +1119,7 @@ export function CorrelationHeatmap({
                       )}
                     >
                       <span className="inline-flex items-center gap-1">
-                        {x.forbidden && (
+                        {(x.forbidden || x.name === lockedColumn) && (
                           <Lock className="size-2.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
                         )}
                         <span>{x.name}</span>
@@ -1131,7 +1134,10 @@ export function CorrelationHeatmap({
                       const visible = !isDiag && r !== null && Math.abs(r) >= threshold;
                       const isSelected = (xIndex === i && yIndex === j) || (xIndex === j && yIndex === i);
                       const formatted = r !== null ? formatPearsonR(r) : "—";
-                      const title = `${x.name} × ${y.name} · r = ${r?.toFixed(3) ?? "undefined"} · n = ${xs.length}`;
+                      const title =
+                        r === null && (x.name === lockedColumn || y.name === lockedColumn)
+                          ? `${x.name} × ${y.name} · ${lockedColumn} is locked`
+                          : `${x.name} × ${y.name} · r = ${r?.toFixed(3) ?? "not available"} · n = ${xs.length}`;
 
                       if (isDiag) {
                         return (

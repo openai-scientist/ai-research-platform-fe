@@ -73,7 +73,9 @@ export function GettingStartedCard({
     <Card aria-label="Get started" className="gap-4">
       <CardHeader>
         <CardTitle>Get started</CardTitle>
-        <CardDescription>A study goes through three steps. The next one is highlighted.</CardDescription>
+        <CardDescription>
+          Three steps take you to your first hypotheses. Design and Execution come after them.
+        </CardDescription>
       </CardHeader>
       <CardContent>
         <ol className="grid gap-3 md:grid-cols-3">

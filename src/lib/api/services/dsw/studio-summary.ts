@@ -275,8 +275,18 @@ export interface StudioSummary {
   review: StudioReviewSummary;
 }
 
+/** Kinds that are no problem of the data, as the backend lists them (`NOT_PROBLEMS`): nothing to classify. */
+export const NON_PROBLEM_KINDS: ReadonlySet<string> = new Set([
+  "clear",
+  "skipped",
+  "outcome_profile",
+  "noise_reference",
+  "outcome_association",
+  "leakage_reference",
+]);
+
 export function isActionableDiagnoseFinding(finding: StudioSummaryDiagnoseFinding): boolean {
-  return finding.kind !== "clear" && finding.kind !== "skipped" && finding.source !== "rejected";
+  return !NON_PROBLEM_KINDS.has(finding.kind ?? "") && finding.source !== "rejected";
 }
 
 export function formatReadinessLevelLabel(level: string | null | undefined, assessed: boolean): string {

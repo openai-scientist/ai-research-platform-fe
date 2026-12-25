@@ -2467,7 +2467,7 @@ export function useDataSheetWorkspace({
       ? `07 · EXPLORE · RECORDED LOOK #${Math.max(1, recordedLooksCount)}`
       : "07 · EXPLORE · OUTCOME GATE";
     title = "Explore relationships in the data";
-    if (declaredOutcome && !outcomeUnlocked) title = "Review the outcome before opening it";
+    if (declaredOutcome && !outcomeUnlocked) title = `${declaredOutcome} is still locked`;
     if (outcomeUnlocked)
       title = outcomeView
         ? `${outcomeView.above_noise.length} columns above the permutation noise line`
