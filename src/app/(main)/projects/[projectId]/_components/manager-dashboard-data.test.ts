@@ -72,6 +72,23 @@ describe("manager dashboard with stage runs", () => {
     expect(waiting.nextMove).toBe("Open the waiting design");
   });
 
+  it("calls an open Execution run what the other screens call it, and opens the run itself", () => {
+    const run = stageRun("s5", "execution", "running", "2026-12-05T08:00:00Z");
+    const of = (label: string) =>
+      toManagerDashboard(project, {
+        runs: [run],
+        waitingRunIds: new Set(["s5"]),
+        statusLabels: new Map([["s5", label]]),
+      });
+    const ready = of("Ready to finish");
+    expect(ready.run).toMatchObject({ statusLabel: "Ready to finish", status: RunStatus.AwaitingReview });
+    expect(ready.run.href).toContain("runId=s5");
+    expect(ready.nextMove).toBe("Finish the run");
+    expect(ready.recentExperiments[0].state).toBe("Ready to finish");
+    expect(ready.warnings[0].title).toBe("Ready to finish");
+    expect(of("Waiting for you").nextMove).toBe("Continue the run");
+  });
+
   it("asks for the answer a run waits for", () => {
     const result = toManagerDashboard(project, { runs: [question], waitingRunIds: new Set(["s2"]) });
     expect(result.experimentStats).toMatchObject({ running: 0, needsReview: 1 });

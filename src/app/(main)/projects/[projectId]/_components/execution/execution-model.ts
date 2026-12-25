@@ -322,7 +322,16 @@ export type Now = {
   title: string;
   detail: string;
   step: PhaseKey;
+  /** The package is made and up to date: only finishing the run is left. */
+  ready?: true;
 };
+
+/** One name for where an open run stands, the same on every screen that lists it. `mine`: the reader started it. */
+export function openRunState(now: Now, mine = true): { label: string; yours: boolean; ready: boolean } {
+  if (now.ready) return { label: "Ready to finish", yours: true, ready: true };
+  if (now.tone === "yours") return { label: mine ? "Waiting for you" : "Waiting", yours: true, ready: false };
+  return { label: "Running", yours: false, ready: false };
+}
 
 export interface Situation {
   state: ExecutionState;
@@ -392,12 +401,15 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
       );
     if (state.package.stale.length || changed)
       return say("yours", "The package is out of date", "Assemble a new version.", "package");
-    return say(
-      "yours",
-      "The package is ready",
-      "It holds a first answer, not confirmed. Finish the run, or open the rows kept aside to test it.",
-      "package",
-    );
+    return {
+      ...say(
+        "yours",
+        "The package is ready",
+        "It holds a first answer, not confirmed. Finish the run, or open the rows kept aside to test it.",
+        "package",
+      ),
+      ready: true,
+    };
   }
   if (!state.reading) {
     if (!state.seal && state.family.confirms.length && developmentDone(state))
@@ -426,14 +438,17 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
     );
   if (state.package.stale.length || changed)
     return say("yours", "The package is out of date", "Assemble a new version.", "package");
-  return say(
-    "yours",
-    "The package is ready",
-    round
-      ? "Download it. A second round is suggested in Read the results: decide before you finish the run."
-      : "Download it. Finish the run when nothing more is needed.",
-    "package",
-  );
+  return {
+    ...say(
+      "yours",
+      "The package is ready",
+      round
+        ? "Download it. A second round is suggested in Read the results: decide before you finish the run."
+        : "Download it. Finish the run when nothing more is needed.",
+      "package",
+    ),
+    ready: true,
+  };
 }
 
 export function executionSteps({

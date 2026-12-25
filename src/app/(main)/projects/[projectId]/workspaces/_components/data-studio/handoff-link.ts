@@ -5,6 +5,8 @@ export interface HandoffViewer {
   userId: string | null;
   canManage: boolean;
   canWrite: boolean;
+  /** The project has a Project Manager besides them: they approve nothing they sent themselves. */
+  otherManagers: boolean;
 }
 
 export type HandoffAction =
@@ -105,7 +107,8 @@ export function handoffView(
 
   switch (link?.status) {
     case "submitted":
-      if (viewer.canManage) return allow("submitted", ["approve", "request_changes", "reject"]);
+      if (viewer.canManage && !(mine && viewer.otherManagers))
+        return allow("submitted", ["approve", "request_changes", "reject"]);
       return allow("submitted", mine ? ["withdraw"] : []);
     case "changes_requested":
       return allow("changes_requested", mine ? ["revise", "withdraw"] : others);
@@ -114,7 +117,7 @@ export function handoffView(
     case "accepted":
       return allow("accepted", []);
     default:
-      return allow(link?.status ?? "none", [viewer.canManage ? "self_approve" : "request"]);
+      return allow(link?.status ?? "none", [viewer.canManage && !viewer.otherManagers ? "self_approve" : "request"]);
   }
 }
 
@@ -123,8 +126,12 @@ export const isOwnOrUnknown = (personId: string | null | undefined, viewer: Pick
   !personId || personId === viewer.userId;
 
 /** Whether an open link waits on this member (a closed one: whether they took part in it). */
-export function isMyLink(link: WorkspaceLinkRecord, viewer: Pick<HandoffViewer, "userId" | "canManage">) {
-  if (link.status === "submitted") return viewer.canManage;
+export function isMyLink(
+  link: WorkspaceLinkRecord,
+  viewer: Pick<HandoffViewer, "userId" | "canManage" | "otherManagers">,
+) {
+  if (link.status === "submitted")
+    return viewer.canManage && !(link.requested_by === viewer.userId && viewer.otherManagers);
   if (link.status === "changes_requested" || link.status === "approved") return link.requested_by === viewer.userId;
   return link.requested_by === viewer.userId || link.decision?.by === viewer.userId;
 }

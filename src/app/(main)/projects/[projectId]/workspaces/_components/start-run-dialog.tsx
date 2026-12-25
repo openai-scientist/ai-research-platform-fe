@@ -2125,7 +2125,14 @@ export function StartRunDialog({
                 Opening the run reads the whole dataset; this can take a few minutes. Keep this window open.
               </span>
             )}
-            {!isFinalStep ? (
+            {isQuestion && !linksQuery.isPending && acceptedDataLinks.length === 0 ? (
+              <Button asChild>
+                <Link href={withStageQuery(stageUrl(projectRefOf(projectId), "data"), { tab: "handoffs" })}>
+                  Go to Data handoffs
+                  <ArrowRight />
+                </Link>
+              </Button>
+            ) : !isFinalStep ? (
               <Button type="button" disabled={busy || previewBusy} onClick={handleNext}>
                 Next: {steps[step + 1]}
                 <ArrowRight />

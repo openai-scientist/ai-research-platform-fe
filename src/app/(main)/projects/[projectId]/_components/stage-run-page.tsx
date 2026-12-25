@@ -2,6 +2,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { getProjectAccess } from "@/lib/auth/project-access";
 import { AddressScopeProvider } from "@/lib/projects/address-scope";
+import { stageUrl } from "@/lib/projects/project-url";
 import { getAuthenticatedUser } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 import { findRunByNumber } from "@/server/run-address";
@@ -23,6 +24,8 @@ export async function StageRunPage({
   if (!getProjectAccess(project.my_role, project.status).canRead) redirect("/projects");
   const run = await findRunByNumber(project.id, kind, number);
   if (!run) notFound();
+  // what a Design run holds is its designs, listed on the stage page
+  if (kind === "design") redirect(stageUrl(project, "design"));
 
   return (
     <AddressScopeProvider projectId={project.id} workspaceId={run.workspace.id} runId={run.id}>

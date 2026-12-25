@@ -6,10 +6,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { useCurrentUserQuery } from "@/hooks/use-auth-query";
+import { useMembersQuery } from "@/hooks/use-members-query";
 import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import { defaultStageWorkspace, fetchWorkspaces, type ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { type WorkspaceLinkRecord, workspaceLinksApi } from "@/lib/api/services/hsw";
 import { getProjectAccess } from "@/lib/auth/project-access";
+import { ProjectRole } from "@/types/enums";
 
 import type { HandoffViewer } from "./handoff-link";
 
@@ -28,11 +30,20 @@ export function useHandoffViewer(projectId: string): HandoffViewer & { isPending
   const project = useProjectDetailQuery(projectId);
   const detail = project.data?.data;
   const access = detail ? getProjectAccess(detail.my_role, detail.status) : null;
+  const canManage = access?.canManage ?? false;
+  const userId = user.data?.user.id ?? null;
+  const managers = useMembersQuery(
+    projectId,
+    { limit: 100, role: ProjectRole.ProjectManager, status: "active" },
+    { enabled: canManage, silentErrorCodes: ["ROLE_REQUIRED"] },
+  );
   return {
-    userId: user.data?.user.id ?? null,
-    canManage: access?.canManage ?? false,
+    userId,
+    canManage,
     canWrite: access?.canWrite ?? false,
-    isPending: user.isPending || project.isPending,
+    // unknown counts as yes: asking for approval always works, approving oneself may be refused
+    otherManagers: managers.data?.data.some((member) => member.user_id !== userId) ?? true,
+    isPending: user.isPending || project.isPending || (canManage && managers.isPending),
   };
 }
 

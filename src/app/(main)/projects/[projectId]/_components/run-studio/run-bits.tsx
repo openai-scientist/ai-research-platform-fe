@@ -121,7 +121,16 @@ export function PulseDot({ className, pulse = true }: { className: string; pulse
   );
 }
 
-export function StatusPill({ status, className }: { status: RunDisplayStatus; className?: string }) {
+export function StatusPill({
+  status,
+  label,
+  className,
+}: {
+  status: RunDisplayStatus;
+  /** Instead of the status's own name. */
+  label?: string;
+  className?: string;
+}) {
   const tone = STATUS_TONE[status];
   return (
     <span
@@ -132,7 +141,7 @@ export function StatusPill({ status, className }: { status: RunDisplayStatus; cl
       )}
     >
       <PulseDot className={tone.dot} pulse={status === "running" || status === "waiting"} />
-      {tone.label}
+      {label ?? tone.label}
     </span>
   );
 }

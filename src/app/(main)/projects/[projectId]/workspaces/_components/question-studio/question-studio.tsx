@@ -292,9 +292,12 @@ export function QuestionStudio({
     return map;
   }, [phasesQuery.data?.phases]);
 
+  // Later work can mark a step of a finished run out of date: its history stays as it ended.
+  const runCompleted = currentRun.status === "completed";
   const doneCount = useMemo(
-    () => (phasesQuery.data?.phases ?? []).filter((p) => p.state === "done").length,
-    [phasesQuery.data?.phases],
+    () =>
+      runCompleted ? PHASE_ORDER.length : (phasesQuery.data?.phases ?? []).filter((p) => p.state === "done").length,
+    [phasesQuery.data?.phases, runCompleted],
   );
 
   const activePhaseMeta = PHASE_ORDER.find((p) => p.key === activePhase) ?? PHASE_ORDER[0];
@@ -416,8 +419,9 @@ export function QuestionStudio({
       hypotheses: "Form hypotheses",
       handoff: "Review & hand off",
     }[group],
-    status:
-      hasWaiting && phasesQuery.data?.current === key
+    status: runCompleted
+      ? "done"
+      : hasWaiting && phasesQuery.data?.current === key
         ? "needs_you"
         : turnRunning && phasesQuery.data?.current === key && phaseMap.get(key)?.state !== "done"
           ? "in_progress"
@@ -443,7 +447,7 @@ export function QuestionStudio({
               : "paused";
 
   const showPausedBanner =
-    !runTerminalStatus && !turnRunning && !hasWaiting && doneCount < 7 && agent.timeline.hasAgentActivity;
+    currentRun.status === "running" && !turnRunning && !hasWaiting && doneCount < 7 && agent.timeline.hasAgentActivity;
   const critiqueBlockers = studioSummaryQuery.data?.review?.critique?.blockers;
   const pauseExplanation = useMemo(
     () =>
@@ -460,6 +464,7 @@ export function QuestionStudio({
   // The review runs once per round; another round is the researcher's call, which the agent cannot
   // make for them. When the review went stale, the banner offers that round instead of "Continue".
   const critiqueStale =
+    !runCompleted &&
     (serverCurrentPhase === "critique" || serverCurrentPhase === "handoff") &&
     (studioSummaryQuery.data?.review?.critique?.state ?? "").toLowerCase() === "stale";
   const critiqueFailed =
@@ -1218,6 +1223,7 @@ export function QuestionStudio({
 
                     {activePhase === "handoff" && (
                       <HandoffScene
+                        finished={runCompleted}
                         storyScope={currentRun.id}
                         summary={studioSummaryQuery.data}
                         canvas={canvasQuery.data}

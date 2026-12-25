@@ -22,6 +22,7 @@ import {
   keptAside,
   keptAsideText,
   needsRetry,
+  openRunState,
   plain,
   readyLinks,
   reviewerReading,
@@ -68,6 +69,17 @@ describe("what happens now", () => {
 
   it("says a finished run can only be read", () => {
     expect(whatNow(situation("08", { finished: true })).tone).toBe("done");
+  });
+
+  it("names an open run the same everywhere", () => {
+    expect(openRunState(whatNow(situation("08")))).toEqual({ label: "Ready to finish", yours: true, ready: true });
+    expect(openRunState(whatNow(situation("07"))).label).toBe("Waiting for you");
+    expect(openRunState(whatNow(situation("07")), false).label).toBe("Waiting");
+    expect(openRunState(whatNow(situation("04", { sessions: ["running"] })))).toMatchObject({
+      label: "Running",
+      yours: false,
+    });
+    expect(openRunState(whatNow(situation("08", { changed: true }))).ready).toBe(false);
   });
 });
 

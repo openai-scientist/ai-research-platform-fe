@@ -13,6 +13,8 @@ export interface StageResearch {
   runs: readonly StageRun[];
   waitingRunIds: ReadonlySet<string>;
   pausedRunIds?: ReadonlySet<string>;
+  /** What an open run of Execution is called on every screen ("Ready to finish"), by run. */
+  statusLabels?: ReadonlyMap<string, string>;
 }
 
 /** A run of a stage as the overview counts and lists it. */
@@ -24,6 +26,7 @@ interface OverviewRun {
   /** What the run asks or sets out to do. */
   question: string | null;
   status: RunStatus;
+  statusLabel: string | undefined;
   createdAt: string;
   startedAt: string;
   updatedAt: string;
@@ -59,7 +62,13 @@ function stageStatus(run: StageRun, waiting: boolean, paused: boolean): RunStatu
   }
 }
 
-function fromStageRun(projectId: string, run: StageRun, waiting: boolean, paused: boolean): OverviewRun {
+function fromStageRun(
+  projectId: string,
+  run: StageRun,
+  waiting: boolean,
+  paused: boolean,
+  statusLabel?: string,
+): OverviewRun {
   const kind = run.workspace.kind ?? "data";
   const stage = STAGE_NAMES[kind] ?? run.workspace.name ?? "Research";
   const dataset = run.datasets?.find((item) => item.role === "primary") ?? run.datasets?.[0];
@@ -71,14 +80,15 @@ function fromStageRun(projectId: string, run: StageRun, waiting: boolean, paused
     title: run.title ? run.title : null,
     question: run.purpose ? run.purpose : run.title,
     status: stageStatus(run, waiting, paused),
+    statusLabel: run.status === "running" ? statusLabel : undefined,
     createdAt: startedAt,
     startedAt,
     updatedAt: run.finished_at ?? startedAt,
     detail: run.reason ? run.reason : run.title,
     stage,
     datasetVersion: dataset?.dataset_name ? `${dataset.dataset_name} v${dataset.number}` : null,
-    // Only Data and Hypothesis have a studio for one run; the others open on their stage.
-    href: kind === "data" || kind === "question" ? stageRunUrl(projectRefOf(projectId), run) : listHref,
+    // A Design run has no page of its own: its designs are on the stage page.
+    href: kind === "design" ? listHref : stageRunUrl(projectRefOf(projectId), run),
     listHref,
     kind,
   };
@@ -88,7 +98,10 @@ function fromStageRun(projectId: string, run: StageRun, waiting: boolean, paused
 function nextStageMove(projectId: string, run: OverviewRun): { label: string; href: string } {
   switch (run.status) {
     case RunStatus.AwaitingReview:
-      return { label: run.kind === "design" ? "Open the waiting design" : "Answer the agent", href: run.href };
+      if (run.kind === "design") return { label: "Open the waiting design", href: run.href };
+      if (run.kind === "execution")
+        return { label: run.statusLabel === "Ready to finish" ? "Finish the run" : "Continue the run", href: run.href };
+      return { label: "Answer the agent", href: run.href };
     case RunStatus.Paused:
       return { label: "Continue the run", href: run.href };
     case RunStatus.Failed:
@@ -121,7 +134,7 @@ function attentionItems(runs: readonly OverviewRun[]): ProjectDashboard["warning
     if (run.status === RunStatus.Paused) {
       items.push({ ...row, title: "Run paused", severity: "Warning" });
     } else if (run.status === RunStatus.AwaitingReview) {
-      items.push({ ...row, title: "Decision needed", severity: "Info" });
+      items.push({ ...row, title: run.statusLabel ?? "Decision needed", severity: "Info" });
     } else if (index === 0 && run.status === RunStatus.Failed) {
       items.push({ ...row, title: "Latest run failed", severity: "Blocking" });
     }
@@ -132,7 +145,13 @@ function attentionItems(runs: readonly OverviewRun[]): ProjectDashboard["warning
 export function toManagerDashboard(project: ProjectItem, stages: StageResearch): ProjectDashboard {
   const runs = stages.runs
     .map((run) =>
-      fromStageRun(project.id, run, stages.waitingRunIds.has(run.id), Boolean(stages.pausedRunIds?.has(run.id))),
+      fromStageRun(
+        project.id,
+        run,
+        stages.waitingRunIds.has(run.id),
+        Boolean(stages.pausedRunIds?.has(run.id)),
+        stages.statusLabels?.get(run.id),
+      ),
     )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const latest = currentRun(runs);
@@ -181,6 +200,7 @@ export function toManagerDashboard(project: ProjectItem, stages: StageResearch):
       id: latest?.name ?? "No runs yet",
       startedAt: latest?.startedAt ?? "",
       status: latest?.status ?? null,
+      statusLabel: latest?.statusLabel,
       stage: latest?.stage ?? null,
       href: latest?.href,
     },
@@ -213,7 +233,7 @@ export function toManagerDashboard(project: ProjectItem, stages: StageResearch):
       id: run.id,
       title: run.title ?? run.name,
       method: run.name,
-      state: run.status.replaceAll("_", " "),
+      state: run.statusLabel ?? run.status.replaceAll("_", " "),
       updatedAt: run.updatedAt ? new Date(run.updatedAt).toLocaleDateString("en-US") : "",
       href: run.href,
     })),

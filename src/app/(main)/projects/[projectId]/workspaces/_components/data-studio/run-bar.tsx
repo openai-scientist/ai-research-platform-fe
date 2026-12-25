@@ -16,6 +16,7 @@ export function RunBar({
   runLabel,
   title,
   status,
+  statusLabel,
   galleryHref,
   backLabel = "Workspaces",
   starter,
@@ -23,6 +24,8 @@ export function RunBar({
   runLabel: string;
   title: string;
   status: RunDisplay;
+  /** Instead of the status's own name. */
+  statusLabel?: string;
   historyHref?: string;
   galleryHref: string;
   backLabel?: string;
@@ -53,7 +56,7 @@ export function RunBar({
 
       <div className="flex flex-wrap items-center gap-2">
         {starter && <div className="hidden max-w-40 text-muted-foreground text-xs xl:flex">{starter}</div>}
-        <StatusPill status={status} className="shrink-0" />
+        <StatusPill status={status} label={statusLabel} className="shrink-0" />
       </div>
     </div>
   );

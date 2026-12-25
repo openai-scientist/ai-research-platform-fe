@@ -185,7 +185,7 @@ export function WorkspaceStudio({
   if (kind === "execution" && !forceActivity) {
     return gated(
       effectiveCanWrite,
-      <ExecutionStudio project={project} canWrite={canWrite} workspaceId={workspace.id} run={run} />,
+      <ExecutionStudio project={project} userId={userId} canWrite={canWrite} workspaceId={workspace.id} run={run} />,
     );
   }
   if (kind === "design" && !forceActivity && run.status === "running") {

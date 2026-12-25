@@ -31,6 +31,7 @@ import {
   confirmCopy,
   executionSteps,
   keptAside,
+  openRunState,
   reviewerReading,
   STEP_COPY,
   whatNow,
@@ -55,11 +56,13 @@ const RUN_DOT: Record<string, string> = {
 /** The studio of one Execution Run: a locked plan carried out, step by step, up to the research package. */
 export function ExecutionStudio({
   project,
+  userId,
   canWrite: mayWrite,
   workspaceId,
   run,
 }: {
   project: ProjectItem;
+  userId: string;
   /** The viewer may write in this project. */
   canWrite: boolean;
   workspaceId: string;
@@ -155,6 +158,9 @@ export function ExecutionStudio({
             runLabel={`Run ${tag}`}
             title={title}
             status={display}
+            statusLabel={
+              open && now ? openRunState(now, !run.started_by || run.started_by === userId).label : undefined
+            }
             galleryHref={stageHref}
             backLabel="Execution"
             starter={run.started_by && <RunStarter projectId={project.id} starterId={run.started_by} />}

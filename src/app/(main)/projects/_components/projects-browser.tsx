@@ -42,6 +42,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import type { WaitingProject } from "@/lib/api/services/fetch-inbox";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { getProjectAccess, PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
 import { PROJECT_STATUS_LABELS } from "@/lib/projects/project-status";
@@ -218,6 +219,7 @@ export function ProjectsBrowser({
   userId,
   canCreateProject = true,
   filtersActive = false,
+  waiting,
   pendingInvitationsCount = 0,
   onOpenInvitations,
   toolbarControls,
@@ -236,6 +238,8 @@ export function ProjectsBrowser({
   readonly userId: string | undefined;
   readonly canCreateProject?: boolean;
   readonly filtersActive?: boolean;
+  /** What waits for the person, by project. */
+  readonly waiting: readonly WaitingProject[];
   readonly pendingInvitationsCount?: number;
   readonly onOpenInvitations?: () => void;
   readonly toolbarControls: ProjectsToolbarControls;
@@ -300,7 +304,8 @@ export function ProjectsBrowser({
       : []),
   ];
 
-  const needsReviewProjects = allProjects.filter((project) => project.status === ProjectStatus.NeedsReview);
+  const [allWaiting, setAllWaiting] = useState(false);
+  const waitingCount = waiting.reduce((sum, project) => sum + project.count, 0) + pendingInvitationsCount;
   const popoverFilterActive =
     toolbarControls.show.value !== "all" ||
     toolbarControls.tag.value !== "all" ||
@@ -541,13 +546,13 @@ export function ProjectsBrowser({
               <h2 id="projects-alerts-heading" className="font-medium text-muted-foreground text-xs">
                 Needs you
               </h2>
-              {needsReviewProjects.length + pendingInvitationsCount > 0 && (
+              {waitingCount > 0 && (
                 <span className="rounded-full bg-amber-500/15 px-1.5 py-px font-medium text-[11px] text-amber-800 tabular-nums dark:text-amber-300">
-                  {needsReviewProjects.length + pendingInvitationsCount}
+                  {waitingCount}
                 </span>
               )}
             </div>
-            {needsReviewProjects.length > 0 || pendingInvitationsCount > 0 ? (
+            {waitingCount > 0 ? (
               <ul className="-mx-1.5 flex flex-col gap-0.5">
                 {pendingInvitationsCount > 0 && onOpenInvitations && (
                   <li>
@@ -573,7 +578,7 @@ export function ProjectsBrowser({
                     </button>
                   </li>
                 )}
-                {needsReviewProjects.slice(0, 3).map((project) => (
+                {(allWaiting ? waiting : waiting.slice(0, 3)).map((project) => (
                   <li key={project.id}>
                     <Link
                       href={projectUrl(project, "/needs-you")}
@@ -587,7 +592,7 @@ export function ProjectsBrowser({
                         </span>
                         <span className="mt-0.5 flex items-center gap-1.5 text-amber-700 text-xs dark:text-amber-300">
                           <span className="size-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
-                          Review waiting
+                          <span className="line-clamp-2 min-w-0 break-words">{project.note}</span>
                         </span>
                       </span>
                       <ChevronRight
@@ -597,14 +602,14 @@ export function ProjectsBrowser({
                     </Link>
                   </li>
                 ))}
-                {needsReviewProjects.length > 3 && (
+                {waiting.length > 3 && (
                   <li>
                     <button
                       type="button"
-                      onClick={() => toolbarControls.status.onChange(ProjectStatus.NeedsReview)}
+                      onClick={() => setAllWaiting((shown) => !shown)}
                       className="cursor-pointer px-2 pt-1 text-left text-muted-foreground text-xs hover:text-foreground hover:underline"
                     >
-                      View all {needsReviewProjects.length} projects needing review
+                      {allWaiting ? "Show fewer" : `Show all ${waiting.length} projects`}
                     </button>
                   </li>
                 )}

@@ -12,6 +12,8 @@ import { projectRefOf } from "@/lib/projects/project-ref";
 import { stageRunUrl, stageUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
+import { openRunState } from "../../../_components/execution/execution-model";
+import { useOpenExecutions } from "../../../_components/execution/use-open-executions";
 import { designInboxItem } from "./design-inbox";
 import { HANDOFF_STATE, isMyLink, isOpenLink, isOwnOrUnknown } from "./handoff-link";
 import { useHandoffViewer, useProjectLinks } from "./use-handoffs";
@@ -31,7 +33,7 @@ export interface InboxItem {
   kind: "decision" | "approval" | "design";
   workspaceId: string;
   workspaceName: string;
-  workspaceKind?: "data" | "question" | "design" | "explore" | "other";
+  workspaceKind?: "data" | "question" | "design" | "execution" | "explore" | "other";
   targetWorkspaceName?: string | null;
   runId: string;
   runTag: string;
@@ -64,7 +66,14 @@ function asIsoString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
-const STAGE_NAMES = { data: "Data", question: "Hypothesis", design: "Design", explore: "Explore", other: "Data" };
+const STAGE_NAMES = {
+  data: "Data",
+  question: "Hypothesis",
+  design: "Design",
+  execution: "Execution",
+  explore: "Explore",
+  other: "Data",
+};
 
 function normalizeWorkspaceKind(kind: string | null | undefined): NonNullable<InboxItem["workspaceKind"]> {
   if (kind === "data" || kind === "question" || kind === "design" || kind === "explore") return kind;
@@ -119,6 +128,8 @@ export function useProjectInbox(projectId: string) {
     })),
   });
 
+  const executions = useOpenExecutions(projectId, history.data?.data ?? []);
+
   // Designs are made in runs, so a project without a design run has none to ask about.
   const designWorkspaces = [
     ...new Set(
@@ -172,6 +183,30 @@ export function useProjectInbox(projectId: string) {
       mine: isOwnOrUnknown(run.started_by, viewer),
     });
   });
+
+  for (const { run, now } of executions.runs) {
+    if (!now) continue;
+    const mine = isOwnOrUnknown(run.started_by, viewer);
+    const state = openRunState(now, mine);
+    if (!state.yours) continue;
+    const runTag = `#${String(run.number).padStart(3, "0")}`;
+    items.push({
+      id: `decision:${run.id}`,
+      kind: "decision",
+      workspaceId: run.workspace.id,
+      workspaceName: run.workspace.name ?? STAGE_NAMES.execution,
+      workspaceKind: "execution",
+      runId: run.id,
+      runTag,
+      title: run.title || "Execution run",
+      detail: `Execution · ${now.title}`,
+      statusLabel: state.label,
+      updatedAt: run.started_at ?? null,
+      href: stageRunUrl(projectRefOf(projectId), run),
+      state: "open",
+      mine,
+    });
+  }
 
   const linkedRunIds = new Set<string>();
   for (const link of links.data?.data ?? []) {
@@ -260,8 +295,13 @@ export function useProjectInbox(projectId: string) {
   });
 
   const refetch = useCallback(async () => {
-    await Promise.all([history.refetch(), links.refetch(), ...[...sessions, ...reviews].map((q) => q.refetch())]);
-  }, [history, links, sessions, reviews]);
+    await Promise.all([
+      history.refetch(),
+      links.refetch(),
+      executions.refetch(),
+      ...[...sessions, ...reviews].map((q) => q.refetch()),
+    ]);
+  }, [history, links, executions, sessions, reviews]);
 
   const isError = history.isError || links.isError || reviews.some((query) => query.isError);
   return {
@@ -270,11 +310,15 @@ export function useProjectInbox(projectId: string) {
     open: items.filter((item) => item.mine && (item.state === "open" || item.state === "pending")),
     pausedRuns,
     /** Open runs whose agent is working or waits for an answer. */
-    activeRunsCount: runs.length - pausedRuns.length,
+    activeRunsCount:
+      runs.length -
+      pausedRuns.length +
+      executions.runs.filter(({ now }) => now !== null && !openRunState(now).yours).length,
     isPending:
       viewer.isPending ||
       history.isPending ||
       links.isPending ||
+      executions.isPending ||
       [...sessions, ...reviews].some((query) => query.isPending),
     isFetching: history.isFetching || links.isFetching || [...sessions, ...reviews].some((query) => query.isFetching),
     isError,

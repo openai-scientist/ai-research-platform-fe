@@ -41,13 +41,22 @@ const statusTones: Record<string, keyof typeof tones> = {
   warning: "warning",
 };
 
-export function ManagementStatusBadge({ status, count }: { status: string; count?: number }) {
+export function ManagementStatusBadge({
+  status,
+  count,
+  label,
+}: {
+  status: string;
+  count?: number;
+  /** Instead of the status's own name; the colour and icon stay the status's. */
+  label?: string;
+}) {
   const normalized = status.toLowerCase().replaceAll(" ", "_");
   const { icon: Icon, className } = tones[statusTones[normalized] ?? "neutral"];
   return (
-    <Badge variant="outline" className={cn("gap-1 border-transparent capitalize", className)}>
+    <Badge variant="outline" className={cn("gap-1 border-transparent", !label && "capitalize", className)}>
       <Icon />
-      {count === undefined ? status.replaceAll("_", " ") : `${status.replaceAll("_", " ")}: ${count}`}
+      {label ?? (count === undefined ? status.replaceAll("_", " ") : `${status.replaceAll("_", " ")}: ${count}`)}
     </Badge>
   );
 }

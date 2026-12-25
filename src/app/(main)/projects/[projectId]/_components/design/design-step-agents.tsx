@@ -10,7 +10,7 @@ import type { Design, StepReview } from "@/lib/api/services/fetch-design";
 
 import { ActorAvatar } from "./design-agents";
 import { AskButton } from "./design-ask";
-import { words } from "./design-labels";
+import { problemCount, words } from "./design-labels";
 
 /* The agents of a step (ed-flow.html): the methodologist proposes, the skeptic, on another model, challenges, and
    code says what each proposal would change. Nothing here decides: a proposal goes into your draft only when you use
@@ -83,7 +83,7 @@ export function StepAgents({
           <div className="flex flex-col gap-2">
             <span className="flex items-center gap-2 text-muted-foreground text-xs">
               <ActorAvatar actor="assistant" size="sm" />
-              Methodologist · {review.models.methodologist}
+              Methodologist
             </span>
             {review.proposals.length === 0 && review.notes.length === 0 && (
               <p className="text-muted-foreground text-sm">Nothing to change in this step.</p>
@@ -101,16 +101,16 @@ export function StepAgents({
                 <span className="text-muted-foreground text-xs">Source: {p.source}</span>
                 {Boolean(p.checks.adds?.length || p.checks.removes?.length) && (
                   <div className="flex flex-wrap gap-1.5 text-xs">
-                    {p.checks.removes?.map((x) => (
-                      <span key={x} className="flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
-                        <ArrowDownRight className="size-3" aria-hidden /> clears {x}
+                    {Boolean(p.checks.removes?.length) && (
+                      <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-300">
+                        <ArrowDownRight className="size-3" aria-hidden /> {problemCount("Solves", p.checks.removes)}
                       </span>
-                    ))}
-                    {p.checks.adds?.map((x) => (
-                      <span key={x} className="flex items-center gap-1 text-rose-700 dark:text-rose-300">
-                        <ArrowUpRight className="size-3" aria-hidden /> adds {x}
+                    )}
+                    {Boolean(p.checks.adds?.length) && (
+                      <span className="flex items-center gap-1 text-rose-700 dark:text-rose-300">
+                        <ArrowUpRight className="size-3" aria-hidden /> {problemCount("Adds", p.checks.adds)}
                       </span>
-                    ))}
+                    )}
                   </div>
                 )}
                 <div className="flex flex-wrap items-center gap-2">
@@ -144,7 +144,7 @@ export function StepAgents({
           <div className="flex flex-col gap-2">
             <span className="flex items-center gap-2 text-muted-foreground text-xs">
               <ActorAvatar actor="critic" size="sm" />
-              Skeptic · {review.models.skeptic ?? "no model"}
+              Skeptic
               {!review.independent && <Badge variant="outline">not independent</Badge>}
             </span>
             {review.challenges.length === 0 && <p className="text-muted-foreground text-sm">No challenge.</p>}

@@ -45,9 +45,7 @@ export function DesignSidebar({
             <b className="truncate font-semibold text-[13px] leading-tight" title={design.title}>
               {design.title}
             </b>
-            <span className="truncate text-[11px] text-muted-foreground">
-              {type} · Standard {design.protocol?.standard ?? "–"}
-            </span>
+            <span className="truncate text-[11px] text-muted-foreground">{type}</span>
           </span>
         </div>
         <p

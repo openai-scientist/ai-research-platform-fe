@@ -33,7 +33,15 @@ export type ProjectDashboard = {
     origin: string;
   };
   runPhase: RunPhase;
-  run: { id: string; startedAt: string; status?: RunStatus | null; stage?: string | null; href?: string };
+  run: {
+    id: string;
+    startedAt: string;
+    status?: RunStatus | null;
+    /** Instead of the status's own name. */
+    statusLabel?: string;
+    stage?: string | null;
+    href?: string;
+  };
   /** The page that lists runs like the newest one. */
   runsHref?: string;
   candidateHypotheses: { total: number; selected: number };

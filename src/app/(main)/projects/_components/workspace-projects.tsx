@@ -13,10 +13,12 @@ import { PageNav, useLoadAll, useLocalPages } from "@/components/page-nav";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useApiQuery } from "@/hooks/use-api";
 import { useCurrentUserQuery } from "@/hooks/use-auth-query";
 import { useInvitationsQuery } from "@/hooks/use-invitations-query";
 import { useArchiveProjectMutation, useInfiniteProjects, useRestoreProjectMutation } from "@/hooks/use-projects-query";
-import { invitationKeys } from "@/lib/api/query-keys";
+import { inboxKeys, invitationKeys } from "@/lib/api/query-keys";
+import { fetchInbox, waitingProjects } from "@/lib/api/services/fetch-inbox";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 
 import { CreateProjectDialog } from "./create-project-dialog";
@@ -91,6 +93,7 @@ export function WorkspaceProjects({
   });
 
   const invitations = useInvitationsQuery({ limit: 1, offset: 0 });
+  const inbox = useApiQuery(inboxKeys.all, (signal) => fetchInbox.getList(signal), { refetchInterval: 60_000 });
   const count = invitations.data?.meta.pagination?.total;
   const waiting = (count ?? 0) > 0;
 
@@ -158,6 +161,7 @@ export function WorkspaceProjects({
           onRestoreProject={(project) => void handleRestore(project)}
           busyProjectId={busyProjectId}
           filtersActive={filtersActive}
+          waiting={waitingProjects(inbox.data?.data ?? [])}
           pendingInvitationsCount={count ?? 0}
           onOpenInvitations={() => changeInvitationsOpen(true)}
           toolbarControls={{

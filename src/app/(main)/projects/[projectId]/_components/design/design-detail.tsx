@@ -238,18 +238,23 @@ function StepHeader({
   const meta = stepMeta(view);
   const turn = stepTurn(design, view, viewer);
   const pill = TURN_PILL[turn];
+  const steps = designSteps(design, viewer);
+  // a step left out on the way is not counted
+  const counted = steps.slice(0, ORDER.indexOf(view) + 1).filter((s) => s.status !== "not_applicable").length;
   return (
     <StudioStepHeader
-      number={meta.number}
+      number={String(counted || 1)}
       stage={stageOf(view).label}
       title={meta.label}
       purpose={meta.purpose}
       active={view}
-      segments={designSteps(design, viewer).map((s) => ({
-        key: s.key,
-        done: s.status === "done",
-        pending: s.status === "needs_you",
-      }))}
+      segments={steps
+        .filter((s) => s.status !== "not_applicable" || s.key === view)
+        .map((s) => ({
+          key: s.key,
+          done: s.status === "done",
+          pending: s.status === "needs_you",
+        }))}
       actions={
         <>
           <span className={cn("inline-flex h-7 items-center gap-1.5 rounded-full px-3 font-medium text-xs", pill.tone)}>
@@ -275,7 +280,7 @@ function StepNav({ design, view, onView }: { design: Design; view: DesignView; o
       {before ? (
         <button type="button" onClick={() => onView(before.key)} className={STEP_LINK}>
           <span className="flex items-center gap-1 text-muted-foreground text-xs">
-            <ArrowLeft className="size-3.5" aria-hidden /> Step {before.number}
+            <ArrowLeft className="size-3.5" aria-hidden /> Previous step
           </span>
           <span className="truncate font-medium">{before.label}</span>
         </button>
@@ -285,7 +290,7 @@ function StepNav({ design, view, onView }: { design: Design; view: DesignView; o
       {after && (
         <button type="button" onClick={() => onView(after.key)} className={cn(STEP_LINK, "items-end text-right")}>
           <span className="flex items-center gap-1 text-muted-foreground text-xs">
-            Step {after.number} <ArrowRight className="size-3.5" aria-hidden />
+            Next step <ArrowRight className="size-3.5" aria-hidden />
           </span>
           <span className="truncate font-medium">{after.label}</span>
         </button>
@@ -854,7 +859,7 @@ function DesignWorkspace({
                         <>
                           {review.failed && !review.running && (
                             <p className="rounded-xl bg-rose-500/8 px-4 py-3 text-rose-900 text-sm dark:text-rose-200">
-                              The agents stopped: {review.failed}. Ask them again.
+                              The agents stopped: {review.failed}.{editable && " Ask them again."}
                             </p>
                           )}
                           {design.reviews?.plan &&
@@ -863,7 +868,7 @@ function DesignWorkspace({
                               <p className="rounded-xl bg-sky-500/8 px-4 py-3 text-sky-900 text-sm dark:text-sky-200">
                                 {review.running
                                   ? "The plan changed since the agents read it: they are reading it again."
-                                  : "The plan changed since the agents read it: what follows is about an earlier version. Ask them again."}
+                                  : `The plan changed since the agents read it: what follows is about an earlier version.${editable ? " Ask them again." : ""}`}
                               </p>
                             )}
                           <Transcript

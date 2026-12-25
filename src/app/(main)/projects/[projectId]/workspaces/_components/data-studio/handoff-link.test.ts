@@ -12,9 +12,10 @@ import {
   shownLink,
 } from "./handoff-link";
 
-const researcher = { userId: "res", canManage: false, canWrite: true };
-const manager = { userId: "pm", canManage: true, canWrite: true };
-const other = { userId: "other", canManage: false, canWrite: true };
+const researcher = { userId: "res", canManage: false, canWrite: true, otherManagers: true };
+const manager = { userId: "pm", canManage: true, canWrite: true, otherManagers: false };
+const second = { ...manager, otherManagers: true };
+const other = { userId: "other", canManage: false, canWrite: true, otherManagers: true };
 
 const link = (status: WorkspaceLinkStatus, requestedBy = "res", target = "h1", id = status): WorkspaceLinkRecord => ({
   id,
@@ -36,6 +37,15 @@ describe("handoffView", () => {
       "own submitted, Project Manager",
       link("submitted", "pm"),
       manager,
+      "submitted",
+      ["approve", "request_changes", "reject"],
+    ],
+    ["no link, one of two Project Managers", undefined, second, "none", ["request"]],
+    ["own submitted, one of two Project Managers", link("submitted", "pm"), second, "submitted", ["withdraw"]],
+    [
+      "submitted, one of two Project Managers",
+      link("submitted"),
+      second,
       "submitted",
       ["approve", "request_changes", "reject"],
     ],
@@ -89,6 +99,8 @@ describe("Mine", () => {
   it("counts submitted links for a Project Manager and answers for the requester", () => {
     expect(isMyLink(link("submitted"), manager)).toBe(true);
     expect(isMyLink(link("submitted"), researcher)).toBe(false);
+    expect(isMyLink(link("submitted", "pm"), second)).toBe(false);
+    expect(isMyLink(link("submitted"), second)).toBe(true);
     expect(isMyLink(link("changes_requested"), researcher)).toBe(true);
     expect(isMyLink(link("approved"), researcher)).toBe(true);
     expect(isMyLink(link("approved"), manager)).toBe(false);

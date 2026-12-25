@@ -26,7 +26,7 @@ export function ResearchLoopCard({ dashboard }: { readonly dashboard: ProjectDas
     <SectionCard
       title="Current research"
       description={startedAt ? `${run.id} · started ${startedAt}` : run.id}
-      action={run.status ? <ManagementStatusBadge status={run.status} /> : undefined}
+      action={run.status ? <ManagementStatusBadge status={run.status} label={run.statusLabel} /> : undefined}
       contentClassName="flex flex-1 flex-col gap-4"
     >
       <div>

@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import type { Design, StepReview, StreamDelta, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { AskButton } from "./design-ask";
-import { words } from "./design-labels";
+import { problemCount, words } from "./design-labels";
 
 /* What the agents said to each other, as they said it: every call an agent makes carries its words (a proposal
    with its reason and source, a note, a challenge with its target and weight, a critique item with the rule it
@@ -97,7 +97,6 @@ export function transcriptOf(
         who,
         kind: "start",
         head: START[who],
-        meta: String(p.model ?? ""),
       });
       continue;
     }
@@ -106,7 +105,8 @@ export function transcriptOf(
     if (r.kind === "tool.started") {
       const a = (p.arguments ?? {}) as Record<string, unknown>;
       const fin = done.get(String(p.call_id));
-      const refused = fin ? fin.payload.status !== "ran" : false;
+      // "withheld" ran and was kept: only its result did not go back to the agent
+      const refused = fin ? fin.payload.status !== "ran" && fin.payload.status !== "withheld" : false;
       entries.push({
         ...toolEntry(String(p.tool ?? ""), a, String(p.title ?? ""), String(p.why ?? "")),
         key: String(p.call_id),
@@ -199,15 +199,15 @@ function toolEntry(
     case "design_critique_note":
       return {
         kind: "critique",
-        head: `Finds a problem against ${String(a.ref ?? "the standard")}`,
+        head: "Finds a problem",
         body: String(a.text ?? ""),
         weight: a.verdict === "limit" ? "limit" : "fix",
-        meta: a.level_one ? `Breaks ${String(a.level_one)}` : undefined,
+        meta: a.level_one ? `Rule at stake: ${words(String(a.level_one)).toLowerCase()}` : undefined,
       };
     case "design_fix_check":
       return {
         kind: "critique",
-        head: `${a.resolved ? "Agrees the fix holds" : "Finds it not fixed yet"}: ${String(a.item_id ?? "")}`,
+        head: a.resolved ? "Agrees the fix holds" : "Finds it not fixed yet",
         body: String(a.because ?? ""),
         weight: a.resolved ? undefined : "fix",
       };
@@ -318,7 +318,6 @@ export function Transcript({
                       })}
                     </time>
                   )}
-                  {e.kind === "start" && e.meta && <span>· {e.meta}</span>}
                 </span>
                 {e.kind === "start" ? (
                   <span className="text-muted-foreground text-sm italic">{e.head}</span>
@@ -339,7 +338,7 @@ export function Transcript({
                       )}
                       {e.refused && (
                         <span className="flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-                          <CircleSlash className="size-3" aria-hidden /> Refused by code
+                          <CircleSlash className="size-3" aria-hidden /> Not accepted
                         </span>
                       )}
                     </div>
@@ -352,7 +351,8 @@ export function Transcript({
                       </div>
                     )}
                     {e.meta && <span className="text-muted-foreground text-xs">{e.meta}</span>}
-                    {check && (
+                    {/* a proposal the platform did not take has no verdict of its own */}
+                    {check && !e.refused && (
                       <span className="flex flex-wrap items-center gap-1.5 text-xs">
                         <span
                           className={cn(
@@ -362,30 +362,28 @@ export function Transcript({
                               : "bg-rose-500/12 text-rose-800 dark:text-rose-200",
                           )}
                         >
-                          <Check className="size-3" aria-hidden /> Code:{" "}
-                          {check.valid ? "the plan holds with it" : (check.message ?? "refused")}
+                          {check.valid ? (
+                            <Check className="size-3" aria-hidden />
+                          ) : (
+                            <CircleSlash className="size-3" aria-hidden />
+                          )}
+                          {check.valid ? "The plan stays valid with it" : (check.message ?? "Does not fit the plan")}
                         </span>
-                        {check.removes?.map((x) => (
-                          <span
-                            key={x}
-                            className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-800 dark:text-emerald-200"
-                          >
-                            clears {x}
+                        {Boolean(check.removes?.length) && (
+                          <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-800 dark:text-emerald-200">
+                            {problemCount("Solves", check.removes)}
                           </span>
-                        ))}
-                        {check.adds?.map((x) => (
-                          <span
-                            key={x}
-                            className="rounded-full bg-rose-500/10 px-2 py-0.5 text-rose-800 dark:text-rose-200"
-                          >
-                            adds {x}
+                        )}
+                        {Boolean(check.adds?.length) && (
+                          <span className="rounded-full bg-rose-500/10 px-2 py-0.5 text-rose-800 dark:text-rose-200">
+                            {problemCount("Adds", check.adds)}
                           </span>
-                        ))}
+                        )}
                       </span>
                     )}
                     {e.kind === "propose" && !running && (
                       <span className="flex flex-wrap items-center gap-2">
-                        {editable && onUse && check?.valid !== false && e.field && (
+                        {editable && onUse && !e.refused && check?.valid !== false && e.field && (
                           <Button
                             size="sm"
                             className="h-7 bg-blue-600 text-white hover:bg-blue-700"

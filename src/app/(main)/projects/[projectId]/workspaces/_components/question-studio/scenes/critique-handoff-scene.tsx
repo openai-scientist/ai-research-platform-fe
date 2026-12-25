@@ -1057,6 +1057,7 @@ export function CritiqueScene({
  * STEP 07 · HANDOFF V2 SCENE
  * ========================================================================== */
 export function HandoffScene({
+  finished = false,
   storyScope,
   summary,
   canvas,
@@ -1068,6 +1069,8 @@ export function HandoffScene({
   reducedMotion = false,
   onNavigate,
 }: {
+  /** The run is completed: what is out of date is told as a limit it left with, not as work to do. */
+  finished?: boolean;
   storyScope?: string;
   summary: HswStudioSummary | null | undefined;
   canvas?: QuestionCanvasResponse | null;
@@ -1099,7 +1102,8 @@ export function HandoffScene({
     const openByStep: Array<{ step: QuestionPhaseKey; label: string; pendingCount: number; summary: string }> = [];
 
     for (const req of reqs) {
-      if (!req.applicable) continue;
+      // a completed run was handed on: a later change does not make that step open again
+      if (!req.applicable || (finished && req.step === "handoff")) continue;
       const counts = countApplicableChecks(req.checks);
       passed += counts.passed;
       applicable += counts.applicable;
@@ -1114,7 +1118,7 @@ export function HandoffScene({
       }
     }
     return { passed, applicable, pending: applicable - passed, openByStep };
-  }, [review?.exit_requirements]);
+  }, [review?.exit_requirements, finished]);
 
   const sealedRows =
     typeof ctx?.data.holdout.rows === "number" && ctx.data.holdout.rows > 0 ? ctx.data.holdout.rows : null;
@@ -1131,6 +1135,8 @@ export function HandoffScene({
   const critiqueAnswered = critiqueObjections.filter((o) => Boolean(o.resolution)).length;
 
   const latestHandoff = review?.handoff.latest ?? null;
+  let handoffAge = latestHandoff?.current ? "Current" : "Outdated";
+  if (finished) handoffAge = "Handed on";
   const publishedReadiness = latestHandoff?.current ? latestHandoff.published_readiness : null;
   const publishedWithRepairs =
     publishedReadiness?.level === "handoff" && latestHandoff?.published_critique_state === "repaired";
@@ -1152,7 +1158,7 @@ export function HandoffScene({
       ? "Workflow checks not yet evaluated"
       : exitStats.pending === 0
         ? "All workflow checks met"
-        : `${exitStats.pending} open workflow checks across ${exitStats.openByStep.length} ${exitStats.openByStep.length === 1 ? "step" : "steps"}`;
+        : `${exitStats.pending} ${exitStats.pending === 1 ? "workflow check" : "workflow checks"} ${finished ? "left open" : "open"} across ${exitStats.openByStep.length} ${exitStats.openByStep.length === 1 ? "step" : "steps"}`;
 
   const ringSubtitle = [
     visitedCount > 0 ? `${visitedCount} steps visited` : null,
@@ -1199,7 +1205,12 @@ export function HandoffScene({
           {critiqueObjections.length > 0 ? `${critiqueAnswered}/${critiqueObjections.length} answered` : "Not run"}
           {critiqueStale ? (
             <span className="ml-1.5 font-medium text-amber-800 dark:text-amber-300">
-              · {publishedWithRepairs ? "Published with reviewed repairs" : "Review out of date"}
+              ·{" "}
+              {publishedWithRepairs
+                ? "Published with reviewed repairs"
+                : finished
+                  ? "Before the last changes"
+                  : "Review out of date"}
             </span>
           ) : critiqueState ? (
             <span> · {humanizeHswKey(critiqueState)}</span>
@@ -1210,11 +1221,9 @@ export function HandoffScene({
     {
       key: "brief",
       label: "Handoff brief",
-      summary: latestHandoff
-        ? `v${latestHandoff.version} · ${latestHandoff.current ? "Current" : "Outdated"}`
-        : "Not published yet",
+      summary: latestHandoff ? `v${latestHandoff.version} · ${handoffAge}` : "Not published yet",
       content: latestHandoff
-        ? `v${latestHandoff.version} · ${latestHandoff.current ? "Current" : "Outdated"}${
+        ? `v${latestHandoff.version} · ${handoffAge}${
             latestHandoff.document_available ? " · Brief document ready" : " · Brief document pending"
           }`
         : "Not published yet",
@@ -1305,14 +1314,16 @@ export function HandoffScene({
                   variant="outline"
                   className={cn(
                     "h-6 px-2.5 text-[11px]",
-                    latestHandoff.current
+                    latestHandoff.current || finished
                       ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
                       : "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
                   )}
                 >
-                  {latestHandoff.current
-                    ? `Current handoff v${latestHandoff.version}`
-                    : `Previous handoff v${latestHandoff.version} (outdated)`}
+                  {finished
+                    ? `Handed on v${latestHandoff.version}`
+                    : latestHandoff.current
+                      ? `Current handoff v${latestHandoff.version}`
+                      : `Previous handoff v${latestHandoff.version} (outdated)`}
                 </Badge>
               ) : (
                 <Badge variant="outline" className="h-6 px-2.5 text-[11px] text-muted-foreground">
@@ -1325,21 +1336,28 @@ export function HandoffScene({
           {critiqueStale && (
             <HswNotice
               action={
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="h-7 bg-background"
-                  onClick={() => onNavigate("critique")}
-                >
-                  Review Critique
-                </Button>
+                finished ? undefined : (
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="h-7 bg-background"
+                    onClick={() => onNavigate("critique")}
+                  >
+                    Review Critique
+                  </Button>
+                )
               }
             >
               {publishedWithRepairs ? (
                 <>
                   <strong className="font-semibold">Published handoff includes reviewed repairs.</strong> The live
                   review predates later changes; the published snapshot records the accepted repairs.
+                </>
+              ) : finished ? (
+                <>
+                  <strong className="font-semibold">Changed after the last review.</strong> The reviewer did not read
+                  the last changes, and the run was handed on with that limit.
                 </>
               ) : (
                 <>
@@ -1349,17 +1367,19 @@ export function HandoffScene({
                     : "Re-run Critique before handing off to Experiment Design."}
                 </>
               )}
-              {review?.critique.reason && <span className="block wrap-anywhere">{review.critique.reason}</span>}
+              {!finished && review?.critique.reason && (
+                <span className="block wrap-anywhere">{review.critique.reason}</span>
+              )}
             </HswNotice>
           )}
-          {review?.readiness && (
+          {!finished && review?.readiness && (
             <p role="status" className="text-sm text-muted-foreground">
               {publishedReadiness && <>Published handoff readiness: {handoffReadiness(publishedReadiness).label}. </>}
               Current research readiness: {handoffReadiness(review.readiness).label}. This does not depend on how many
               checks are open; open checks can go along as limitations.
             </p>
           )}
-          {!review?.provenance.data_handoff && (
+          {!finished && !review?.provenance.data_handoff && (
             <p className="text-sm text-muted-foreground">
               Literature research can proceed without data. Experiment Design handoff requires a pinned Data Card. Open
               checks may be carried forward as limitations. Use Pin Data Card above, or open Context to select an
@@ -1543,8 +1563,8 @@ export function HandoffScene({
             {/* Right: Remaining Requirements by Step + Carried Limitations */}
             <div className="flex min-w-0 flex-col gap-4">
               <HswSection
-                ariaLabel="Open workflow checks"
-                title="Open workflow checks"
+                ariaLabel="Workflow checks"
+                title={finished ? "Checks left open" : "Open workflow checks"}
                 bodyClassName="p-0"
                 action={
                   <Badge

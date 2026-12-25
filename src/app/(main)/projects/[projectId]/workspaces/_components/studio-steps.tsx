@@ -139,7 +139,7 @@ function StageGroup({
           >
             <span className="truncate">{stage}</span>
             <span className="ml-auto text-muted-foreground tabular-nums">
-              {done}/{applicable}
+              {applicable === 0 ? "Skipped" : `${done}/${applicable}`}
             </span>
             {!selected && !waiting && <ChevronDown className={cn("size-3.5", open && "rotate-180")} aria-hidden />}
           </Button>
@@ -382,7 +382,8 @@ export function StudioStepPage<K extends string>({
         >
           {step && (
             <StudioStepHeader
-              number={String(index + 1)}
+              // a step that does not apply to this run is not counted
+              number={String(steps.slice(0, index + 1).filter((item) => item.status !== "not_applicable").length || 1)}
               stage={
                 <>
                   {step.stage}

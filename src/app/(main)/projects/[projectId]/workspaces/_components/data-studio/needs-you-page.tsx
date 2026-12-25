@@ -15,6 +15,7 @@ import {
   GitMerge,
   History,
   Lightbulb,
+  Play,
   RefreshCw,
   Search,
   SearchX,
@@ -93,6 +94,7 @@ function StageIcon({ item }: { item: InboxItem }) {
   if (kind === "question") return <Lightbulb className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
   if (kind === "data") return <Database className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
   if (kind === "design") return <FlaskConical className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
+  if (kind === "execution") return <Play className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
   return <ShieldCheck className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
 }
 
@@ -212,7 +214,7 @@ export function NeedsYouView({
       caption:
         activeRunsCount > 0
           ? `${activeRunsCount} active ${activeRunsCount === 1 ? "run" : "runs"} monitored`
-          : "Agent gates paused for input",
+          : "Runs waiting for an answer",
       icon: Flag,
       accent: counts.decisions > 0 ? "amber" : "muted",
     },
@@ -267,7 +269,7 @@ export function NeedsYouView({
               ))}
           </div>
           <p className="max-w-3xl text-muted-foreground text-sm">
-            Agent decisions, handoffs and designs to approve, and resolved reviews across this project.
+            Decisions of your runs, handoffs and designs to approve, and resolved reviews across this project.
           </p>
         </div>
 

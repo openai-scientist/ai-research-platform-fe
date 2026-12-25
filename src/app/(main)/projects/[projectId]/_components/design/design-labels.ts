@@ -110,6 +110,12 @@ export function words(code: string | null | undefined): string {
   return WORDS[code] ?? code.replaceAll("_", " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 
+/** "Solves 1 open problem": what a proposal does to the plan's list of problems, without their codes. */
+export function problemCount(verb: "Solves" | "Adds", codes: readonly string[] | undefined): string {
+  const count = codes?.length ?? 0;
+  return `${verb} ${count} ${verb === "Solves" ? "open " : ""}${count === 1 ? "problem" : "problems"}`;
+}
+
 export function minutes(seconds: number): string {
   if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s`;
   return `${(seconds / 60).toFixed(seconds < 600 ? 1 : 0)} min`;

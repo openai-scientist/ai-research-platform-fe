@@ -133,6 +133,13 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
         .map((item) => item.runId),
     ),
     pausedRunIds: new Set(inbox.pausedRuns.filter((run) => run.mine).map((run) => run.id)),
+    statusLabels: new Map(
+      inbox.items.flatMap((item) =>
+        item.kind === "decision" && item.workspaceKind === "execution" && item.statusLabel
+          ? [[item.runId, item.statusLabel] as const]
+          : [],
+      ),
+    ),
   });
   const runsHref = dashboard.runsHref ?? stageUrl(project, "question");
 

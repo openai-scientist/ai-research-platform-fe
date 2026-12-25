@@ -40,8 +40,8 @@ import { perform, type SuccessMessage } from "./workspace-ui";
 const STATUS_NOTES: Partial<Record<ProjectStatus, string>> = {
   [ProjectStatus.Draft]: "No dataset yet.",
   [ProjectStatus.DataReady]: "Data is in place for research.",
-  [ProjectStatus.Researching]: "A research run is in progress.",
-  [ProjectStatus.NeedsReview]: "Results are waiting for review.",
+  [ProjectStatus.Researching]: "Research is under way.",
+  [ProjectStatus.NeedsReview]: "A handoff or a design waits for a Project Manager.",
   [ProjectStatus.Completed]: "Research is finished.",
   [ProjectStatus.Archived]: "Read only until restored.",
 };

@@ -147,8 +147,8 @@ export function InviteCandidatePicker({
         {shown.length === 0 && (
           <p className="px-4 py-16 text-center text-muted-foreground text-sm">
             {search.trim()
-              ? "No one matches that name or email."
-              : "Everyone with an account is already in this project."}
+              ? "No one to invite found. For someone new, type their full email; they need an account here."
+              : "Type the full email of the person to invite."}
           </p>
         )}
         {loadingMore && (
@@ -191,7 +191,7 @@ export function InviteCandidatePicker({
           value={search}
           maxLength={120}
           disabled={disabled}
-          placeholder="Search by name or email"
+          placeholder="Search by full email or name"
           aria-label="Person to invite"
           onChange={(event) => onSearchChange(event.target.value)}
         />
@@ -204,8 +204,8 @@ export function InviteCandidatePicker({
       </div>
       <p className="text-muted-foreground text-xs">
         {term.length > 0 && term.length < 3
-          ? "Type at least 3 characters to search everyone."
-          : "Only people with an account who are not in the project yet."}
+          ? "Type at least 3 characters to search."
+          : "People from your other projects are listed. Anyone else shows up once you type their full email."}
       </p>
     </div>
   );

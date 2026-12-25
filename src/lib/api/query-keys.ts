@@ -11,6 +11,7 @@ export const connectionKeys = {
   lists: (id: string) => ["projects", "detail", id, "connections", "list"] as const,
   list: (id: string, q?: string) => ["projects", "detail", id, "connections", "list", q] as const,
 };
+export const inboxKeys = { all: ["inbox"] as const };
 export const invitationKeys = {
   all: ["invitations"] as const,
   list: (params?: ListParams) => ["invitations", params] as const,
