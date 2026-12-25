@@ -41,6 +41,7 @@ import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
 import { affectTheme } from "../data-studio/affect-theme";
 import { DataStudioSkeleton } from "../data-studio/data-studio";
 import { RunBar } from "../data-studio/run-bar";
+import { hypothesisRunResult } from "../data-studio/run-result";
 import { FollowAgentBanner, LiveWorkstreamBanner, PausedRunBanner } from "../data-studio/sheet/live-agent-choreography";
 import { StudioComposer, useNowComposerMode } from "../data-studio/studio-composer";
 import { derivePauseExplanation, type TimelineItem } from "../data-studio/timeline-reducer";
@@ -889,6 +890,7 @@ export function QuestionStudio({
                   locks: [],
                   pending: Number(Boolean(openAsk)) + openApprovals.length,
                 }}
+                runResult={hypothesisRunResult(studioSummaryQuery.data, stageUrl(project, "design"))}
                 completedCopy="All seven hypothesis phases are complete. Review the handoff brief for Experiment Design."
                 readyCopy={{
                   title: "Workspace ready for the Hypothesis agent",

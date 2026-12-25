@@ -2463,7 +2463,7 @@ export function useDataSheetWorkspace({
     title =
       remaining > 0
         ? diagnoseDone
-          ? `${sortedCount} findings classified · ${remaining} kept open`
+          ? `${sortedCount} ${sortedCount === 1 ? "finding" : "findings"} settled, ${remaining} left open`
           : remaining === 1
             ? "1 finding needs what only you know"
             : `${remaining} findings need what only you know`

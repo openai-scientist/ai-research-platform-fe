@@ -2,7 +2,42 @@ import { describe, expect, it } from "vitest";
 
 import type { StudioSummaryDiagnose, StudioSummaryDiagnoseFinding } from "@/lib/api/services/dsw/studio-summary";
 
-import { outcomeEvidence, outcomeHeadline, plainCheckName, plainReason, problemSummary } from "./finding-summary";
+import { plainCheckName } from "./check-names";
+import {
+  countFacts,
+  findingName,
+  isTableWide,
+  outcomeEvidence,
+  outcomeHeadline,
+  plainReason,
+  problemSummary,
+} from "./finding-summary";
+
+describe("a finding in words", () => {
+  it("prefers a known kind over the name the agent gave its check", () => {
+    expect(findingName({ check: "agent:Feature label normalization check", kind: "label_error_screen" })).toBe(
+      "Labels that may be wrong",
+    );
+    expect(findingName({ check: "agent:Repeated person identifiers", kind: "repeated_units" })).toBe(
+      "Repeated person identifiers",
+    );
+  });
+
+  it("tells a finding about the table from one about a few columns", () => {
+    const six = ["a", "b", "c", "d", "e", "f"];
+    expect(isTableWide({ check: "exact_duplicates", columns: ["a", "b"] }, 7)).toBe(true);
+    expect(isTableWide({ check: "x", columns: six }, 7)).toBe(true);
+    expect(isTableWide({ check: "x", columns: ["a", "b"] }, 3)).toBe(false);
+    expect(isTableWide({ check: "x", columns: [] }, 7)).toBe(true);
+  });
+
+  it("names the counts it can and leaves the rest out", () => {
+    expect(countFacts({ n_rows: 1484, n_duplicates: 4, n_only_in_copies: 4, levels: { a: 1 } })).toEqual([
+      { label: "Duplicate rows", value: "4" },
+      { label: "Rows checked", value: "1,484" },
+    ]);
+  });
+});
 
 const diagnose = (...items: StudioSummaryDiagnoseFinding[]): StudioSummaryDiagnose => ({
   groups: { labels: items.slice(0, 2), other: items },
@@ -42,11 +77,20 @@ describe("problemSummary", () => {
         { id: "a", check: "label_variants", kind: "label_variant", columns: ["group"] },
         { id: "b", check: "label_variants", kind: "clear", columns: ["student_id"] },
         { id: "c", check: "label_variants", kind: "label_variant", columns: ["group", "city"], source: "rejected" },
+        { id: "d", check: "exact_duplicates", kind: "duplicate_rows", columns: ["student_id", "city", "group"] },
         relation("hours"),
         reference,
       ),
+      6,
     );
-    expect(got).toEqual({ columns: 1, byCheck: [{ key: "label_variants", count: 1 }] });
+    // the duplicate rows are one finding about the table, not one per column
+    expect(got).toEqual({
+      columns: 1,
+      byCheck: [
+        { name: "Different spellings of one label", count: 1 },
+        { name: "Duplicate rows", count: 1 },
+      ],
+    });
   });
 });
 

@@ -1,6 +1,9 @@
 import type { CompareVersionsResult, VerificationCondition, VerificationResult } from "@/lib/api/services/dsw";
 
+import { plainCheckName } from "../../sheet/check-names";
 import { type FindingRef, type ImpactSummary, parseImpact, type Tone } from "../phase-5-treat/treat-model";
+
+export const UNIT_UNKNOWN_TITLE = "What one row stands for is not settled";
 
 export const CONDITION_META: Record<string, { title: string; question: string }> = {
   findings: {
@@ -137,6 +140,30 @@ export interface LimitationView {
   detail: string | null;
 }
 
+const LIMITATION_NAMES: Record<string, string> = {
+  unit_unknown: UNIT_UNKNOWN_TITLE,
+  phase_exit_unmet: "An earlier step was left with something open",
+  findings_open: "Some findings were left open",
+  timing_open: "It is not settled which columns exist at prediction time",
+  code_meaning_unknown: "The meaning of some codes is not known",
+  treated_on_assumption: "Some cleaning rests on an assumption",
+  seal_mixes_periods: "The split mixes earlier and later rows",
+  random_seal_splits_units: "Rows of one case may be on both sides of the split",
+  seal_not_stratified: "The rows kept aside may not have the same mix as the rest",
+  outcome_read_before_declared: "The outcome was read before it was named",
+  late_outcome: "The outcome was looked at late",
+  no_outcome: "No outcome column is named",
+  code_step_rebuild_only: "A cleaning step written as code was only checked by running it again",
+};
+
+function limitationTitle(name: string | null, text: string | null): string {
+  if (name === "kept_as_is") {
+    const check = /^(\w+) on .+? kept as it is\b/.exec(text ?? "")?.[1];
+    return check ? `${plainCheckName(check)} kept as found` : "An issue was kept as found";
+  }
+  return (name ? LIMITATION_NAMES[name] : undefined) ?? (name ?? "limitation").replaceAll("_", " ");
+}
+
 /** Plain-language limits from the verification: findings left unknown, error kinds not checked, recorded limits. */
 export function viewLimitations(limitations: readonly Record<string, unknown>[]): LimitationView[] {
   return limitations.map((raw, index) => {
@@ -164,7 +191,7 @@ export function viewLimitations(limitations: readonly Record<string, unknown>[])
       return {
         key: `${str(raw.id) ?? index}`,
         kind,
-        title: (str(raw.limitation) ?? "limitation").replaceAll("_", " "),
+        title: limitationTitle(str(raw.limitation), str(raw.text)),
         detail: str(raw.text),
       };
     }

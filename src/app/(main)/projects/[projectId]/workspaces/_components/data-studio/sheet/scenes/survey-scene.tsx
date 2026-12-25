@@ -15,6 +15,7 @@ import { NON_PROBLEM_KINDS } from "@/lib/api/services/dsw/studio-summary";
 
 import { WorkspaceAskButton } from "../../../workspace-ask";
 import { CoveragePanel } from "../../workflow/phase-4-diagnose/coverage-panel";
+import { plainCheckName } from "../check-names";
 import { computeStackFileComparison } from "../collection-provenance";
 import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import {
@@ -25,7 +26,7 @@ import {
   isEmptyCell,
   TypeCompositionBar,
 } from "../eda-visuals";
-import { plainCheckName, problemSummary } from "../finding-summary";
+import { findingName, isTableWide, problemSummary } from "../finding-summary";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
@@ -206,7 +207,9 @@ export function SurveyScene({
             ? "Excluded"
             : summaryEntry?.role || dictEntry?.role || "Predictor";
 
-      const colFindings = evaluatedFindings.filter((ef) => ef.finding.columns.includes(name));
+      const colFindings = evaluatedFindings.filter(
+        (ef) => ef.finding.columns.includes(name) && !isTableWide(ef.finding, columns.length),
+      );
       return {
         name,
         type: schemaCol?.type ?? kind,
@@ -234,11 +237,14 @@ export function SurveyScene({
   const columnsWithGaps = useMemo(() => colProfiles.filter((c) => c.missingCount > 0).length, [colProfiles]);
 
   // The survey's own counts mix in what the checks only recorded about the outcome.
-  const problems = useMemo(() => (studioSummary ? problemSummary(studioSummary.diagnose) : null), [studioSummary]);
+  const problems = useMemo(
+    () => (studioSummary ? problemSummary(studioSummary.diagnose, columns.length) : null),
+    [studioSummary, columns.length],
+  );
 
   const checkBars = useMemo(() => {
     if (problems) {
-      return problems.byCheck.slice(0, 6).map(({ key, count }) => ({ key, label: plainCheckName(key), count }));
+      return problems.byCheck.slice(0, 6).map(({ name, count }) => ({ key: name, label: name, count }));
     }
     const countsByCheck = new Map<string, Set<string>>();
     for (const f of allFindings) {
@@ -262,11 +268,11 @@ export function SurveyScene({
     const open = evaluatedFindings.filter((ef) => ef.disposition.needsReview).length;
     const classified = total - open;
     return {
-      headline: total === 0 ? "No active quality issues recorded" : `${classified} of ${total} findings classified`,
+      headline: total === 0 ? "No active quality issues recorded" : `${classified} of ${total} findings settled`,
       subline:
         total === 0
           ? "Review column profiles below or move to Diagnose to inspect checks."
-          : `${treated} treated · ${signals} valid signals · ${open} awaiting classification.`,
+          : `${treated} cleaned · ${signals} not an error · ${open} waiting for a decision.`,
     };
   }, [evaluatedFindings]);
 
@@ -391,14 +397,14 @@ export function SurveyScene({
                 {survey === null && allFindings.length === 0
                   ? "Baseline checks have not finished yet"
                   : diagnoseSummary
-                    ? `${diagnoseSummary.classified} of ${diagnoseSummary.total} findings classified`
+                    ? `${diagnoseSummary.classified} of ${diagnoseSummary.total} findings settled`
                     : fallbackHealth.headline}
               </p>
               <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
                 {survey === null && allFindings.length === 0
                   ? "Column profiles below come from the current schema and masked preview."
                   : diagnoseSummary
-                    ? `${diagnoseSummary.treated} treated · ${diagnoseSummary.signals} valid signals · ${diagnoseSummary.open} ${controller.diagnoseDone ? "kept open" : "awaiting classification"}.`
+                    ? `${diagnoseSummary.treated} cleaned · ${diagnoseSummary.signals} not an error · ${diagnoseSummary.open} ${controller.diagnoseDone ? "left open" : "waiting for a decision"}.`
                     : fallbackHealth.subline}
               </p>
             </div>
@@ -411,7 +417,7 @@ export function SurveyScene({
                 className="h-7 gap-1.5"
                 onClick={() => onSelectPhase("diagnose")}
               >
-                Review classifications
+                See each finding
                 <ArrowRight data-icon="inline-end" className="size-3" />
               </Button>
               <WorkspaceAskButton
@@ -420,7 +426,7 @@ export function SurveyScene({
                   kind: "phase",
                   label: "Survey",
                   detail: diagnoseSummary
-                    ? `${diagnoseSummary.classified} of ${diagnoseSummary.total} findings classified`
+                    ? `${diagnoseSummary.classified} of ${diagnoseSummary.total} findings settled`
                     : fallbackHealth.headline,
                 }}
               />
@@ -958,9 +964,7 @@ export function SurveyScene({
                   {activeColProfile.findings.map((ef) => (
                     <li key={ef.finding.id} className="flex flex-col gap-0.5 px-3 py-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-foreground">
-                          {plainCheckName(ef.finding.check || ef.finding.kind)}
-                        </span>
+                        <span className="font-medium text-foreground">{findingName(ef.finding)}</span>
                         <span className="flex items-center gap-1">
                           <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
                             {ef.disposition.label}
@@ -968,7 +972,7 @@ export function SurveyScene({
                           <WorkspaceAskButton
                             focus={{
                               kind: "finding",
-                              label: plainCheckName(ef.finding.check || ef.finding.kind),
+                              label: findingName(ef.finding),
                               detail: `${activeColProfile.name} · ${ef.disposition.label}`,
                             }}
                             onAsked={() => setSelectedCol(null)}

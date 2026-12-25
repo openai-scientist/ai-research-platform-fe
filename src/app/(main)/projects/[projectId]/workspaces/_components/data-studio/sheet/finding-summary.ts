@@ -5,6 +5,7 @@ import {
 } from "@/lib/api/services/dsw/studio-summary";
 
 import { stripInternalIdsFromCopy } from "../timeline-reducer";
+import { plainCheckName } from "./check-names";
 
 /** Every recorded check result once: a result can sit in more than one group of the summary. */
 function recordedResults(diagnose: StudioSummaryDiagnose | null | undefined): StudioSummaryDiagnoseFinding[] {
@@ -20,16 +21,16 @@ function recordedResults(diagnose: StudioSummaryDiagnose | null | undefined): St
 }
 
 /** What the checks found that needs a decision, apart from what they only recorded about the outcome or found clear. */
-export function problemSummary(diagnose: StudioSummaryDiagnose | null | undefined) {
+export function problemSummary(diagnose: StudioSummaryDiagnose | null | undefined, totalColumns: number) {
   const problems = recordedResults(diagnose).filter(isActionableDiagnoseFinding);
   const checks = new Map<string, number>();
   for (const item of problems) {
-    const key = item.check || item.kind || "other";
-    checks.set(key, (checks.get(key) ?? 0) + 1);
+    const name = findingName(item);
+    checks.set(name, (checks.get(name) ?? 0) + 1);
   }
   return {
-    columns: new Set(problems.flatMap((item) => item.columns ?? [])).size,
-    byCheck: [...checks].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count),
+    columns: new Set(problems.flatMap((item) => (isTableWide(item, totalColumns) ? [] : (item.columns ?? [])))).size,
+    byCheck: [...checks].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count),
   };
 }
 
@@ -121,28 +122,55 @@ export function outcomeHeadline({ outcome, links }: OutcomeEvidence): string {
   return `${linked} of ${links.length} ${links.length === 1 ? "column shows" : "columns show"} a link with ${outcome}`;
 }
 
-const CHECK_NAMES: Record<string, string> = {
-  mcd: "Unusual rows across several columns",
-  isolation_forest: "Unusual rows",
-  sorted_by_outcome: "Rows sorted by the outcome",
-  key_candidates: "Columns that identify a record",
-  structured_text: "Text with a fixed pattern",
-  label_variants: "Different spellings of one label",
-  exact_duplicates: "Duplicate rows",
-  change_points: "Sudden change along the rows",
-  out_of_range: "Values out of range",
-  missing_word: "Words that stand for a missing value",
-  outcome_relation: "Relation to the outcome",
-  outcome_association: "Relation to the outcome",
-  outcome_profile: "Distribution of the outcome",
-  leakage: "Columns that give the outcome away",
+/** The agent names its own checks; where the kind of finding is a known one, that says it better. */
+const KIND_NAMES: Record<string, string> = {
+  label_error_screen: "Labels that may be wrong",
 };
 
-/** A check's name in words, without who ran it. */
-export function plainCheckName(raw: string | null | undefined): string {
-  const name = (raw ?? "").replace(/^agent:\s*/i, "").trim();
-  if (!name) return "Check result";
-  return CHECK_NAMES[name] ?? name.replaceAll("_", " ").replace(/^\w/, (c) => c.toUpperCase());
+/** What a finding is about, in words. */
+export function findingName(item: { check?: string | null; kind?: string | null }): string {
+  return (item.kind ? KIND_NAMES[item.kind] : undefined) ?? plainCheckName(item.check ?? item.kind);
+}
+
+const ROW_CHECKS = new Set(["exact_duplicates"]);
+
+/** A finding about whole rows, or one that names nearly every column, is one finding about the table. */
+export function isTableWide(
+  item: { check?: string | null; columns?: readonly string[] | null },
+  totalColumns: number,
+): boolean {
+  const named = item.columns?.length ?? 0;
+  return named === 0 || ROW_CHECKS.has(item.check ?? "") || (named >= 4 && named >= totalColumns - 1);
+}
+
+const COUNT_NAMES: Record<string, string> = {
+  n_rows: "Rows checked",
+  n_filled: "Rows with a value",
+  n_duplicates: "Duplicate rows",
+  n_flagged: "Rows flagged",
+  n_minority: "Values of the other type",
+  n_missing: "Missing values",
+  n_zero: "Zeros",
+  n_levels: "Distinct values",
+  n_apart: "Values far from the rest",
+  n_beyond: "Values out of range",
+  n_doubtful: "Doubtful values",
+  n_gaps: "Gaps",
+  n_units: "Cases",
+  n_breaks: "Sudden changes",
+  n_invalid: "Values not allowed",
+  n_negative: "Negative values",
+};
+
+/** The recorded counts a reader can place, the found ones before the rows they were found in. */
+export function countFacts(counts: Record<string, unknown> | null | undefined): { label: string; value: string }[] {
+  return Object.entries(counts ?? {})
+    .flatMap(([key, value]) => {
+      const label = COUNT_NAMES[key];
+      return label && typeof value === "number" ? [{ key, label, value: value.toLocaleString("en-US") }] : [];
+    })
+    .sort((a, b) => Number(a.key === "n_rows") - Number(b.key === "n_rows"))
+    .map(({ label, value }) => ({ label, value }));
 }
 
 /** A recorded reason without the "agent:assistant:" it is filed under. */

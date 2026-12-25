@@ -12,7 +12,7 @@ export interface HandoffSummaryInput {
   /** Columns that already show a link with the outcome, strongest first. */
   linked: readonly string[];
   rules: readonly { kind: string; label: string; columns: readonly string[]; rule: string }[];
-  /** Names of the readiness checks that did not pass. */
+  /** What is missing for the readiness checks that did not pass, each as one line. */
   notPassed: readonly string[];
   limitations: readonly string[];
 }
@@ -63,7 +63,7 @@ export function handoffSummary(input: HandoffSummaryInput): { can: string[]; car
       careful.push(names ? `${names}: ${rule}` : rule);
     }
   }
-  for (const name of notPassed) careful.push(`One check did not pass: “${name}”.`);
+  for (const gap of notPassed) careful.push(`${gap}.`);
   if (limitations.length > 0) {
     careful.push(
       limitations.length === 1

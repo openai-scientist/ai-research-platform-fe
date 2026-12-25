@@ -949,11 +949,13 @@ export function CritiquePanel({
                 )}
               >
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-orange-700 dark:text-orange-300">
-                    <Swords className="size-3.5" aria-hidden />
-                    <span className="font-mono tabular-nums">{summary.openUndecided}</span> open objection
-                    {summary.openUndecided === 1 ? "" : "s"}
-                  </span>
+                  {summary.openUndecided > 0 && (
+                    <span className="inline-flex items-center gap-1.5 font-medium text-orange-700 dark:text-orange-300">
+                      <Swords className="size-3.5" aria-hidden />
+                      <span className="font-mono tabular-nums">{summary.openUndecided}</span> open objection
+                      {summary.openUndecided === 1 ? "" : "s"}
+                    </span>
+                  )}
                   <span className="inline-flex items-center gap-1.5 font-medium text-teal-700 dark:text-teal-300">
                     <Handshake className="size-3.5" aria-hidden />
                     <span className="font-mono tabular-nums">{summary.resolvedCount}</span> decided

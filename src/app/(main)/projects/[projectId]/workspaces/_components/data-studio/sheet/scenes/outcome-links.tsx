@@ -4,6 +4,12 @@ import { WorkspaceAskButton } from "../../../workspace-ask";
 import type { OutcomeEvidence, OutcomeLink } from "../finding-summary";
 import { formatMaybeInt, SceneSectionBox } from "./scene-shared";
 
+const SCALES: Record<OutcomeLink["measure"], string | null> = {
+  rho: "ρ (Spearman correlation) runs from -1 to 1, and 0 is no link",
+  epsilon: "ε² (difference between groups) runs from 0 to 1, and 0 is no link",
+  v: "V (Cramér's V, link between categories) runs from 0 to 1, and 0 is no link",
+  other: null,
+};
 const SYMBOLS: Record<OutcomeLink["measure"], string> = { rho: "ρ", epsilon: "ε²", v: "V", other: "" };
 
 function linkWords({ linked, measure, strength, value }: OutcomeLink): string {
@@ -22,6 +28,9 @@ function linkWords({ linked, measure, strength, value }: OutcomeLink): string {
 /** What the run itself recorded about every column and the outcome, on all exploration rows. */
 export function OutcomeLinks({ evidence, confirmLater }: { evidence: OutcomeEvidence; confirmLater: boolean }) {
   const { outcome, rows, links, notCompared } = evidence;
+  const scales = [...new Set(links.map((link) => SCALES[link.measure]))].filter(
+    (text): text is string => text !== null,
+  );
   return (
     <SceneSectionBox
       ariaLabel={`Relation of each column to ${outcome}`}
@@ -73,11 +82,16 @@ export function OutcomeLinks({ evidence, confirmLater }: { evidence: OutcomeEvid
           );
         })}
       </ul>
-      {notCompared.length > 0 && (
-        <p className="border-border/60 border-t pt-2.5 text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
-          Not compared:{" "}
-          {notCompared.map(({ column, reason }) => (reason ? `${column} (${reason})` : column)).join(", ")}
-        </p>
+      {(scales.length > 0 || notCompared.length > 0) && (
+        <div className="flex flex-col gap-1 border-border/60 border-t pt-2.5 text-[11px] text-muted-foreground leading-relaxed [overflow-wrap:anywhere]">
+          {scales.length > 0 && <p>How to read the numbers: {scales.join(". ")}.</p>}
+          {notCompared.length > 0 && (
+            <p>
+              Not compared:{" "}
+              {notCompared.map(({ column, reason }) => (reason ? `${column} (${reason})` : column)).join(", ")}
+            </p>
+          )}
+        </div>
       )}
     </SceneSectionBox>
   );

@@ -33,7 +33,7 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { type RunDetail, stageRuns } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { workspaceUrl } from "@/lib/projects/project-url";
+import { stageUrl, workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { RunStarter } from "../../../_components/run-starter";
@@ -54,6 +54,7 @@ import {
 import { recordStart } from "./run-adapter";
 import { RunBar } from "./run-bar";
 import { RunEditor, type View, viewOf } from "./run-editor";
+import { dataRunResult } from "./run-result";
 import { DataSheetCanvas } from "./sheet/data-sheet-canvas";
 import { PausedRunBanner } from "./sheet/live-agent-choreography";
 import { useDataSheetWorkspace } from "./sheet/use-data-sheet-workspace";
@@ -1278,6 +1279,11 @@ export function DataStudio({
             busyAgentAction={agent.busyAction}
             submittingCallId={agent.submittingCallId}
             allPhasesDone={allPhasesDone}
+            runResult={dataRunResult(
+              sheetController.studioSummary,
+              sheetController.recordedLinks,
+              stageUrl(projectRefOf(projectId), "question"),
+            )}
             hasAgentActivity={agent.timeline.hasAgentActivity}
             actionHost={actionHost}
             activeDecision={railDecision}

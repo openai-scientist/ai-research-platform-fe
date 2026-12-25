@@ -26,9 +26,10 @@ import { stripInternalIdsFromCopy } from "../../timeline-reducer";
 import { CritiquePanel } from "../../workflow/phase-4-diagnose/critique-panel";
 import { stepKindLabel } from "../../workflow/phase-5-treat/treat-model";
 import { splitLabel, viewLimitations } from "../../workflow/phase-7-verify/verify-model";
+import { plainCheckName } from "../check-names";
 import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
-import { readinessCheckName as humanizeCheck } from "../readiness-names";
+import { readinessCheckName as humanizeCheck, readinessGap } from "../readiness-names";
 import { type GuidedStoryController, StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { SceneDetailDialog, SceneNotice, SceneSectionBox } from "./scene-shared";
@@ -57,16 +58,6 @@ function tierLabel(level: string): string {
   if (lower.startsWith("confirm")) return "Confirmation";
   return level.replace(/^\w/, (c) => c.toUpperCase());
 }
-
-const LIMITATION_CHECK_LABELS: Record<string, string> = {
-  mcd: "MCD outlier check",
-  isolation_forest: "Isolation forest",
-  sorted_by_outcome: "Row ordering",
-  key_candidates: "Unique key check",
-  exact_duplicates: "Duplicate rows",
-  out_of_range: "Range bounds",
-  missing_word: "Missing-value tokens",
-};
 
 interface GroupedLimitation {
   key: string;
@@ -113,7 +104,7 @@ function groupLimitations(items: StudioLimitationItem[]): GroupedLimitation[] {
             .replaceAll("_", " ")
             .trim()
             .replace(/^\w/, (c) => c.toUpperCase());
-          const checkText = rawCheck ? (LIMITATION_CHECK_LABELS[rawCheck] ?? humanizeCheck(rawCheck)) : null;
+          const checkText = rawCheck ? plainCheckName(rawCheck) : null;
           if (checkText && checkText.toLowerCase() !== title.toLowerCase()) {
             method = checkText;
           }
@@ -199,7 +190,15 @@ function formatBlockedCheckCopy(item: StudioReadinessCheckItem, repeatedFailed: 
       ? `${count} prediction timing ${count === "1" ? "question" : "questions"} open`
       : "Confirm which inputs are available at prediction time";
   }
-  return humanizeCheck(item.name);
+  return readinessGap(item.name);
+}
+
+/** Checks that stay open in a level the data reached: they go along as a limitation and stop nothing. */
+function openPoints(readiness: StudioReviewSummary["readiness"] | null): StudioReadinessCheckItem[] {
+  if (!readiness?.assessed) return [];
+  return readiness.tiers
+    .filter((tier) => tier.reached === true)
+    .flatMap((tier) => tier.checks.filter((item) => item.status === "blocked"));
 }
 
 interface TierScorecardItem {
@@ -208,7 +207,10 @@ interface TierScorecardItem {
   purpose: string;
   waiting: boolean;
   ready: boolean;
+  /** Not met, and it keeps the data from this level. */
   blocked: number;
+  /** Not met, but the level is reached all the same. */
+  open: number;
   passed: number;
   available: number;
   unavailable: number;
@@ -229,7 +231,8 @@ function tierBadgeClass(blocked: number, waiting: boolean, ready: boolean): stri
   return "border-border bg-muted/60 text-muted-foreground";
 }
 
-function checkSegmentClass(status: StudioCheckStatus, waiting: boolean): string {
+function checkSegmentClass(status: StudioCheckStatus, waiting: boolean, open: boolean): string {
+  if (status === "blocked" && open) return "bg-amber-500/85 dark:bg-amber-400/85";
   if (status === "blocked") return "bg-rose-500/85 dark:bg-rose-400/85";
   if (status === "passed") {
     return waiting ? "bg-teal-500/35 dark:bg-teal-400/35" : "bg-teal-600/80 dark:bg-teal-400/80";
@@ -238,6 +241,9 @@ function checkSegmentClass(status: StudioCheckStatus, waiting: boolean): string 
 }
 
 function tierVerdictCopy(entry: TierScorecardItem, hasNextTier: boolean, finished: boolean): string {
+  if (entry.ready && entry.open > 0) {
+    return `Reached · ${entry.open} open ${entry.open === 1 ? "point goes" : "points go"} along as a limitation`;
+  }
   if (entry.ready) {
     return entry.index === 0 ? "Cleared for exploratory work" : "All requirements met";
   }
@@ -262,6 +268,7 @@ function ReadinessRingBanner({
   passed,
   total,
   blocked,
+  open,
   assessed,
   levelLabel,
   summaryParts,
@@ -273,7 +280,10 @@ function ReadinessRingBanner({
 }: {
   passed: number;
   total: number;
+  /** Checks not met that keep the data from a level. */
   blocked: number;
+  /** Checks not met that stop nothing. */
+  open: StudioReadinessCheckItem[];
   assessed: boolean;
   levelLabel: string | null;
   summaryParts: string[];
@@ -291,9 +301,11 @@ function ReadinessRingBanner({
 
   const title = !assessed
     ? "Readiness checks not yet evaluated"
-    : blocked === 0
-      ? "All readiness checks passed"
-      : `${blocked} readiness ${blocked === 1 ? "check" : "checks"} did not pass`;
+    : blocked > 0
+      ? `${blocked} readiness ${blocked === 1 ? "check" : "checks"} did not pass`
+      : open.length > 0
+        ? `Ready to use, with ${open.length === 1 ? "one open point" : `${open.length} open points`}`
+        : "All readiness checks passed";
 
   return (
     <section
@@ -356,6 +368,13 @@ function ReadinessRingBanner({
               </Badge>
             )}
           </div>
+          {assessed && blocked === 0 && open.length > 0 && (
+            <p className="mt-0.5 max-w-3xl text-foreground/90 text-xs leading-relaxed">
+              {open.map((item) => `${readinessGap(item.name)}.`).join(" ")}{" "}
+              {open.length === 1 ? "This does" : "These do"} not stop you: {open.length === 1 ? "it goes" : "they go"}{" "}
+              along to the next stage as a limitation.
+            </p>
+          )}
           {summaryParts.length > 0 && (
             <p className="mt-0.5 text-muted-foreground text-xs leading-relaxed">{summaryParts.join(" · ")}</p>
           )}
@@ -397,7 +416,9 @@ function AuditGatesStack({
 
   const items: TierScorecardItem[] = tiers.map((tier, index) => {
     const purpose = tierLabel(tier.level);
-    const { passed, available, blocked, unavailable } = tier.counts;
+    const { passed, available, unavailable } = tier.counts;
+    const open = assessed && tier.reached === true ? tier.counts.blocked : 0;
+    const blocked = tier.counts.blocked - open;
     const waiting = assessed && current >= 0 && index > current + 1;
     const ready = assessed && index <= current && tier.reached !== false && !blocked && available > 0;
     const showCleaning = tier === cleaningTier && cleaning.length > 0;
@@ -409,6 +430,7 @@ function AuditGatesStack({
       waiting,
       ready,
       blocked,
+      open,
       passed,
       available,
       unavailable,
@@ -422,8 +444,19 @@ function AuditGatesStack({
       {items.length > 0 && (
         <div className="divide-y divide-border/70">
           {items.map((entry) => {
-            const { tier, index, purpose, waiting, ready, blocked, passed, available, unavailable, showCleaning } =
-              entry;
+            const {
+              tier,
+              index,
+              purpose,
+              waiting,
+              ready,
+              blocked,
+              open,
+              passed,
+              available,
+              unavailable,
+              showCleaning,
+            } = entry;
             const blockedChecks = tier.checks.filter((item) => item.status === "blocked");
             const passedChecks = tier.checks.filter((item) => item.status === "passed");
             const unavailableChecks = tier.checks.filter((item) => item.status === "unavailable");
@@ -494,7 +527,7 @@ function AuditGatesStack({
                           className={cn(
                             "h-1.5 flex-1 rounded-full transition-colors duration-300",
                             showGateResult
-                              ? checkSegmentClass(chk.status, waiting)
+                              ? checkSegmentClass(chk.status, waiting, open > 0)
                               : isGateChecking
                                 ? "animate-pulse bg-sky-500/45"
                                 : "bg-muted",
@@ -519,9 +552,16 @@ function AuditGatesStack({
                       return (
                         <li
                           key={item.name}
-                          className="flex flex-wrap items-start gap-x-2 gap-y-1 text-rose-800 dark:text-rose-300"
+                          className={cn(
+                            "flex flex-wrap items-start gap-x-2 gap-y-1",
+                            open > 0 ? "text-amber-800 dark:text-amber-300" : "text-rose-800 dark:text-rose-300",
+                          )}
                         >
-                          <XCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                          {open > 0 ? (
+                            <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                          ) : (
+                            <XCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                          )}
                           <span className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">{checkCopy}</span>
                           <WorkspaceAskButton
                             focus={{
@@ -588,10 +628,7 @@ function AuditGatesStack({
 
                 {/* Gate Footer */}
                 <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <span
-                    className={cn("min-w-0 truncate font-medium text-[11px]", tierVerdictTone(blocked, ready))}
-                    title={footerVerdict}
-                  >
+                  <span className={cn("min-w-0 font-medium text-[11px] leading-snug", tierVerdictTone(blocked, ready))}>
                     {footerVerdict}
                   </span>
                   {totalChecksCount > 0 && (
@@ -655,6 +692,7 @@ export function VerifyScene({
   const groupedLimitations = useMemo(() => groupLimitations(limitations?.items ?? []), [limitations?.items]);
 
   const readinessCounts = readiness?.counts ?? null;
+  const open = useMemo(() => openPoints(readiness), [readiness]);
   const levelLabel = readiness?.assessed ? formatReadinessLevelLabel(readiness.level, true) : null;
 
   const approved = studioSummary?.treat.steps.filter((step) => step.state === "approved") ?? [];
@@ -703,7 +741,8 @@ export function VerifyScene({
       <ReadinessRingBanner
         passed={readinessCounts?.passed ?? 0}
         total={readinessCounts?.available ?? 0}
-        blocked={readinessCounts?.blocked ?? 0}
+        blocked={(readinessCounts?.blocked ?? 0) - open.length}
+        open={open}
         assessed={Boolean(readiness?.assessed)}
         levelLabel={levelLabel}
         summaryParts={summaryParts}
@@ -798,7 +837,9 @@ export function VerifyScene({
                   <>
                     <strong>{tierLabel(activeGate.level)}</strong>: {activeGate.counts.passed}/
                     {activeGate.counts.available} passed
-                    {activeGate.counts.blocked > 0 ? ` · ${activeGate.counts.blocked} not passed` : " · Cleared"}
+                    {activeGate.counts.blocked === 0
+                      ? " · Cleared"
+                      : ` · ${activeGate.counts.blocked} ${activeGate.reached === true ? "left open" : "not passed"}`}
                   </>
                 ))}
             </StoryNarratorBar>
@@ -885,7 +926,7 @@ export function VerifyScene({
                               )}
                             </>
                           ) : (
-                            <span className="text-[11px] text-muted-foreground">Dataset-level</span>
+                            <span className="text-[11px] text-muted-foreground">About the whole table</span>
                           )}
                         </div>
                       </li>
@@ -932,7 +973,7 @@ export function VerifyScene({
         }
         description={
           inspected && inspected.tier.counts.blocked > 0
-            ? `${inspected.tier.counts.blocked} ${inspected.tier.counts.blocked === 1 ? "check" : "checks"} did not pass.`
+            ? `${inspected.tier.counts.blocked} ${inspected.tier.counts.blocked === 1 ? "check" : "checks"} ${inspected.tier.reached === true ? "stayed open. The data may still be used this way" : "did not pass"}.`
             : "What was checked before the data could be used this way."
         }
       >

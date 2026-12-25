@@ -48,6 +48,8 @@ import { AgentLiveActivity } from "./agent-live-activity";
 import { type ComposerBridge, ComposerBridgeContext } from "./composer-bridge";
 import { ComposerDecisionDock } from "./composer-decision-dock";
 import { lastProgressAt, RunProgressLine } from "./run-progress-line";
+import type { RunResult } from "./run-result";
+import { RunResultPanel } from "./run-result-panel";
 import type { DockedDecisionSpec } from "./sheet/sheet-decision-panel";
 import type { SheetHoverPreview } from "./sheet/sheet-model";
 import { type StewardContext, StewardContextTab } from "./steward-context";
@@ -607,6 +609,7 @@ export function WorkspaceTimeline({
   openChatRequest,
   tutor,
   completedCopy,
+  runResult,
   readyCopy,
 }: {
   projectId: string;
@@ -677,6 +680,8 @@ export function WorkspaceTimeline({
   setupChat?: boolean;
   defaultCollapsed?: boolean;
   completedCopy?: string;
+  /** What a finished run came to; the Now tab then shows it instead of the working state. */
+  runResult?: RunResult | null;
   readyCopy?: { title: string; description: string; cta: string };
 }) {
   void _projectId;
@@ -1015,6 +1020,7 @@ export function WorkspaceTimeline({
     if (!canWrite) return "A project writer can start the agent.";
     return readyCopy?.description ?? "Start the agent to work through this workspace.";
   }
+  const shownResult = allPhasesDone && !runTerminalStatus && !hasOpenDockDecision && !isWorking ? runResult : null;
   const contextMenu = (
     <Popover>
       <Tooltip>
@@ -1275,6 +1281,12 @@ export function WorkspaceTimeline({
                         Activity
                       </button>
                     </div>
+                  ) : shownResult ? (
+                    <RunResultPanel
+                      result={shownResult}
+                      activityCount={entries.length}
+                      onOpenActivity={() => setRailTab("activity")}
+                    />
                   ) : allPhasesDone && !hasOpenDockDecision ? (
                     <div className="flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/8 px-3.5 py-2.5 text-emerald-900 text-xs dark:text-emerald-200">
                       <Check className="size-3.5 shrink-0" aria-hidden="true" />
@@ -1358,57 +1370,59 @@ export function WorkspaceTimeline({
                     </span>
                   )}
 
-                  <div className="grid grid-cols-3 gap-2">
-                    <div
-                      title="A step counts once everything in it is settled."
-                      className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-background px-3 py-2.5 shadow-2xs"
-                    >
-                      <div>
-                        <p className="truncate font-semibold text-base tabular-nums leading-tight">
-                          {doneCount === undefined ? "—" : `${doneCount}/${stepCount}`}
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-muted-foreground">Steps done</p>
+                  {!shownResult && (
+                    <div className="grid grid-cols-3 gap-2">
+                      <div
+                        title="A step counts once everything in it is settled."
+                        className="flex flex-col justify-between gap-1.5 rounded-xl border border-border/70 bg-background px-3 py-2.5 shadow-2xs"
+                      >
+                        <div>
+                          <p className="truncate font-semibold text-base tabular-nums leading-tight">
+                            {doneCount === undefined ? "—" : `${doneCount}/${stepCount}`}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-muted-foreground">Steps done</p>
+                        </div>
+                        {doneCount !== undefined && stepCount !== undefined && stepCount > 0 && (
+                          <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
+                            <div
+                              className="h-full rounded-full bg-foreground/75 transition-[width]"
+                              style={{ width: `${Math.min(100, Math.round((doneCount / stepCount) * 100))}%` }}
+                            />
+                          </div>
+                        )}
                       </div>
-                      {doneCount !== undefined && stepCount !== undefined && stepCount > 0 && (
-                        <div className="h-1 w-full overflow-hidden rounded-full bg-muted">
-                          <div
-                            className="h-full rounded-full bg-foreground/75 transition-[width]"
-                            style={{ width: `${Math.min(100, Math.round((doneCount / stepCount) * 100))}%` }}
-                          />
+
+                      {pendingCount > 0 ? (
+                        <button
+                          type="button"
+                          onClick={nextAction}
+                          className="flex cursor-pointer flex-col justify-between rounded-xl border border-border/70 bg-background px-3 py-2.5 text-left shadow-2xs transition-colors hover:border-foreground/20 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <span className="truncate font-semibold text-base tabular-nums leading-tight">
+                            {pendingCount}
+                          </span>
+                          <span className="mt-0.5 text-[11px] text-muted-foreground">Pending</span>
+                        </button>
+                      ) : (
+                        <div className="flex flex-col justify-between rounded-xl border border-border/70 bg-background px-3 py-2.5 shadow-2xs">
+                          <p className="truncate font-semibold text-base tabular-nums leading-tight">{pendingCount}</p>
+                          <p className="mt-0.5 text-[11px] text-muted-foreground">Pending</p>
                         </div>
                       )}
-                    </div>
 
-                    {pendingCount > 0 ? (
                       <button
                         type="button"
-                        onClick={nextAction}
+                        onClick={() => setRailTab("activity")}
                         className="flex cursor-pointer flex-col justify-between rounded-xl border border-border/70 bg-background px-3 py-2.5 text-left shadow-2xs transition-colors hover:border-foreground/20 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <span className="truncate font-semibold text-base tabular-nums leading-tight">
-                          {pendingCount}
+                          {entries.length}
                         </span>
-                        <span className="mt-0.5 text-[11px] text-muted-foreground">Pending</span>
+                        <span className="mt-0.5 text-[11px] text-muted-foreground">Activity</span>
                       </button>
-                    ) : (
-                      <div className="flex flex-col justify-between rounded-xl border border-border/70 bg-background px-3 py-2.5 shadow-2xs">
-                        <p className="truncate font-semibold text-base tabular-nums leading-tight">{pendingCount}</p>
-                        <p className="mt-0.5 text-[11px] text-muted-foreground">Pending</p>
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => setRailTab("activity")}
-                      className="flex cursor-pointer flex-col justify-between rounded-xl border border-border/70 bg-background px-3 py-2.5 text-left shadow-2xs transition-colors hover:border-foreground/20 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <span className="truncate font-semibold text-base tabular-nums leading-tight">
-                        {entries.length}
-                      </span>
-                      <span className="mt-0.5 text-[11px] text-muted-foreground">Activity</span>
-                    </button>
-                  </div>
-                  {doneCount !== undefined && !runTerminalStatus && (
+                    </div>
+                  )}
+                  {doneCount !== undefined && !runTerminalStatus && !shownResult && (
                     <RunProgressLine
                       lastAt={lastProgressAt(items, turnStartedAtMs ?? null)}
                       savedAnswers={savedAnswers}
@@ -1416,43 +1430,46 @@ export function WorkspaceTimeline({
                     />
                   )}
 
-                  {(() => {
-                    const workingRole: ActivityRole | null = isWorking
-                      ? effectiveTeamActive === "critic"
-                        ? "critic"
-                        : "agent"
-                      : criticRunning
-                        ? "critic"
+                  {!shownResult &&
+                    (() => {
+                      const workingRole: ActivityRole | null = isWorking
+                        ? effectiveTeamActive === "critic"
+                          ? "critic"
+                          : "agent"
+                        : criticRunning
+                          ? "critic"
+                          : null;
+                      const liveStatus = workingRole
+                        ? deriveWorkingStatus({
+                            liveSteps: effectiveLiveSteps,
+                            entries,
+                            workingRole,
+                            streamingText: streaming?.text,
+                            currentStep,
+                            questionWorkflow,
+                          })
                         : null;
-                    const liveStatus = workingRole
-                      ? deriveWorkingStatus({
-                          liveSteps: effectiveLiveSteps,
-                          entries,
-                          workingRole,
-                          streamingText: streaming?.text,
-                          currentStep,
-                          questionWorkflow,
-                        })
-                      : null;
-                    return (
-                      <StudioRoster
-                        entries={entries}
-                        agentLabel={agentLabel}
-                        decision={hasOpenDockDecision}
-                        idle={idleSummary()}
-                        agentStatus={
-                          activeDecision?.id.startsWith("verify-review-")
-                            ? "Waiting for your review decision."
-                            : undefined
-                        }
-                        working={workingRole}
-                        action={
-                          criticRunning && !isWorking ? "Checking the dataset independently." : (liveStatus?.line ?? "")
-                        }
-                        workingBadge={criticRunning && !isWorking ? "Reviewing" : liveStatus?.badge}
-                      />
-                    );
-                  })()}
+                      return (
+                        <StudioRoster
+                          entries={entries}
+                          agentLabel={agentLabel}
+                          decision={hasOpenDockDecision}
+                          idle={idleSummary()}
+                          agentStatus={
+                            activeDecision?.id.startsWith("verify-review-")
+                              ? "Waiting for your review decision."
+                              : undefined
+                          }
+                          working={workingRole}
+                          action={
+                            criticRunning && !isWorking
+                              ? "Checking the dataset independently."
+                              : (liveStatus?.line ?? "")
+                          }
+                          workingBadge={criticRunning && !isWorking ? "Reviewing" : liveStatus?.badge}
+                        />
+                      );
+                    })()}
 
                   <Collapsible className="group overflow-hidden rounded-xl border border-border/70 bg-background shadow-2xs">
                     <CollapsibleTrigger asChild>

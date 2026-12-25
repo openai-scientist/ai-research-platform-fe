@@ -41,6 +41,42 @@ export function reviewCopy(text: string): string {
     .replace(/([.!?;]\s+)the (source|review|run|record|decision|finding|pattern)\b/g, "$1The $2");
 }
 
+const OPEN_CHECKS: Record<string, string> = {
+  appraised: "Nobody has rated how reliable these studies are, so weigh what they say with care.",
+  evidence: "The reading of the studies was not finished, so something relevant may be missing.",
+  grounded: "Part of this does not rest on a study that was checked.",
+  novelty: "It is not known whether someone has already answered this.",
+  threats: "What could distort the result is not written down for every question.",
+  look: "It is not clear whether a hypothesis was written before or after looking at the data.",
+  prediction: "A result may be hard to call for or against the hypothesis.",
+  falsifiable: "No result was agreed on that would count against the hypothesis.",
+  tested: "Experiment Design has to choose the test itself.",
+  magnitude: "A result can show a direction, but not whether the effect is large enough to matter.",
+  challenged: "A doubt of the reviewer has no answer yet. Read it before you design the test.",
+  critique: "The reviewer has not read the version that is handed on.",
+  ethics: "Some ethics questions have no answer yet.",
+};
+
+/** What an open check means for whoever uses the result, where that can be said for every study. */
+export function openCheckMeaning(name: string): string | null {
+  return OPEN_CHECKS[name] ?? null;
+}
+
+const TERMS: readonly [RegExp, string][] = [
+  [/\bRMSE\b/, "RMSE is the typical size of a prediction error, in the units of the outcome. Lower is better."],
+  [/\bMAE\b/, "MAE is the average size of a prediction error, in the units of the outcome. Lower is better."],
+  [/(?:\bR²|\bR\^2|\bR-squared\b)/i, "R² is the share of the differences in the outcome a model explains, up to 1."],
+  [/\bAUC\b/, "AUC says how well a model tells two groups apart: 0.5 is chance, 1 is perfect."],
+  [/\bheld[- ]out\b|\bholdout\b/i, "Held-out rows are the ones kept aside, not used to find the pattern."],
+  [/\bSESOI\b/, "SESOI is the smallest effect that would matter to you."],
+];
+
+/** The research terms in these texts, each in one plain sentence. */
+export function termNotes(texts: readonly string[]): string[] {
+  const text = texts.join(" ");
+  return TERMS.flatMap(([term, note]) => (term.test(text) ? [note] : []));
+}
+
 const STEPS = "Context|Question|Literature|Synthesis|Hypothesis|Critique|Handoff";
 
 /**
@@ -91,7 +127,7 @@ const REPLIES: Record<string, { label: string; settled: boolean }> = {
   addressed: { label: "Fixed", settled: true },
   confirmed: { label: "Accepted, not solved", settled: false },
   limitation: { label: "Kept as a limitation", settled: false },
-  disagree: { label: "Agent disagrees", settled: false },
+  disagree: { label: "Not settled: the agent disagrees", settled: false },
 };
 
 /** How an objection was answered. Only a fix settles it; the other answers leave something for the reader to weigh. */

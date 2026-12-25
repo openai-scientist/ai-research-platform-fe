@@ -47,7 +47,7 @@ import { WorkspaceAskButton } from "../../workspace-ask";
 import { critiqueFeedback } from "../critique-feedback";
 import { handoffReadiness } from "../handoff-readiness";
 import { type HswLiveFeedData, LiveResultTicker, LiveScanBeam } from "../hsw-live-effects";
-import { ethicsStatus, objectionReply, plainLimitation, reviewCopy } from "../plain-copy";
+import { ethicsStatus, objectionReply, openCheckMeaning, plainLimitation, reviewCopy, termNotes } from "../plain-copy";
 import { countFilledCanvasPieces, HswResearchCanvasView } from "./hsw-research-canvas";
 import {
   capitalizeSentence,
@@ -684,17 +684,25 @@ export function CritiqueScene({
     }
   };
 
-  const ringTitle =
+  const checksText =
     preflightCounts.applicable === 0
-      ? "Pre-flight checks not yet evaluated"
+      ? "Checks before handoff not run yet"
       : preflightCounts.pending === 0
-        ? "All pre-flight checks passed"
-        : `${preflightCounts.pending} pre-flight ${preflightCounts.pending === 1 ? "check" : "checks"} pending`;
+        ? "All checks before handoff passed"
+        : `${preflightCounts.pending} ${preflightCounts.pending === 1 ? "check" : "checks"} before handoff still open`;
+  // The record passes a review whose findings the later changes repair, though nobody read the repairs.
+  const repaired = preflight?.checks.some((check) => check.name === "critique" && check.state === "pass");
+  const ringTitle = isStale ? "Reviewed, then changed" : checksText;
+  const settledCount = objCounts.answered - objCounts.unsettled;
 
   const ringSubtitle = [
-    objections.length > 0
-      ? `${objCounts.answered} of ${objections.length} objections answered`
-      : "No critique objections recorded yet",
+    isStale
+      ? repaired
+        ? "The later changes answer what the reviewer raised, but the reviewer has not read them"
+        : "The reviewer has not read the later changes"
+      : null,
+    isStale ? checksText : null,
+    objections.length > 0 ? `${settledCount} of ${objections.length} objections settled` : "No objections recorded yet",
     (critique?.blockers.length ?? 0) > 0 ? `${critique?.blockers.length} open blockers` : null,
   ]
     .filter(Boolean)
@@ -747,15 +755,13 @@ export function CritiqueScene({
         }
       />
 
-      {/* 2. Prominent Stale Warning (always shown when critique is stale, even if all prior objections have answers) */}
-      {isStale && (
+      {/* 2. What to do about a review that is out of date; the line above already says that it is */}
+      {isStale && canWrite && (
         <HswNotice>
           <strong className="font-semibold">Review out of date.</strong>{" "}
-          {!canWrite
-            ? "The study changed after this review, so it does not cover the last changes."
-            : roundsSpent
-              ? `All ${critique?.rounds?.max ?? 3} review rounds are used: have the agent record the repairs, then complete the run with a restatement.`
-              : "Run the review again before handoff."}
+          {roundsSpent
+            ? `All ${critique?.rounds?.max ?? 3} review rounds are used: have the agent record the repairs, then complete the run with a restatement.`
+            : "Run the review again before handoff."}
           {critique?.reason && <span className="block wrap-anywhere">{critique.reason}</span>}
         </HswNotice>
       )}
@@ -837,23 +843,24 @@ export function CritiqueScene({
           {objections.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-border/70 border-y bg-muted/20 px-4 py-2.5 text-xs">
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <span className="inline-flex items-center gap-1.5 font-medium text-orange-700 dark:text-orange-300">
-                  <Swords className="size-3.5" aria-hidden />
-                  <span className="font-mono tabular-nums">{objCounts.open}</span> open objection
-                  {objCounts.open === 1 ? "" : "s"}
-                </span>
+                {objCounts.open > 0 && (
+                  <span className="inline-flex items-center gap-1.5 font-medium text-orange-700 dark:text-orange-300">
+                    <Swords className="size-3.5" aria-hidden />
+                    <span className="font-mono tabular-nums">{objCounts.open}</span> without an answer
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1.5 font-medium text-teal-700 dark:text-teal-300">
                   <Handshake className="size-3.5" aria-hidden />
-                  <span className="font-mono tabular-nums">{objCounts.answered}</span> answered
+                  <span className="font-mono tabular-nums">{settledCount}</span> settled
                 </span>
                 {objCounts.unsettled > 0 && (
                   <span className="font-medium text-amber-800 dark:text-amber-300">
-                    <span className="font-mono tabular-nums">{objCounts.unsettled}</span> to keep in mind
+                    <span className="font-mono tabular-nums">{objCounts.unsettled}</span> answered, not settled
                   </span>
                 )}
                 {objCounts.rejected > 0 && (
                   <span className="text-muted-foreground">
-                    <span className="font-mono tabular-nums">{objCounts.rejected}</span> safeguard rejected
+                    <span className="font-mono tabular-nums">{objCounts.rejected}</span> set aside, no evidence given
                   </span>
                 )}
               </div>
@@ -979,12 +986,12 @@ export function CritiqueScene({
 
         {/* Right: Pre-flight Checks (sticky alongside the comment threads) */}
         <HswSection
-          ariaLabel="Pre-flight checks"
-          title="Pre-flight checks"
+          ariaLabel="Checks before handoff"
+          title="Checks before handoff"
           subtitle={
             preflight && !preflight.applicable && preflight.why_not
               ? reviewCopy(preflight.why_not)
-              : `${preflightCounts.passed}/${preflightCounts.applicable} applicable checks met`
+              : `${preflightCounts.passed} of ${preflightCounts.applicable} passed`
           }
           bodyClassName="p-0"
           className="@3xl:sticky @3xl:top-4"
@@ -1061,7 +1068,7 @@ export function CritiqueScene({
             </ul>
           ) : (
             <div className="border-border/70 border-t px-4 py-6 text-center text-muted-foreground text-xs">
-              No pre-flight checks recorded yet.
+              No checks recorded yet.
             </div>
           )}
         </HswSection>
@@ -1116,7 +1123,11 @@ export function HandoffScene({
     const reqs = review?.exit_requirements ?? [];
     let passed = 0;
     let applicable = 0;
-    const openByStep: Array<{ step: QuestionPhaseKey; label: string; pendingCount: number; summary: string }> = [];
+    const openByStep: Array<{
+      step: QuestionPhaseKey;
+      label: string;
+      open: Array<{ name: string; text: string; meaning: string | null }>;
+    }> = [];
 
     for (const req of reqs) {
       // a completed run was handed on: a later change does not make that step open again
@@ -1125,12 +1136,14 @@ export function HandoffScene({
       passed += counts.passed;
       applicable += counts.applicable;
       if (counts.pending > 0) {
-        const firstWhy = req.pending[0]?.why || humanizeHswKey(req.pending[0]?.name);
         openByStep.push({
           step: req.step as QuestionPhaseKey,
           label: STEP_LABELS[req.step] ?? humanizeHswKey(req.step),
-          pendingCount: counts.pending,
-          summary: firstWhy,
+          open: req.pending.map((check) => ({
+            name: check.name,
+            text: check.why || humanizeHswKey(check.name),
+            meaning: openCheckMeaning(check.name),
+          })),
         });
       }
     }
@@ -1139,7 +1152,6 @@ export function HandoffScene({
 
   const sealedRows =
     typeof ctx?.data.holdout.rows === "number" && ctx.data.holdout.rows > 0 ? ctx.data.holdout.rows : null;
-  const visitedCount = review?.workflow.visited.length ?? 0;
 
   const verifiedLitCount = evidence?.verified_literature.length ?? 0;
   const dataEntriesCount = evidence?.data_entries.length ?? 0;
@@ -1174,13 +1186,17 @@ export function HandoffScene({
       ? "Workflow checks not yet evaluated"
       : exitStats.pending === 0
         ? "All workflow checks met"
-        : `${exitStats.pending} ${exitStats.pending === 1 ? "workflow check" : "workflow checks"} ${finished ? "left open" : "open"} across ${exitStats.openByStep.length} ${exitStats.openByStep.length === 1 ? "step" : "steps"}`;
+        : finished
+          ? `Handed on with ${exitStats.pending === 1 ? "one open point" : `${exitStats.pending} open points`}`
+          : `${exitStats.pending} ${exitStats.pending === 1 ? "check is" : "checks are"} still open`;
 
   const ringSubtitle = [
-    visitedCount > 0 ? `${visitedCount} steps visited` : null,
+    finished && exitStats.pending > 0
+      ? `${exitStats.pending === 1 ? "It" : "They"} did not stop the handoff. Below is what ${exitStats.pending === 1 ? "it means" : "each one means"}`
+      : null,
     `${questions.length} ${questions.length === 1 ? "question" : "questions"}`,
     `${hypotheses.length} ${hypotheses.length === 1 ? "hypothesis" : "hypotheses"}`,
-    sealedRows !== null ? `${formatMaybeInt(sealedRows)} sealed rows` : null,
+    sealedRows !== null ? `${formatMaybeInt(sealedRows)} rows kept aside` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1195,6 +1211,7 @@ export function HandoffScene({
   const unsolved = critiqueObjections.filter((item) => objectionRank(item) === 2).length;
   const main = hypotheses.flatMap((h, i) => (h.role === "rival" ? [] : [`H${i + 1}`]));
   const rivals = hypotheses.flatMap((h, i) => (h.role === "rival" ? [`H${i + 1}`] : []));
+  const terms = termNotes([primaryQuestion?.question ?? "", ...hypotheses.map((h) => h.claim || h.title)]);
   const totalRows = ctx?.data.rows;
   const exploredRows = typeof totalRows === "number" && sealedRows !== null ? totalRows - sealedRows : null;
   const ceiling = formatClaimCeiling(ctx?.claim_ceiling, ctx?.data.readiness);
@@ -1205,7 +1222,7 @@ export function HandoffScene({
     sealedRows !== null
       ? `The test reads the ${formatMaybeInt(sealedRows)} rows kept aside${exploredRows !== null && exploredRows > 0 ? `. The other ${formatMaybeInt(exploredRows)} were used to form the hypotheses` : ""}.`
       : null,
-    ceiling === "Associational"
+    ceiling === "Shows links, not causes"
       ? "A result can show an association, not a cause."
       : ceiling === "Exploration only"
         ? "A result from this data stays exploratory."
@@ -1554,6 +1571,13 @@ export function HandoffScene({
                     No hypotheses assembled yet.
                   </div>
                 )}
+                {terms.length > 0 && (
+                  <div className="flex flex-col gap-1 border-border/70 border-t bg-muted/20 px-4 py-3 text-[11.5px] text-muted-foreground leading-relaxed">
+                    {terms.map((note) => (
+                      <p key={note}>{note}</p>
+                    ))}
+                  </div>
+                )}
               </HswSection>
 
               {/* Package Provenance Table (strictly separates literature vs data entries) */}
@@ -1625,7 +1649,7 @@ export function HandoffScene({
             <div className="flex min-w-0 flex-col gap-4">
               <HswSection
                 ariaLabel="Workflow checks"
-                title={finished ? "Checks left open" : "Open workflow checks"}
+                title={finished ? "Open points" : "Checks still open"}
                 bodyClassName="p-0"
                 action={
                   <Badge
@@ -1655,24 +1679,19 @@ export function HandoffScene({
                           onClick={() => onNavigate(item.step)}
                           className="group flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left text-xs transition-colors hover:bg-muted/25"
                         >
-                          <div className="min-w-0 flex-1">
+                          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
                             <div className="font-semibold text-foreground">{item.label}</div>
-                            <p className="mt-0.5 line-clamp-2 text-muted-foreground leading-snug">
-                              {capitalizeSentence(reviewCopy(item.summary))}
-                            </p>
+                            {item.open.map((check) => (
+                              <div key={check.name} className="leading-relaxed">
+                                <p className="text-foreground/90">{capitalizeSentence(reviewCopy(check.text))}.</p>
+                                {check.meaning && <p className="text-muted-foreground">{check.meaning}</p>}
+                              </div>
+                            ))}
                           </div>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <Badge
-                              variant="outline"
-                              className="h-5 border-amber-500/35 bg-amber-500/10 px-2 font-mono text-[10.5px] text-amber-800 dark:border-amber-400/35 dark:text-amber-300"
-                            >
-                              {item.pendingCount} open
-                            </Badge>
-                            <ChevronRight
-                              className="size-3.5 text-muted-foreground/35 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground/70"
-                              aria-hidden
-                            />
-                          </div>
+                          <ChevronRight
+                            className="size-3.5 shrink-0 text-muted-foreground/35 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground/70"
+                            aria-hidden
+                          />
                         </button>
                       </li>
                     ))}

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { HswStudioReview } from "@/lib/api/services/hsw";
 
-import { canvasCopy, ethicsStatus, objectionReply, plainLimitation, reviewCopy } from "./plain-copy";
+import { canvasCopy, ethicsStatus, objectionReply, plainLimitation, reviewCopy, termNotes } from "./plain-copy";
 
 describe("plainLimitation", () => {
   it("keeps what is missing and drops the rule it is filed under", () => {
@@ -62,6 +62,16 @@ describe("ethicsStatus", () => {
     });
     expect(ethicsStatus(review("fail", null))).toEqual({ needed: true, open: 1, text: "1 of 2 questions answered" });
     expect(ethicsStatus(null)).toBeNull();
+  });
+});
+
+describe("termNotes", () => {
+  it("explains only the terms that are there", () => {
+    expect(termNotes(["a held-out RMSE improvement exceeding one point", "less than one point of RMSE"])).toEqual([
+      "RMSE is the typical size of a prediction error, in the units of the outcome. Lower is better.",
+      "Held-out rows are the ones kept aside, not used to find the pattern.",
+    ]);
+    expect(termNotes(["Sleep shortens reaction time"])).toEqual([]);
   });
 });
 

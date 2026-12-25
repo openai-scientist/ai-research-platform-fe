@@ -26,7 +26,7 @@ export function formatClaimCeiling(ceiling: string | null | undefined, readiness
   const raw = (ceiling?.trim() ? ceiling : (readiness ?? "")).trim().toLowerCase();
   if (!raw) return "Scope pending";
   if (raw.includes("explor")) return "Exploration only";
-  if (raw.includes("associat")) return "Associational";
+  if (raw.includes("associat")) return "Shows links, not causes";
   if (raw.includes("descript")) return "Descriptive";
   if (raw.includes("predict")) return "Predictive";
   if (raw.includes("confirm")) return "Confirmatory";
@@ -145,7 +145,7 @@ export function HswHeaderStrip({
       : totalRows !== null
         ? `${formatMaybeInt(totalRows)} rows`
         : null,
-    sealedRows !== null && sealedRows > 0 ? `${formatMaybeInt(sealedRows)} sealed` : null,
+    sealedRows !== null && sealedRows > 0 ? `${formatMaybeInt(sealedRows)} kept aside for the final test` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -161,7 +161,7 @@ export function HswHeaderStrip({
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-teal-600/30 bg-teal-500/[0.08] px-2.5 py-1 font-medium text-[11px] text-teal-800 transition-colors hover:bg-teal-500/15 dark:border-teal-400/35 dark:text-teal-300"
           >
             <Lock className="size-3 shrink-0" aria-hidden />
-            <span>Data Card pinned</span>
+            <span>Data fixed for this run</span>
             <ChevronRight className="size-3 shrink-0 opacity-75" aria-hidden />
           </button>
         ) : canPin && onPinDataCard ? (
@@ -657,10 +657,10 @@ export function HswDataCardDialog({
                 </div>
                 <p className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                   {explorationRows !== null && sealedRows !== null
-                    ? `${formatMaybeInt(explorationRows)} exploration · ${formatMaybeInt(sealedRows)} sealed${data?.holdout?.late_seal ? " · late seal" : ""}`
+                    ? `${formatMaybeInt(explorationRows)} exploration · ${formatMaybeInt(sealedRows)} kept aside${data?.holdout?.late_seal ? " · set aside late" : ""}`
                     : sealedRows !== null && sealedRows > 0
-                      ? `${formatMaybeInt(sealedRows)} sealed rows`
-                      : "Platform holdout split"}
+                      ? `${formatMaybeInt(sealedRows)} rows kept aside`
+                      : "Rows kept aside: not recorded"}
                 </p>
               </div>
 

@@ -38,13 +38,13 @@ import { WorkspaceAskButton } from "../../../workspace-ask";
 import { currentHandoffForVersion, deriveReadinessView } from "../../readiness-model";
 import { stripInternalIdsFromCopy } from "../../timeline-reducer";
 import { versionLabel } from "../../workflow/phase-5-treat/treat-model";
-import { viewLimitations } from "../../workflow/phase-7-verify/verify-model";
+import { UNIT_UNKNOWN_TITLE, viewLimitations } from "../../workflow/phase-7-verify/verify-model";
 import { formatConstraintValue } from "../../workflow/phase-8-handoff/handoff-helpers";
 import { PurposeViewsCard } from "../../workflow/phase-8-handoff/purpose-views-card";
 import { useSealCounts } from "../../workspace-adapter";
 import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
-import { readinessCheckName } from "../readiness-names";
+import { readinessCheckName, readinessGap } from "../readiness-names";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { HandoffSummary, handoffSummary } from "./handoff-summary";
@@ -537,6 +537,14 @@ export function HandoffScene({
     ? reviewSummary.readiness.level?.toLowerCase().startsWith("explor")
     : readinessView.status === "exploration";
   const hasBlockedCols = forbiddenColumns.length > 0;
+  const blockedChecks = (reviewSummary?.readiness.tiers ?? [])
+    .flatMap((tier) => tier.checks)
+    .filter((check) => check.status === "blocked");
+  const unitOpen = blockedChecks.some((check) => check.name === "unit_known");
+  // a column that only names the record explains nothing
+  const identifiers = new Set(
+    (recordedLinks?.notCompared ?? []).filter((item) => item.reason === "identifier").map((item) => item.column),
+  );
   const summary = handoffSummary({
     level: reviewSummary?.readiness.assessed
       ? (reviewSummary.readiness.level?.toLowerCase() ?? null)
@@ -544,14 +552,16 @@ export function HandoffScene({
     split: holdoutSplit,
     totalRows,
     outcome: declaredOutcome ?? null,
-    inputs: columnRoles.filter((c) => c.kind === "predictor" || c.kind === "time").map((c) => c.name),
+    inputs: columnRoles
+      .filter((c) => (c.kind === "predictor" || c.kind === "time") && !identifiers.has(c.name))
+      .map((c) => c.name),
     linked: (recordedLinks?.links ?? []).filter((link) => link.linked).map((link) => link.column),
     rules: groupedConstraints,
-    notPassed: (reviewSummary?.readiness.tiers ?? [])
-      .flatMap((tier) => tier.checks)
-      .filter((check) => check.status === "blocked")
-      .map((check) => readinessCheckName(check.name)),
-    limitations: parsedLimitations.map((item) => stripInternalIdsFromCopy(item.title)),
+    notPassed: blockedChecks.map((check) => readinessGap(check.name)),
+    // the open check already says it
+    limitations: parsedLimitations
+      .filter((item) => !(unitOpen && item.title === UNIT_UNKNOWN_TITLE))
+      .map((item) => stripInternalIdsFromCopy(item.title)),
   });
 
   const effectiveTab: HandoffTab = tabs.some((t) => t.id === activeTab) ? activeTab : "guardrails";
@@ -747,7 +757,7 @@ export function HandoffScene({
                   {availableConditions > 0 ? `${metConditions}/${availableConditions}` : "—"}
                 </span>
                 <span className="mt-1 text-[10px] text-muted-foreground">
-                  {availableConditions > 0 ? "checks passed" : "not assessed"}
+                  {availableConditions > 0 ? "passed" : "not assessed"}
                 </span>
               </div>
             </button>

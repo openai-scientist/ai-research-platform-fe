@@ -64,6 +64,7 @@ export function ExploreScene({
   liveAgent?: LiveAgentChoreography;
 }) {
   const [featuresOpen, setFeaturesOpen] = useState(false);
+  const [matrixChoice, setMatrixChoice] = useState<boolean | null>(null);
   const [chartReplayTick, setChartReplayTick] = useState(0);
   const [edaTriggered, setEdaTriggered] = useState(false);
   const prevEdaRunningRef = useRef(false);
@@ -225,7 +226,9 @@ export function ExploreScene({
     totalRows ? ` (of ${formatMaybeInt(totalRows)} total)` : ""
   }`;
 
-  const correlationDescription = `Pearson correlation on ${sampleScopeText} · Select a cell to see the scatter plot.`;
+  // Next to what was measured on every exploration row, a look at a few preview rows is only a first impression.
+  const matrixOpen = matrixChoice ?? !recordedLinks;
+  const correlationDescription = `A first look at ${sampleScopeText}, so a value here is rough. Select a cell to see the scatter plot.`;
 
   const activeRel =
     guided.playing && guided.activeIndex < outcomeRelationships.length
@@ -246,9 +249,14 @@ export function ExploreScene({
       {/* 1. Correlation Heatmap */}
       {(heatmap.numeric > 1 || canWrite) && (
         <SceneSectionBox
-          ariaLabel="Pearson correlation"
+          ariaLabel="How the columns relate to each other"
           title="How the columns relate to each other"
-          subtitle={correlationDescription}
+          subtitle={
+            recordedLinks
+              ? `A first look at ${sampleScopeText}. For links with ${recordedLinks.outcome}, trust the list above: it was read on ${recordedLinks.rows ? `${formatMaybeInt(recordedLinks.rows)} rows` : "all exploration rows"}.`
+              : correlationDescription
+          }
+          bodyClassName={matrixOpen ? undefined : "hidden"}
           className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
           action={
             <>
@@ -258,8 +266,20 @@ export function ExploreScene({
                   className="h-6 gap-1 border-teal-600/30 bg-teal-500/10 px-2 text-[11px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
                 >
                   <Lock className="size-3" aria-hidden />
-                  {exploratoryOnly ? "Exploratory only" : "Holdout sealed"}
+                  {exploratoryOnly ? "Exploratory only" : "Final-test rows kept aside"}
                 </Badge>
+              )}
+              {recordedLinks && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="h-7"
+                  aria-expanded={matrixOpen}
+                  onClick={() => setMatrixChoice(!matrixOpen)}
+                >
+                  {matrixOpen ? "Hide" : "Show"}
+                </Button>
               )}
               {canWrite && (
                 <Button
@@ -313,7 +333,7 @@ export function ExploreScene({
               )}
             </span>
           }
-          subtitle="Plotted on the exploration split while keeping the confirmatory holdout sealed."
+          subtitle="Drawn from the exploration rows only. The rows kept aside for the final test are not read."
           bodyClassName="p-0"
           action={<StoryReplayButton story={chartStoryControl} label="Replay charts" />}
         >

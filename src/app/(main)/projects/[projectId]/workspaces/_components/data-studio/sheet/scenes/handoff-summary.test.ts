@@ -44,13 +44,13 @@ describe("handoffSummary", () => {
         { kind: "keep_row_order", label: "Time order", columns: ["day"], rule: "x" },
         { kind: "no_shuffle", label: "No row shuffling", columns: [], rule: "x" },
       ],
-      notPassed: ["The cleaned data passed its checks"],
+      notPassed: ["The cleaned data has not passed its checks"],
       limitations: ["Rows sorted by the outcome", "Duplicate rows"],
     });
     expect(can[0]).toBe("Look for patterns in 320 rows. What you find is an idea to test, not a conclusion.");
     expect(careful).toEqual([
       "Keep the rows in time order, and check a result on later rows only.",
-      "One check did not pass: “The cleaned data passed its checks”.",
+      "The cleaned data has not passed its checks.",
       "2 limitations were recorded, among them: Rows sorted by the outcome.",
     ]);
   });

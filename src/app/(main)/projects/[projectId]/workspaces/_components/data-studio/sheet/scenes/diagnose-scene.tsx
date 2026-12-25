@@ -20,7 +20,7 @@ import {
 import { WorkspaceAskButton } from "../../../workspace-ask";
 import { stepKindLabel } from "../../workflow/phase-5-treat/treat-model";
 import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
-import { plainCheckName, plainReason } from "../finding-summary";
+import { countFacts, findingName, isTableWide, plainReason } from "../finding-summary";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
@@ -36,35 +36,54 @@ function classifyFindingCategory(item: StudioSummaryDiagnoseFinding): CellCatego
   return "open";
 }
 
-function categoryMeta(cat: CellCategory): { label: string; cellClass: string; badgeClass: string } {
+function categoryMeta(cat: CellCategory, done: boolean): { label: string; cellClass: string; badgeClass: string } {
   switch (cat) {
     case "treated":
       return {
-        label: "Treated",
+        label: "Cleaned",
         cellClass:
           "bg-teal-500/12 text-teal-800 hover:bg-teal-500/20 dark:bg-teal-400/15 dark:text-teal-200 dark:hover:bg-teal-400/25",
         badgeClass: "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300",
       };
     case "limitation":
       return {
-        label: "Limitation",
+        label: "Error left in",
         cellClass:
           "bg-amber-500/12 text-amber-900 hover:bg-amber-500/20 dark:bg-amber-400/15 dark:text-amber-200 dark:hover:bg-amber-400/25",
         badgeClass: "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
       };
     case "signal":
       return {
-        label: "Valid signal",
+        label: "Not an error",
         cellClass:
           "bg-sky-500/12 text-sky-800 hover:bg-sky-500/20 dark:bg-sky-400/15 dark:text-sky-200 dark:hover:bg-sky-400/25",
         badgeClass: "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:border-sky-400/35 dark:text-sky-300",
       };
     case "open":
       return {
-        label: "Detected",
-        cellClass: "border border-border/80 bg-muted/70 text-foreground/80 hover:bg-muted",
-        badgeClass: "border-border bg-muted text-muted-foreground",
+        label: done ? "Left open" : "To decide",
+        cellClass:
+          "border border-amber-500/40 bg-amber-500/[0.07] text-amber-900 hover:bg-amber-500/15 dark:border-amber-400/35 dark:text-amber-200",
+        badgeClass:
+          "border-amber-500/40 bg-amber-500/[0.07] text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
       };
+  }
+}
+
+const WHOLE_TABLE = "Whole table";
+const CATEGORIES: readonly CellCategory[] = ["open", "limitation", "treated", "signal"];
+
+/** What a label on the board means for the data. */
+function categoryMeaning(cat: CellCategory, done: boolean): string {
+  switch (cat) {
+    case "treated":
+      return "A cleaning step fixed it.";
+    case "limitation":
+      return "A real error that was left as it is. Take it into account.";
+    case "signal":
+      return "Looked into and judged real, so the values stay.";
+    case "open":
+      return done ? "The record could not settle it. Keep it in mind when you read a result." : "Waits for a decision.";
   }
 }
 
@@ -125,7 +144,8 @@ export function DiagnoseScene({
   const [otherResultsOpen, setOtherResultsOpen] = useState(false);
   const [evidenceDialogOpen, setEvidenceDialogOpen] = useState(false);
 
-  const { studioSummary, diagnoseDone, allFindings, sortedSteps, onSelectPhase, setSelectedStepId } = controller;
+  const { studioSummary, diagnoseDone, columns, allFindings, sortedSteps, onSelectPhase, setSelectedStepId } =
+    controller;
 
   const fullFindingById = useMemo(() => new Map(allFindings.map((f) => [f.id, f])), [allFindings]);
   const stepById = useMemo(() => new Map(sortedSteps.map((s) => [s.id, s])), [sortedSteps]);
@@ -251,6 +271,8 @@ export function DiagnoseScene({
     const activeGroups: DiagnoseGroupKey[] = [];
     const cellMap = new Map<string, StudioSummaryDiagnoseFinding[]>();
     const scopes = new Set<string>();
+    // columns with something unsettled come first
+    const needsReading = new Set<string>();
 
     for (const group of DIAGNOSE_GROUP_KEYS) {
       const items = normalized.groups[group].filter((item) => {
@@ -260,9 +282,10 @@ export function DiagnoseScene({
       if (items.length === 0) continue;
       activeGroups.push(group);
       for (const item of items) {
-        const cols = item.columns && item.columns.length > 0 ? item.columns : ["Entire table"];
+        const cols = isTableWide(item, columns.length) ? [WHOLE_TABLE] : (item.columns ?? []);
         for (const col of cols) {
           scopes.add(col);
+          if (["open", "limitation"].includes(classifyFindingCategory(item))) needsReading.add(col);
           const cellKey = `${col}::${group}`;
           const list = cellMap.get(cellKey) ?? [];
           list.push(item);
@@ -275,13 +298,13 @@ export function DiagnoseScene({
     const sortedScopes = Array.from(scopes)
       .filter((scope) => !q || scope.toLowerCase().includes(q))
       .sort((a, b) => {
-        if (a === "Entire table") return 1;
-        if (b === "Entire table") return -1;
-        return a.localeCompare(b);
+        if (a === WHOLE_TABLE) return -1;
+        if (b === WHOLE_TABLE) return 1;
+        return Number(needsReading.has(b)) - Number(needsReading.has(a)) || a.localeCompare(b);
       });
 
     return { activeGroups, scopes: sortedScopes, cellMap };
-  }, [normalized.groups, filter, search]);
+  }, [normalized.groups, filter, search, columns.length]);
 
   // Ordered list of populated classified cells for guided cell-by-cell triage walkthrough.
   const triageCells = useMemo(() => {
@@ -363,13 +386,15 @@ export function DiagnoseScene({
 
   const filterTabs: Array<{ id: BoardFilter; label: string; count: number }> = [
     { id: "all", label: "All", count: normalized.total },
-    ...(normalized.treated > 0 ? [{ id: "treated" as const, label: "Treated", count: normalized.treated }] : []),
-    ...(limitationCount > 0 ? [{ id: "limitation" as const, label: "Limitations", count: limitationCount }] : []),
-    ...(normalized.signals > 0 ? [{ id: "signal" as const, label: "Valid signals", count: normalized.signals }] : []),
+    ...(normalized.treated > 0 ? [{ id: "treated" as const, label: "Cleaned", count: normalized.treated }] : []),
+    ...(limitationCount > 0 ? [{ id: "limitation" as const, label: "Errors left in", count: limitationCount }] : []),
+    ...(normalized.signals > 0 ? [{ id: "signal" as const, label: "Not an error", count: normalized.signals }] : []),
     ...(normalized.open > 0
-      ? [{ id: "open" as const, label: diagnoseDone ? "Kept open" : "Awaiting", count: normalized.open }]
+      ? [{ id: "open" as const, label: diagnoseDone ? "Left open" : "To decide", count: normalized.open }]
       : []),
   ];
+
+  const shownCategories = new Set([...matrix.cellMap.values()].flat().map(classifyFindingCategory));
 
   const handleSelectCell = (cellKey: string) => {
     if (guided.playing) guided.skip();
@@ -425,8 +450,7 @@ export function DiagnoseScene({
 
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="font-mono text-[11px] tabular-nums">
-            {normalized.classified} classified · {normalized.open}{" "}
-            {diagnoseDone ? "kept open" : "awaiting classification"}
+            {normalized.classified} settled · {normalized.open} {diagnoseDone ? "left open" : "to decide"}
           </span>
           {normalized.otherResultsCount > 0 && (
             <Button
@@ -445,17 +469,17 @@ export function DiagnoseScene({
       {/* Diagnosis Board Matrix */}
       <SceneSectionBox
         ariaLabel="Diagnosis board"
-        title="Diagnosis board"
+        title="What was found, and what was decided"
         subtitle={
           matrix.activeGroups.length > 0
-            ? `${matrix.scopes.length} ${matrix.scopes.length === 1 ? "scope" : "scopes"} · ${matrix.activeGroups.length} active check ${matrix.activeGroups.length === 1 ? "group" : "groups"}`
-            : "No actionable findings match this filter."
+            ? "What the checks found, by column. Select a cell to read why."
+            : "No finding matches this filter."
         }
         className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
         action={
           <>
             <StoryReplayButton story={guided} label="Replay triage" />
-            {matrix.scopes.length > 6 && (
+            {matrix.scopes.length > 10 && (
               <div className="relative w-44">
                 <Search
                   aria-hidden
@@ -481,7 +505,7 @@ export function DiagnoseScene({
               {activeCellItems.length > 1 && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider">
-                    {activeCellItems.length} findings in cell:
+                    {activeCellItems.length} findings here:
                   </span>
                   {activeCellItems.map((item, idx) => (
                     <button
@@ -498,7 +522,7 @@ export function DiagnoseScene({
                           : "border-border bg-background text-foreground/80 hover:bg-muted",
                       )}
                     >
-                      {plainCheckName(item.check || item.kind)}
+                      {findingName(item)}
                     </button>
                   ))}
                 </div>
@@ -507,17 +531,15 @@ export function DiagnoseScene({
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-foreground text-xs">
-                      {plainCheckName(activeFinding.check || activeFinding.kind)}
-                    </span>
+                    <span className="font-semibold text-foreground text-xs">{findingName(activeFinding)}</span>
                     <span className="rounded border border-border bg-background px-1.5 py-px font-mono text-[11px] text-foreground">
                       {activeScope}
                     </span>
                     <Badge
                       variant="outline"
-                      className={cn("h-5 px-1.5 text-[10.5px]", categoryMeta(activeCategory).badgeClass)}
+                      className={cn("h-5 px-1.5 text-[10.5px]", categoryMeta(activeCategory, diagnoseDone).badgeClass)}
                     >
-                      {categoryMeta(activeCategory).label}
+                      {categoryMeta(activeCategory, diagnoseDone).label}
                     </Badge>
                     {(activeFinding.stale || fullActiveFinding?.stale) && (
                       <Badge
@@ -530,8 +552,8 @@ export function DiagnoseScene({
                     <WorkspaceAskButton
                       focus={{
                         kind: "finding",
-                        label: plainCheckName(activeFinding.check || activeFinding.kind),
-                        detail: `${activeScope} · ${categoryMeta(activeCategory).label}`,
+                        label: findingName(activeFinding),
+                        detail: `${activeScope} · ${categoryMeta(activeCategory, diagnoseDone).label}`,
                       }}
                     />
                   </div>
@@ -553,38 +575,16 @@ export function DiagnoseScene({
                     <p className="text-muted-foreground text-xs">No classification rationale recorded yet.</p>
                   )}
 
-                  {/* Linked counts / statistics evidence when available (skip raw objects to avoid [object Object]) */}
-                  {activeFinding.counts && Object.keys(activeFinding.counts).length > 0 && (
-                    <div className="mt-1 flex flex-wrap gap-1.5 font-mono text-[10.5px] text-muted-foreground">
-                      {Object.entries(activeFinding.counts)
-                        .flatMap(([k, v]): Array<[string, string]> => {
-                          if (v === null || v === undefined) return [];
-                          if (typeof v === "number") {
-                            return [[k, Number.isInteger(v) ? v.toLocaleString("en-US") : String(v)]];
-                          }
-                          if (typeof v === "string" || typeof v === "boolean") return [[k, String(v)]];
-                          if (Array.isArray(v)) {
-                            const scalars = v.filter((item) => typeof item === "string" || typeof item === "number");
-                            if (scalars.length > 0 && scalars.length <= 3) {
-                              return [[k, scalars.join(", ")]];
-                            }
-                            return [[k, `${v.length} ${v.length === 1 ? "item" : "items"}`]];
-                          }
-                          if (typeof v === "object") {
-                            const count = Object.keys(v as Record<string, unknown>).length;
-                            return count > 0 ? [[k, `${count} entries`]] : [];
-                          }
-                          return [];
-                        })
-                        .slice(0, 4)
-                        .map(([k, formatted]) => (
-                          <span
-                            key={k}
-                            className="rounded border border-border/70 bg-background px-1.5 py-0.5 tabular-nums"
-                          >
-                            {k.replaceAll("_", " ")}: <strong className="text-foreground">{formatted}</strong>
-                          </span>
-                        ))}
+                  {countFacts(activeFinding.counts).length > 0 && (
+                    <div className="mt-1 flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+                      {countFacts(activeFinding.counts).map(({ label, value }) => (
+                        <span
+                          key={label}
+                          className="rounded border border-border/70 bg-background px-1.5 py-0.5 tabular-nums"
+                        >
+                          {label}: <strong className="text-foreground">{value}</strong>
+                        </span>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -625,7 +625,7 @@ export function DiagnoseScene({
                       Evidence &amp; details
                     </Button>
                   )}
-                  {activeScope !== "Entire table" && (
+                  {activeScope !== WHOLE_TABLE && (
                     <Button
                       type="button"
                       size="xs"
@@ -655,7 +655,7 @@ export function DiagnoseScene({
               <>
                 Classified <strong className="font-mono text-foreground">{activeTriageCell.scope}</strong> ·{" "}
                 <span>{DIAGNOSE_GROUP_LABELS[activeTriageCell.group]}</span> →{" "}
-                <strong>{categoryMeta(activeTriageCell.topCat).label}</strong>
+                <strong>{categoryMeta(activeTriageCell.topCat, diagnoseDone).label}</strong>
               </>
             ))}
         </StoryNarratorBar>
@@ -689,7 +689,7 @@ export function DiagnoseScene({
               <thead>
                 <tr>
                   <th className="sticky left-0 z-10 w-44 bg-card px-2 py-1.5 text-left font-medium text-[11px] text-muted-foreground">
-                    Column / scope
+                    Column
                   </th>
                   {matrix.activeGroups.map((group) => (
                     <th
@@ -731,7 +731,7 @@ export function DiagnoseScene({
                         const cat = classifyFindingCategory(item);
                         return PRIORITY[cat] > PRIORITY[best] ? cat : best;
                       }, classifyFindingCategory(cellItems[0]));
-                      const meta = categoryMeta(topCat);
+                      const meta = categoryMeta(topCat, diagnoseDone);
                       const isPicked = effectiveCellKey === cellKey;
                       const mixed = cellItems.some((item) => classifyFindingCategory(item) !== topCat);
 
@@ -745,10 +745,10 @@ export function DiagnoseScene({
                         ? "Reviewing…"
                         : isWaitingTriage
                           ? cellItems.length === 1
-                            ? "Detected"
-                            : `${cellItems.length} · Detected`
+                            ? "Found"
+                            : `${cellItems.length} · Found`
                           : mixed
-                            ? `${cellItems.length} · Mixed`
+                            ? `${cellItems.length} findings`
                             : cellItems.length === 1
                               ? meta.label
                               : `${cellItems.length} · ${meta.label}`;
@@ -757,9 +757,7 @@ export function DiagnoseScene({
                         ? "border border-sky-500 bg-sky-500/12 text-sky-800 ring-2 ring-sky-500/25 scale-[1.03] dark:text-sky-200"
                         : isWaitingTriage
                           ? "border border-border/80 bg-muted/65 text-muted-foreground hover:bg-muted"
-                          : mixed
-                            ? "bg-muted text-foreground hover:bg-accent"
-                            : meta.cellClass;
+                          : meta.cellClass;
 
                       return (
                         <td key={group} className="p-0">
@@ -783,6 +781,23 @@ export function DiagnoseScene({
                 ))}
               </tbody>
             </table>
+            <dl className="mt-3 flex flex-col gap-1.5 text-[11.5px] leading-relaxed">
+              {CATEGORIES.filter((cat) => shownCategories.has(cat)).map((cat) => (
+                <div key={cat} className="flex items-baseline gap-2.5">
+                  <dt className="w-24 shrink-0">
+                    <span
+                      className={cn(
+                        "inline-flex rounded border px-1.5 py-px font-medium text-[11px]",
+                        categoryMeta(cat, diagnoseDone).badgeClass,
+                      )}
+                    >
+                      {categoryMeta(cat, diagnoseDone).label}
+                    </span>
+                  </dt>
+                  <dd className="text-muted-foreground">{categoryMeaning(cat, diagnoseDone)}</dd>
+                </div>
+              ))}
+            </dl>
           </div>
         )}
       </SceneSectionBox>
@@ -791,7 +806,7 @@ export function DiagnoseScene({
       <SceneDetailDialog
         open={evidenceDialogOpen && Boolean(activeFinding)}
         onOpenChange={setEvidenceDialogOpen}
-        title={activeFinding ? plainCheckName(activeFinding.check || activeFinding.kind) : "Finding evidence"}
+        title={activeFinding ? findingName(activeFinding) : "Finding evidence"}
         description={
           activeScope && activeGroupKey ? `${activeScope} · ${DIAGNOSE_GROUP_LABELS[activeGroupKey]}` : undefined
         }
@@ -802,9 +817,9 @@ export function DiagnoseScene({
               {activeCategory && (
                 <Badge
                   variant="outline"
-                  className={cn("h-5 px-2 text-[10.5px]", categoryMeta(activeCategory).badgeClass)}
+                  className={cn("h-5 px-2 text-[10.5px]", categoryMeta(activeCategory, diagnoseDone).badgeClass)}
                 >
-                  {categoryMeta(activeCategory).label}
+                  {categoryMeta(activeCategory, diagnoseDone).label}
                 </Badge>
               )}
               {activeFinding.part && (
@@ -826,13 +841,13 @@ export function DiagnoseScene({
               </p>
             </div>
 
-            {scalarEntries(activeFinding.counts).length > 0 && (
+            {countFacts(activeFinding.counts).length > 0 && (
               <div>
                 <div className="font-medium text-foreground">Counts</div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5 font-mono text-[11px]">
-                  {scalarEntries(activeFinding.counts).map(([k, v]) => (
-                    <span key={k} className="rounded border bg-muted/40 px-2 py-0.5 tabular-nums">
-                      {k}: <strong className="text-foreground">{v}</strong>
+                  {countFacts(activeFinding.counts).map(({ label, value }) => (
+                    <span key={label} className="rounded border bg-muted/40 px-2 py-0.5 tabular-nums">
+                      {label}: <strong className="text-foreground">{value}</strong>
                     </span>
                   ))}
                 </div>
@@ -869,7 +884,7 @@ export function DiagnoseScene({
             {normalized.otherResults.map((item, idx) => (
               <li key={item.id ?? `${item.check}-${idx}`} className="flex flex-col gap-0.5 px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-foreground">{plainCheckName(item.check || item.kind)}</span>
+                  <span className="font-medium text-foreground">{findingName(item)}</span>
                   <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
                     {resultLabel(item.kind, item.source)}
                   </Badge>
