@@ -52,6 +52,22 @@ describe("notification content", () => {
     expect(getNotificationContent(notice(NotificationKind.DesignDecided, note))).toMatchObject({ text, href });
   });
 
+  it("names the finished study and opens its run", () => {
+    expect(getNotificationContent(notice(NotificationKind.StudyFinished, "Hours help"))).toMatchObject({
+      text: "Ada finished a study in Study: Hours help",
+      href: "/projects/p/report",
+    });
+    const placed = { ...notice(NotificationKind.StudyFinished), workspace_id: "w", subject_id: "r" };
+    expect(getNotificationContent(placed).href).toBe("/projects/p/workspaces/w?runId=r");
+  });
+
+  it("says who asks for more tokens and why", () => {
+    expect(getNotificationContent(notice(NotificationKind.TokensRequested, "Two designs left"))).toMatchObject({
+      text: "Ada asks for more tokens in Study: Two designs left",
+      href: "/projects/p/settings?tab=spending",
+    });
+  });
+
   it("opens the Needs you page for handoffs", () => {
     expect(getNotificationContent(notice(NotificationKind.LinkRequested)).href).toBe("/projects/p/needs-you");
   });

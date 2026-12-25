@@ -16,6 +16,9 @@ export interface NotificationItem {
   dataset_name?: string | null;
   /** A note on a decision: a manager's reason on a dataset, or a handoff's state and reason. */
   note?: string | null;
+  /** The Workspace a notice is about, and what in it (a run, a design, a handoff). */
+  workspace_id?: string | null;
+  subject_id?: string | null;
   actor_user_id: string | null;
   actor_display_name: string | null;
   created_at: string;

@@ -19,6 +19,7 @@ import { LayoutControls } from "../../dashboard/_components/header/layout-contro
 import { ThemeSwitcher } from "../../dashboard/_components/header/theme-switcher";
 import { ProjectSidebar } from "./_components/project-sidebar";
 import { RememberLastProject } from "./_components/remember-last-project";
+import { TokenLimitDialog } from "./_components/token-limit-dialog";
 
 export default async function Layout({
   children,
@@ -50,6 +51,7 @@ export default async function Layout({
     >
       <RememberProjectRefs projects={[project, ...projects].map(({ id, slug }) => ({ id, slug }))} />
       <RememberLastProject projectId={project.id} userId={user.id} />
+      <TokenLimitDialog project={project} />
       <ProjectSidebar
         activeProject={project}
         canCreate={canCreateProject(user.platform_role)}

@@ -14,7 +14,7 @@ import {
 
 import type { NotificationItem } from "@/lib/api/services/fetch-notifications";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { projectUrl } from "@/lib/projects/project-url";
+import { projectUrl, runUrl } from "@/lib/projects/project-url";
 import { NotificationKind } from "@/types/enums";
 
 /** The note reads "approved", "changes requested: why" or "rejected: why". */
@@ -54,6 +54,25 @@ export function getNotificationContent(notification: NotificationItem) {
         icon: CircleDollarSign,
         text: `${project} has reached its monthly model budget. Check its spending settings.`,
         href: `${projectHref}/settings?tab=spending`,
+      };
+    case NotificationKind.TokensRequested:
+      return {
+        icon: CircleDollarSign,
+        text: `${actor ?? "A member"} asks for more tokens in ${project}${notification.note ? `: ${notification.note}` : "."}`,
+        href: `${projectHref}/settings?tab=spending`,
+      };
+    case NotificationKind.StudyFinished:
+      return {
+        icon: Flag,
+        text: `${actor ?? "A member"} finished a study in ${project}${notification.note ? `: ${notification.note}` : "."}`,
+        // the finished run, which leads on to the study's report
+        href:
+          notification.workspace_id && notification.subject_id
+            ? runUrl(projectRefOf(notification.project_id), {
+                workspaceId: notification.workspace_id,
+                id: notification.subject_id,
+              })
+            : `${projectHref}/report`,
       };
     case NotificationKind.IntegrationFailed:
       return {

@@ -34,6 +34,7 @@ import { ProjectStatus } from "@/types/enums";
 
 import { ProjectStatusBadge } from "../../_components/project-status-badge";
 import { LeaveProjectButton, useLeaveProject } from "./leave-project";
+import { OpenWork } from "./open-work";
 import { SettingsGroup, SettingsHeading, SettingsRow } from "./settings-panel";
 import { perform, type SuccessMessage } from "./workspace-ui";
 
@@ -87,7 +88,7 @@ export function StatusRow({ project }: { project: ProjectItem }) {
           ) : (
             <ConfirmDialog
               title="Mark the project as completed?"
-              description="Do this once the research is finished. You can reopen the project at any time. Any run in progress has to finish first."
+              description="Do this once the research is finished. You can reopen the project at any time."
               confirmLabel="Mark as completed"
               onConfirm={() => void lifecycle.complete()}
               trigger={
@@ -95,7 +96,9 @@ export function StatusRow({ project }: { project: ProjectItem }) {
                   Mark as completed
                 </Button>
               }
-            />
+            >
+              <OpenWork project={project} />
+            </ConfirmDialog>
           ))}
       </div>
     </SettingsRow>

@@ -3,7 +3,7 @@
 import { type UIEvent, useEffect, useRef } from "react";
 
 import { cn } from "cn";
-import { Search } from "lucide-react";
+import { MailPlus, Search } from "lucide-react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,11 @@ import { Spinner } from "@/components/ui/spinner";
 import type { InviteCandidate } from "@/lib/api/services/fetch-members";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { getInitials } from "@/lib/utils";
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** Someone the search does not know, picked by the address typed; they have no account here yet. */
+export const NEW_PERSON = "new";
 
 /**
  * Find a person the way GitHub's "Add people" does: a large search field with the people below it. Choosing one
@@ -67,6 +72,9 @@ export function InviteCandidatePicker({
     term.length > 0 && term.length < 3
       ? users.filter((user) => `${user.display_name ?? ""} ${user.email}`.toLowerCase().includes(term))
       : users;
+  const typed = search.trim();
+  const newEmail =
+    EMAIL.test(typed) && !refreshing && !shown.some((user) => user.email.toLowerCase() === term) ? typed : null;
   const scroll = (event: UIEvent<HTMLDivElement>) => {
     const viewport = event.target;
     if (!(viewport instanceof HTMLElement) || viewport.dataset.slot !== "scroll-area-viewport") return;
@@ -86,11 +94,15 @@ export function InviteCandidatePicker({
       <div className="flex items-center gap-3 rounded-lg border bg-muted/40 px-4 py-3">
         <Avatar className="size-11">
           <AvatarImage src={resolveAvatarUrl(selected.avatar_url)} alt="" crossOrigin="use-credentials" />
-          <AvatarFallback>{getInitials(name)}</AvatarFallback>
+          <AvatarFallback>
+            {selected.id === NEW_PERSON ? <MailPlus className="size-4" aria-hidden="true" /> : getInitials(name)}
+          </AvatarFallback>
         </Avatar>
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate font-medium">{name}</span>
-          <span className="truncate text-muted-foreground text-sm">{selected.email}</span>
+          <span className="truncate text-muted-foreground text-sm">
+            {selected.id === NEW_PERSON ? "The email says how to sign in the first time" : selected.email}
+          </span>
         </div>
         <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={onClear}>
           Change
@@ -120,7 +132,7 @@ export function InviteCandidatePicker({
     results = (
       <ScrollArea
         ref={scrollRef}
-        className="max-h-72 [&_[data-slot=scroll-area-viewport]]:max-h-72"
+        className="max-h-72 [&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]]:max-h-72"
         onScrollCapture={scroll}
       >
         <ul className="flex flex-col divide-y" aria-label="People you can invite">
@@ -144,10 +156,26 @@ export function InviteCandidatePicker({
             </li>
           ))}
         </ul>
-        {shown.length === 0 && (
+        {newEmail && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onSelect({ id: NEW_PERSON, email: newEmail, display_name: null, avatar_url: null })}
+            className="flex w-full items-center gap-3 px-4 py-3 text-left outline-none transition-colors hover:bg-muted focus-visible:bg-muted disabled:opacity-50"
+          >
+            <span className="grid size-9 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+              <MailPlus className="size-4" aria-hidden="true" />
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="truncate font-medium text-sm">Invite {newEmail}</span>
+              <span className="text-muted-foreground text-xs">They can sign in with this email and then accept.</span>
+            </span>
+          </button>
+        )}
+        {shown.length === 0 && !newEmail && (
           <p className="px-4 py-16 text-center text-muted-foreground text-sm">
             {search.trim()
-              ? "No one to invite found. For someone new, type their full email; they need an account here."
+              ? "No one found. To invite someone new, type their full email."
               : "Type the full email of the person to invite."}
           </p>
         )}
@@ -205,7 +233,7 @@ export function InviteCandidatePicker({
       <p className="text-muted-foreground text-xs">
         {term.length > 0 && term.length < 3
           ? "Type at least 3 characters to search."
-          : "People from your other projects are listed. Anyone else shows up once you type their full email."}
+          : "People from your other projects are listed. For anyone else, type their full email."}
       </p>
     </div>
   );

@@ -150,6 +150,9 @@ function injectStudioRunScope(config: AxiosRequestConfig): void {
 
 const CLOSING_RUN_RETRY_MS = 800;
 
+/** Fired on the window when the project's monthly token limit refused an action. */
+export const TOKEN_LIMIT_EVENT = "project-token-limit";
+
 export class ApiService {
   private readonly baseURL: string;
   private readonly client: AxiosInstance;
@@ -260,6 +263,9 @@ export class ApiService {
         this.authRetryAt = Date.now() + error.retryAfter * 1000;
         this.authRateLimit = error;
       }
+    }
+    if (error.code === "PROJECT_BUDGET_EXCEEDED" && isWriteRequest && typeof window !== "undefined") {
+      window.dispatchEvent(new Event(TOKEN_LIMIT_EVENT));
     }
     if (error.code === "CSRF_INVALID") this.setCsrfToken(null);
     if (SESSION_INVALID_CODES.includes(error.code)) {

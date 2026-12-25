@@ -138,6 +138,11 @@ export const fetchWorkspaceSettings = {
     );
     return response.data;
   },
+  /** Asks the Project Managers for a higher monthly token limit; the message is optional. */
+  requestTokens: async (projectId: string, message: string) => {
+    const response = await apiService.post<ApiResult<null>>(`${projectPath(projectId)}/spending/requests`, { message });
+    return response.data;
+  },
   preferences: async (projectId: string, signal?: AbortSignal) => {
     const response = await apiService.get<ApiResult<NotificationPreferences>>(
       `${projectPath(projectId)}/notification-preferences/me`,

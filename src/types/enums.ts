@@ -64,4 +64,6 @@ export enum NotificationKind {
   LinkAnswered = "link_answered",
   DesignSubmitted = "design_submitted",
   DesignDecided = "design_decided",
+  StudyFinished = "study_finished",
+  TokensRequested = "tokens_requested",
 }

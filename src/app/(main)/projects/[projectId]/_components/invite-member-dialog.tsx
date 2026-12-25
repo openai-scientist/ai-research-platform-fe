@@ -114,7 +114,7 @@ export function InviteMemberDialog({
           <DialogTitle>Invite to {project.data?.data.name ?? "this project"}</DialogTitle>
           <DialogDescription>They get an email and a notification, and join once they accept.</DialogDescription>
         </DialogHeader>
-        <form noValidate onSubmit={submit} className="flex flex-col gap-5" aria-busy={invite.isPending}>
+        <form noValidate onSubmit={submit} className="flex min-w-0 flex-col gap-5" aria-busy={invite.isPending}>
           <InviteCandidatePicker
             search={search}
             onSearchChange={setSearch}

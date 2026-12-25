@@ -20,6 +20,7 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
   switch (notification.kind) {
     case NotificationKind.BudgetWarning:
     case NotificationKind.BudgetExceeded:
+    case NotificationKind.TokensRequested:
       return [{ queryKey: workspaceKeys.spending(projectId) }, { queryKey: projectKeys.runLists(projectId) }, ...audit];
     case NotificationKind.IntegrationFailed:
       return audit;
@@ -51,6 +52,7 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
     case NotificationKind.LinkRequested:
     case NotificationKind.LinkDecided:
     case NotificationKind.LinkAnswered:
+    case NotificationKind.StudyFinished:
       return [{ queryKey: ["project-links", projectId] }, { queryKey: ["stage-history", projectId] }, ...audit];
     case NotificationKind.DesignSubmitted:
     case NotificationKind.DesignDecided:
