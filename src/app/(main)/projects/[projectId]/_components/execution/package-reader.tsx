@@ -20,10 +20,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { ExecutionContents, ExecutionMember } from "@/lib/api/services/fetch-execution";
+import type { ExecutionContents, ExecutionFigure, ExecutionMember } from "@/lib/api/services/fetch-execution";
 
 import { saveProjectFile } from "../project-file-download";
+import { wholeFigure } from "./curves";
+import { figureOfFile } from "./curves-model";
 import { hypothesisTag, metricOf } from "./execution-model";
+import { BareFigures } from "./figures";
 import { IntervalPlot, type IntervalRow } from "./interval-plot";
 import {
   cellOf,
@@ -130,11 +133,33 @@ function DataTable({ file, design }: { file: string[][]; design: ExecutionConten
   );
 }
 
-function CsvView({ text, design }: { text: string; design: ExecutionContents["designs"][number] | undefined }) {
+function CsvView({
+  text,
+  design,
+  figure,
+}: {
+  text: string;
+  design: ExecutionContents["designs"][number] | undefined;
+  /** What the plan says of the figure this file holds; undefined for a table. */
+  figure: ExecutionFigure | undefined;
+}) {
   const file = parseCsv(text);
+  const drawing = figure && wholeFigure(figureOfFile(figure, file), design);
   // the checks beside the main result are read in their table, not in the plot of the main one
   const isMain = !file[0]?.includes("analysis");
-  const plot = isMain ? intervals(file[0] ?? [], file.slice(1), (id) => cellOf("result", id, design)) : [];
+  const plot = isMain && !drawing ? intervals(file[0] ?? [], file.slice(1), (id) => cellOf("result", id, design)) : [];
+  const numbers = (
+    <>
+      {splitTable(file).map((part, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one file, in order
+        <DataTable key={i} file={part} design={design} />
+      ))}
+      <p className="text-muted-foreground text-xs">
+        {file.length - 1 > MAX_ROWS && `Only the first ${MAX_ROWS} rows are shown. `}
+        Numbers are rounded here; the downloaded file keeps every digit.
+      </p>
+    </>
+  );
   return (
     <div className="flex min-w-0 flex-col gap-4">
       {plot.length > 0 && (
@@ -145,14 +170,22 @@ function CsvView({ text, design }: { text: string; design: ExecutionContents["de
           higherIsBetter={design?.rule.higher_is_better}
         />
       )}
-      {splitTable(file).map((part, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one file, in order
-        <DataTable key={i} file={part} design={design} />
-      ))}
-      <p className="text-muted-foreground text-xs">
-        {file.length - 1 > MAX_ROWS && `Only the first ${MAX_ROWS} rows are shown. `}
-        Numbers are rounded here; the downloaded file keeps every digit.
-      </p>
+      {drawing && (
+        <BareFigures>
+          <div className="flex min-w-0 flex-col gap-8">{drawing}</div>
+        </BareFigures>
+      )}
+      {drawing || (figure && plot.length > 0) ? (
+        <Collapsible className="group flex min-w-0 flex-col gap-4 border-t pt-4">
+          <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1.5 self-start rounded-sm text-muted-foreground text-sm outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            The numbers behind the figure
+            <ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" aria-hidden />
+          </CollapsibleTrigger>
+          <CollapsibleContent className="flex min-w-0 flex-col gap-4">{numbers}</CollapsibleContent>
+        </Collapsible>
+      ) : (
+        numbers
+      )}
     </div>
   );
 }
@@ -213,7 +246,7 @@ function FilePage({
       {body.isError && (
         <p className="text-muted-foreground text-sm">This file cannot be shown here. It is in the ZIP.</p>
       )}
-      {body.data && <CsvView text={body.data.text} design={design} />}
+      {body.data && <CsvView text={body.data.text} design={design} figure={shown} />}
     </div>
   );
 }

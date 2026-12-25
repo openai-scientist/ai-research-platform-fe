@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useState } from "react";
+import { createContext, type ReactNode, useContext, useState } from "react";
 
 import { cn } from "cn";
 import { ChevronDown } from "lucide-react";
@@ -28,7 +28,11 @@ import {
 import { IntervalPlot } from "./interval-plot";
 import { Panel } from "./step-parts";
 
-interface FigureProps {
+/** Inside a page that already gives the title and the numbers, a figure is only its drawing. */
+const Bare = createContext(false);
+export const BareFigures = ({ children }: { children: ReactNode }) => <Bare value>{children}</Bare>;
+
+export interface FigureProps {
   figure: ExecutionFigure;
   design: ExecutionDesign | undefined;
 }
@@ -80,13 +84,21 @@ function Numbers({ figure, design, open: initial = false }: FigureProps & { open
 }
 
 /** A figure with what it shows above it, how to read it under it, and its numbers on demand. */
-function FigurePanel({
+export function FigurePanel({
   title,
   reading,
   how,
   children,
   ...props
 }: FigureProps & { title: string; reading?: string; how: ReactNode; children: ReactNode }) {
+  if (useContext(Bare))
+    return (
+      <div className="@container flex min-w-0 flex-col gap-3.5">
+        {reading && <p className="text-foreground text-sm leading-relaxed">{reading}</p>}
+        {children}
+        <p className="text-muted-foreground text-xs leading-relaxed">{how}</p>
+      </div>
+    );
   return (
     <Panel title={title} note={reading}>
       {children}
@@ -308,8 +320,8 @@ function FitTooltip({ active, payload }: { active?: boolean; payload?: { payload
 }
 
 /** Where each model misses: its predictions against what was observed, with the line of perfect prediction. */
-export function FitFigure({ figure, design }: FigureProps) {
-  const { part, panels, domain } = fitPanels(figure, design);
+export function FitFigure({ figure, design, part: only }: FigureProps & { part?: Part }) {
+  const { part, panels, domain } = fitPanels(figure, design, only);
   if (!panels.length) return null;
   const { from, to, ticks } = domain;
   const spread = panels.some((p) => p.points.some((x) => x.low !== null));
@@ -389,6 +401,7 @@ export function FitFigure({ figure, design }: FigureProps) {
 /** The main result beside the same comparison under every other choice the plan named. */
 export function OtherAnalysesFigure({ figure, design }: FigureProps) {
   const groups = otherAnalyses(figure, design);
+  const bare = useContext(Bare);
   if (!groups.length || !design) return null;
   const margin = marginOf(figure);
   const all = groups.flatMap((g) => g.rows.flatMap((r) => [r.estimate, r.low ?? 0, r.high ?? 0]));
@@ -407,7 +420,7 @@ export function OtherAnalysesFigure({ figure, design }: FigureProps) {
           />
         </div>
       ))}
-      <Numbers figure={figure} design={design} />
+      {!bare && <Numbers figure={figure} design={design} />}
     </div>
   );
 }

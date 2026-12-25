@@ -555,7 +555,7 @@ export function wholeTitle(title: string, full?: string | null): string {
 
 type Member = NonNullable<ExecutionState["family"]>["members"][number];
 
-const questionOfDesign = (member: Member, contents: ExecutionContents | undefined) =>
+export const questionOfDesign = (member: Member, contents: ExecutionContents | undefined) =>
   contents?.designs.find((d) => d.design === member.design_id)?.question;
 
 export const memberTitle = (member: Member, contents: ExecutionContents | undefined) =>

@@ -152,6 +152,14 @@ export interface HypothesisAnswer {
   member: string;
   design: string;
   answer: string;
+  /** "confirmation", "exploration" or "not_usable": what the answer is worth. */
+  level?: string | null;
+  part?: Part | null;
+  /** The comparisons the answer was read from. */
+  results?: { key: string; answer: string }[];
+  reasons?: string[];
+  conditions?: string[];
+  why_no_result?: string | null;
   causes: UnsettledCause[];
   /** The draft of a second round, when the results left the hypothesis open. */
   round_two: RoundTwoDraft | null;
@@ -229,7 +237,7 @@ export interface ExecutionFigure {
   shows: string;
   state: string;
   rows?: Record<string, unknown>[];
-  references?: { kind: string; axis?: string; value?: number | null }[];
+  references?: { kind: string; axis?: string; value?: number | null; part?: string }[];
 }
 
 /** What the package holds, or would hold: the plan in full, readable before any result. */
@@ -241,6 +249,35 @@ export interface ExecutionContents {
   question?: { hypotheses?: { statement: string }[] } | null;
   designs: ExecutionDesign[];
   figures: ExecutionFigure[];
+  /** What the papers read say beside each result. */
+  literature: PaperComparison[];
+  limitations: Limitation[];
+}
+
+export interface PaperComparison {
+  member: string;
+  paper: string;
+  relation: "agrees" | "differs" | "extends" | "not_comparable";
+  why: string;
+  title?: string | null;
+  doi?: string | null;
+  quote?: string | null;
+  /** Whether the quote was found in the paper's text. */
+  quote_checked?: boolean | null;
+  risk_of_bias?: string | null;
+}
+
+/** What a reader has to keep in mind; the fields beside `source` depend on where it comes from. */
+export interface Limitation {
+  source: string;
+  member?: string | null;
+  text?: string | null;
+  code?: string;
+  detail?: string | null;
+  kind?: string;
+  required?: number | null;
+  rows?: number | null;
+  power_at_the_margin?: number | null;
 }
 
 export interface ExecutionRun extends WorkspaceRunRecord {

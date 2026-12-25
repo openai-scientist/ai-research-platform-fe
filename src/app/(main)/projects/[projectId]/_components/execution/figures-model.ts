@@ -5,13 +5,14 @@ import { configName, inSentence, metricOf, plain } from "./execution-model";
 /* The figures the locked plan asked for, from the numbers the backend already made for them. */
 
 type Row = Record<string, unknown>;
-const num = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
+export const num = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) ? value : null;
 
 /** The figure of one kind of a design, when its numbers were delivered. */
 export const figureOf = (contents: ExecutionContents | undefined, design: string, key: string) =>
   contents?.figures.find((f) => f.design === design && f.key === key && f.state === "delivered" && f.rows?.length);
 
-const nameOf = (design: ExecutionDesign | undefined, id: string) => {
+export const nameOf = (design: ExecutionDesign | undefined, id: string) => {
   const config = design?.configs.find((c) => c.id === id);
   return config ? configName(config, design?.configs) : id;
 };
@@ -155,9 +156,9 @@ export interface FitPoint {
 }
 
 /** One panel per configuration, on the rows kept aside once they were scored. */
-export function fitPanels(figure: ExecutionFigure, design: ExecutionDesign | undefined) {
+export function fitPanels(figure: ExecutionFigure, design: ExecutionDesign | undefined, only?: Part) {
   const rows = figure.rows ?? [];
-  const part: Part = rows.some((r) => r.part === "sealed") ? "sealed" : "development";
+  const part: Part = only ?? (rows.some((r) => r.part === "sealed") ? "sealed" : "development");
   const panels = new Map<string, FitPoint[]>();
   for (const r of rows) {
     const predicted = num(r.predicted);

@@ -10,6 +10,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import type { Analysis, ExecutionDesign, Fork, Review } from "@/lib/api/services/fetch-execution";
 
 import { ActorAvatar } from "../../design/design-agents";
+import { ResultFigure } from "../curves";
 import { conclusionKey } from "../execution-gate-queue";
 import {
   byHypothesis,
@@ -26,11 +27,12 @@ import {
   signed,
   verdict,
 } from "../execution-model";
-import { FitFigure, FoldsFigure, NumbersFigure, OtherAnalysesFigure } from "../figures";
+import { FitFigure, FoldsFigure, OtherAnalysesFigure } from "../figures";
 import { figureOf, otherAnalyses, undrawnFigures } from "../figures-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot, type IntervalRow } from "../interval-plot";
 import { Chip, Note, Panel, verdictMeta, when } from "../step-parts";
+import { AnswerPanel, LimitsPanel, PapersPanel } from "./evidence-panels";
 import { RoundTwoPanel } from "./round-two-panel";
 import type { StepProps } from "./step-props";
 
@@ -99,7 +101,7 @@ function ResultFigures({ designId, contents }: { designId: string; contents: Ste
       {folds && <FoldsFigure figure={folds} design={design} />}
       {fit && <FitFigure figure={fit} design={design} />}
       {undrawnFigures(contents, designId).map((figure) => (
-        <NumbersFigure key={figure.id} figure={figure} design={design} />
+        <ResultFigure key={figure.id} figure={figure} design={design} />
       ))}
     </>
   );
@@ -355,6 +357,8 @@ export function ReadStep({
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
+      <AnswerPanel state={state} contents={contents} />
+
       {byHypothesis(read, (c) => c.id.split("/")[0], members, contents).map((group) => (
         <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
           <div className="flex flex-col gap-3">
@@ -409,6 +413,8 @@ export function ReadStep({
         </Panel>
       )}
 
+      <PapersPanel members={members} contents={contents} />
+
       {state.analyses.length > 0 && (
         <Panel
           title="The assistant's own analyses"
@@ -441,6 +447,8 @@ export function ReadStep({
       )}
 
       <ReviewPoints reviews={state.reviews} designs={designs} />
+
+      <LimitsPanel state={state} contents={contents} />
 
       <Panel
         title="Your conclusion"
