@@ -4,14 +4,12 @@ import { useEffect, useRef, useState } from "react";
 
 import Link from "next/link";
 
-import { useIsMutating, useMutation } from "@tanstack/react-query";
+import { useIsMutating } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { toast } from "sonner";
 
-import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
-import { showApiError } from "@/hooks/use-api";
-import { fetchExecution, type PhaseKey } from "@/lib/api/services/fetch-execution";
+import type { PhaseKey } from "@/lib/api/services/fetch-execution";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import { designUrl, stageUrl } from "@/lib/projects/project-url";
@@ -27,17 +25,18 @@ import type { Actor } from "../design/design-meta";
 import { RunStarter } from "../run-starter";
 import { PulseDot } from "../run-studio/run-bits";
 import { ExecutionAside } from "./execution-aside";
+import { ExecutionGate, useExecutionGate } from "./execution-gate";
 import {
   confirmCopy,
   executionSteps,
   keptAside,
-  plain,
   reviewerReading,
   STEP_COPY,
   whatNow,
   wholeTitle,
 } from "./execution-model";
-import { ExecutionContextStrip, Note, Panel } from "./step-parts";
+import { changedSincePackage } from "./round-two";
+import { ExecutionContextStrip, Panel } from "./step-parts";
 import { ConfirmStep } from "./steps/confirm-step";
 import { PackageStep } from "./steps/package-step";
 import { ReadStep } from "./steps/read-step";
@@ -77,7 +76,6 @@ export function ExecutionStudio({
   const [tab, setTab] = useState("now");
   const panel = useRef<PanelControls | null>(null);
   const draft = useRef("");
-  const gate = useRunAnswerGate();
 
   const assembling = useIsMutating({ mutationKey: ["execution-assemble", run.id] }) > 0;
   const reviewing = open && reviewerReading(stream.records);
@@ -86,12 +84,16 @@ export function ExecutionStudio({
     if (failed) toast.error(failed.message || "Could not load this run.", { id: `execution-load:${run.id}` });
   }, [failed, run.id]);
 
+  const decisions = useExecutionGate(canWrite);
+  const [gateHost, setGateHost] = useState<HTMLDivElement | null>(null);
+
   if (state.isPending || phases.isPending) return <DataStudioSkeleton />;
 
   const stageHref = stageUrl(project, "execution");
   const tag = `#${String(run.number).padStart(3, "0")}`;
   const data = state.data;
   const statuses = sessions.data?.map((s) => s.status) ?? [];
+  const changed = data ? changedSincePackage(data, stream.records) : false;
   const now = data
     ? whatNow({
         state: data,
@@ -100,6 +102,7 @@ export function ExecutionStudio({
         sessions: statuses,
         assembling,
         reviewing,
+        changed,
       })
     : null;
   const kept = data ? keptAside(data) : undefined;
@@ -195,7 +198,11 @@ export function ExecutionStudio({
                   workspaceId={workspaceId}
                   runId={run.id}
                   now={now}
-                  onStep={show}
+                  onStep={(step) => {
+                    show(step);
+                    const waiting = data ? decisions.view(data, step).decision : null;
+                    if (waiting?.step === step) decisions.review(waiting.key);
+                  }}
                   doneCount={doneCount}
                   stepCount={stepCount}
                   workingActor={workingActor}
@@ -216,60 +223,74 @@ export function ExecutionStudio({
         }
       >
         <PanelBridge controls={panel} />
-        {props && family && steps.length ? (
-          <StudioStepPage
-            steps={steps}
-            active={active}
-            title={STEP_COPY[active].label}
-            purpose={active === "confirm" && kept ? confirmCopy(kept).purpose : STEP_COPY[active].purpose}
-            onSelect={show}
-          >
-            <ExecutionContextStrip
-              hypothesesCount={family.members.length}
-              rows={contents.data?.data.rows}
-              outcome={contents.data?.data.outcome}
-              kept={kept}
-              finished={!open}
-            />
-            {active === "receive" && (
-              <ReceiveStep
-                {...props}
-                designHref={(id) => (sourceRun?.source_run_id ? designUrl(project, id, sourceRun.source_run_id) : null)}
+        <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {props && family && steps.length ? (
+            <StudioStepPage
+              steps={steps}
+              active={active}
+              title={STEP_COPY[active].label}
+              purpose={active === "confirm" && kept ? confirmCopy(kept).purpose : STEP_COPY[active].purpose}
+              onSelect={show}
+            >
+              <ExecutionContextStrip
+                hypothesesCount={family.members.length}
+                rows={contents.data?.data.rows}
+                outcome={contents.data?.data.outcome}
+                kept={kept}
+                finished={!open}
               />
-            )}
-            {active === "run" && <RunStep {...props} />}
-            {active === "confirm" && (
-              <ConfirmStep
-                {...props}
-                // the opening itself names no one: the study record does
-                openedBy={
-                  data?.seal?.by ??
-                  stream.records.find((r) => r.kind === "execution.seal_opened")?.actor.user_id ??
-                  null
-                }
-              />
-            )}
-            {active === "read" && <ReadStep {...props} />}
-            {active === "package" && (
-              <PackageStep {...props} runTitle={title} finished={!open} refreshRun={refreshRun} reviewing={reviewing} />
-            )}
-          </StudioStepPage>
-        ) : (
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3.5 pb-16 md:px-6">
-            <div className="mx-auto w-full max-w-[1200px]">
-              <Panel title={data ? "This run has nothing to carry out" : "This run could not be loaded"}>
-                <p className="text-muted-foreground text-sm">
-                  {data
-                    ? "An Execution run starts from a locked design that was handed on and accepted. No design was handed to this one."
-                    : "Go back to Execution and open the run again."}
-                </p>
-                <Button asChild variant="outline" className="self-start">
-                  <Link href={stageHref}>Go to Execution</Link>
-                </Button>
-              </Panel>
+              {active === "receive" && (
+                <ReceiveStep
+                  {...props}
+                  designHref={(id) =>
+                    sourceRun?.source_run_id ? designUrl(project, id, sourceRun.source_run_id) : null
+                  }
+                />
+              )}
+              {active === "run" && <RunStep {...props} />}
+              {active === "confirm" && (
+                <ConfirmStep
+                  {...props}
+                  onReview={decisions.review}
+                  // the opening itself names no one: the study record does
+                  openedBy={
+                    data?.seal?.by ??
+                    stream.records.find((r) => r.kind === "execution.seal_opened")?.actor.user_id ??
+                    null
+                  }
+                />
+              )}
+              {active === "read" && <ReadStep {...props} onReview={decisions.review} />}
+              {active === "package" && (
+                <PackageStep
+                  {...props}
+                  runTitle={title}
+                  finished={!open}
+                  refreshRun={refreshRun}
+                  reviewing={reviewing}
+                  changed={changed}
+                />
+              )}
+            </StudioStepPage>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3.5 pb-16 md:px-6">
+              <div className="mx-auto w-full max-w-[1200px]">
+                <Panel title={data ? "This run has nothing to carry out" : "This run could not be loaded"}>
+                  <p className="text-muted-foreground text-sm">
+                    {data
+                      ? "An Execution run starts from a locked design that was handed on and accepted. No design was handed to this one."
+                      : "Go back to Execution and open the run again."}
+                  </p>
+                  <Button asChild variant="outline" className="self-start">
+                    <Link href={stageHref}>Go to Execution</Link>
+                  </Button>
+                </Panel>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+          <div ref={setGateHost} className="shrink-0 empty:hidden" />
+        </div>
+        {props && family && <ExecutionGate host={gateHost} gate={decisions} active={active} props={props} />}
       </StudioLayout>
     </div>
   );

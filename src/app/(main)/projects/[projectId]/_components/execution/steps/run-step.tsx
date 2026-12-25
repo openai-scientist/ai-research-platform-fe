@@ -1,6 +1,10 @@
 "use client";
 
+import type { ExecutionFigure } from "@/lib/api/services/fetch-execution";
+
 import { comparisons, hypothesisTag, memberName, metricOf, partRuns, runState, sharedEdges } from "../execution-model";
+import { ConfigsFigure, FlowFigure } from "../figures";
+import { figureOf, flowSteps } from "../figures-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot, type IntervalRow } from "../interval-plot";
 import { Chip, ExecutionRingCard, Note, Panel } from "../step-parts";
@@ -76,6 +80,17 @@ export function RunStep(props: StepProps) {
     })),
   );
 
+  const drawn = leads.map(({ member, design }) => ({
+    member,
+    design,
+    flow: figureOf(contents, member.design_id, "flow") || undefined,
+    configs: figureOf(contents, member.design_id, "configs") || undefined,
+  }));
+  const firstFlow = drawn.find((d) => d.flow);
+  // the designs of a run usually read the same rows: then they are counted once
+  const flowText = (flow: ExecutionFigure) => JSON.stringify(flowSteps(flow, "development"));
+  const sameFlow = drawn.every((d) => !d.flow || !firstFlow?.flow || flowText(d.flow) === flowText(firstFlow.flow));
+
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
       {devRuns.length > 0 && (
@@ -127,6 +142,23 @@ export function RunStep(props: StepProps) {
             )}
           </div>
         </Panel>
+      )}
+
+      {sameFlow && firstFlow?.flow && (
+        <FlowFigure figure={firstFlow.flow} design={firstFlow.design} part="development" />
+      )}
+      {drawn.map(
+        ({ member, design, flow, configs }) =>
+          (configs || (flow && !sameFlow)) && (
+            <HypothesisGroup
+              key={member.design_id}
+              tag={hypothesisTag(member.design_id, members, contents)}
+              title={design?.question ?? memberName(member, members, contents)}
+            >
+              {flow && !sameFlow && <FlowFigure figure={flow} design={design} part="development" />}
+              {configs && <ConfigsFigure figure={configs} design={design} part="development" />}
+            </HypothesisGroup>
+          ),
       )}
     </div>
   );

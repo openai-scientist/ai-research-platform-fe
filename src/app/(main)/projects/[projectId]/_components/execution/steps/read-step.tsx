@@ -1,27 +1,16 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 
-import { useMutation } from "@tanstack/react-query";
 import { cn } from "cn";
 import { CheckCircle2, ChevronDown, Pencil, TriangleAlert } from "lucide-react";
-import { toast } from "sonner";
 
-import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Textarea } from "@/components/ui/textarea";
-import { showApiError } from "@/hooks/use-api";
-import {
-  type Analysis,
-  type ExecutionDesign,
-  type Fork,
-  fetchExecution,
-  type Review,
-} from "@/lib/api/services/fetch-execution";
+import type { Analysis, ExecutionDesign, Fork, Review } from "@/lib/api/services/fetch-execution";
 
 import { ActorAvatar } from "../../design/design-agents";
+import { conclusionKey } from "../execution-gate-queue";
 import {
   byHypothesis,
   type Comparison,
@@ -30,7 +19,6 @@ import {
   inSentence,
   intervalName,
   itemText,
-  memberName,
   memberTitle,
   metricOf,
   plain,
@@ -38,9 +26,12 @@ import {
   signed,
   verdict,
 } from "../execution-model";
+import { FitFigure, FoldsFigure, NumbersFigure, OtherAnalysesFigure } from "../figures";
+import { figureOf, otherAnalyses, undrawnFigures } from "../figures-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot, type IntervalRow } from "../interval-plot";
 import { Chip, Note, Panel, verdictMeta, when } from "../step-parts";
+import { RoundTwoPanel } from "./round-two-panel";
 import type { StepProps } from "./step-props";
 
 function ComparisonCard({ c, openedBefore, edge }: { c: Comparison; openedBefore: boolean; edge?: number }) {
@@ -98,7 +89,32 @@ function ComparisonCard({ c, openedBefore, edge }: { c: Comparison; openedBefore
   );
 }
 
-function ForkCheck({ f, design }: { f: Fork; design: ExecutionDesign | undefined }) {
+/** What stands behind the comparisons of one design: how steady they are, and where the models miss. */
+function ResultFigures({ designId, contents }: { designId: string; contents: StepProps["contents"] }) {
+  const design = contents?.designs.find((d) => d.design === designId);
+  const folds = figureOf(contents, designId, "folds");
+  const fit = figureOf(contents, designId, "residuals");
+  return (
+    <>
+      {folds && <FoldsFigure figure={folds} design={design} />}
+      {fit && <FitFigure figure={fit} design={design} />}
+      {undrawnFigures(contents, designId).map((figure) => (
+        <NumbersFigure key={figure.id} figure={figure} design={design} />
+      ))}
+    </>
+  );
+}
+
+function ForkCheck({
+  f,
+  design,
+  drawn,
+}: {
+  f: Fork;
+  design: ExecutionDesign | undefined;
+  /** Its numbers are in the figure above. */
+  drawn: boolean;
+}) {
   const interval = f.decision?.interval;
   const unit = metricOf(design?.metric ?? "").short;
   const noMargin = f.decision?.conclusion === "better_size_unclear" && !design?.rule.smallest_difference;
@@ -125,7 +141,7 @@ function ForkCheck({ f, design }: { f: Fork; design: ExecutionDesign | undefined
           </Chip>
         )}
       </div>
-      {f.decision?.estimate != null && (
+      {!drawn && f.decision?.estimate != null && (
         <p className="font-mono text-[11.5px] text-muted-foreground tabular-nums">
           {noMargin ? "Better (the plan sets no smallest difference that matters)" : f.decision.text}: difference{" "}
           <strong className="font-medium text-foreground">{signed(f.decision.estimate)}</strong> in {unit}
@@ -251,50 +267,22 @@ function ConclusionRow({
   tag,
   member,
   title,
-  name,
   props,
+  onReview,
 }: {
   tag: string | null;
   member: string;
   title: string;
-  /** The short name, for the toast. */
-  name: string;
   props: StepProps;
+  onReview(key: string): void;
 }) {
-  const { projectId, workspaceId, runId, state, canWrite, refresh } = props;
+  const { state, canWrite } = props;
   const saved = state.conclusions[member];
-  const designs = props.contents?.designs ?? [];
-  const draft = state.drafts[member]?.text;
-  const [text, setText] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [draftOpen, setDraftOpen] = useState(!saved);
-  const value = text ?? saved?.text ?? "";
-
-  const save = useMutation({
-    mutationFn: () => fetchExecution.conclude(projectId, workspaceId, runId, member, value.trim()),
-    onSuccess: async () => {
-      toast.success("Conclusion saved.", { description: name });
-      await refresh();
-      setEditing(false);
-      setText(null);
-    },
-    onError: showApiError,
-  });
-
-  const gate = useRunAnswerGate();
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    const length = value.trim().length;
-    if (length < 10) return void toast.error("Write at least 10 characters.");
-    if (length > 8000) return void toast.error("Keep the conclusion under 8000 characters.");
-    if (await gate.confirm(`your conclusion for "${name}"`)) save.mutate();
-  }
-
-  const writing = canWrite && (!saved || editing);
-
+  // whoever writes finds the draft in the gate, beside the field
+  const draft = !canWrite && !saved ? state.drafts[member]?.text : undefined;
   return (
-    <li className="flex flex-col gap-3 px-4 py-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
+    <li className="flex flex-col items-start gap-3 px-4 py-4">
+      <div className="flex w-full flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-1 items-start gap-2">
           {tag && (
             <span className="mt-0.5 shrink-0 rounded-md bg-foreground px-1.5 py-0.5 font-mono font-semibold text-[11px] text-background">
@@ -307,88 +295,39 @@ function ConclusionRow({
           {saved ? "Saved" : "Needs conclusion"}
         </Chip>
       </div>
-
+      {saved && (
+        <p className="whitespace-pre-wrap text-foreground/90 text-sm leading-relaxed [overflow-wrap:anywhere]">
+          {saved.text}
+        </p>
+      )}
+      {!saved && !canWrite && <p className="text-muted-foreground text-sm">No conclusion was written.</p>}
       {draft && (
-        <Collapsible open={draftOpen} onOpenChange={setDraftOpen}>
-          <CollapsibleTrigger asChild>
-            <button
-              type="button"
-              className="inline-flex cursor-pointer items-center gap-2 text-muted-foreground text-xs transition-colors hover:text-foreground"
-            >
-              <ActorAvatar actor="assistant" size="sm" />
-              <span>{draftOpen ? "Hide assistant draft" : "View assistant draft"}</span>
-              <ChevronDown className={cn("size-3.5 transition-transform", draftOpen && "rotate-180")} aria-hidden />
-            </button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="mt-2">
-            <div className="whitespace-pre-wrap border-sky-500/70 border-l-2 bg-sky-500/[0.04] py-2 pr-3 pl-3.5 text-muted-foreground text-xs leading-relaxed dark:border-sky-400/70">
-              {itemText(draft, designs)}
-            </div>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
-
-      {writing && (
-        <form onSubmit={submit} noValidate>
-          <FieldGroup>
-            <Field>
-              <FieldLabel htmlFor={`conclusion-${member}`}>Your conclusion</FieldLabel>
-              <Textarea
-                id={`conclusion-${member}`}
-                rows={5}
-                value={value}
-                maxLength={8000}
-                className="bg-background"
-                onChange={(e) => setText(e.target.value)}
-                placeholder="What do these results mean for this hypothesis, and what do they not show?"
-              />
-              <FieldDescription>In your words. It goes into the package under your name.</FieldDescription>
-            </Field>
-            <RunAnswerNotice />
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" size="sm" disabled={save.isPending}>
-                {save.isPending ? "Saving…" : "Save conclusion"}
-              </Button>
-              {draft && (
-                <Button type="button" size="sm" variant="outline" onClick={() => setText(itemText(draft, designs))}>
-                  Use the draft
-                </Button>
-              )}
-              {saved && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    setEditing(false);
-                    setText(null);
-                  }}
-                >
-                  Cancel
-                </Button>
-              )}
-            </div>
-          </FieldGroup>
-        </form>
-      )}
-      {!writing && saved && (
-        <div className="flex flex-col items-start gap-2.5">
-          <p className="whitespace-pre-wrap text-foreground/90 text-sm leading-relaxed">{saved.text}</p>
-          {canWrite && (
-            <Button size="xs" variant="outline" className="h-7 gap-1" onClick={() => setEditing(true)}>
-              <Pencil className="size-3" aria-hidden />
-              Edit conclusion
-            </Button>
-          )}
+        <div className="flex flex-col gap-1.5">
+          <p className="flex items-center gap-2 text-muted-foreground text-xs">
+            <ActorAvatar actor="assistant" size="sm" /> The assistant's draft
+          </p>
+          <p className="whitespace-pre-wrap border-sky-500/70 border-l-2 bg-sky-500/[0.04] py-2 pr-3 pl-3.5 text-muted-foreground text-xs leading-relaxed dark:border-sky-400/70">
+            {itemText(draft, props.contents?.designs ?? [])}
+          </p>
         </div>
       )}
-      {!writing && !saved && <p className="text-muted-foreground text-sm">No conclusion was written.</p>}
+      {canWrite && (
+        <Button size="sm" variant="outline" onClick={() => onReview(conclusionKey(member))}>
+          <Pencil data-icon="inline-start" /> {saved ? "Edit conclusion" : "Write conclusion"}
+        </Button>
+      )}
     </li>
   );
 }
 
 /** The findings of the locked rules, what was checked besides, and the researcher's conclusion. */
-export function ReadStep(props: StepProps) {
+export function ReadStep({
+  onReview,
+  ...props
+}: StepProps & {
+  /** Opens one of the run's decisions in the gate. */
+  onReview(key: string): void;
+}) {
   const { state, contents } = props;
   if (!state.reading)
     return (
@@ -427,6 +366,7 @@ export function ReadStep(props: StepProps) {
                 edge={edges.get(c.metric)}
               />
             ))}
+            <ResultFigures designId={group.items[0].id.split("/")[0]} contents={contents} />
           </div>
         </HypothesisGroup>
       ))}
@@ -442,35 +382,30 @@ export function ReadStep(props: StepProps) {
             </span>
           }
           note="Locked before the results: does the finding survive them?"
-          bodyClassName={forkGroups.length === 1 && !forkGroups[0].tag ? "p-0" : undefined}
         >
-          {forkGroups.length === 1 && !forkGroups[0].tag ? (
-            <ul className="divide-y divide-border/70">
-              {forkGroups[0].items.map((f) => (
-                <ForkCheck
-                  key={`${f.design}-${f.part}-${f.fork}-${f.item}`}
-                  f={f}
-                  design={designs.find((d) => d.design === f.design)}
-                />
-              ))}
-            </ul>
-          ) : (
-            <div className="flex flex-col gap-4">
-              {forkGroups.map((group) => (
+          <div className="flex flex-col gap-5">
+            {forkGroups.map((group) => {
+              const id = group.items[0].design;
+              const design = designs.find((d) => d.design === id);
+              const figure = figureOf(contents, id, "robustness");
+              const drawn = figure && otherAnalyses(figure, design).length > 0;
+              return (
                 <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
+                  {drawn && <OtherAnalysesFigure figure={figure} design={design} />}
                   <ul className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/75 bg-muted/15">
                     {group.items.map((f) => (
                       <ForkCheck
                         key={`${f.design}-${f.part}-${f.fork}-${f.item}`}
                         f={f}
-                        design={designs.find((d) => d.design === f.design)}
+                        design={design}
+                        drawn={Boolean(drawn)}
                       />
                     ))}
                   </ul>
                 </HypothesisGroup>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
         </Panel>
       )}
 
@@ -519,12 +454,6 @@ export function ReadStep(props: StepProps) {
         }
         bodyClassName="p-0"
       >
-        <div className="px-4 pb-3">
-          <Note tone="warn">
-            Before you write, check whether the comparisons above answer this hypothesis. A locked plan can compare
-            models without testing what the hypothesis claims.
-          </Note>
-        </div>
         <ul className="divide-y divide-border/70 border-border/70 border-t">
           {members.map((m) => (
             <ConclusionRow
@@ -532,12 +461,14 @@ export function ReadStep(props: StepProps) {
               tag={hypothesisTag(m.design_id, members, contents)}
               member={m.member}
               title={memberTitle(m, contents).replace(/^H\d+:\s*/, "")}
-              name={memberName(m, members, contents)}
               props={props}
+              onReview={onReview}
             />
           ))}
         </ul>
       </Panel>
+
+      <RoundTwoPanel {...props} onReview={onReview} />
     </div>
   );
 }

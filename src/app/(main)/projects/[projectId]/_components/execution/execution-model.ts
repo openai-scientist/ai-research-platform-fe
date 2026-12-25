@@ -13,6 +13,7 @@ import type {
 import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
 
 import type { StudioStep } from "../../workspaces/_components/studio-steps";
+import { undecidedRounds } from "./round-two";
 
 /* What the Execution screens derive from the server's answers: nothing here is kept on the client. */
 
@@ -26,6 +27,13 @@ export function plain(text: string): string {
     .replace(/\b([a-z]+(?:_[a-z]+)+)\b/g, (word) => (word in MODEL_NAMES ? MODEL_NAMES[word].toLowerCase() : word))
     .replace(/ {2,}/g, " ")
     .trim();
+}
+
+/** What a warning about the rows kept aside says; the backend gives a text or an object that holds one. */
+export function warningText(warning: unknown): string {
+  if (typeof warning === "string") return plain(warning);
+  const said = warning as { message?: string; text?: string; why?: string };
+  return plain(said.message ?? said.text ?? said.why ?? "");
 }
 
 const MODEL_NAMES: Record<string, string> = {
@@ -309,10 +317,12 @@ export interface Situation {
   assembling?: boolean;
   /** The independent reviewer is reading the work now. */
   reviewing?: boolean;
+  /** A conclusion or an approval came after the package was assembled. */
+  changed?: boolean;
 }
 
 /** What is happening, or whose turn it is (calls.md section 5). */
-export function whatNow({ state, phases, finished, sessions, assembling, reviewing }: Situation): Now {
+export function whatNow({ state, phases, finished, sessions, assembling, reviewing, changed }: Situation): Now {
   const current = phases?.current ?? "receive";
   const say = (tone: Now["tone"], title: string, detail: string, step: PhaseKey = current): Now => ({
     tone,
@@ -368,10 +378,27 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
   }
   if (missingConclusions(state).length)
     return say("yours", "Your turn: conclude", "Write what the results mean for each hypothesis.", "read");
-  if (!state.package) return say("yours", "Your turn: package", "Assemble the files of this run.", "package");
-  if (state.package.stale.length)
+  // a second round is a choice, never a step to pass: it is only pointed to
+  const round = undecidedRounds(state).length > 0;
+  if (!state.package)
+    return say(
+      "yours",
+      "Your turn: package",
+      round
+        ? "Assemble the files of this run. A second round is suggested in Read the results: decide on it first if you want one."
+        : "Assemble the files of this run.",
+      "package",
+    );
+  if (state.package.stale.length || changed)
     return say("yours", "The package is out of date", "Assemble a new version.", "package");
-  return say("yours", "The package is ready", "Download it. Finish the run when nothing more is needed.", "package");
+  return say(
+    "yours",
+    "The package is ready",
+    round
+      ? "Download it. A second round is suggested in Read the results: decide before you finish the run."
+      : "Download it. Finish the run when nothing more is needed.",
+    "package",
+  );
 }
 
 export function executionSteps({

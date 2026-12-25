@@ -20,6 +20,7 @@ import { anyRunning, byHypothesis, fileSize, missingConclusions, plain } from ".
 import { HypothesisGroup } from "../hypothesis-group";
 import { readZip } from "../package-files";
 import { PackageReader } from "../package-reader";
+import { undecidedRounds } from "../round-two";
 import { Chip, ExecutionRingCard, Facts, Note, Panel } from "../step-parts";
 import type { StepProps } from "./step-props";
 
@@ -40,12 +41,15 @@ export function PackageStep({
   refreshRun,
   finished,
   reviewing,
+  changed,
 }: StepProps & {
   runTitle: string;
   finished: boolean;
   refreshRun(): Promise<unknown>;
   /** The independent reviewer is reading the work now, whoever asked for it. */
   reviewing: boolean;
+  /** A conclusion or an approval came after the package was assembled. */
+  changed: boolean;
 }) {
   const pack = state.package;
   const [title, setTitle] = useState<string | null>(null);
@@ -129,7 +133,7 @@ export function PackageStep({
   const figures = contents?.figures ?? [];
   const running = anyRunning(state);
   const reviewFailed = state.reviews.at(-1)?.state === "failed";
-  const isStale = Boolean(pack?.stale.length);
+  const isStale = Boolean(pack?.stale.length) || changed;
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
@@ -268,6 +272,12 @@ export function PackageStep({
 
       {pack && canWrite && !finished && (
         <Panel title="Finish the run" note="When nothing more is needed. The run becomes read only and cannot reopen.">
+          {undecidedRounds(state).length > 0 && (
+            <Note tone="warn">
+              A second round is suggested and not decided yet. If you want one, approve it in Read the results before
+              you finish: afterwards it can no longer be recorded.
+            </Note>
+          )}
           {running && <Note>This waits until every run has stopped.</Note>}
           <RunAnswerNotice />
           <Button

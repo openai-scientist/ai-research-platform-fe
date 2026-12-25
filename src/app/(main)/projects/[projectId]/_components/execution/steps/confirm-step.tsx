@@ -1,19 +1,11 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
-
-import { useMutation } from "@tanstack/react-query";
 import { Lock, LockOpen } from "lucide-react";
-import { toast } from "sonner";
 
-import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Textarea } from "@/components/ui/textarea";
-import { showApiError } from "@/hooks/use-api";
 import { useMembersQuery } from "@/hooks/use-members-query";
-import { fetchExecution } from "@/lib/api/services/fetch-execution";
 
+import { SEAL_KEY } from "../execution-gate-queue";
 import {
   byHypothesis,
   comparisons,
@@ -22,9 +14,9 @@ import {
   intervalName,
   keptAside,
   metricOf,
-  plain,
   sharedEdges,
   verdict,
+  warningText,
 } from "../execution-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot } from "../interval-plot";
@@ -32,37 +24,22 @@ import { Chip, Note, Panel, verdictMeta, when } from "../step-parts";
 import { RunRows } from "./run-rows";
 import type { StepProps } from "./step-props";
 
-const warningText = (warning: unknown) => {
-  if (typeof warning === "string") return plain(warning);
-  const said = warning as { message?: string; text?: string; why?: string };
-  return plain(said.message ?? said.text ?? said.why ?? "");
-};
-
 /** Opening the rows kept aside: what it means before, what it found after. */
-export function ConfirmStep({ openedBy, ...props }: StepProps & { openedBy: string | null }) {
-  const { projectId, workspaceId, runId, state, contents, canWrite, refresh } = props;
-  const [reason, setReason] = useState("");
-  const gate = useRunAnswerGate();
+export function ConfirmStep({
+  openedBy,
+  onReview,
+  ...props
+}: StepProps & {
+  openedBy: string | null;
+  /** Opens one of the run's decisions in the gate. */
+  onReview(key: string): void;
+}) {
+  const { projectId, state, contents, canWrite } = props;
   const kept = keptAside(state);
   const rows = kept.rows;
   const seal = state.seal;
   const members = useMembersQuery(projectId, { limit: 100, status: "active" }, { enabled: Boolean(openedBy) });
   const person = members.data?.data.find((m) => m.user_id === openedBy);
-
-  const open = useMutation({
-    mutationFn: () => fetchExecution.openSeal(projectId, workspaceId, runId, reason.trim()),
-    onSuccess: () => toast.success(`${rows} rows kept aside opened.`),
-    onError: showApiError,
-    onSettled: refresh,
-  });
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    const length = reason.trim().length;
-    if (length < 10) return void toast.error("Say why in at least 10 characters.");
-    if (length > 4000) return void toast.error("Keep the reason under 4000 characters.");
-    if (await gate.confirm(`your reason, opening the ${rows} rows kept aside`, { sealed: true })) open.mutate();
-  }
 
   if (!state.family?.confirms.length)
     return (
@@ -147,27 +124,9 @@ export function ConfirmStep({ openedBy, ...props }: StepProps & { openedBy: stri
             <Note>This opens when every development run is done and its code check has passed.</Note>
           )}
           {developmentDone(state) && canWrite && (
-            <form onSubmit={submit} noValidate className="border-border/70 border-t pt-4">
-              <FieldGroup>
-                <Field>
-                  <FieldLabel htmlFor="seal-reason">Why open them now?</FieldLabel>
-                  <Textarea
-                    id="seal-reason"
-                    rows={3}
-                    value={reason}
-                    maxLength={4000}
-                    onChange={(e) => setReason(e.target.value)}
-                    placeholder="The plan is final and the development runs passed their checks."
-                  />
-                  <FieldDescription>At least 10 characters. It is recorded with your name.</FieldDescription>
-                </Field>
-                <RunAnswerNotice />
-                <Button type="submit" className="self-start" disabled={open.isPending}>
-                  <LockOpen data-icon="inline-start" />
-                  {open.isPending ? "Opening…" : `Open the ${rows} rows, once`}
-                </Button>
-              </FieldGroup>
-            </form>
+            <Button size="sm" variant="outline" className="self-start" onClick={() => onReview(SEAL_KEY)}>
+              Review decision
+            </Button>
           )}
           {developmentDone(state) && !canWrite && <Note>Waiting for a researcher to open them.</Note>}
         </Panel>

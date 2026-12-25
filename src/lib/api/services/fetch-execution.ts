@@ -129,6 +129,35 @@ export interface PackageSummary {
   stale: string[];
 }
 
+/** Why the results of a hypothesis settle nothing; the numbers depend on the code. */
+export interface UnsettledCause {
+  code: string;
+  folds?: number;
+  opposite?: number;
+  share?: number;
+  in_time_order?: boolean;
+  times_more_data?: number;
+  read_with?: number;
+}
+
+export interface RoundTwoDraft {
+  because: string;
+  changes: string[];
+  rows: "sealed_rows_still_closed" | "new_data_needed";
+  sealed_rows: number | null;
+}
+
+/** What the study answers for one hypothesis, once the results are read. */
+export interface HypothesisAnswer {
+  member: string;
+  design: string;
+  answer: string;
+  causes: UnsettledCause[];
+  /** The draft of a second round, when the results left the hypothesis open. */
+  round_two: RoundTwoDraft | null;
+  round_two_approved: boolean;
+}
+
 export interface ExecutionState {
   /** Null with no handed design: `note` says why. */
   family: ExecutionFamily | null;
@@ -139,6 +168,10 @@ export interface ExecutionState {
   seal_warnings: unknown[];
   deviations: { design: string; what: string; why: string; changes_test: boolean; by: string; at: string }[];
   reading: { readings: Reading[]; forks: Fork[]; not_computed: unknown[] } | null;
+  /** One per hypothesis; empty before the results are read. */
+  answers: HypothesisAnswer[];
+  /** The second rounds approved, by hypothesis. */
+  rounds: Record<string, { note?: string }>;
   conclusions: Record<string, { member: string; text: string; by: string }>;
   drafts: Record<string, { member: string; text: string }>;
   analyses: Analysis[];
@@ -187,6 +220,18 @@ export interface ExecutionDesign {
   features: string[];
 }
 
+/** A figure the locked plan asked for. Its rows are the numbers to draw: their fields depend on the kind (`key`). */
+export interface ExecutionFigure {
+  design: string;
+  id: string;
+  key?: string | null;
+  title: string;
+  shows: string;
+  state: string;
+  rows?: Record<string, unknown>[];
+  references?: { kind: string; axis?: string; value?: number | null }[];
+}
+
 /** What the package holds, or would hold: the plan in full, readable before any result. */
 export interface ExecutionContents {
   assembled: boolean;
@@ -195,7 +240,7 @@ export interface ExecutionContents {
   /** The research question as the hypothesis stage handed it on. */
   question?: { hypotheses?: { statement: string }[] } | null;
   designs: ExecutionDesign[];
-  figures: { design: string; id: string; title: string; shows: string; state: string }[];
+  figures: ExecutionFigure[];
 }
 
 export interface ExecutionRun extends WorkspaceRunRecord {
@@ -212,6 +257,8 @@ export function fullState(state: Partial<ExecutionState>): ExecutionState {
     seal_warnings: [],
     deviations: [],
     reading: null,
+    answers: [],
+    rounds: {},
     conclusions: {},
     drafts: {},
     analyses: [],
@@ -285,6 +332,14 @@ export const fetchExecution = {
       apiService.post<ApiResult<unknown>>(scoped(projectId, workspaceId, "/execution/conclusions", runId), {
         member,
         text,
+      }),
+    ),
+  /** Records the decision; it starts nothing. */
+  approveRoundTwo: (projectId: string, workspaceId: string, runId: string, member: string, note: string) =>
+    data<unknown>(
+      apiService.post<ApiResult<unknown>>(scoped(projectId, workspaceId, "/execution/round-two", runId), {
+        member,
+        note,
       }),
     ),
   /** Takes about a minute: a reviewer reads the conclusions first. */

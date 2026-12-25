@@ -35,7 +35,7 @@ export function Panel({
     >
       {(title || aside) && (
         <header className="flex flex-wrap items-start justify-between gap-2.5 px-4 py-3.5">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 basis-52">
             {title && <h3 className="font-heading font-semibold text-foreground text-sm leading-snug">{title}</h3>}
             {note && <p className="mt-0.5 text-muted-foreground text-xs leading-relaxed">{note}</p>}
           </div>

@@ -36,7 +36,11 @@ import {
 import data from "./execution-samples.json";
 
 // the backend's answers on the test project, trimmed: 01 before the link, 08 packaged
-const samples = data as unknown as Record<string, { state: ExecutionState; phases: ExecutionPhases }>;
+const samples = Object.fromEntries(
+  Object.entries(data as unknown as Record<string, { state: ExecutionState; phases: ExecutionPhases }>).map(
+    ([n, sample]) => [n, { ...sample, state: fullState(sample.state) }],
+  ),
+);
 const situation = (n: string, extra: Partial<Situation> = {}): Situation => ({
   ...samples[n],
   finished: false,
