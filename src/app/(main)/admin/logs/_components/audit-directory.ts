@@ -1,6 +1,6 @@
 "use client";
 
-import { useUsersQuery } from "@/hooks/use-admin-query";
+import { useProjectUsageQuery, useUsersQuery } from "@/hooks/use-admin-query";
 import { useProjectsQuery } from "@/hooks/use-projects-query";
 import type { AuditItem } from "@/lib/api/services/fetch-admin";
 import { useAppSelector } from "@/lib/redux/hooks";
@@ -66,10 +66,13 @@ export function useAuditDirectory(enabled: boolean) {
   const currentUser = useAppSelector(selectUser);
   const users = useUsersQuery({ limit: 100, offset: 0 }, { enabled });
   const projects = useProjectsQuery({ limit: 100, offset: 0, include_archived: true }, { enabled });
+  // An admin is no member of most projects, so the project list leaves those out; the usage list names every one.
+  const usage = useProjectUsageQuery({ limit: 100, offset: 0 }, { enabled });
   const userDirectory = new Map(users.data?.data.map((user) => [user.id, user]));
   const userNames = new Map(users.data?.data.map((user) => [user.id, user.display_name?.trim() || user.email]));
   if (currentUser) userNames.set(currentUser.id, currentUser.display_name?.trim() || currentUser.email);
-  const projectNames = new Map(projects.data?.data.map((project) => [project.id, project.name]));
+  const projectNames = new Map(usage.data?.data.map((project) => [project.project_id, project.project_name]));
+  for (const project of projects.data?.data ?? []) projectNames.set(project.id, project.name);
   const userName = (id: string) => userNames.get(id) ?? `User ${id.slice(0, 8)}`;
   const projectName = (id: string) => projectNames.get(id) ?? `Project ${id.slice(0, 8)}`;
 

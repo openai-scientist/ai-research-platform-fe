@@ -165,7 +165,10 @@ function cardStatus(settings: EmbeddingSettings, verified: boolean) {
   const provider = providerOf(settings, settings.provider);
   const label = provider?.label ?? settings.provider;
   if (provider?.needs_key && !provider.key_configured)
-    return { tone: "warn" as const, label: `${label} · Key required` };
+    return {
+      tone: "warn" as const,
+      label: `${label} · ${provider.key_unreadable ? "Save the key again" : "Key required"}`,
+    };
   if (verified) return { tone: "ok" as const, label: `${label} · Tested` };
   return { tone: "muted" as const, label };
 }
@@ -272,6 +275,9 @@ function KeyField({
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
+      {provider.key_unreadable && (
+        <p className="text-muted-foreground text-xs">The saved key can no longer be read. Paste it again.</p>
+      )}
       {(provider.shared_key || provider.key_link) && (
         <p className="text-muted-foreground text-xs">
           {provider.shared_key && "The platform's Hugging Face integration key; research runs use it too. "}

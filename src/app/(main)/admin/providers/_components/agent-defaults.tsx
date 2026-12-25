@@ -33,13 +33,6 @@ export function AgentDefaults() {
     <TooltipProvider delayDuration={150}>
       <div className="flex w-full min-w-0 flex-col gap-8">
         <AdminSettingSection
-          title="Default agent mode"
-          description="The mode every new agent session starts in, unless a project or a workspace sets its own. Explanations, models and effort are chosen in each project or workspace."
-        >
-          <WorkspaceConfigSettings projectId={null} workspaceId={null} section="agent" canWrite compactHeader />
-        </AdminSettingSection>
-
-        <AdminSettingSection
           title="Literature & depth"
           description="How broadly the Hypothesis stage searches and reads the literature, for every project that does not set its own."
         >

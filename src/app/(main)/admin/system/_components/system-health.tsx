@@ -252,7 +252,7 @@ export function SystemHealth() {
   const loading = metrics.isPending;
   const runMetrics = runs.data?.data.metrics;
   const activeRuns = measured(runMetrics?.active_runs);
-  const queuedRuns = measured(runMetrics?.queued_research_runs);
+  const waitingRuns = measured(runMetrics?.waiting_runs);
 
   const metricsData = metrics.data?.data;
   const points = useMemo(() => metricsData?.points ?? [], [metricsData]);
@@ -315,7 +315,7 @@ export function SystemHealth() {
       icon: Bot,
       level: providerLevel,
       value: providerFailure === null ? null : `${(providerFailure * 100).toFixed(1)}%`,
-      detail: providerFailure === null ? "No gateway calls today" : "gateway calls failing today",
+      detail: providerFailure === null ? "No AI requests today" : "of AI requests failing today",
     },
     {
       name: "Research runs",
@@ -324,7 +324,7 @@ export function SystemHealth() {
       level: activeRuns ? "active" : "unknown",
       levelLabel: runsLabel(activeRuns),
       value: activeRuns === null ? null : `${countFormatter.format(activeRuns)} active`,
-      detail: queuedRuns === null ? "Queue not reported" : `${countFormatter.format(queuedRuns)} waiting to start`,
+      detail: waitingRuns === null ? "Not reported" : `${countFormatter.format(waitingRuns)} waiting for a person`,
     },
     ...(cpu === null
       ? []
@@ -422,17 +422,17 @@ export function SystemHealth() {
         <Tile
           label="Active runs"
           value={activeRuns === null ? "—" : countFormatter.format(activeRuns)}
-          detail="research runs working now"
+          detail="an agent is working now"
           icon={Zap}
           tone={activeRuns ? "sky" : "muted"}
           loading={runs.isPending}
         />
         <Tile
-          label="Queued runs"
-          value={queuedRuns === null ? "—" : countFormatter.format(queuedRuns)}
-          detail="waiting to start"
+          label="Waiting runs"
+          value={waitingRuns === null ? "—" : countFormatter.format(waitingRuns)}
+          detail="need a person's decision"
           icon={Clock3}
-          tone={queuedRuns ? "amber" : "muted"}
+          tone="muted"
           loading={runs.isPending}
         />
       </div>

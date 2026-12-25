@@ -145,6 +145,13 @@ export interface ProviderMetrics {
   by_provider: ProviderRequestBreakdown[];
   by_model: ProviderRequestBreakdown[];
   by_capability: ProviderRequestBreakdown[];
+  /** Totals of the last 14 days. Absent from a backend that does not send them yet. */
+  window?: {
+    requests: number;
+    failed: number;
+    average_latency_ms: number | null;
+    by_model: ProviderRequestBreakdown[];
+  };
 }
 
 export interface SaveModelRequest {
@@ -185,6 +192,8 @@ export interface ModelTestResult {
 export interface IntegrationItem {
   name: string;
   configured: boolean;
+  /** Saved, but the platform can no longer open it: it has to be saved again. */
+  unreadable?: boolean;
   updated_at: string | null;
 }
 
@@ -201,6 +210,8 @@ export interface EmbeddingProvider {
   /** Hugging Face's key is the platform's integration key, which research runs use too. */
   shared_key: boolean;
   key_configured: boolean;
+  /** A key is saved, but the platform can no longer open it: it has to be pasted again. */
+  key_unreadable?: boolean;
   key_updated_at: string | null;
 }
 

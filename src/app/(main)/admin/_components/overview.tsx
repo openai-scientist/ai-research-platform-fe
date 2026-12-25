@@ -2,15 +2,20 @@
 
 import { useState } from "react";
 
+import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAdminOverviewQuery } from "@/hooks/use-admin-monitoring-query";
+import { adminKeys } from "@/lib/api/query-keys";
 
 import { AdminPageHeader } from "./admin-primitives";
-import { OverviewContent } from "./overview-content";
+import { OverviewAttention } from "./overview-attention";
+import { OverviewKpis } from "./overview-kpis";
+import { RecentActivity, TopProjects } from "./overview-lists";
+import { TokensByModel, TokensOverTime } from "./overview-tokens";
 import { useAdminAccess } from "./use-admin-access";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -21,6 +26,14 @@ const RANGES = {
   "90d": "3 months",
   ytd: "Year to date",
 } as const;
+
+/** The range as the period it is compared with. */
+const PERIOD: Record<keyof typeof RANGES, string> = {
+  "7d": "7 days",
+  "28d": "4 weeks",
+  "90d": "3 months",
+  ytd: "period",
+};
 
 type Range = keyof typeof RANGES;
 
@@ -34,8 +47,8 @@ function rangeDates(range: Range): { from?: string; to?: string } {
 }
 
 /**
- * The admin's first screen: the platform's projects and where tokens go. Request telemetry lives on System Health; this
- * page reads the projects section, which holds the project figures.
+ * The admin's first screen: what needs them, the platform's figures, where tokens go and what happened last. Each part
+ * leads to the screen that holds the detail.
  */
 export function AdminOverview() {
   const { enabled } = useAdminAccess();
@@ -44,12 +57,15 @@ export function AdminOverview() {
   const timezone = enabled ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC";
   const query = useAdminOverviewQuery({ section: "projects", ...dates, timezone }, enabled);
   const data = enabled && !query.isError ? query.data?.data : undefined;
+  const loading = !enabled || query.isPending;
+  const queryClient = useQueryClient();
+  const fetching = useIsFetching({ queryKey: adminKeys.all }) > 0;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <AdminPageHeader
         title="Overview"
-        description="How many projects are active, and where tokens are spent."
+        description="What needs you, and how the platform is used."
         actions={
           <>
             <Tabs
@@ -71,16 +87,32 @@ export function AdminOverview() {
             <Button
               size="sm"
               variant="outline"
-              disabled={!enabled || query.isFetching}
-              onClick={() => (range === "28d" ? void query.refetch() : setDates(rangeDates(range)))}
+              disabled={!enabled || fetching}
+              onClick={() => {
+                setDates(rangeDates(range));
+                void queryClient.invalidateQueries({ queryKey: adminKeys.all });
+              }}
             >
-              {query.isFetching ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
+              {fetching ? <Spinner data-icon="inline-start" /> : <RefreshCw data-icon="inline-start" />}
               Refresh
             </Button>
           </>
         }
       />
-      <OverviewContent data={data} loading={!enabled || query.isPending} rangeLabel={RANGES[range]} />
+      <div className="flex min-w-0 flex-col gap-4">
+        <OverviewAttention enabled={enabled} />
+        <OverviewKpis data={data} loading={loading} enabled={enabled} period={PERIOD[range]} />
+        <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-3">
+          <div className="min-w-0 xl:col-span-2">
+            <TokensOverTime data={data} loading={loading} />
+          </div>
+          <TokensByModel data={data} loading={loading} />
+        </div>
+        <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+          <TopProjects enabled={enabled && Boolean(data)} from={data?.window.from} to={data?.window.to} />
+          <RecentActivity enabled={enabled} />
+        </div>
+      </div>
     </div>
   );
 }

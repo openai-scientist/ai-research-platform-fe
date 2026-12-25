@@ -125,10 +125,10 @@ export function SystemHealthChart({
 
   return (
     <Card className="h-full">
-      <CardHeader>
+      <CardHeader className="max-sm:has-data-[slot=card-action]:grid-cols-1">
         <CardTitle>Platform API</CardTitle>
         <CardDescription>{spec.description}</CardDescription>
-        <CardAction>
+        <CardAction className="max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-3 max-sm:mt-2 max-sm:justify-self-start">
           <Tabs value={view} onValueChange={(value) => setView(value as View)}>
             <TabsList aria-label="Chart">
               {(Object.keys(VIEWS) as View[]).map((key) => (
