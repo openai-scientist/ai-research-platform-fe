@@ -33,10 +33,12 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { type RunDetail, stageRuns } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { stageUrl, workspaceUrl } from "@/lib/projects/project-url";
+import { workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { RunStarter } from "../../../_components/run-starter";
+import { RunTrail } from "../../../_components/run-trail/run-trail";
+import { useNextStage } from "../../../_components/run-trail/use-trail";
 import { exploreUrl } from "../../../explore/_components/explore-url";
 import { StudioLayout } from "../studio-layout";
 import { useStudioLoading } from "../use-studio-loading";
@@ -249,6 +251,7 @@ export function DataStudio({
   userId,
   workspace,
   homeWorkspace,
+  runId,
   runLabel,
   runTitle,
   runStatus: serverRunStatus,
@@ -273,6 +276,7 @@ export function DataStudio({
   /** The run's own record. */
   workspace: ProjectWorkspace;
   homeWorkspace: ProjectWorkspace;
+  runId: string;
   runLabel: string;
   runTitle: string;
   runStatus: RunDetail["status"];
@@ -293,6 +297,7 @@ export function DataStudio({
 }) {
   const getDataRunId = useDataRunScope();
   const projectId = project.id;
+  const nextStage = useNextStage(project, "data", runId);
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
 
@@ -1252,6 +1257,7 @@ export function DataStudio({
             starter={runStartedBy && <RunStarter projectId={projectId} starterId={runStartedBy} />}
           />
         }
+        trail={<RunTrail project={project} kind="data" runId={runId} />}
         aside={
           <WorkspaceTimeline
             currentStep={meta.title}
@@ -1279,11 +1285,7 @@ export function DataStudio({
             busyAgentAction={agent.busyAction}
             submittingCallId={agent.submittingCallId}
             allPhasesDone={allPhasesDone}
-            runResult={dataRunResult(
-              sheetController.studioSummary,
-              sheetController.recordedLinks,
-              stageUrl(projectRefOf(projectId), "question"),
-            )}
+            runResult={dataRunResult(sheetController.studioSummary, sheetController.recordedLinks, nextStage)}
             hasAgentActivity={agent.timeline.hasAgentActivity}
             actionHost={actionHost}
             activeDecision={railDecision}

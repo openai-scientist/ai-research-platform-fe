@@ -65,7 +65,11 @@ describe("manager dashboard with stage runs", () => {
     const stopped = stageRun("s4", "design", "stopped", "2026-12-04T08:00:00Z", { number: 2 });
     const stages = { runs: [stopped, open, data], waitingRunIds: new Set<string>() };
     const result = toManagerDashboard(project, stages);
-    expect(result.run).toMatchObject({ id: "Design #001", status: RunStatus.Running, href: "/projects/demo/design" });
+    expect(result.run).toMatchObject({
+      id: "Design #001",
+      status: RunStatus.Running,
+      href: "/projects/demo/workspaces/ws-design?runId=s3",
+    });
     expect(result.nextMove).toBe("Follow the run");
     expect(result.recentExperiments.map((item) => item.id)).toEqual(["s4", "s3", "s1"]);
     const waiting = toManagerDashboard(project, { ...stages, waitingRunIds: new Set(["s3"]) });

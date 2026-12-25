@@ -41,7 +41,7 @@ export function studyUrl(project: ProjectRef, study: Study, line?: StudyLine): s
   return projectUrl(project, `/report/${encodeURIComponent(studySegment(study))}${query}`);
 }
 
-export const runNumber = (run: StudyRun) => `#${String(run.number).padStart(3, "0")}`;
+export const runNumber = (run: Pick<StudyRun, "number">) => `#${String(run.number).padStart(3, "0")}`;
 
 export function stageRunsOf(study: Study, line: StudyLine | null): Record<WorkspaceKind, StudyRun | null> {
   return {

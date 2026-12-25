@@ -2,10 +2,13 @@
 
 import { type RefObject, useEffect, useMemo, useRef } from "react";
 
+import Link from "next/link";
+
 import { cn } from "cn";
 import { ArrowRight, Check, ChevronDown, Clock, Info } from "lucide-react";
 
 import { useRunAnswerGate } from "@/components/run-answer-gate";
+import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
@@ -229,6 +232,7 @@ export function ExecutionAside({
   workspaceId,
   runId,
   now,
+  reportHref,
   onStep,
   doneCount,
   stepCount,
@@ -248,6 +252,8 @@ export function ExecutionAside({
   workspaceId: string;
   runId: string;
   now: Now;
+  /** Where the finished study is read; null while its page is not known. */
+  reportHref: string | null;
   onStep(step: PhaseKey): void;
   doneCount: number;
   stepCount: number;
@@ -300,6 +306,14 @@ export function ExecutionAside({
                   <p className="mt-0.5 leading-relaxed opacity-85">{now.detail}</p>
                 </div>
               </div>
+            )}
+            {now.tone === "done" && reportHref && (
+              <Button asChild size="sm" className="w-full justify-between">
+                <Link href={reportHref}>
+                  Read the research report
+                  <ArrowRight data-icon="inline-end" />
+                </Link>
+              </Button>
             )}
 
             {now.tone === "waiting" && (

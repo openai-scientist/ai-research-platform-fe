@@ -12,10 +12,13 @@ export interface RunResult {
   next: { label: string; text: string; href: string };
 }
 
+/** Where the run leads: `made` when a run of the next stage already works on it. */
+type Next = { href: string; label: string; made: boolean };
+
 export function dataRunResult(
   summary: StudioSummary | null | undefined,
   links: OutcomeEvidence | null | undefined,
-  hypothesisHref: string,
+  next: Next,
 ): RunResult | null {
   if (!summary) return null;
   const { readiness } = summary.review;
@@ -39,17 +42,16 @@ export function dataRunResult(
           : "This data is ready to explore",
     points,
     next: {
-      label: "Go to Hypothesis",
-      text: "Turn what this data shows into a question and hypotheses you can test.",
-      href: hypothesisHref,
+      label: next.label,
+      text: next.made
+        ? "A hypothesis run already works on this data."
+        : "Turn what this data shows into a question and hypotheses you can test.",
+      href: next.href,
     },
   };
 }
 
-export function hypothesisRunResult(
-  summary: HswStudioSummary | null | undefined,
-  designHref: string,
-): RunResult | null {
+export function hypothesisRunResult(summary: HswStudioSummary | null | undefined, next: Next): RunResult | null {
   if (!summary) return null;
   const { critique } = summary.review;
   const named = (rival: boolean) =>
@@ -86,9 +88,11 @@ export function hypothesisRunResult(
         : "The hypotheses are ready for their test design",
     points,
     next: {
-      label: "Go to Experiment Design",
-      text: "Choose how to test the hypothesis on the rows kept aside.",
-      href: designHref,
+      label: next.label,
+      text: next.made
+        ? "A design run already plans how to test it."
+        : "Choose how to test the hypothesis on the rows kept aside.",
+      href: next.href,
     },
   };
 }

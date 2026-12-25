@@ -23,18 +23,20 @@ import {
 import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
-import { designKeys } from "@/lib/api/query-keys";
+import { designKeys, studyKeys } from "@/lib/api/query-keys";
 import { type Design, fetchDesign, type StudyRecordItem } from "@/lib/api/services/fetch-design";
 import { defaultStageWorkspace, fetchWorkspaces } from "@/lib/api/services/fetch-workspaces";
 import { workspaceLinksApi } from "@/lib/api/services/hsw";
 import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 import { runLabel } from "@/lib/design-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { stageUrl } from "@/lib/projects/project-url";
+import { stageRunUrl, stageUrl } from "@/lib/projects/project-url";
 
 import { HANDOFF_STATE, HANDOFF_TONE_CLASS } from "../../workspaces/_components/data-studio/handoff-link";
 import { HandoffPanel } from "../../workspaces/_components/data-studio/handoff-panel";
 import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
+import { nextRunOf } from "../run-trail/trail-model";
+import { useTrail } from "../run-trail/use-trail";
 import { wholeTitle } from "./execution-model";
 import {
   type Handed,
@@ -98,6 +100,7 @@ export function HandOnPanel({
     queryFn: ({ signal }) => fetchWorkspaces.getList(projectId, signal),
   });
   const target = defaultStageWorkspace(workspaces.data?.data ?? [], "execution");
+  const execution = nextRunOf(useTrail(projectId, "design", run.id).trail, "design");
 
   const handed = handedRecords(records);
   const made =
@@ -142,6 +145,7 @@ export function HandOnPanel({
         ["project-links", projectId],
         ["project-link", projectId],
         ["stage-history", projectId],
+        studyKeys.list(projectId),
         ["stage-run-detail", projectId, workspaceId, run.id],
         designKeys.list(projectId, workspaceId),
       ].map((queryKey) => client.invalidateQueries({ queryKey })),
@@ -208,8 +212,14 @@ export function HandOnPanel({
         )}
         {accepted && (
           <Button asChild variant="outline">
-            <Link href={stageUrl(projectRefOf(projectId), "execution")}>
-              Open Execution
+            <Link
+              href={
+                execution
+                  ? stageRunUrl(projectRefOf(projectId), execution)
+                  : stageUrl(projectRefOf(projectId), "execution")
+              }
+            >
+              {execution ? `Open Execution #${String(execution.number).padStart(3, "0")}` : "Open Execution"}
               <ArrowRight data-icon="inline-end" />
             </Link>
           </Button>

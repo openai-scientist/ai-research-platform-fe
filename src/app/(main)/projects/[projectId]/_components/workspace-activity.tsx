@@ -116,7 +116,7 @@ export function resourceHref(event: ProjectActivity) {
     case "dataset":
       return `${base}/datasets/${encodeURIComponent(resource.id)}`;
     case "stage_run":
-      return (resource.stage === "data" || resource.stage === "question") && resource.workspace_id
+      return resource.workspace_id
         ? `${workspaceUrl(projectRefOf(project_id), resource.workspace_id)}?runId=${encodeURIComponent(resource.id)}`
         : stageUrl(projectRefOf(project_id), resource.stage);
     case "handoff":

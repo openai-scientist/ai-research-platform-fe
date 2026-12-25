@@ -76,7 +76,7 @@ import {
 } from "@/lib/api/services/fetch-datasets";
 import { versionColumnCount } from "@/lib/dataset-version-size";
 import { displayDatasetName } from "@/lib/display-filename";
-import { projectUrl, stageUrl } from "@/lib/projects/project-url";
+import { projectUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
 import { ProjectRole } from "@/types/enums";
 
 import { resolveDatasetExploreAction, resolveVersionExploreAction } from "../explore/_components/explore-url";
@@ -88,6 +88,7 @@ import { DatasetHistory } from "./dataset-history";
 import { DatasetPackageView } from "./dataset-package-view";
 import { PersonalColumnsButton } from "./dataset-personal-columns";
 import { DatasetSourceIcon } from "./dataset-source-icon";
+import { DatasetUsage } from "./dataset-usage";
 import { DatasetPreview, UploadVersionButton } from "./dataset-versions";
 import { MemberByline } from "./member-byline";
 import { saveProjectFile } from "./project-file-download";
@@ -357,11 +358,14 @@ export function DatasetDetails({
                 </h1>
               </div>
               <div className="flex max-w-full flex-wrap items-center gap-2">
-                {resolvedLatest && (
+                {resolvedLatest && canWrite && (
                   <Button asChild>
-                    <Link prefetch={false} href={stageUrl(project, "data")}>
+                    <Link
+                      prefetch={false}
+                      href={withStageQuery(stageUrl(project, "data"), { new: "1", dataset: dataset.id })}
+                    >
                       <FlaskConical data-icon="inline-start" />
-                      Open in Data Studio
+                      Prepare this data
                     </Link>
                   </Button>
                 )}
@@ -538,7 +542,7 @@ export function DatasetDetails({
                         </span>
                       </TooltipTrigger>
                       <TooltipContent className="max-w-xs">
-                        The uploaded values are never changed here. Cleaning happens on a copy in Data Studio.
+                        The uploaded values are never changed here. Cleaning happens on a copy in Data preparation.
                       </TooltipContent>
                     </Tooltip>
                   </>
@@ -559,6 +563,7 @@ export function DatasetDetails({
           />
           {latest?.source_type === "connection" && <DatasetConnectionSource dataset={dataset} />}
           {approval.banner}
+          <DatasetUsage project={project} datasetId={dataset.id} />
           {approval.dialogs}
           {shownFlow === "package" && shown && (
             <DatasetPackageView

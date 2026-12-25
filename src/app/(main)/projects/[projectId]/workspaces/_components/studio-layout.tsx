@@ -34,6 +34,7 @@ export function StudioLayout({
   label,
   style,
   header,
+  trail,
   sidebar,
   aside,
   children,
@@ -42,6 +43,8 @@ export function StudioLayout({
   label: string;
   style?: CSSProperties;
   header: ReactNode;
+  /** The line under the header: the runs this one belongs with. */
+  trail?: ReactNode;
   sidebar: ReactNode;
   aside?: ReactNode;
   children: ReactNode;
@@ -128,6 +131,7 @@ export function StudioLayout({
           <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">{header}</div>
           <div className="flex shrink-0 items-center gap-1">{controls}</div>
         </header>
+        {trail}
         <div
           className={cn(
             "grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)]",

@@ -723,7 +723,7 @@ export const FindingList = memo(function FindingList({
         </div>
       )}
       <p className="text-muted-foreground text-xs">
-        Found by the checks Data Studio runs before a role or an outcome is chosen. Nothing is changed here.
+        Found by the checks Data preparation runs before a role or an outcome is chosen. Nothing is changed here.
       </p>
     </div>
   );

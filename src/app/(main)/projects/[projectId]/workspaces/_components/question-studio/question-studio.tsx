@@ -38,6 +38,8 @@ import { ApiError } from "@/types/api";
 import { RunStarter } from "../../../_components/run-starter";
 import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
+import { RunTrail } from "../../../_components/run-trail/run-trail";
+import { useNextStage } from "../../../_components/run-trail/use-trail";
 import { affectTheme } from "../data-studio/affect-theme";
 import { DataStudioSkeleton } from "../data-studio/data-studio";
 import { RunBar } from "../data-studio/run-bar";
@@ -175,6 +177,7 @@ export function QuestionStudio({
   const openRun = run;
   const isRunWritable = canWrite && currentRun.status === "running";
 
+  const nextStage = useNextStage(project, "question", currentRun.id);
   const phasesQuery = useHswPhases(project.id, workspace.id, currentRun.id);
   const progressQuery = useHswProgress(project.id, workspace.id, currentRun.id);
   const studioSummaryQuery = useHswStudioSummary(project.id, workspace.id, currentRun.id);
@@ -809,6 +812,7 @@ export function QuestionStudio({
               </div>
             </nav>
           }
+          trail={view === "run" && <RunTrail project={project} kind="question" runId={currentRun.id} />}
           header={
             view === "run" ? (
               <RunBar
@@ -890,7 +894,7 @@ export function QuestionStudio({
                   locks: [],
                   pending: Number(Boolean(openAsk)) + openApprovals.length,
                 }}
-                runResult={hypothesisRunResult(studioSummaryQuery.data, stageUrl(project, "design"))}
+                runResult={hypothesisRunResult(studioSummaryQuery.data, nextStage)}
                 completedCopy="All seven hypothesis phases are complete. Review the handoff brief for Experiment Design."
                 readyCopy={{
                   title: "Workspace ready for the Hypothesis agent",

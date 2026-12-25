@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { useSearchParams } from "next/navigation";
 
@@ -57,12 +57,22 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
   useApiErrorToast(["project-links", project.id], links.error);
   const [creating, setCreating] = useState(false);
   const [fromLink, setFromLink] = useState<string>();
+  // `?new=1&from=` opens a new run on what that hypothesis run handed on
+  const [askedFrom, setAskedFrom] = useState(() => (params.get("new") === "1" ? params.get("from") : null));
   const [boundRun, setBoundRun] = useState<StageRun>();
   const newRun = (linkId?: string, run?: StageRun) => {
     setFromLink(linkId);
     setBoundRun(run);
     setCreating(true);
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: opened once, when the handoffs are known
+  useEffect(() => {
+    if (!askedFrom || !links.data || !designWorkspace) return;
+    setAskedFrom(null);
+    window.history.replaceState(null, "", window.location.pathname);
+    const link = links.data.data.find((l) => l.status === "accepted" && l.source?.run_id === askedFrom);
+    if (canWrite) newRun(link?.id);
+  }, [askedFrom, links.data, designWorkspace]);
   const [comparing, setComparing] = useState(false);
   const [assigning, setAssigning] = useState<{ key: string; text: string } | null>(null);
   const [designFilter, setDesignFilter] = useState<DesignFilter>("all");

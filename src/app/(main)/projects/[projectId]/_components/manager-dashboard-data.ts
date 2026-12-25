@@ -87,8 +87,7 @@ function fromStageRun(
     detail: run.reason ? run.reason : run.title,
     stage,
     datasetVersion: dataset?.dataset_name ? `${dataset.dataset_name} v${dataset.number}` : null,
-    // A Design run has no page of its own: its designs are on the stage page.
-    href: kind === "design" ? listHref : stageRunUrl(projectRefOf(projectId), run),
+    href: stageRunUrl(projectRefOf(projectId), run),
     listHref,
     kind,
   };

@@ -1158,7 +1158,15 @@ export function StageHub({
     queryKey: ["stage-history", project.id],
     queryFn: ({ signal }) => stageRuns.history(project.id, signal),
   });
-  const [creating, setCreating] = useState(false);
+  // `?new=1` opens the new run at once, with `dataset` or the source run (`from`) already chosen
+  const [preset, setPreset] = useState(() =>
+    params.get("new") === "1" ? { datasetId: params.get("dataset"), sourceRunId: params.get("from") } : null,
+  );
+  const [creating, setCreating] = useState(preset !== null && kind !== "execution");
+  useEffect(() => {
+    // asked for once: going back or loading the page again does not open it a second time
+    if (preset) window.history.replaceState(null, "", window.location.pathname);
+  }, [preset]);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<RunFilter>("all");
   const [page, setPage] = useState(1);
@@ -1844,14 +1852,19 @@ export function StageHub({
         </TabsContent>
       </Tabs>
 
-      {workspace && creating && (
+      {workspace && creating && canWrite && (
         <StartRunDialog
           project={project}
           userId={userId}
           canWrite={canWrite}
           workspace={workspace}
           open={creating}
-          onOpenChange={setCreating}
+          initialDatasetId={preset?.datasetId}
+          initialSourceRunId={preset?.sourceRunId}
+          onOpenChange={(open) => {
+            setCreating(open);
+            if (!open) setPreset(null);
+          }}
           onStarted={handleStarted}
         />
       )}

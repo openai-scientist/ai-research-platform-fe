@@ -49,6 +49,7 @@ export function WorkspaceShell({
           userId={userId}
           workspace={workspace}
           homeWorkspace={workspace}
+          runId={run.id}
           runLabel={`Run ${runTag}`}
           runTitle={run.title}
           runStatus={run.status}

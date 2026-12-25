@@ -47,7 +47,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useWorkspaceSchemaQuery } from "@/hooks/use-data-studio";
-import { useInfiniteDatasets, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
+import { useDatasetDetailQuery, useInfiniteDatasets, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
+import { useProjectDocumentsQuery } from "@/hooks/use-project-files-query";
 import { invalidateWorkspaceConfig } from "@/hooks/use-workspace-configuration";
 import { dswHandoff } from "@/lib/api/services/dsw";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
@@ -64,7 +65,7 @@ import { type RunPreview, type RunSplit, type RunStart, type StageRun, stageRuns
 import { workspaceConfigurationApi } from "@/lib/api/services/workspace-configuration";
 import { versionColumnCount } from "@/lib/dataset-version-size";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { stageUrl, withStageQuery } from "@/lib/projects/project-url";
+import { projectUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./data-studio/add-data-dialog";
@@ -314,6 +315,8 @@ export function StartRunDialog({
   canWrite,
   workspace,
   open,
+  initialDatasetId,
+  initialSourceRunId,
   onOpenChange,
   onStarted,
 }: {
@@ -322,6 +325,10 @@ export function StartRunDialog({
   canWrite: boolean;
   workspace: ProjectWorkspace;
   open: boolean;
+  /** The dataset to have chosen when the dialog opens. */
+  initialDatasetId?: string | null;
+  /** The run whose accepted handoff to have chosen when the dialog opens. */
+  initialSourceRunId?: string | null;
   onOpenChange: (open: boolean) => void;
   onStarted: (run: WorkspaceRunRecord) => void;
 }) {
@@ -515,13 +522,14 @@ export function StartRunDialog({
     [linksQuery.data?.data, workspace.id],
   );
 
-  // The first accepted Data Card is picked for the researcher.
+  // The Data Card asked for, else the newest accepted one, is picked for the researcher.
   useEffect(() => {
     if (!isQuestion || linksQuery.isPending) return;
     if (acceptedDataLinks.length >= 1 && !selectedLinkId) {
-      setSelectedLinkId(acceptedDataLinks[0].id);
+      const asked = acceptedDataLinks.find((link) => link.source?.run_id === initialSourceRunId);
+      setSelectedLinkId((asked ?? acceptedDataLinks[0]).id);
     }
-  }, [acceptedDataLinks, isQuestion, linksQuery.isPending, selectedLinkId]);
+  }, [acceptedDataLinks, initialSourceRunId, isQuestion, linksQuery.isPending, selectedLinkId]);
 
   const schema = useWorkspaceSchemaQuery(
     projectId,
@@ -631,6 +639,16 @@ export function StartRunDialog({
       setTitle(name);
     }
   };
+
+  const documentCount = useProjectDocumentsQuery(projectId, open && isQuestion).data?.length ?? 0;
+  const asked = useDatasetDetailQuery(projectId, initialDatasetId ?? "", { enabled: open && isData }).data?.data;
+  const askedTaken = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: chosen once, when the dataset is known
+  useEffect(() => {
+    if (!asked || askedTaken.current) return;
+    askedTaken.current = true;
+    if (!datasetId) handleSelectDataset(asked.id, asked.name);
+  }, [asked]);
 
   const handleDataImported = (selection: LoadWorkspaceSelection) => {
     setAddDataTab(null);
@@ -1867,6 +1885,19 @@ export function StartRunDialog({
                           </div>
                         )}
                       </Field>
+                      {documentCount > 0 && (
+                        <p className="text-muted-foreground text-xs leading-relaxed">
+                          The agent can also read the {documentCount === 1 ? "document" : `${documentCount} documents`}{" "}
+                          in this project's{" "}
+                          <Link
+                            href={projectUrl(projectRefOf(projectId), "/files")}
+                            className="text-foreground underline underline-offset-4"
+                          >
+                            Documents
+                          </Link>
+                          .
+                        </p>
+                      )}
                     </FieldGroup>
                   </fieldset>
                 )}

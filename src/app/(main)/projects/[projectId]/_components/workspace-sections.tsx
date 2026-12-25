@@ -21,7 +21,9 @@ export const WORKSPACE_SECTIONS: Record<
   },
   files: {
     title: "Documents",
-    description: "Share reference documents with this project: PDF, Word, text, Markdown, CSV or Excel.",
+    description:
+      "Share reference documents with this project: PDF, Word, text, Markdown, CSV or Excel. " +
+      "Explore answers questions from them, and the Hypothesis agent can read the PDF, Word and text files.",
     readOnlyDescription: "Preview and download the reference documents shared with this project.",
   },
   activity: {

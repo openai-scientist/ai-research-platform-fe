@@ -2,10 +2,10 @@ import { notFound, redirect } from "next/navigation";
 
 import { getProjectAccess } from "@/lib/auth/project-access";
 import { AddressScopeProvider } from "@/lib/projects/address-scope";
-import { stageUrl } from "@/lib/projects/project-url";
+import { designUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
 import { getAuthenticatedUser } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
-import { findRunByNumber } from "@/server/run-address";
+import { findRunByNumber, getRunDesigns } from "@/server/run-address";
 
 import { WorkspaceStudio } from "../workspaces/_components/workspace-studio";
 
@@ -24,8 +24,19 @@ export async function StageRunPage({
   if (!getProjectAccess(project.my_role, project.status).canRead) redirect("/projects");
   const run = await findRunByNumber(project.id, kind, number);
   if (!run) notFound();
-  // what a Design run holds is its designs, listed on the stage page
-  if (kind === "design") redirect(stageUrl(project, "design"));
+  // a Design run is read in its designs: the locked one, else the first made
+  if (kind === "design") {
+    const designs = await getRunDesigns(project.id, run.workspace.id, run.id);
+    const opened = designs.find((design) => design.locked_hash) ?? designs[0];
+    redirect(
+      opened
+        ? designUrl(project, opened.id, run.id)
+        : withStageQuery(stageUrl(project, "design"), {
+            tab: "runs",
+            find: `Run #${String(run.number).padStart(3, "0")}`,
+          }),
+    );
+  }
 
   return (
     <AddressScopeProvider projectId={project.id} workspaceId={run.workspace.id} runId={run.id}>

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { MessageCircleQuestionMark, RotateCcw, Upload } from "lucide-react";
+import { BookOpenText, MessageCircleQuestionMark, RotateCcw, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
@@ -56,6 +56,9 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
     : null;
   const spendingUsage = spending.isError ? null : spending.data?.data;
 
+  // before an experiment ran, the report has no result to read
+  const tested = history.data?.data.some((run) => run.workspace.kind === "execution") ?? false;
+
   // The heading and actions need only the project, so they show while the runs load.
   const header = (
     <div className="flex flex-col items-start justify-between gap-4 lg:flex-row lg:items-end">
@@ -69,6 +72,14 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
         </p>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {tested && (
+          <Button asChild variant="outline">
+            <Link prefetch={false} href={`${baseUrl}/report`}>
+              <BookOpenText data-icon="inline-start" />
+              Read the report
+            </Link>
+          </Button>
+        )}
         {canWrite && (
           <Button asChild variant="outline">
             <Link prefetch={false} href={`${baseUrl}/datasets#upload-dataset`}>
