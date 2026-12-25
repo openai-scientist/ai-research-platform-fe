@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { HandoverRow, ResearchReport } from "@/lib/api/services/fetch-research";
-import type { StageRun } from "@/lib/api/services/stage-runs";
 
-import { changes, limitsByTheme, once, openStages, say, stageUse } from "./report-model";
+import { changes, limitsByTheme, once, say, stageUse } from "./report-model";
 
 describe("the words of the report", () => {
   it("leaves out codes and names of fields", () => {
@@ -68,17 +67,9 @@ describe("between two stages", () => {
 });
 
 describe("the stages", () => {
-  it("does not call a stage done while its newest run is open", () => {
-    const run = (kind: string, started_at: string, finished_at: string | null) =>
-      ({ workspace: { id: kind, kind, name: kind }, started_at, finished_at }) as unknown as StageRun;
-    const open = openStages([
-      run("data", "2026-12-25T01:00:00Z", null),
-      run("execution", "2026-12-24T01:00:00Z", null),
-      run("execution", "2026-12-24T09:00:00Z", "2026-12-24T10:00:00Z"),
-    ]);
-    expect([...open]).toEqual(["data"]);
-    expect(stageUse("data", "exploration", open.has("data"))?.label).toBe("In progress");
-    expect(stageUse("execution", "exploration", open.has("execution"))?.label).toBe("Lead, not proof");
+  it("says what a stage is worth, or that it is still open", () => {
+    expect(stageUse("data", "exploration", true)?.label).toBe("In progress");
+    expect(stageUse("execution", "exploration", false)?.label).toBe("Lead, not proof");
   });
 });
 

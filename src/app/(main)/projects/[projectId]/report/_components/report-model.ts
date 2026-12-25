@@ -1,6 +1,5 @@
 import type { HandoverRow, ReportSection, ResearchReport } from "@/lib/api/services/fetch-research";
 import type { WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
-import type { StageRun } from "@/lib/api/services/stage-runs";
 
 import { limitText } from "../../_components/execution/evidence";
 import { itemText } from "../../_components/execution/execution-model";
@@ -189,17 +188,6 @@ const USES: Record<string, { label: string; tone: ChipTone }> = {
   exploration: { label: "Lead, not proof", tone: "amber" },
   confirmation: { label: "Confirmed test", tone: "emerald" },
 };
-
-/** The kinds whose newest run is still open: what they made so far is not their last word. */
-export function openStages(runs: readonly StageRun[]): ReadonlySet<string> {
-  const newest = new Map<string, StageRun>();
-  for (const run of runs) {
-    const kind = run.workspace.kind ?? "data";
-    const known = newest.get(kind);
-    if (!known || (run.started_at ?? "") > (known.started_at ?? "")) newest.set(kind, run);
-  }
-  return new Set([...newest].filter(([, run]) => !run.finished_at).map(([kind]) => kind));
-}
 
 export function stageUse(
   kind: WorkspaceKind,

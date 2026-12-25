@@ -6,7 +6,7 @@ import { getProjectAccess } from "@/lib/auth/project-access";
 import { getAuthenticatedUser } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 
-import { ResearchReportPage } from "./_components/research-report-page";
+import { StudiesPage } from "./_components/studies-page";
 
 export const metadata: Metadata = { title: "Research report" };
 
@@ -18,5 +18,5 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
   if (!project) notFound();
   if (!getProjectAccess(project.my_role, project.status).canRead) redirect("/projects");
 
-  return <ResearchReportPage project={project} />;
+  return <StudiesPage project={project} userId={user.id} />;
 }

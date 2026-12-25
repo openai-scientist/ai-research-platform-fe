@@ -133,7 +133,7 @@ export function IntervalPlot({
         })}
       </div>
 
-      <div className="flex items-center justify-between border-border/60 border-t pt-2 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center border-border/60 border-t pt-2 font-mono text-[10.5px] text-muted-foreground tabular-nums">
         <span>
           −{axisEdge}
           {higherIsBetter === false && (
@@ -142,7 +142,7 @@ export function IntervalPlot({
           {higherIsBetter === true && <span className="ml-1.5 font-sans text-rose-700 dark:text-rose-300">Lower</span>}
         </span>
         <span className="font-semibold text-foreground/75">0</span>
-        <span>
+        <span className="text-right">
           {higherIsBetter === true && (
             <span className="mr-1.5 font-sans text-teal-700 dark:text-teal-300">Higher (better)</span>
           )}

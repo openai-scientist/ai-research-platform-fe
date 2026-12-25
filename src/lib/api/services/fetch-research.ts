@@ -80,18 +80,68 @@ export interface ResearchReport {
   report: { sections: Record<"introduction" | "methods" | "results" | "discussion", ReportSection[]> };
 }
 
+/** A run as the list of studies names it. */
+export interface StudyRun {
+  id: string;
+  number: number;
+  title: string | null;
+  status: string;
+  started_at: string;
+  started_by: string | null;
+  finished_at: string | null;
+  workspace: { id: string; kind: WorkspaceKind; name: string | null; primary?: boolean };
+}
+
+/** One way the question was tested: a design, and its run of Execution when it has one. */
+export interface StudyLine {
+  id: string;
+  design: StudyRun;
+  execution: StudyRun | null;
+}
+
+export interface Study {
+  id: string;
+  /** The question as it was handed on; null before that. */
+  question: string | null;
+  data: StudyRun | null;
+  /** Null when the study starts from a design made without a question of the project. */
+  hypothesis: StudyRun | null;
+  /** The one to read first in front. */
+  lines: StudyLine[];
+  last_started_at: string;
+}
+
+export interface Studies {
+  /** The newest first. */
+  studies: Study[];
+  /** Data runs no question was asked of yet. */
+  unused_data: StudyRun[];
+}
+
+/** Which study to read, and which of its lines (the first when left out). */
+export interface StudyChoice {
+  study: string;
+  line?: string;
+}
+
 const path = (projectId: string) => `${projectPath(projectId)}/research`;
 
 export const fetchResearch = {
+  studies: async (projectId: string, signal?: AbortSignal) =>
+    (await apiService.get<ApiResult<Studies>>(`${path(projectId)}/studies`, undefined, { signal })).data.data,
   /** The server may read the four stages for up to 45 seconds. */
-  read: async (projectId: string, signal?: AbortSignal) =>
-    (await apiService.get<ApiResult<ResearchReport>>(path(projectId), undefined, { signal, timeout: 90_000 })).data
+  read: async (projectId: string, choice: StudyChoice, signal?: AbortSignal) =>
+    (await apiService.get<ApiResult<ResearchReport>>(path(projectId), { ...choice }, { signal, timeout: 90_000 })).data
       .data,
-  file: async (projectId: string, name: string) =>
+  file: async (projectId: string, choice: StudyChoice, name: string) =>
     (
-      await apiService.get<Blob>(`${path(projectId)}/files/${encodeURIComponent(name)}`, undefined, {
-        responseType: "blob",
-        timeout: 120_000,
-      })
+      await apiService.get<Blob>(
+        `${path(projectId)}/files/${encodeURIComponent(name)}`,
+        { ...choice },
+        {
+          responseType: "blob",
+          timeout: 120_000,
+        },
+      )
     ).data,
 };

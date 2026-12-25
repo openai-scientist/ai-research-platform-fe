@@ -13,7 +13,10 @@ import { type Now, whatNow } from "./execution-model";
 const REFRESH = 30_000;
 
 /** Where each open run of Execution stands, read as the studio reads it, so a list never says otherwise. */
-export function useOpenExecutions(projectId: string, runs: readonly StageRun[]) {
+export function useOpenExecutions<Run extends Pick<StageRun, "id" | "status" | "workspace">>(
+  projectId: string,
+  runs: readonly Run[],
+) {
   const open = runs.filter((run) => run.workspace.kind === "execution" && run.status === "running");
   const queries = useQueries({
     queries: open.flatMap((run) => {
@@ -42,7 +45,7 @@ export function useOpenExecutions(projectId: string, runs: readonly StageRun[]) 
     }),
   });
 
-  const found = open.map((run, index): { run: StageRun; now: Now | null } => {
+  const found = open.map((run, index): { run: Run; now: Now | null } => {
     const [state, phases, sessions] = queries.slice(index * 3, index * 3 + 3);
     if (!state?.data) return { run, now: null };
     return {
