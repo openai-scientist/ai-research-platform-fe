@@ -6,18 +6,23 @@ import { ArrowRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useExploreSourcesQuery } from "@/hooks/use-explore";
+import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import type { ExploreStep } from "@/lib/api/services/fetch-explore";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { stageUrl, withStageQuery } from "@/lib/projects/project-url";
+import { ProjectStatus } from "@/types/enums";
 
 import { findingParam } from "./explore-finding";
 
 /** From an answer to research: a data run that prepares its dataset, or a hypothesis run that tests it. */
 export function FindingActions({ projectId, step }: { projectId: string; step: ExploreStep }) {
   const sources = useExploreSourcesQuery(projectId);
+  const project = useProjectDetailQuery(projectId).data?.data;
   const versionId = step.tables?.[0]?.dataset_version_id;
   const dataset = sources.data?.find((source) => source.version_id === versionId)?.dataset_id;
   if (step.kind !== "answer" || step.status !== "ok" || !versionId) return null;
+  // a completed project starts no new run
+  if (project?.status === ProjectStatus.Completed) return null;
 
   const href = (stage: "data" | "question") =>
     withStageQuery(stageUrl(projectRefOf(projectId), stage), { new: "1", dataset, finding: findingParam(step) });

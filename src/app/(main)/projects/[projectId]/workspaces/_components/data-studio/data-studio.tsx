@@ -801,6 +801,10 @@ export function DataStudio({
     agentWorking: turnRunning || agent.busyAction || agent.isReplaying,
     deferredMoves: agent.timeline.deferredMoves,
     returnReason: agent.timeline.phaseEnteredKey === activePhaseKey ? agent.timeline.returnReason : null,
+    stopReason:
+      dswPauseExplanation && ["failed", "interrupted", "budget"].includes(dswPauseExplanation.kind)
+        ? `${dswPauseExplanation.title}. ${dswPauseExplanation.reason}`
+        : null,
     progress: dswProgress.data ?? EMPTY_PROGRESS_FALLBACK,
     onRequestDefinitions:
       !composerReason && canWrite && !openAsk && !turnRunning && !agent.busyAction

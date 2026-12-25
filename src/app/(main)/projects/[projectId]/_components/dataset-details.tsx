@@ -77,7 +77,7 @@ import {
 import { versionColumnCount } from "@/lib/dataset-version-size";
 import { displayDatasetName } from "@/lib/display-filename";
 import { projectUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
-import { ProjectRole } from "@/types/enums";
+import { ProjectRole, ProjectStatus } from "@/types/enums";
 
 import { resolveDatasetExploreAction, resolveVersionExploreAction } from "../explore/_components/explore-url";
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
@@ -358,7 +358,7 @@ export function DatasetDetails({
                 </h1>
               </div>
               <div className="flex max-w-full flex-wrap items-center gap-2">
-                {resolvedLatest && canWrite && (
+                {resolvedLatest && canWrite && project.status !== ProjectStatus.Completed && (
                   <Button asChild>
                     <Link
                       prefetch={false}

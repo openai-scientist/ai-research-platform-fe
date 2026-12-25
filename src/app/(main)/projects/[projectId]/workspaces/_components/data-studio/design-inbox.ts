@@ -1,8 +1,34 @@
-import type { DesignReview } from "@/lib/api/services/fetch-design";
+import type { Assignment, DesignReview } from "@/lib/api/services/fetch-design";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { designUrl } from "@/lib/projects/project-url";
 
 import type { InboxItem } from "./use-project-inbox";
+
+/** A question a member was given to design, until they submit a design of it. */
+export function assignedInboxItem(
+  projectId: string,
+  workspaceId: string,
+  given: Assignment,
+  userId: string | null,
+): InboxItem | null {
+  if (!given.open || !given.design_id) return null;
+  const mine = userId !== null && given.assignee_user_id === userId;
+  return {
+    id: `assigned:${given.question_key}`,
+    kind: "design",
+    workspaceId,
+    workspaceName: "Design",
+    workspaceKind: "design",
+    runId: given.run_id ?? "",
+    runTag: "",
+    title: "Design a question",
+    detail: `${given.question ?? "A research question"}${given.due ? ` · due ${given.due}` : ""}`,
+    statusLabel: mine ? "Assigned to you" : "Assigned",
+    href: designUrl(projectRefOf(projectId), given.design_id, given.run_id),
+    state: "pending",
+    mine,
+  };
+}
 
 /** What a submitted design asks of this person, as a row of Needs you; null when nothing is left to say. */
 export function designInboxItem(

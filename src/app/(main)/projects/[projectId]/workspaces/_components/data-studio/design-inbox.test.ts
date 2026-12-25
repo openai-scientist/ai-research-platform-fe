@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { DesignReview } from "@/lib/api/services/fetch-design";
+import type { Assignment, DesignReview } from "@/lib/api/services/fetch-design";
 
-import { designInboxItem } from "./design-inbox";
+import { assignedInboxItem, designInboxItem } from "./design-inbox";
 
 const review = (extra: Partial<DesignReview>): DesignReview => ({
   id: "d1",
@@ -19,6 +19,34 @@ const review = (extra: Partial<DesignReview>): DesignReview => ({
   ...extra,
 });
 const item = (extra: Partial<DesignReview>, who: string | null) => designInboxItem("p", "w", review(extra), who);
+
+describe("a question given to a member", () => {
+  const given: Assignment = {
+    question_key: "q:1",
+    assignee_user_id: "ana",
+    due: "2027-01-05",
+    by: "pm",
+    seq: 4,
+    question: "Does sleep help?",
+    design_id: "d1",
+    run_id: "r1",
+    open: true,
+  };
+
+  it("waits for that member until they submit a design of it", () => {
+    expect(assignedInboxItem("p", "w", given, "ana")).toMatchObject({
+      title: "Design a question",
+      detail: "Does sleep help? · due 2027-01-05",
+      statusLabel: "Assigned to you",
+      state: "pending",
+      mine: true,
+      href: "/projects/p/design/d1?runId=r1",
+    });
+    expect(assignedInboxItem("p", "w", given, "pm")).toMatchObject({ statusLabel: "Assigned", mine: false });
+    expect(assignedInboxItem("p", "w", { ...given, open: false }, "ana")).toBeNull();
+    expect(assignedInboxItem("p", "w", { ...given, design_id: null }, "ana")).toBeNull();
+  });
+});
 
 describe("designs in Needs you", () => {
   it("asks who can approve a submitted design, and only shows it to the others", () => {

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { useApiQuery } from "@/hooks/use-api";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
+import { useMembersQuery } from "@/hooks/use-members-query";
 import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import { workspaceKeys } from "@/lib/api/query-keys";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
@@ -21,12 +22,15 @@ import { ProjectStatusBadge } from "../../_components/project-status-badge";
 import { useProjectInbox } from "../workspaces/_components/data-studio/use-project-inbox";
 import { ExperimentActivityCard } from "./experiment-activity-card";
 import { GettingStartedCard } from "./getting-started-card";
-import { toManagerDashboard } from "./manager-dashboard-data";
+import { toManagerDashboard, waitingRuns } from "./manager-dashboard-data";
 import { ProjectKpiStrip } from "./project-kpi-strip";
 import { RecentActivityCard } from "./recent-activity-card";
 import { RecentExperimentsCard, WarningsCard } from "./research-highlights";
 import { ResearchLoopCard } from "./research-loop-card";
+import { starterName } from "./run-starter-name";
 import { OverviewBodySkeleton } from "./workspace-skeletons";
+
+const MEMBERS = { limit: 100, status: "active" } as const;
 
 export function ProjectOverview({ project: initialProject }: { readonly project: ProjectItem }) {
   const projectQuery = useProjectDetailQuery(initialProject.id);
@@ -35,6 +39,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
   );
   const inbox = useProjectInbox(initialProject.id);
   const datasets = useDatasetsQuery(initialProject.id, { limit: 100 }, { silentErrorCodes: ["DATASET_ACCESS_DENIED"] });
+  const members = useMembersQuery(initialProject.id, MEMBERS);
   const project = projectQuery.data?.data ?? initialProject;
   const access = getProjectAccess(project.my_role, project.status);
   // Spending is a project manager's; asking for it as another member only fails.
@@ -98,7 +103,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
         )}
         {completed && access.canAccessSettings && (
           <Button asChild>
-            <Link prefetch={false} href={`${baseUrl}/settings?tab=danger`}>
+            <Link prefetch={false} href={`${baseUrl}/settings`}>
               <RotateCcw data-icon="inline-start" />
               Reopen project
             </Link>
@@ -133,24 +138,11 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
       </div>
     );
   }
+  const nameOf = (id: string | null | undefined) =>
+    starterName({ starterId: id, currentUserId: undefined, members: members.data?.data, complete: false });
   const dashboard = toManagerDashboard(project, {
     runs: history.data.data,
-    waitingRunIds: new Set(
-      inbox.items
-        // a design to approve or to revise holds its run up like a question of the agent does
-        .filter(
-          (item) => item.mine && (item.kind === "decision" || (item.kind === "design" && item.state === "pending")),
-        )
-        .map((item) => item.runId),
-    ),
-    pausedRunIds: new Set(inbox.pausedRuns.filter((run) => run.mine).map((run) => run.id)),
-    statusLabels: new Map(
-      inbox.items.flatMap((item) =>
-        item.kind === "decision" && item.workspaceKind === "execution" && item.statusLabel
-          ? [[item.runId, item.statusLabel] as const]
-          : [],
-      ),
-    ),
+    waiting: waitingRuns(inbox.items, history.data.data, nameOf),
   });
   const runsHref = dashboard.runsHref ?? stageUrl(project, "question");
 

@@ -61,6 +61,28 @@ describe("notification content", () => {
     expect(getNotificationContent(placed).href).toBe("/projects/p/workspaces/w?runId=r");
   });
 
+  it.each([
+    ["asks: Hours: help", "Your run “Hours: help” in Study asks you a question.", "&decision=1"],
+    ["paused: Hours", "Your run “Hours” in Study stopped and waits for you.", ""],
+    ["failed: Hours", "Your run “Hours” in Study broke off before it was done and waits for you.", ""],
+  ])("says why a run waits and opens it: %s", (note, text, query) => {
+    const placed = { ...notice(NotificationKind.RunAwaitingReview, note), workspace_id: "w", subject_id: "r" };
+    expect(getNotificationContent(placed)).toMatchObject({ text, href: `/projects/p/workspaces/w?runId=r${query}` });
+  });
+
+  it("says who ended a run and how", () => {
+    const text = (note: string) => getNotificationContent(notice(NotificationKind.RunFinished, note)).text;
+    expect(text("stopped: Hours")).toBe("Ada stopped your run “Hours” in Study.");
+    expect(text("failed: Hours")).toBe("Ada closed your run “Hours” in Study as failed.");
+  });
+
+  it("names the question a member was given", () => {
+    expect(getNotificationContent(notice(NotificationKind.DesignAssigned, "Does sleep help?"))).toMatchObject({
+      text: "Ada gave you a question to design in Study: Does sleep help?",
+      href: "/projects/p/needs-you",
+    });
+  });
+
   it("says who asks for more tokens and why", () => {
     expect(getNotificationContent(notice(NotificationKind.TokensRequested, "Two designs left"))).toMatchObject({
       text: "Ada asks for more tokens in Study: Two designs left",

@@ -37,6 +37,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { WorkspaceStreamStatus } from "@/lib/api/services/dsw";
+import { getInitials } from "@/lib/utils";
 
 import { ChatUserBubble } from "../../../_components/chat-primitives";
 import { DraftAnswerText } from "../../../explore/_components/explore-live-activity";
@@ -288,6 +289,9 @@ function StudioRoster({
   agentStatus?: string;
   idle: string;
 }) {
+  const { own, starter } = useRunAnswerGate();
+  // what a person did in the run was done by who started it
+  const person = own ? null : (starter ?? "Who started this run");
   return (
     <div className="flex flex-col gap-1.5">
       <p className="px-1 font-medium text-[11px] text-muted-foreground">Team status</p>
@@ -302,7 +306,7 @@ function StudioRoster({
           let line = last?.text ?? (role === "you" ? "No decision pending" : idle);
           if (role === "agent" && agentStatus) line = agentStatus;
           if (isAgentWorking) line = action;
-          if (isYouTurn) line = "Waiting for your review.";
+          if (isYouTurn) line = own ? "Waiting for your review." : "A decision is open.";
           const isCriticWorking = isAgentWorking && role === "critic";
           return (
             <li
@@ -345,13 +349,13 @@ function StudioRoster({
                     meta.badge,
                   )}
                 >
-                  {meta.initials}
+                  {role === "you" && person ? getInitials(person) : meta.initials}
                 </span>
               </span>
               <span className="min-w-0">
                 <span className="flex items-center justify-between gap-2">
                   <span className={cn("truncate font-medium text-[13px]", on ? meta.nameClass : "text-foreground")}>
-                    {meta.name}
+                    {role === "you" && person ? person : meta.name}
                   </span>
                   {isAgentWorking && (
                     <span
@@ -1017,7 +1021,7 @@ export function WorkspaceTimeline({
     if (studioPhase === "checking") return "Checking the dataset…";
     if (studioPhase === "empty") return "Choose a dataset to begin.";
     if (!canStart) return "Ready for the next task.";
-    if (!canWrite) return "A project writer can start the agent.";
+    if (!canWrite) return "Only who started this run and the Project Managers can start the agent.";
     return readyCopy?.description ?? "Start the agent to work through this workspace.";
   }
   const shownResult = allPhasesDone && !runTerminalStatus && !hasOpenDockDecision && !isWorking ? runResult : null;
@@ -1308,7 +1312,9 @@ export function WorkspaceTimeline({
                             <span className="size-1.5 shrink-0 rounded-full bg-sky-400" aria-hidden="true" />
                           )}
                           <span className="truncate">
-                            {(isWorking || criticRunning) && !hasOpenDockDecision ? "Current step" : "Next for you"}
+                            {!gate.own || ((isWorking || criticRunning) && !hasOpenDockDecision)
+                              ? "Current step"
+                              : "Next for you"}
                             {nextLabel !== currentStep && currentStep && " · " + currentStep}
                           </span>
                         </span>
@@ -1581,7 +1587,9 @@ export function WorkspaceTimeline({
                           {readyCopy?.cta ?? "Start the data agent"}
                         </Button>
                       ) : (
-                        <p className="text-[11.5px] text-muted-foreground">A project writer can start the agent.</p>
+                        <p className="text-[11.5px] text-muted-foreground">
+                          Only who started this run and the Project Managers can start the agent.
+                        </p>
                       )}
                       {exploreHref && (
                         <a href={exploreHref} className="text-xs underline underline-offset-4">

@@ -7,14 +7,15 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { designKeys } from "@/lib/api/query-keys";
 import { dswAgentChat } from "@/lib/api/services/dsw";
 import { fetchDesign } from "@/lib/api/services/fetch-design";
-import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
+import { stageRuns } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { stageRunUrl, stageUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
+import { designUrl, stageRunUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
+import { waitingLabel } from "@/lib/runs/waiting-label";
 import { ApiError } from "@/types/api";
 
 import { openRunState } from "../../../_components/execution/execution-model";
 import { useOpenExecutions } from "../../../_components/execution/use-open-executions";
-import { designInboxItem } from "./design-inbox";
+import { assignedInboxItem, designInboxItem } from "./design-inbox";
 import { HANDOFF_STATE, isMyLink, isOpenLink, isOwnOrUnknown } from "./handoff-link";
 import { useHandoffViewer, useProjectLinks } from "./use-handoffs";
 
@@ -49,17 +50,10 @@ export interface InboxItem {
   state: "open" | "pending" | "approved" | "rejected";
   /** Waits on this person (resolved: they took part). The "Mine" view and every counter use it. */
   mine: boolean;
-}
-
-/** A run that is still open while its agent neither works nor waits for an answer: a person continues it. */
-export interface PausedRun {
-  id: string;
-  tag: string;
-  stage: string;
-  title: string;
-  startedAt: string | null;
-  href: string;
-  mine: boolean;
+  /** Who started the run a decision is about. */
+  startedBy?: string | null;
+  /** The agent stopped without a question: a person continues the run. */
+  stopped?: boolean;
 }
 
 function asIsoString(value: unknown): string | null {
@@ -144,25 +138,23 @@ export function useProjectInbox(projectId: string) {
     })),
   });
 
+  // The questions a Project Manager gave a member to design.
+  const assignments = useQueries({
+    queries: designWorkspaces.map((workspaceId) => ({
+      queryKey: designKeys.assignments(projectId, workspaceId),
+      queryFn: ({ signal }: { signal: AbortSignal }) => fetchDesign.assignments(projectId, workspaceId, signal),
+      refetchInterval: 30000,
+    })),
+  });
+
   const items: InboxItem[] = [];
-  const pausedRuns: PausedRun[] = [];
   runs.forEach((run, index) => {
     const working = sessions[index]?.data?.filter((session) => session.role !== "tutor" && session.role !== "critic");
-    if (working?.every((session) => session.status !== "running" && session.status !== "waiting_approval")) {
-      pausedRuns.push({
-        id: run.id,
-        tag: `#${String(run.number).padStart(3, "0")}`,
-        stage: run.workspace.kind === "question" ? "Hypothesis" : "Data",
-        title: run.title || "Untitled run",
-        startedAt: run.started_at ?? null,
-        href: stageRunUrl(projectRefOf(projectId), run),
-        mine: isOwnOrUnknown(run.started_by, viewer),
-      });
-    }
-    const waiting = sessions[index]?.data?.some(
-      (session) => session.role !== "tutor" && session.role !== "critic" && session.status === "waiting_approval",
-    );
-    if (!waiting) return;
+    const asks = Boolean(working?.some((session) => session.status === "waiting_approval"));
+    const stopped = !asks && Boolean(working?.every((session) => session.status !== "running"));
+    if (!asks && !stopped) return;
+    const mine = isOwnOrUnknown(run.started_by, viewer);
+    const href = stageRunUrl(projectRefOf(projectId), run);
     const runTag = `#${String(run.number).padStart(3, "0")}`;
     const workspaceKind = normalizeWorkspaceKind(run.workspace.kind);
     const workspaceName = run.workspace.name ?? (workspaceKind === "question" ? "Hypothesis" : "Data");
@@ -174,13 +166,15 @@ export function useProjectInbox(projectId: string) {
       workspaceKind,
       runId: run.id,
       runTag,
-      title: run.title || "Run needs your decision",
-      detail: `Agent is waiting for your input on ${runTag}`,
-      statusLabel: "Needs decision",
+      title: run.title || "Untitled run",
+      detail: stopped ? "The agent stopped. Someone has to continue the run." : "The agent asks a question.",
+      statusLabel: waitingLabel(mine),
       updatedAt: run.started_at ?? null,
-      href: withStageQuery(stageRunUrl(projectRefOf(projectId), run), { decision: "1" }),
+      href: asks ? withStageQuery(href, { decision: "1" }) : href,
       state: "open",
-      mine: isOwnOrUnknown(run.started_by, viewer),
+      mine,
+      startedBy: run.started_by,
+      stopped,
     });
   });
 
@@ -205,6 +199,8 @@ export function useProjectInbox(projectId: string) {
       href: stageRunUrl(projectRefOf(projectId), run),
       state: "open",
       mine,
+      startedBy: run.started_by,
+      stopped: true,
     });
   }
 
@@ -288,6 +284,10 @@ export function useProjectInbox(projectId: string) {
   }
 
   designWorkspaces.forEach((workspaceId, index) => {
+    for (const given of assignments[index]?.data ?? []) {
+      const item = assignedInboxItem(projectId, workspaceId, given, viewer.userId);
+      if (item) items.push(item);
+    }
     for (const review of reviews[index]?.data ?? []) {
       const item = designInboxItem(projectId, workspaceId, review, viewer.userId);
       if (item) items.push(item);
@@ -299,27 +299,26 @@ export function useProjectInbox(projectId: string) {
       history.refetch(),
       links.refetch(),
       executions.refetch(),
-      ...[...sessions, ...reviews].map((q) => q.refetch()),
+      ...[...sessions, ...reviews, ...assignments].map((q) => q.refetch()),
     ]);
-  }, [history, links, executions, sessions, reviews]);
+  }, [history, links, executions, sessions, reviews, assignments]);
 
-  const isError = history.isError || links.isError || reviews.some((query) => query.isError);
+  const isError = history.isError || links.isError || [...reviews, ...assignments].some((query) => query.isError);
+  const waitingRuns = new Set(items.filter((item) => item.kind === "decision").map((item) => item.runId));
   return {
     items,
     /** What waits on this person; the sidebar counts it. */
     open: items.filter((item) => item.mine && (item.state === "open" || item.state === "pending")),
-    pausedRuns,
-    /** Open runs whose agent is working or waits for an answer. */
+    /** Open runs whose agent is working. */
     activeRunsCount:
-      runs.length -
-      pausedRuns.length +
+      runs.filter((run) => !waitingRuns.has(run.id)).length +
       executions.runs.filter(({ now }) => now !== null && !openRunState(now).yours).length,
     isPending:
       viewer.isPending ||
       history.isPending ||
       links.isPending ||
       executions.isPending ||
-      [...sessions, ...reviews].some((query) => query.isPending),
+      [...sessions, ...reviews, ...assignments].some((query) => query.isPending),
     isFetching: history.isFetching || links.isFetching || [...sessions, ...reviews].some((query) => query.isFetching),
     isError,
     refetch,

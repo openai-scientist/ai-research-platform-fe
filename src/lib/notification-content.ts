@@ -14,7 +14,7 @@ import {
 
 import type { NotificationItem } from "@/lib/api/services/fetch-notifications";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { projectUrl, runUrl } from "@/lib/projects/project-url";
+import { projectUrl, runUrl, withStageQuery } from "@/lib/projects/project-url";
 import { NotificationKind } from "@/types/enums";
 
 /** The note reads "approved", "changes requested: why" or "rejected: why". */
@@ -29,6 +29,25 @@ function handoffDecision(note: string | null | undefined) {
   return rest.length ? `${outcome}: ${rest.join(": ")}` : `${outcome}.`;
 }
 
+/** Why a run waits: the note reads "asks: title", "paused: title" or "failed: title". */
+const RUN_WAITS: Record<string, string> = {
+  asks: "asks you a question",
+  paused: "stopped and waits for you",
+  failed: "broke off before it was done and waits for you",
+};
+const RUN_ENDS: Record<string, string> = {
+  completed: "finished",
+  failed: "closed",
+  stopped: "stopped",
+  abandoned: "closed",
+};
+
+/** "asks: My run" → the word before the colon and the run's title. */
+function runNote(note: string | null | undefined): [string, string | null] {
+  const at = (note ?? "").indexOf(": ");
+  return at < 0 ? ["", null] : [(note ?? "").slice(0, at), `“${(note ?? "").slice(at + 2)}”`];
+}
+
 export function getNotificationContent(notification: NotificationItem) {
   const project = notification.project_name;
   const actor = notification.actor_display_name;
@@ -41,6 +60,15 @@ export function getNotificationContent(notification: NotificationItem) {
 
   // What waits for a person has no page of its own; it is decided and answered from the Needs you list.
   const needsYouHref = `${projectHref}/needs-you`;
+
+  // The run a notice is about; without one, the list that holds what waits.
+  const runHref =
+    notification.workspace_id && notification.subject_id
+      ? runUrl(projectRefOf(notification.project_id), {
+          workspaceId: notification.workspace_id,
+          id: notification.subject_id,
+        })
+      : null;
 
   switch (notification.kind) {
     case NotificationKind.BudgetWarning:
@@ -66,13 +94,7 @@ export function getNotificationContent(notification: NotificationItem) {
         icon: Flag,
         text: `${actor ?? "A member"} finished a study in ${project}${notification.note ? `: ${notification.note}` : "."}`,
         // the finished run, which leads on to the study's report
-        href:
-          notification.workspace_id && notification.subject_id
-            ? runUrl(projectRefOf(notification.project_id), {
-                workspaceId: notification.workspace_id,
-                id: notification.subject_id,
-              })
-            : `${projectHref}/report`,
+        href: runHref ?? `${projectHref}/report`,
       };
     case NotificationKind.IntegrationFailed:
       return {
@@ -108,15 +130,27 @@ export function getNotificationContent(notification: NotificationItem) {
         text: actor ? `${actor} added you to ${project}.` : `You were added to ${project}.`,
         href: projectHref,
       };
-    case NotificationKind.RunAwaitingReview:
+    case NotificationKind.RunAwaitingReview: {
+      const [why, title] = runNote(notification.note);
       return {
         icon: Workflow,
-        text: `A research run in ${project} needs your decision.`,
-        href: needsYouHref,
+        text: title
+          ? `Your run ${title} in ${project} ${RUN_WAITS[why] ?? "waits for you"}.`
+          : `A research run in ${project} needs your decision.`,
+        href: runHref ? withStageQuery(runHref, { decision: why === "asks" ? "1" : null }) : needsYouHref,
       };
-    case NotificationKind.RunFinished:
+    }
+    case NotificationKind.RunFinished: {
       // Finished also includes failed and budget-exceeded runs; do not imply success.
-      return { icon: Flag, text: `A run in ${project} has finished.`, href: projectHref };
+      const [how, title] = runNote(notification.note);
+      return {
+        icon: Flag,
+        text: title
+          ? `${actor ?? "A member"} ${RUN_ENDS[how] ?? "ended"} your run ${title} in ${project}${how === "failed" ? " as failed" : ""}.`
+          : `A run in ${project} has finished.`,
+        href: runHref ?? projectHref,
+      };
+    }
     case NotificationKind.DatasetPendingApproval:
       return {
         icon: ShieldCheck,
@@ -176,6 +210,12 @@ export function getNotificationContent(notification: NotificationItem) {
         href: reason ? needsYouHref : `${projectHref}/design`,
       };
     }
+    case NotificationKind.DesignAssigned:
+      return {
+        icon: FlaskConical,
+        text: `${actor ?? "A Project Manager"} gave you a question to design in ${project}${notification.note ? `: ${notification.note}` : "."}`,
+        href: needsYouHref,
+      };
     case NotificationKind.ApprovalRequested:
       return { icon: ShieldCheck, text: `A request in ${project} waits for your approval.`, href: projectHref };
     case NotificationKind.ReleaseShared:

@@ -18,8 +18,7 @@ const chartConfig = {
   // Same colours as the runs meter in the KPI strip.
   completed: { color: "var(--color-emerald-500)", label: "Completed" },
   running: { color: "var(--color-sky-500)", label: "Running" },
-  needsReview: { color: "var(--color-amber-500)", label: "Needs review" },
-  paused: { color: "var(--color-amber-300)", label: "Paused" },
+  needsReview: { color: "var(--color-amber-500)", label: "Waiting" },
   stopped: { color: "var(--color-slate-400)", label: "Stopped" },
   failed: { color: "var(--color-red-500)", label: "Failed or over budget" },
 } satisfies ChartConfig;
@@ -64,7 +63,6 @@ export function ExperimentActivityCard({ activity }: { readonly activity: Projec
               <Bar dataKey="completed" stackId="runs" fill="var(--color-completed)" maxBarSize={72} />
               <Bar dataKey="running" stackId="runs" fill="var(--color-running)" maxBarSize={72} />
               <Bar dataKey="needsReview" stackId="runs" fill="var(--color-needsReview)" maxBarSize={72} />
-              <Bar dataKey="paused" stackId="runs" fill="var(--color-paused)" maxBarSize={72} />
               <Bar dataKey="stopped" stackId="runs" fill="var(--color-stopped)" maxBarSize={72} />
               <Bar dataKey="failed" stackId="runs" fill="var(--color-failed)" radius={[4, 4, 0, 0]} maxBarSize={72} />
             </BarChart>

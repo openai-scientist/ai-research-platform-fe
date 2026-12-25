@@ -105,7 +105,8 @@ export interface TimelineItemBase {
 
 /** The platform starts some turns itself (after a cut-off, for a request): that text is for the model, not from a person. */
 function isPlatformText(text: string): boolean {
-  return text.trimStart().startsWith("[platform]");
+  // a resumed turn carries it after the request it takes up again
+  return text.includes("[platform] ");
 }
 
 export interface UserMessageItem extends TimelineItemBase {
@@ -2970,7 +2971,7 @@ export function deriveUnifiedComposerReason(input: {
     return { text: "The dataset file is missing. Upload it again to continue.", tone: "error" };
   }
   if (!input.canWrite) {
-    return { text: "You have read-only access.", tone: "muted" };
+    return { text: "Only who started this run and the Project Managers can continue it.", tone: "muted" };
   }
   if (input.hasPendingApproval && !input.hasOpenAskQuestion) {
     return { text: "The data agent is waiting for your answer above.", tone: "muted" };

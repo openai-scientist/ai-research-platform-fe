@@ -78,7 +78,8 @@ export function DesignsTab({
   runs: readonly StageRun[];
   /** Only for a manager. */
   onAssign?: (question: { key: string; text: string }) => void;
-  onNewRun: () => void;
+  /** Missing where no run can be started. */
+  onNewRun?: () => void;
 }) {
   const term = search.trim().toLocaleLowerCase();
   const narrowed = Boolean(term) || filter !== "all";
@@ -120,7 +121,7 @@ export function DesignsTab({
               : "Start a run to choose a hypothesis from the Hypothesis stage and design its test."
           }
         >
-          {!narrowed && canWrite && (
+          {!narrowed && onNewRun && (
             <Button size="sm" onClick={onNewRun}>
               <Plus data-icon="inline-start" />
               New run
@@ -149,7 +150,8 @@ export function DesignsTab({
                   {given?.due ? `, due ${given.due}` : ""}
                 </p>
               </div>
-              {onAssign && (
+              {/* the work happens in an open run: once every one ended there is nothing left to give */}
+              {onAssign && designs.some((d) => d.question.key === key && !viewerOf(d).closed) && (
                 <Button variant="ghost" size="sm" onClick={() => onAssign({ key, text })}>
                   <UserPlus data-icon="inline-start" />
                   Assign

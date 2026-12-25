@@ -17,6 +17,7 @@ import { isWorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 import { useAddressRunId } from "@/lib/projects/address-scope";
 import { stageRunUrl, stageUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
+import { viewRun } from "@/lib/runs/viewed-run";
 
 import { DesignRunRedirect } from "../../_components/design/design-run-redirect";
 import { ExecutionStudio } from "../../_components/execution/execution-studio";
@@ -24,7 +25,7 @@ import { RunStarter } from "../../_components/run-starter";
 import { DataStudioSkeleton } from "./data-studio/data-studio";
 import { WorkspaceShell } from "./data-studio/workspace-shell";
 import { QuestionStudio } from "./question-studio/question-studio";
-import { useCanWrite } from "./use-can-write";
+import { useRunRights } from "./use-can-write";
 import { FrozenRunActivity, LegacyWorkspaceActivity } from "./workspace-activity";
 
 export function WorkspaceStudio({
@@ -36,7 +37,7 @@ export function WorkspaceStudio({
   userId: string;
   workspaceId: string;
 }) {
-  const canWrite = useCanWrite(project);
+  const { canWrite, canDecide } = useRunRights(project);
   const router = useRouter();
   const params = useSearchParams();
   const runId = useAddressRunId();
@@ -73,6 +74,8 @@ export function WorkspaceStudio({
       toast.error(error instanceof Error ? error.message : "Could not load workspace activity.");
     }
   }, [history.data, history.error, runId, runQuery.data, runQuery.error]);
+
+  useEffect(() => (runId ? viewRun(runId) : undefined), [runId]);
 
   if (
     query.isPending ||
@@ -169,7 +172,8 @@ export function WorkspaceStudio({
     return fallback("Run unavailable", "This run could not be found in this workspace.");
   }
   const forceActivity = oldView === "activity";
-  const effectiveCanWrite = run.status === "running" && canWrite;
+  const decides = canDecide(run.started_by);
+  const effectiveCanWrite = run.status === "running" && decides;
   /** Every gate answer sent from a studio passes this check when someone else started the run. */
   const gated = (canAct: boolean, studio: ReactNode) => (
     <RunAnswerGateProvider
@@ -185,7 +189,14 @@ export function WorkspaceStudio({
   if (kind === "execution" && !forceActivity) {
     return gated(
       effectiveCanWrite,
-      <ExecutionStudio project={project} userId={userId} canWrite={canWrite} workspaceId={workspace.id} run={run} />,
+      <ExecutionStudio
+        project={project}
+        userId={userId}
+        canWrite={decides}
+        canAsk={canWrite}
+        workspaceId={workspace.id}
+        run={run}
+      />,
     );
   }
   if (kind === "design" && !forceActivity && run.status === "running") {

@@ -4,6 +4,7 @@ import { cn } from "cn";
 import { ArrowLeft, ArrowRight, Check, ChevronDown, Circle, Lock, Minus } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
+import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -13,9 +14,9 @@ import { StudioStepHeader } from "./studio-layout";
 
 const statuses = {
   done: "Done",
-  needs_you: "Needs you",
+  needs_you: "Waiting",
   in_progress: "In progress",
-  paused: "Paused",
+  paused: "Waiting",
   not_started: "Not started",
   blocked_by_seal: "Blocked by seal",
   not_applicable: "Not applicable",
@@ -77,17 +78,16 @@ export function dataSteps(states: readonly DerivedPhaseState[]): StudioStep<Work
 }
 
 function StepMark({ status }: { status: StudioStep["status"] }) {
-  if (status === "in_progress" || status === "needs_you")
+  if (status === "in_progress" || status === "needs_you" || status === "paused")
     return (
       <span
         aria-hidden
         className={cn(
           "size-2 shrink-0 rounded-full",
-          status === "needs_you" ? "bg-amber-500" : "bg-sky-500 motion-safe:animate-pulse",
+          status === "in_progress" ? "bg-sky-500 motion-safe:animate-pulse" : "bg-amber-500",
         )}
       />
     );
-  if (status === "paused") return <span aria-hidden className="size-2 shrink-0 rounded-full bg-muted-foreground/65" />;
   const Icon = { done: Check, blocked_by_seal: Lock, not_applicable: Minus, unknown: Circle, not_started: Circle }[
     status
   ];
@@ -163,6 +163,7 @@ export function StudioSteps<K extends string>({
   onSelect: (key: K) => void;
 }) {
   const still = useReducedMotion();
+  const { own } = useRunAnswerGate();
   const done = steps.filter((step) => step.status === "done").length;
   const lastDone = steps.findLastIndex((step) => step.status === "done");
   const applicable = steps.filter((step) => step.status !== "not_applicable").length;
@@ -208,12 +209,9 @@ export function StudioSteps<K extends string>({
                   note = "In progress";
                   break;
                 case "paused":
-                  node = "bg-background text-foreground ring-foreground/60";
-                  note = "Paused";
-                  break;
                 case "needs_you":
                   node = "bg-amber-500 text-white ring-amber-500";
-                  note = "Your turn";
+                  note = own ? "Your turn" : "Waiting";
                   break;
                 case "blocked_by_seal":
                   mark = <Lock className="size-3" aria-hidden />;

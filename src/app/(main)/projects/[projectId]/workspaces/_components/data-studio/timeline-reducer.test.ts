@@ -821,7 +821,12 @@ describe("the platform's own turns", () => {
       makeRecord(1, "turn.started", { turn_id: "t1", role: "assistant", text }),
       makeRecord(2, "user.message.queued", { text }),
       makeRecord(3, "user.message.delivered", { text }),
-      makeRecord(4, "turn.started", { turn_id: "t2", role: "assistant", text: "Check the age column" }),
+      makeRecord(4, "turn.started", {
+        turn_id: "t3",
+        role: "assistant",
+        text: `The turn before ended interrupted. Your request then: Run #002 starts.\n\n${text}`,
+      }),
+      makeRecord(5, "turn.started", { turn_id: "t2", role: "assistant", text: "Check the age column" }),
     ];
     const state = records.reduce(reduceStudyRecord, INITIAL_TIMELINE_STATE);
     expect(state.turnStatus).toBe("working");

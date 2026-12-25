@@ -45,12 +45,14 @@ describe("the open work of a project", () => {
         item({ id: "decision:3", kind: "decision", state: "open" }),
         item({ id: "design:4", kind: "design", detail: "Plan A" }),
         item({ id: "design:5", kind: "design", detail: "Plan B", statusLabel: "Returned" }),
+        item({ id: "assigned:6", kind: "design", detail: "Does sleep help?" }),
       ],
     );
     expect(rows.map((row) => [row.label, row.title])).toEqual([
       ["A handoff waits for an answer", "Data → Hypothesis"],
       ["A design waits for approval", "Plan A"],
       ["A returned design waits for changes", "Plan B"],
+      ["An assigned question waits for a design", "Does sleep help?"],
     ]);
   });
 });

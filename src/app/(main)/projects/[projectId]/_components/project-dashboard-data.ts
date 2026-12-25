@@ -54,7 +54,6 @@ export type ProjectDashboard = {
     running: number;
     failed: number;
     needsReview: number;
-    paused?: number;
     stopped?: number;
   };
   experimentActivity: {
@@ -63,7 +62,6 @@ export type ProjectDashboard = {
     failed: number;
     needsReview: number;
     running?: number;
-    paused?: number;
     stopped?: number;
   }[];
   outcomes: { finding: number; negative: number; inconclusive: number };
@@ -82,6 +80,8 @@ export type ProjectDashboard = {
     title: string;
     method: string;
     state: string;
+    /** The run waits for someone. */
+    waits?: boolean;
     updatedAt: string;
     href?: string;
   }[];

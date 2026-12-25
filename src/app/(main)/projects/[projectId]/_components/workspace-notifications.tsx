@@ -18,8 +18,8 @@ import { ApiError } from "@/types/api";
 import { WorkspaceSettingsLoading, WorkspaceSettingsReload } from "./workspace-settings-state";
 
 const DESCRIPTIONS: Record<NotificationEventKey, string> = {
-  review: "A research run needs a review decision.",
-  finished: "A run finishes, fails or stops.",
+  review: "Your run stops and waits for you, a request needs a decision, or you are given a question to design.",
+  finished: "Another member ends a run you started, or a study is finished.",
   comments: "A new discussion starts on a research run.",
   members: "Invitations are answered or project membership changes.",
   budget: "Project spending reaches a warning threshold or its limit.",

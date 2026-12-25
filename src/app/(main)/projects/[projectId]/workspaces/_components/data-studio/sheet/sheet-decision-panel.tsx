@@ -785,7 +785,7 @@ export function SheetDecisionPanel({
               {/* Footer: read-only notice OR utility actions + subtle keyboard hint */}
               {!canWrite ? (
                 <p className="text-[11.5px] text-muted-foreground">
-                  Read-only access: a project writer needs to make this decision.
+                  Only who started this run and the Project Managers can make this decision.
                 </p>
               ) : (
                 [submitting, decision.footerActions, decision.hint, shortcutHint].some(Boolean) && (
@@ -1027,7 +1027,7 @@ export function SheetGateBody({
       <div className="flex flex-wrap items-center gap-2.5 border-t bg-card px-3.5 py-3 sm:gap-3 sm:px-5 sm:py-3.5">
         {!canWrite && (
           <span className="min-w-0 flex-1 text-muted-foreground text-xs">
-            Read-only access: a project writer needs to confirm this decision.
+            Only who started this run and the Project Managers can confirm this decision.
           </span>
         )}
         {canWrite && decision.footerActions && (

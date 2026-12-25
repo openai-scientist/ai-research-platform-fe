@@ -5,6 +5,7 @@ import { ProjectRole, ProjectStatus } from "@/types/enums";
 import {
   ASSIGNABLE_PROJECT_ROLES,
   canChangeProjectMemberRole,
+  canDecideInRun,
   canManageProjectMember,
   getLeaveProjectBlock,
   getProjectAccess,
@@ -21,6 +22,7 @@ describe("project access follows the project's membership", () => {
     expect(getProjectAccess(role, ProjectStatus.Draft)).toEqual({
       canRead,
       canWrite,
+      canStartRuns: canWrite,
       canManage,
       canAccessSettings: role === ProjectRole.ProjectManager,
       canViewActivity: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher,
@@ -31,10 +33,23 @@ describe("project access follows the project's membership", () => {
     expect(getProjectAccess(role, ProjectStatus.Archived)).toEqual({
       canRead: true,
       canWrite: false,
+      canStartRuns: false,
       canManage: false,
       canAccessSettings: role === ProjectRole.ProjectManager,
       canViewActivity: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher,
     });
+  });
+
+  it.each(Object.values(ProjectRole))("lets a %s finish work of a completed project, but start no run", (role) => {
+    expect(getProjectAccess(role, ProjectStatus.Completed)).toMatchObject({ canWrite: true, canStartRuns: false });
+  });
+
+  it("lets only the starter and the Project Managers decide in a run", () => {
+    expect(canDecideInRun(ProjectRole.Researcher, "me", "me")).toBe(true);
+    expect(canDecideInRun(ProjectRole.Researcher, "linh", "me")).toBe(false);
+    expect(canDecideInRun(ProjectRole.ProjectManager, "linh", "me")).toBe(true);
+    // runs from before a starter was recorded
+    expect(canDecideInRun(ProjectRole.Researcher, null, "me")).toBe(true);
   });
 
   it("does not treat a platform Admin as a project membership", () => {
@@ -43,6 +58,7 @@ describe("project access follows the project's membership", () => {
       canAccessSettings: false,
       canViewActivity: false,
       canWrite: false,
+      canStartRuns: false,
       canManage: false,
     });
   });

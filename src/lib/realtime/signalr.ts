@@ -20,6 +20,8 @@ const snapshotSchema = z.object({
       dataset_id: z.string().nullable().optional(),
       dataset_name: z.string().nullable().optional(),
       note: z.string().nullable().optional(),
+      workspace_id: z.string().nullable().optional(),
+      subject_id: z.string().nullable().optional(),
       actor_user_id: z.string().nullable(),
       actor_display_name: z.string().nullable(),
       created_at: z.iso.datetime({ offset: true }),

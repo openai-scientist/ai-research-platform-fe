@@ -29,6 +29,7 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
 
+import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -87,10 +88,13 @@ function formatRunDate(iso: string | null | undefined): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
-function runStatusMeta(status: string, waiting: boolean): { label: string; badgeClass: string; dotClass: string } {
+function runStatusMeta(
+  status: string,
+  waiting: string | false,
+): { label: string; badgeClass: string; dotClass: string } {
   if (status === "running" && waiting) {
     return {
-      label: "Waiting for you",
+      label: waiting,
       badgeClass: "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
       dotClass: "bg-amber-500",
     };
@@ -98,7 +102,7 @@ function runStatusMeta(status: string, waiting: boolean): { label: string; badge
   switch (status) {
     case "running":
       return {
-        label: "Open",
+        label: "Running",
         badgeClass: "border-teal-700/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300",
         dotClass: "bg-teal-600 dark:bg-teal-400",
       };
@@ -347,8 +351,10 @@ export function HswRunHistoryView({
   handoff?: QuestionHandoffResponse | undefined;
   canWrite: boolean;
   onOpenRun: () => void;
-  onNewRun: () => void;
+  /** Missing where no run can be started. */
+  onNewRun?: () => void;
 }) {
+  const { waitingLabel } = useRunAnswerGate();
   const queryClient = useQueryClient();
   const [expanded, setExpanded] = useState(false);
   const [endingId, setEndingId] = useState<string | null>(null);
@@ -446,7 +452,7 @@ export function HswRunHistoryView({
               </Badge>
             )}
           </div>
-          {canWrite && (
+          {onNewRun && (
             <Button type="button" size="xs" variant="outline" className="h-7 gap-1 text-xs" onClick={onNewRun}>
               <Plus className="size-3.5" aria-hidden />
               New run
@@ -471,7 +477,7 @@ export function HswRunHistoryView({
                 record.
               </p>
             </div>
-            {canWrite && (
+            {onNewRun && (
               <Button type="button" size="sm" onClick={onNewRun}>
                 <Plus data-icon="inline-start" className="size-3.5" />
                 Start Run #001
@@ -483,7 +489,7 @@ export function HswRunHistoryView({
             <div className="divide-y">
               {runs.map((run) => {
                 const isOpen = run.status === "running";
-                const meta = runStatusMeta(run.status, isOpen && hasWaiting);
+                const meta = runStatusMeta(run.status, isOpen && hasWaiting && waitingLabel);
                 return (
                   <div
                     key={run.id}

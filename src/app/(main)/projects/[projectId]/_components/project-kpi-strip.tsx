@@ -185,8 +185,7 @@ export function ProjectKpiStrip({
             segments={[
               { label: "done", value: stats.completed, className: "bg-emerald-500" },
               { label: "running", value: stats.running, className: "bg-sky-500" },
-              { label: "review", value: stats.needsReview, className: "bg-amber-500" },
-              { label: "paused", value: stats.paused ?? 0, className: "bg-amber-300" },
+              { label: "waiting", value: stats.needsReview, className: "bg-amber-500" },
               { label: "failed", value: stats.failed, className: "bg-red-500" },
               { label: "stopped", value: stats.stopped ?? 0, className: "bg-slate-400" },
             ].filter((segment) => segment.value > 0 || ["done", "running", "failed"].includes(segment.label))}
@@ -229,8 +228,8 @@ export function ProjectKpiStrip({
           <SegmentBar
             segments={[
               { label: "latest failed", value: warningCount("Blocking"), className: "bg-red-500", emphasize: true },
-              { label: "paused", value: warningCount("Warning"), className: "bg-amber-500" },
-              { label: "to review", value: warningCount("Info"), className: "bg-amber-300" },
+              { label: "for you", value: warningCount("Warning"), className: "bg-amber-500" },
+              { label: "for others", value: warningCount("Info"), className: "bg-amber-300" },
             ]}
           />
         </KpiCell>

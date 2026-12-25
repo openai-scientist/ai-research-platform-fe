@@ -22,7 +22,9 @@ import { useMembersQuery } from "@/hooks/use-members-query";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import { comparable, isOpenRun, runLabel } from "@/lib/design-runs";
 
+import { CompletedProjectNote } from "../../workspaces/_components/completed-project-note";
 import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
+import { useRunRights } from "../../workspaces/_components/use-can-write";
 import { WORKSPACE_SECTIONS } from "../workspace-sections";
 import { ListState, type WorkspaceProps } from "../workspace-ui";
 import { AssignDialog, CompareDialog } from "./design-history";
@@ -48,6 +50,7 @@ function Count({ value }: { value: number }) {
 
 /** The Design stage page, laid out as the Data and Hypothesis stage hubs: its designs, runs and handoffs. */
 export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) {
+  const { canStart, completed } = useRunRights(project);
   const params = useSearchParams();
   const workspaces = useProjectWorkspacesQuery(project.id);
   const designWorkspace = workspaces.data?.find((w) => w.kind === "design");
@@ -71,7 +74,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
     setAskedFrom(null);
     window.history.replaceState(null, "", window.location.pathname);
     const link = links.data.data.find((l) => l.status === "accepted" && l.source?.run_id === askedFrom);
-    if (canWrite) newRun(link?.id);
+    if (canStart) newRun(link?.id);
   }, [askedFrom, links.data, designWorkspace]);
   const [comparing, setComparing] = useState(false);
   const [assigning, setAssigning] = useState<{ key: string; text: string } | null>(null);
@@ -128,7 +131,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
                 Compare
               </Button>
             )}
-            {canWrite && (
+            {canStart && (
               <Button
                 className="whitespace-nowrap"
                 disabled={list.isPending || list.runsFailed}
@@ -141,6 +144,8 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
           </div>
         )}
       </header>
+
+      {completed && <CompletedProjectNote project={project} />}
 
       {!designWorkspace && (
         <>
@@ -246,7 +251,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
               canManage={canManage}
               runs={runs}
               onAssign={canManage ? setAssigning : undefined}
-              onNewRun={() => newRun()}
+              onNewRun={canStart ? () => newRun() : undefined}
             />
           </TabsContent>
           <TabsContent value="runs" className="flex flex-col gap-4">
@@ -263,7 +268,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
               retry={list.refetch}
               designsPending={list.isFetching}
               canWrite={canWrite}
-              onStart={() => newRun()}
+              onStart={canStart ? () => newRun() : undefined}
               onChoose={(run) => newRun(undefined, run)}
               onShowDesigns={(run) => {
                 setDesignFilter("all");
@@ -278,7 +283,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
               workspaceId={designWorkspace.id}
               links={links}
               canWrite={canWrite}
-              onNewRun={newRun}
+              onNewRun={canStart ? newRun : undefined}
               openRunId={params.get("approve")}
             />
           </TabsContent>

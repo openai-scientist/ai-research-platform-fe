@@ -55,7 +55,8 @@ export function DesignHandoffs({
   workspaceId: string; // the design workspace
   links: ReturnType<typeof useProjectLinks>;
   canWrite: boolean;
-  onNewRun: (linkId: string) => void;
+  /** Missing where no run can be started. */
+  onNewRun?: (linkId: string) => void;
   /** A run named by the address (from Needs you): its request opens at once. */
   openRunId?: string | null;
 }) {
@@ -109,7 +110,7 @@ export function DesignHandoffs({
           <HandoffColumns first="Source" />
           {incoming.map((link) => (
             <HandoffRow key={link.id} link={link} from={sourceName(link)} who={nameOf(link.requested_by)}>
-              {canWrite && link.status === "accepted" && link.source?.kind === "question" && (
+              {onNewRun && link.status === "accepted" && link.source?.kind === "question" && (
                 <Button size="xs" variant="outline" className="h-6.5" onClick={() => onNewRun(link.id)}>
                   <Plus data-icon="inline-start" className="size-3" />
                   New run

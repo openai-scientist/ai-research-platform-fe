@@ -2,19 +2,51 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { stageRunUrl, stageUrl, workspaceUrl } from "@/lib/projects/project-url";
+import { waitingLabel } from "@/lib/runs/waiting-label";
 import { RunStatus } from "@/types/enums";
 
+import type { InboxItem } from "../workspaces/_components/data-studio/use-project-inbox";
 import type { ProjectDashboard } from "./project-dashboard-data";
 
 const MAX_ATTENTION_ITEMS = 5;
 
-/** The runs of the stages (Data, Hypothesis, Design, Execution), which of them wait for an answer and which are paused. */
+/** An open run nothing works in, as every screen calls it. */
+export interface WaitingRun {
+  /** "Waiting for you", "Waiting for Linh", "Ready to finish". */
+  label: string;
+  /** Waits for the reader. */
+  mine: boolean;
+  /** The agent stopped without a question. */
+  stopped?: boolean;
+}
+
+/** The runs of the stages (Data, Hypothesis, Design, Execution), and which of them wait for a person. */
 export interface StageResearch {
   runs: readonly StageRun[];
-  waitingRunIds: ReadonlySet<string>;
-  pausedRunIds?: ReadonlySet<string>;
-  /** What an open run of Execution is called on every screen ("Ready to finish"), by run. */
-  statusLabels?: ReadonlyMap<string, string>;
+  waiting: ReadonlyMap<string, WaitingRun>;
+}
+
+/** The runs that wait for a person: a run of the agents, or a design to approve or to revise. */
+export function waitingRuns(
+  items: readonly InboxItem[],
+  runs: readonly StageRun[],
+  nameOf: (userId: string | null | undefined) => string | null,
+): Map<string, WaitingRun> {
+  const waiting = new Map<string, WaitingRun>();
+  for (const item of items) {
+    const design = item.kind === "design" && item.state === "pending" && !item.id.startsWith("assigned:");
+    if (item.kind !== "decision" && !design) continue;
+    if (waiting.get(item.runId)?.mine) continue;
+    const starter = nameOf(runs.find((run) => run.id === item.runId)?.started_by);
+    // a design to approve waits for a Project Manager, not for who started the run
+    const named = item.statusLabel === "Ready to finish" || item.statusLabel === "Waiting for Project Manager";
+    waiting.set(item.runId, {
+      label: named && !(design && item.mine) ? String(item.statusLabel) : waitingLabel(item.mine, starter),
+      mine: item.mine,
+      stopped: item.stopped,
+    });
+  }
+  return waiting;
 }
 
 /** A run of a stage as the overview counts and lists it. */
@@ -26,7 +58,7 @@ interface OverviewRun {
   /** What the run asks or sets out to do. */
   question: string | null;
   status: RunStatus;
-  statusLabel: string | undefined;
+  waiting: WaitingRun | undefined;
   createdAt: string;
   startedAt: string;
   updatedAt: string;
@@ -46,7 +78,7 @@ const STAGE_NAMES: Record<string, string> = {
   execution: "Execution",
 };
 
-function stageStatus(run: StageRun, waiting: boolean, paused: boolean): RunStatus {
+function stageStatus(run: StageRun, waiting: boolean): RunStatus {
   switch (run.status) {
     case "completed":
       return RunStatus.Completed;
@@ -57,30 +89,24 @@ function stageStatus(run: StageRun, waiting: boolean, paused: boolean): RunStatu
       return RunStatus.Stopped;
     default:
       if (run.finished_at) return RunStatus.Stopped;
-      if (waiting) return RunStatus.AwaitingReview;
-      return paused ? RunStatus.Paused : RunStatus.Running;
+      return waiting ? RunStatus.AwaitingReview : RunStatus.Running;
   }
 }
 
-function fromStageRun(
-  projectId: string,
-  run: StageRun,
-  waiting: boolean,
-  paused: boolean,
-  statusLabel?: string,
-): OverviewRun {
+function fromStageRun(projectId: string, run: StageRun, waiting: WaitingRun | undefined): OverviewRun {
   const kind = run.workspace.kind ?? "data";
   const stage = STAGE_NAMES[kind] ?? run.workspace.name ?? "Research";
   const dataset = run.datasets?.find((item) => item.role === "primary") ?? run.datasets?.[0];
   const startedAt = run.started_at ?? "";
   const listHref = stageUrl(projectRefOf(projectId), kind);
+  const status = stageStatus(run, waiting !== undefined);
   return {
     id: run.id,
     name: `${stage} #${String(run.number).padStart(3, "0")}`,
     title: run.title ? run.title : null,
     question: run.purpose ? run.purpose : run.title,
-    status: stageStatus(run, waiting, paused),
-    statusLabel: run.status === "running" ? statusLabel : undefined,
+    status,
+    waiting: status === RunStatus.AwaitingReview ? waiting : undefined,
     createdAt: startedAt,
     startedAt,
     updatedAt: run.finished_at ?? startedAt,
@@ -97,12 +123,10 @@ function fromStageRun(
 function nextStageMove(projectId: string, run: OverviewRun): { label: string; href: string } {
   switch (run.status) {
     case RunStatus.AwaitingReview:
+      if (!run.waiting?.mine) return { label: "Open the run", href: run.href };
       if (run.kind === "design") return { label: "Open the waiting design", href: run.href };
-      if (run.kind === "execution")
-        return { label: run.statusLabel === "Ready to finish" ? "Finish the run" : "Continue the run", href: run.href };
-      return { label: "Answer the agent", href: run.href };
-    case RunStatus.Paused:
-      return { label: "Continue the run", href: run.href };
+      if (run.waiting.label === "Ready to finish") return { label: "Finish the run", href: run.href };
+      return { label: run.waiting.stopped ? "Continue the run" : "Answer the agent", href: run.href };
     case RunStatus.Failed:
       return { label: "Check why it stopped", href: run.href };
     case RunStatus.Stopped:
@@ -118,22 +142,27 @@ function nextStageMove(projectId: string, run: OverviewRun): { label: string; hr
   }
 }
 
-const OPEN_STATUSES: readonly RunStatus[] = [RunStatus.Running, RunStatus.AwaitingReview, RunStatus.Paused];
+const STATE_NAMES: Partial<Record<RunStatus, string>> = {
+  [RunStatus.Completed]: "Completed",
+  [RunStatus.Running]: "Running",
+  [RunStatus.Failed]: "Failed",
+  [RunStatus.Stopped]: "Stopped",
+};
+
+const OPEN_STATUSES: readonly RunStatus[] = [RunStatus.Running, RunStatus.AwaitingReview];
 
 /** The run the project is on: the newest one still open, else the newest. `runs` is newest first. */
 function currentRun(runs: readonly OverviewRun[]) {
   return runs.find((run) => OPEN_STATUSES.includes(run.status)) ?? runs.at(0);
 }
 
-/** Runs someone should look at: paused or waiting for a person, and the newest run when it failed. */
+/** Runs someone should look at: those that wait for a person, and the newest run when it failed. */
 function attentionItems(runs: readonly OverviewRun[]): ProjectDashboard["warnings"] {
   const items: ProjectDashboard["warnings"] = [];
   runs.forEach((run, index) => {
     const row = { source: run.name, detail: run.detail, section: "experiments", href: run.href } as const;
-    if (run.status === RunStatus.Paused) {
-      items.push({ ...row, title: "Run paused", severity: "Warning" });
-    } else if (run.status === RunStatus.AwaitingReview) {
-      items.push({ ...row, title: run.statusLabel ?? "Decision needed", severity: "Info" });
+    if (run.waiting) {
+      items.push({ ...row, title: run.waiting.label, severity: run.waiting.mine ? "Warning" : "Info" });
     } else if (index === 0 && run.status === RunStatus.Failed) {
       items.push({ ...row, title: "Latest run failed", severity: "Blocking" });
     }
@@ -143,15 +172,7 @@ function attentionItems(runs: readonly OverviewRun[]): ProjectDashboard["warning
 
 export function toManagerDashboard(project: ProjectItem, stages: StageResearch): ProjectDashboard {
   const runs = stages.runs
-    .map((run) =>
-      fromStageRun(
-        project.id,
-        run,
-        stages.waitingRunIds.has(run.id),
-        Boolean(stages.pausedRunIds?.has(run.id)),
-        stages.statusLabels?.get(run.id),
-      ),
-    )
+    .map((run) => fromStageRun(project.id, run, stages.waiting.get(run.id)))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const latest = currentRun(runs);
   const next = latest
@@ -170,12 +191,10 @@ export function toManagerDashboard(project: ProjectItem, stages: StageResearch):
       failed: 0,
       needsReview: 0,
       running: 0,
-      paused: 0,
       stopped: 0,
     };
     if (run.status === RunStatus.Completed) bucket.completed++;
     if (run.status === RunStatus.Running) bucket.running++;
-    if (run.status === RunStatus.Paused) bucket.paused++;
     if (run.status === RunStatus.Stopped) bucket.stopped++;
     if (run.status === RunStatus.Failed) bucket.failed++;
     if (run.status === RunStatus.AwaitingReview) bucket.needsReview++;
@@ -199,7 +218,7 @@ export function toManagerDashboard(project: ProjectItem, stages: StageResearch):
       id: latest?.name ?? "No runs yet",
       startedAt: latest?.startedAt ?? "",
       status: latest?.status ?? null,
-      statusLabel: latest?.statusLabel,
+      statusLabel: latest?.waiting?.label,
       stage: latest?.stage ?? null,
       href: latest?.href,
     },
@@ -213,7 +232,6 @@ export function toManagerDashboard(project: ProjectItem, stages: StageResearch):
       running: count(RunStatus.Running),
       failed: count(RunStatus.Failed),
       needsReview: count(RunStatus.AwaitingReview),
-      paused: count(RunStatus.Paused),
       stopped: count(RunStatus.Stopped),
     },
     experimentActivity: [...activity.values()].sort((a, b) => a.week.localeCompare(b.week)).slice(-6),
@@ -232,7 +250,8 @@ export function toManagerDashboard(project: ProjectItem, stages: StageResearch):
       id: run.id,
       title: run.title ?? run.name,
       method: run.name,
-      state: run.statusLabel ?? run.status.replaceAll("_", " "),
+      state: run.waiting?.label ?? STATE_NAMES[run.status] ?? run.status,
+      waits: run.waiting !== undefined,
       updatedAt: run.updatedAt ? new Date(run.updatedAt).toLocaleDateString("en-US") : "",
       href: run.href,
     })),

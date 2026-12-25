@@ -58,6 +58,8 @@ import { type HswPhasesResponse, hswApi, type WorkspaceRunRecord } from "@/lib/a
 import { type RunDataset, type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { stageRunUrl, stageUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
+import { isAnothersRun } from "@/lib/runs/answer-gate";
+import { waitingLabel } from "@/lib/runs/waiting-label";
 
 import { openRunState, STEP_COPY } from "../../_components/execution/execution-model";
 import { ReadyToStart } from "../../_components/execution/ready-to-start";
@@ -65,10 +67,11 @@ import { useExecutionStage } from "../../_components/execution/use-execution-sta
 import type { HandedDesign } from "../../_components/execution/use-handed-designs";
 import { useOpenExecutions } from "../../_components/execution/use-open-executions";
 import { RunStarter } from "../../_components/run-starter";
+import { CompletedProjectNote } from "./completed-project-note";
 import { deriveAllPhaseStatuses, WORKFLOW_PHASES } from "./data-studio/workflow/phase-status";
 import { StageManagement } from "./stage-management";
 import { StartRunDialog } from "./start-run-dialog";
-import { useCanWrite } from "./use-can-write";
+import { useRunRights } from "./use-can-write";
 
 const numFmt = new Intl.NumberFormat("en-US");
 const PAGE_SIZE = 5;
@@ -90,29 +93,20 @@ function dateLabel(value: string | null | undefined): string {
 
 function statusMeta(
   status: string,
-  waitingGate = false,
-  paused = false,
-  waitingLabel = "Needs review",
+  waiting?: string | false,
 ): { label: string; badgeClass: string; dotClass: string; pulse?: boolean; pulseClass?: string } {
-  if (status === "running" && waitingGate) {
+  if (status === "running" && waiting) {
     return {
-      label: waitingLabel,
+      label: waiting,
       badgeClass: "border-amber-500/40 bg-amber-500/12 text-amber-900 dark:border-amber-400/40 dark:text-amber-200",
       dotClass: "bg-amber-500",
       pulse: true,
       pulseClass: "bg-amber-500",
     };
   }
-  if (status === "running" && paused) {
-    return {
-      label: "Paused",
-      badgeClass: "border-border bg-muted/70 text-muted-foreground",
-      dotClass: "bg-muted-foreground/60",
-    };
-  }
   if (status === "running") {
     return {
-      label: "Active",
+      label: "Running",
       badgeClass: "border-sky-500/30 bg-sky-500/10 text-sky-800 dark:border-sky-400/30 dark:text-sky-300",
       dotClass: "bg-sky-500",
       pulse: true,
@@ -161,32 +155,25 @@ type RunFilter = "all" | "active" | "completed" | "ended";
 interface RunProgressSegment {
   key: string;
   label: string;
-  tone: "done" | "active" | "attention" | "paused" | "failed" | "idle";
+  tone: "done" | "active" | "attention" | "failed" | "idle";
 }
 
 interface RunProgressInfo {
   label: string;
   counter: string;
   completed: boolean;
-  waitingGate: boolean;
-  paused: boolean;
+  /** Open, and nothing works in it: the agent asks something or stopped. */
+  waiting: boolean;
   failed?: boolean;
-  /** What the run waits for, where "Needs review" does not say it. */
-  waitingLabel?: string;
   segments: RunProgressSegment[];
 }
 
-function deriveSessionGateState(sessions?: AgentSessionItem[] | null): {
-  waitingApproval: boolean;
-  activeTurn: boolean;
-  knownIdle: boolean;
-} {
-  if (!sessions) return { waitingApproval: false, activeTurn: false, knownIdle: false };
-  const working = sessions.filter((s) => s.role !== "tutor" && s.role !== "critic");
-  const waitingApproval = working.some((s) => s.status === "waiting_approval");
-  const activeTurn = working.some((s) => s.status === "running");
-  const knownIdle = !waitingApproval && !activeTurn;
-  return { waitingApproval, activeTurn, knownIdle };
+/** Unknown sessions say neither. */
+function readSessions(sessions?: AgentSessionItem[] | null): { waiting: boolean; working: boolean } {
+  if (!sessions) return { waiting: false, working: false };
+  const main = sessions.filter((s) => s.role !== "tutor" && s.role !== "critic");
+  const working = main.some((s) => s.status === "running");
+  return { waiting: !working || main.some((s) => s.status === "waiting_approval"), working };
 }
 
 /** Five steps, as the Execution phases answer them. */
@@ -213,9 +200,7 @@ function deriveExecutionProgress(
     label,
     counter: list.length ? `${done}/${total}` : "—/5",
     completed: allDone,
-    waitingGate: run.status === "running" && Boolean(state?.yours),
-    waitingLabel: state?.label,
-    paused: false,
+    waiting: run.status === "running" && Boolean(state?.yours),
     failed,
     segments: Array.from({ length: total }, (_, i) => ({
       key: list[i]?.key ?? `execution-${i + 1}`,
@@ -262,7 +247,7 @@ function deriveRunProgress(
   if (kind === "execution") return deriveExecutionProgress(run, executionPhases, executionState);
   const isCompleted = run.status === "completed";
   const isRunning = run.status === "running";
-  const { waitingApproval, activeTurn, knownIdle } = deriveSessionGateState(sessions);
+  const session = readSessions(sessions);
 
   if (kind === "data") {
     if (isCompleted) {
@@ -270,8 +255,7 @@ function deriveRunProgress(
         label: "All 9 steps complete",
         counter: "9/9",
         completed: true,
-        waitingGate: false,
-        paused: false,
+        waiting: false,
         segments: Array.from({ length: 9 }, (_, idx) => ({
           key: `dsw-done-${idx + 1}`,
           label: `Step ${idx + 1}`,
@@ -284,52 +268,38 @@ function deriveRunProgress(
       const doneCount = states.filter((s) => s.status === "done").length;
       const current = states.find((s) => s.isCurrent) ?? states.find((s) => s.status !== "done") ?? states[0];
       const allDone = doneCount >= states.length;
-      const hasGate = !allDone && (waitingApproval || (!activeTurn && Boolean(current?.needsYou)));
-      const isPaused = !allDone && !hasGate && knownIdle;
+      const waiting = !allDone && (session.waiting || (!session.working && Boolean(current?.needsYou)));
       return {
         label: allDone ? "All 9 steps complete" : `Step ${current?.phase ?? 1} · ${current?.title ?? "Choose"}`,
         counter: `${doneCount}/${states.length}`,
         completed: allDone,
-        waitingGate: hasGate,
-        paused: isPaused,
+        waiting,
         segments: states.map((s) => ({
           key: s.key,
           label: `${s.title}: ${s.status.replaceAll("_", " ")}`,
           tone:
             allDone || s.status === "done"
               ? "done"
-              : (hasGate && (s.isCurrent || s.key === current?.key)) || (!activeTurn && s.needsYou)
+              : (waiting && (s.isCurrent || s.key === current?.key)) || (!session.working && s.needsYou)
                 ? "attention"
                 : s.status === "in_progress" || s.isCurrent
-                  ? isPaused
-                    ? "paused"
-                    : "active"
+                  ? "active"
                   : "idle",
         })),
       };
     }
     const isFailed = run.status === "failed";
-    const isPaused = isRunning && !waitingApproval && knownIdle;
+    const waiting = isRunning && session.waiting;
     return {
       label: isRunning ? "Step 1 · Choose" : isFailed ? "Run failed" : run.status === "stopped" ? "Stopped" : "Ended",
       counter: isRunning ? "0/9" : "—/9",
       completed: false,
-      waitingGate: isRunning && waitingApproval,
-      paused: isPaused,
+      waiting,
       failed: isFailed,
       segments: Array.from({ length: 9 }, (_, idx) => ({
         key: `dsw-${idx + 1}`,
         label: `Step ${idx + 1}`,
-        tone:
-          isFailed && idx === 0
-            ? "failed"
-            : isRunning && idx === 0
-              ? waitingApproval
-                ? "attention"
-                : isPaused
-                  ? "paused"
-                  : "active"
-              : "idle",
+        tone: isFailed && idx === 0 ? "failed" : isRunning && idx === 0 ? (waiting ? "attention" : "active") : "idle",
       })),
     };
   }
@@ -340,8 +310,7 @@ function deriveRunProgress(
         label: "All 7 steps complete",
         counter: "7/7",
         completed: true,
-        waitingGate: false,
-        paused: false,
+        waiting: false,
         segments: Array.from({ length: 7 }, (_, idx) => ({
           key: `hsw-done-${idx + 1}`,
           label: `Step ${idx + 1}`,
@@ -354,15 +323,13 @@ function deriveRunProgress(
       const doneCount = list.filter((p) => p.state === "done").length;
       const current = list.find((p) => p.current) ?? list.find((p) => p.state !== "done") ?? list[0];
       const allDone = doneCount >= list.length;
-      const hasGate = !allDone && waitingApproval;
-      const isPaused = !allDone && !hasGate && knownIdle;
+      const waiting = !allDone && session.waiting;
       const currentTitle = current ? (current.name.split(":")[0] ?? current.key) : "Context";
       return {
         label: allDone ? `All ${list.length} steps complete` : `Step ${(current?.phase ?? 0) + 1} · ${currentTitle}`,
         counter: `${doneCount}/${list.length}`,
         completed: allDone,
-        waitingGate: hasGate,
-        paused: isPaused,
+        waiting,
         segments: list.map((p) => ({
           key: p.key,
           label: `${p.name}: ${p.state.replaceAll("_", " ")}`,
@@ -370,43 +337,31 @@ function deriveRunProgress(
             allDone || p.state === "done"
               ? "done"
               : p.current || p.state === "in_progress"
-                ? hasGate
+                ? waiting
                   ? "attention"
-                  : isPaused
-                    ? "paused"
-                    : "active"
+                  : "active"
                 : "idle",
         })),
       };
     }
     const isFailed = run.status === "failed";
-    const isPaused = isRunning && !waitingApproval && knownIdle;
+    const waiting = isRunning && session.waiting;
     return {
       label: isRunning ? "Step 1 · Context" : isFailed ? "Run failed" : run.status === "stopped" ? "Stopped" : "Ended",
       counter: isRunning ? "0/7" : "—/7",
       completed: false,
-      waitingGate: isRunning && waitingApproval,
-      paused: isPaused,
+      waiting,
       failed: isFailed,
       segments: Array.from({ length: 7 }, (_, idx) => ({
         key: `hsw-${idx + 1}`,
         label: `Step ${idx + 1}`,
-        tone:
-          isFailed && idx === 0
-            ? "failed"
-            : isRunning && idx === 0
-              ? waitingApproval
-                ? "attention"
-                : isPaused
-                  ? "paused"
-                  : "active"
-              : "idle",
+        tone: isFailed && idx === 0 ? "failed" : isRunning && idx === 0 ? (waiting ? "attention" : "active") : "idle",
       })),
     };
   }
 
   const isFailed = run.status === "failed";
-  const isPaused = isRunning && !waitingApproval && knownIdle;
+  const waiting = isRunning && session.waiting;
   return {
     label: isCompleted
       ? "Run completed"
@@ -415,10 +370,9 @@ function deriveRunProgress(
         : isRunning
           ? "In progress"
           : run.status.replaceAll("_", " "),
-    counter: isCompleted ? "Done" : isFailed ? "Failed" : isRunning ? "Active" : "Ended",
+    counter: isCompleted ? "Done" : isFailed ? "Failed" : isRunning ? "Open" : "Ended",
     completed: isCompleted,
-    waitingGate: isRunning && waitingApproval,
-    paused: isPaused,
+    waiting,
     failed: isFailed,
     segments: Array.from({ length: 4 }, (_, idx) => ({
       key: `stage-${idx + 1}`,
@@ -428,11 +382,9 @@ function deriveRunProgress(
         : isFailed && idx === 0
           ? "failed"
           : isRunning && idx === 0
-            ? waitingApproval
+            ? waiting
               ? "attention"
-              : isPaused
-                ? "paused"
-                : "active"
+              : "active"
             : "idle",
     })),
   };
@@ -465,7 +417,7 @@ function MiniRunProgress({ info, loading = false }: { info: RunProgressInfo; loa
               ? "font-medium text-emerald-700 dark:text-emerald-400"
               : info.failed
                 ? "font-medium text-rose-700 dark:text-rose-400"
-                : info.waitingGate && "font-medium text-amber-800 dark:text-amber-300",
+                : info.waiting && "font-medium text-amber-800 dark:text-amber-300",
           )}
         >
           {info.completed && <CheckCircle2 className="size-3 shrink-0" aria-hidden />}
@@ -487,11 +439,9 @@ function MiniRunProgress({ info, loading = false }: { info: RunProgressInfo; loa
                   ? "bg-rose-500/75"
                   : seg.tone === "attention"
                     ? "bg-amber-500"
-                    : seg.tone === "paused"
-                      ? "bg-muted-foreground/45"
-                      : seg.tone === "active"
-                        ? "bg-sky-500"
-                        : "bg-muted",
+                    : seg.tone === "active"
+                      ? "bg-sky-500"
+                      : "bg-muted",
             )}
           />
         ))}
@@ -504,18 +454,21 @@ function RunCard({
   projectId,
   run,
   progressInfo,
+  waitsAs,
   progressLoading,
   handed,
 }: {
   projectId: string;
   run: StageRun;
   progressInfo: RunProgressInfo;
+  /** What the run is called while it waits. */
+  waitsAs: string;
   progressLoading?: boolean;
   handed?: HandedDesign;
 }) {
   const current = run.status === "running";
   const hasStudio = ["data", "question", "execution"].includes(run.workspace.kind ?? "");
-  const status = statusMeta(run.status, progressInfo.waitingGate, progressInfo.paused, progressInfo.waitingLabel);
+  const status = statusMeta(run.status, progressInfo.waiting && waitsAs);
   const datasets: RunDataset[] = run.datasets ?? [];
   const primaryInput = datasets.find((item) => item.role === "primary") ?? datasets[0];
   const secondaryInputs = datasets.filter((item) => item !== primaryInput);
@@ -527,11 +480,9 @@ function RunCard({
       className={cn(
         "flex min-w-0 flex-col justify-between gap-2.5 rounded-xl border bg-card p-3.5 transition-colors hover:border-foreground/20",
         current
-          ? progressInfo.waitingGate
+          ? progressInfo.waiting
             ? "border-amber-500/40 ring-1 ring-amber-500/15"
-            : progressInfo.paused
-              ? "border-border"
-              : "border-sky-500/35 ring-1 ring-sky-500/15"
+            : "border-sky-500/35 ring-1 ring-sky-500/15"
           : run.status === "failed" && "border-rose-500/30",
       )}
     >
@@ -667,24 +618,27 @@ function RunCard({
   );
 }
 
-const runListColumns = "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(10rem,0.65fr)_6.25rem_7rem] lg:gap-4";
+const runListColumns = "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(10rem,0.65fr)_7.5rem_7rem] lg:gap-4";
 
 function RunListRow({
   projectId,
   run,
   progressInfo,
+  waitsAs,
   progressLoading,
   handed,
 }: {
   projectId: string;
   run: StageRun;
   progressInfo: RunProgressInfo;
+  /** What the run is called while it waits. */
+  waitsAs: string;
   progressLoading?: boolean;
   handed?: HandedDesign;
 }) {
   const current = run.status === "running";
   const hasStudio = ["data", "question", "execution"].includes(run.workspace.kind ?? "");
-  const status = statusMeta(run.status, progressInfo.waitingGate, progressInfo.paused, progressInfo.waitingLabel);
+  const status = statusMeta(run.status, progressInfo.waiting && waitsAs);
   const datasets: RunDataset[] = run.datasets ?? [];
   const primaryInput = datasets.find((item) => item.role === "primary") ?? datasets[0];
   const secondaryInputs = datasets.filter((item) => item !== primaryInput);
@@ -697,11 +651,9 @@ function RunListRow({
         "grid grid-cols-1 items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/25",
         runListColumns,
         current &&
-          (progressInfo.waitingGate
+          (progressInfo.waiting
             ? "border-l-2 border-l-amber-500/85 pl-[14px]"
-            : progressInfo.paused
-              ? "border-l-2 border-l-muted-foreground/40 pl-[14px]"
-              : "border-l-2 border-l-sky-500/80 pl-[14px]"),
+            : "border-l-2 border-l-sky-500/80 pl-[14px]"),
       )}
     >
       {/* Column 1: Run number, title & date */}
@@ -825,7 +777,7 @@ function RunListRow({
   );
 }
 
-type MacroStageState = "done" | "needs" | "working" | "paused" | "failed" | "upcoming";
+type MacroStageState = "done" | "waiting" | "working" | "failed" | "upcoming";
 
 interface MacroStageItem {
   number: string;
@@ -843,9 +795,9 @@ const MACRO_STAGE_TONE: Record<
     text: "font-medium text-emerald-700 dark:text-emerald-300",
     num: "text-emerald-700/80 dark:text-emerald-300/80",
   },
-  needs: {
+  waiting: {
     bar: "bg-amber-500 dark:bg-amber-400",
-    word: "Needs you",
+    word: "Waiting",
     text: "font-medium text-amber-700 dark:text-amber-300",
     num: "text-amber-700 dark:text-amber-300",
     pulse: true,
@@ -856,12 +808,6 @@ const MACRO_STAGE_TONE: Record<
     text: "font-medium text-sky-700 dark:text-sky-300",
     num: "text-sky-700 dark:text-sky-300",
     pulse: true,
-  },
-  paused: {
-    bar: "bg-slate-400 dark:bg-slate-500",
-    word: "Paused",
-    text: "text-muted-foreground",
-    num: "text-muted-foreground",
   },
   failed: {
     bar: "bg-rose-500 dark:bg-rose-400",
@@ -899,12 +845,10 @@ function deriveLatestSteps(kind: WorkspaceKind, progressInfo: RunProgressInfo): 
         : tone === "failed"
           ? "failed"
           : tone === "attention"
-            ? "needs"
+            ? "waiting"
             : tone === "active"
               ? "working"
-              : tone === "paused"
-                ? "paused"
-                : "upcoming";
+              : "upcoming";
     return {
       number: String(idx + 1).padStart(2, "0"),
       label,
@@ -959,18 +903,24 @@ function LatestStageRunCard({
   kind,
   run,
   progressInfo,
+  waitsAs,
+  canAnswer,
 }: {
   projectId: string;
   kind: WorkspaceKind;
   run: StageRun;
   progressInfo: RunProgressInfo;
+  waitsAs: string;
+  /** The reader may decide in this run. */
+  canAnswer: boolean;
 }) {
-  const status = statusMeta(run.status, progressInfo.waitingGate, progressInfo.paused, progressInfo.waitingLabel);
+  const status = statusMeta(run.status, progressInfo.waiting && waitsAs);
   const datasets: RunDataset[] = run.datasets ?? [];
   const primaryInput = datasets.find((item) => item.role === "primary") ?? datasets[0];
   const secondaryInputs = datasets.filter((item) => item !== primaryInput);
   const baseHref = stageRunUrl(projectRefOf(projectId), run);
-  const href = progressInfo.waitingGate ? withStageQuery(baseHref, { decision: "1" }) : baseHref;
+  const answers = progressInfo.waiting && canAnswer;
+  const href = answers ? withStageQuery(baseHref, { decision: "1" }) : baseHref;
   const hasStudio = run.workspace.kind === "data" || run.workspace.kind === "question";
   const steps = deriveLatestSteps(kind, progressInfo);
   const currentIdx = steps.findIndex((s) => s.state !== "done");
@@ -1003,11 +953,11 @@ function LatestStageRunCard({
     run.workspace.name ? run.workspace.name : null,
   ].filter(Boolean);
 
-  const cardFrameClass = progressInfo.waitingGate
+  const cardFrameClass = progressInfo.waiting
     ? "border-amber-500/35 bg-gradient-to-b from-amber-500/[0.045] via-card to-card ring-1 ring-amber-500/15"
     : run.status === "failed"
       ? "border-rose-500/35 bg-gradient-to-b from-rose-500/[0.045] via-card to-card ring-1 ring-rose-500/15"
-      : run.status === "running" && !progressInfo.paused
+      : run.status === "running"
         ? "border-sky-500/35 bg-gradient-to-b from-sky-500/[0.045] via-card to-card ring-1 ring-sky-500/15"
         : run.status === "completed" || progressInfo.completed
           ? "border-emerald-600/25 bg-gradient-to-b from-emerald-500/[0.04] via-card to-card ring-1 ring-emerald-500/10"
@@ -1016,7 +966,7 @@ function LatestStageRunCard({
   const stepPillClass =
     steps[at].state === "done"
       ? "border-emerald-600/25 bg-emerald-500/10 text-emerald-800 dark:border-emerald-400/30 dark:text-emerald-300"
-      : steps[at].state === "needs"
+      : steps[at].state === "waiting"
         ? "border-amber-500/35 bg-amber-500/10 text-amber-900 dark:border-amber-400/35 dark:text-amber-200"
         : steps[at].state === "working"
           ? "border-sky-500/30 bg-sky-500/10 text-sky-800 dark:border-sky-400/30 dark:text-sky-300"
@@ -1060,11 +1010,11 @@ function LatestStageRunCard({
         <Button
           asChild
           size="sm"
-          variant={progressInfo.waitingGate ? "default" : "outline"}
-          className={cn("ml-auto shrink-0", !progressInfo.waitingGate && "bg-background/80")}
+          variant={answers ? "default" : "outline"}
+          className={cn("ml-auto shrink-0", !answers && "bg-background/80")}
         >
           <Link href={href}>
-            {hasStudio ? (progressInfo.waitingGate ? "Review gate" : "Open studio") : "View activity"}
+            {hasStudio ? (answers ? "Continue run" : "Open studio") : "View activity"}
             <ArrowRight data-icon="inline-end" />
           </Link>
         </Button>
@@ -1152,7 +1102,7 @@ export function StageHub({
   const router = useRouter();
   const params = useSearchParams();
   const queryClient = useQueryClient();
-  const canWrite = useCanWrite(project);
+  const { canWrite, canStart, completed, canDecide } = useRunRights(project);
   const workspace = defaultStageWorkspace(workspaces, kind);
   const history = useQuery({
     queryKey: ["stage-history", project.id],
@@ -1268,6 +1218,8 @@ export function StageHub({
     queries:
       kind === "data" || kind === "question"
         ? activePageRuns.map((r) => ({
+            // someone else may be working in the run while this list is open
+            refetchInterval: 30_000,
             queryKey: ["workspace-sessions", project.id, r.workspace_id, r.id],
             queryFn: async ({ signal }: { signal: AbortSignal }) =>
               dswAgentChat.listSessions(project.id, r.workspace_id, signal, r.id),
@@ -1295,7 +1247,7 @@ export function StageHub({
   const openExecutions = useOpenExecutions(project.id, kind === "execution" ? pageRuns : []);
   const executionStates = new Map(
     openExecutions.runs.flatMap(({ run, now }) =>
-      now ? [[run.id, openRunState(now, !run.started_by || run.started_by === userId)] as const] : [],
+      now ? [[run.id, openRunState(now, !isAnothersRun(run.started_by, userId))] as const] : [],
     ),
   );
   const hswPhasesByRun = new Map<string, { data?: HswPhasesResponse; loading: boolean }>();
@@ -1317,18 +1269,26 @@ export function StageHub({
     dswProgressQueries.some((q) => q.isPending && q.data === undefined) ||
     hswPhaseQueries.some((q) => q.isPending && q.data === undefined) ||
     sessionQueries.some((q) => q.isPending && q.data === undefined);
+  /** What one run's row shows. Who started it stands beside the label, so the label does not name them. */
+  const rowOf = (run: StageRun) => {
+    const dsw = dswProgressByRun.get(run.id);
+    const hsw = hswPhasesByRun.get(run.id);
+    const own = execution.of(run);
+    const state = executionStates.get(run.id);
+    return {
+      progressInfo: deriveRunProgress(run, dsw?.data, hsw?.data, sessionsByRun.get(run.id), own.phases, state),
+      waitsAs: state?.label ?? waitingLabel(!isAnothersRun(run.started_by, userId)),
+      progressLoading: own.loading || (run.status === "running" && (Boolean(dsw?.loading) || Boolean(hsw?.loading))),
+      handed: own.handed,
+    };
+  };
   const skeletonCount = pageRuns.length > 0 ? pageRuns.length : PAGE_SIZE;
 
   // Automatically finalize any active run whose workflow steps have all reached 100% done (e.g. 9/9 Data or 7/7 Question).
   // Execution is finished by the person only: it cannot be undone, and the package comes first.
   const completableRuns =
-    canWrite && (kind === "data" || kind === "question")
-      ? activePageRuns.filter((run) => {
-          const dswData = kind === "data" ? dswProgressByRun.get(run.id)?.data : undefined;
-          const hswData = kind === "question" ? hswPhasesByRun.get(run.id)?.data : undefined;
-          const info = deriveRunProgress(run, dswData, hswData, sessionsByRun.get(run.id));
-          return info.completed;
-        })
+    kind === "data" || kind === "question"
+      ? activePageRuns.filter((run) => canDecide(run.started_by) && rowOf(run).progressInfo.completed)
       : [];
   const completableKey = completableRuns.map((run) => `${run.workspace_id}:${run.id}`).join(",");
   const completableRunsRef = useRef(completableRuns);
@@ -1395,7 +1355,7 @@ export function StageHub({
 
   const filters: { value: RunFilter; label: string; count: number }[] = [
     { value: "all", label: "All", count: runs.length },
-    { value: "active", label: "Active", count: runs.filter((run) => run.status === "running").length },
+    { value: "active", label: "Open", count: runs.filter((run) => run.status === "running").length },
     { value: "completed", label: "Completed", count: runs.filter((run) => run.status === "completed").length },
     {
       value: "ended",
@@ -1415,7 +1375,7 @@ export function StageHub({
           <h1 className="font-heading text-2xl font-semibold tracking-tight sm:text-3xl">{info.label}</h1>
           <p className="max-w-2xl text-muted-foreground text-sm">{info.description}</p>
         </div>
-        {canWrite && workspace && kind !== "execution" && (
+        {canStart && workspace && kind !== "execution" && (
           <Button
             disabled={history.isPending || history.isError}
             onClick={() => setCreating(true)}
@@ -1426,6 +1386,8 @@ export function StageHub({
           </Button>
         )}
       </header>
+
+      {completed && <CompletedProjectNote project={project} />}
 
       {!workspace && (
         <Empty className="border bg-card">
@@ -1577,22 +1539,27 @@ export function StageHub({
               projectId={project.id}
               workspaceId={workspace.id}
               links={execution.ready}
-              canWrite={canWrite}
+              canStart={canStart}
             />
           )}
-          {kind === "execution" && workspace && !execution.isPending && !execution.ready.length && runs.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-border/80 border-dashed px-4 py-3">
-              <p className="min-w-0 text-muted-foreground text-sm">
-                Every accepted handoff already has its run. To start another, hand on a locked design.
-              </p>
-              <Button asChild size="sm" variant="outline">
-                <Link href={stageUrl(project, "design")}>
-                  Go to Design
-                  <ArrowRight data-icon="inline-end" />
-                </Link>
-              </Button>
-            </div>
-          )}
+          {kind === "execution" &&
+            !completed &&
+            workspace &&
+            !execution.isPending &&
+            !execution.ready.length &&
+            runs.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-border/80 border-dashed px-4 py-3">
+                <p className="min-w-0 text-muted-foreground text-sm">
+                  Every accepted handoff already has its run. To start another, hand on a locked design.
+                </p>
+                <Button asChild size="sm" variant="outline">
+                  <Link href={stageUrl(project, "design")}>
+                    Go to Design
+                    <ArrowRight data-icon="inline-end" />
+                  </Link>
+                </Button>
+              </div>
+            )}
           {isRunsHydrating ? (
             <>
               {(kind === "data" || kind === "question") && !term && filter === "all" && (
@@ -1672,7 +1639,7 @@ export function StageHub({
                   </Link>
                 </Button>
               )}
-              {!term && filter === "all" && canWrite && workspace && kind !== "execution" && (
+              {!term && filter === "all" && canStart && workspace && kind !== "execution" && (
                 <Button size="sm" onClick={() => setCreating(true)}>
                   <Plus data-icon="inline-start" />
                   Start first run
@@ -1681,25 +1648,16 @@ export function StageHub({
             </Empty>
           ) : (
             <div className="flex flex-col gap-4">
-              {featuredRun &&
-                (() => {
-                  const dswEntry = kind === "data" ? dswProgressByRun.get(featuredRun.id) : undefined;
-                  const hswEntry = kind === "question" ? hswPhasesByRun.get(featuredRun.id) : undefined;
-                  const latestProgress = deriveRunProgress(
-                    featuredRun,
-                    dswEntry?.data,
-                    hswEntry?.data,
-                    sessionsByRun.get(featuredRun.id),
-                  );
-                  return (
-                    <LatestStageRunCard
-                      projectId={project.id}
-                      kind={kind}
-                      run={featuredRun}
-                      progressInfo={latestProgress}
-                    />
-                  );
-                })()}
+              {featuredRun && (
+                <LatestStageRunCard
+                  projectId={project.id}
+                  kind={kind}
+                  run={featuredRun}
+                  progressInfo={rowOf(featuredRun).progressInfo}
+                  waitsAs={rowOf(featuredRun).waitsAs}
+                  canAnswer={canDecide(featuredRun.started_by)}
+                />
+              )}
               {pageRuns.length > 0 &&
                 (viewMode === "list" ? (
                   <div className="overflow-hidden rounded-xl border border-border/80 bg-card divide-y divide-border/70">
@@ -1715,61 +1673,20 @@ export function StageHub({
                       <span>Status</span>
                       <span className="text-right">Action</span>
                     </div>
-                    {pageRuns.map((run) => {
-                      const dswEntry = kind === "data" ? dswProgressByRun.get(run.id) : undefined;
-                      const hswEntry = kind === "question" ? hswPhasesByRun.get(run.id) : undefined;
-                      const own = execution.of(run);
-                      const progressInfo = deriveRunProgress(
-                        run,
-                        dswEntry?.data,
-                        hswEntry?.data,
-                        sessionsByRun.get(run.id),
-                        own.phases,
-                        executionStates.get(run.id),
-                      );
-                      const progressLoading =
-                        own.loading ||
-                        (run.status === "running" && (Boolean(dswEntry?.loading) || Boolean(hswEntry?.loading)));
-                      return (
-                        <RunListRow
-                          key={`${run.workspace_id}:${run.id}`}
-                          projectId={project.id}
-                          run={run}
-                          progressInfo={progressInfo}
-                          progressLoading={progressLoading}
-                          handed={own.handed}
-                        />
-                      );
-                    })}
+                    {pageRuns.map((run) => (
+                      <RunListRow
+                        key={`${run.workspace_id}:${run.id}`}
+                        projectId={project.id}
+                        run={run}
+                        {...rowOf(run)}
+                      />
+                    ))}
                   </div>
                 ) : (
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                    {pageRuns.map((run) => {
-                      const dswEntry = kind === "data" ? dswProgressByRun.get(run.id) : undefined;
-                      const hswEntry = kind === "question" ? hswPhasesByRun.get(run.id) : undefined;
-                      const own = execution.of(run);
-                      const progressInfo = deriveRunProgress(
-                        run,
-                        dswEntry?.data,
-                        hswEntry?.data,
-                        sessionsByRun.get(run.id),
-                        own.phases,
-                        executionStates.get(run.id),
-                      );
-                      const progressLoading =
-                        own.loading ||
-                        (run.status === "running" && (Boolean(dswEntry?.loading) || Boolean(hswEntry?.loading)));
-                      return (
-                        <RunCard
-                          key={`${run.workspace_id}:${run.id}`}
-                          projectId={project.id}
-                          run={run}
-                          progressInfo={progressInfo}
-                          progressLoading={progressLoading}
-                          handed={own.handed}
-                        />
-                      );
-                    })}
+                    {pageRuns.map((run) => (
+                      <RunCard key={`${run.workspace_id}:${run.id}`} projectId={project.id} run={run} {...rowOf(run)} />
+                    ))}
                   </div>
                 ))}
 
@@ -1855,7 +1772,7 @@ export function StageHub({
         </TabsContent>
       </Tabs>
 
-      {workspace && creating && canWrite && (
+      {workspace && creating && canStart && (
         <StartRunDialog
           project={project}
           userId={userId}

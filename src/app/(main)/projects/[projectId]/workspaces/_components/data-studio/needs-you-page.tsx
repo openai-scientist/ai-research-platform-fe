@@ -35,16 +35,17 @@ import { projectRefOf } from "@/lib/projects/project-ref";
 import { stageUrl } from "@/lib/projects/project-url";
 
 import { timeAgo } from "../../../_components/dataset-format";
+import { RunStarter } from "../../../_components/run-starter";
 import { useCanWrite } from "../use-can-write";
 import { InboxHandoffDialog } from "./inbox-handoff-dialog";
-import { type InboxItem, type PausedRun, useProjectInbox } from "./use-project-inbox";
+import { type InboxItem, useProjectInbox } from "./use-project-inbox";
 
 type Filter = "all" | "decisions" | "approvals" | "resolved";
 type Scope = "mine" | "everyone";
 
 const FILTERS: readonly { value: Filter; label: string }[] = [
   { value: "all", label: "All open" },
-  { value: "decisions", label: "Run decisions" },
+  { value: "decisions", label: "Runs" },
   { value: "approvals", label: "Approvals" },
   { value: "resolved", label: "Resolved" },
 ];
@@ -62,7 +63,7 @@ export function pick(items: readonly InboxItem[], filter: Filter) {
 function statusMeta(item: InboxItem): { label: string; className: string; dotClass?: string } {
   if (item.state === "open") {
     return {
-      label: item.statusLabel ?? "Needs decision",
+      label: item.statusLabel ?? "Waiting",
       className: "border-amber-500/35 bg-amber-500/10 text-amber-900 dark:border-amber-400/35 dark:text-amber-200",
       dotClass: "bg-amber-500",
     };
@@ -98,39 +99,6 @@ function StageIcon({ item }: { item: InboxItem }) {
   return <ShieldCheck className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
 }
 
-/** Open runs that stopped without a question: nothing moves until someone continues them. */
-function PausedRuns({ runs }: { runs: readonly PausedRun[] }) {
-  return (
-    <section aria-labelledby="paused-runs-heading" className="overflow-hidden rounded-xl border bg-card">
-      <div className="flex flex-col gap-0.5 border-b bg-muted/20 px-4 py-3">
-        <h2 id="paused-runs-heading" className="font-medium text-sm">
-          Paused runs <span className="text-muted-foreground tabular-nums">({runs.length})</span>
-        </h2>
-        <p className="text-muted-foreground text-xs">These runs stopped without a question. Open one to continue it.</p>
-      </div>
-      <ul className="divide-y">
-        {runs.map((run) => (
-          <li key={run.id} className="flex items-center justify-between gap-3 px-4 py-3">
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="line-clamp-2 text-sm">{run.title}</span>
-              <span className="text-muted-foreground text-xs">
-                {run.stage} {run.tag}
-                {run.startedAt && ` · started ${timeAgo(run.startedAt)}`}
-              </span>
-            </div>
-            <Button asChild size="sm" variant="outline" className="shrink-0">
-              <Link href={run.href} aria-label={`Open ${run.stage} ${run.tag}`}>
-                Open run
-                <ArrowRight data-icon="inline-end" aria-hidden="true" />
-              </Link>
-            </Button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 export function NeedsYouView({
   projectId,
   items: allItems,
@@ -139,7 +107,6 @@ export function NeedsYouView({
   isError = false,
   isFetching = false,
   activeRunsCount = 0,
-  pausedRuns: allPausedRuns = [],
   onRefresh,
 }: {
   projectId: string;
@@ -149,14 +116,12 @@ export function NeedsYouView({
   isError?: boolean;
   isFetching?: boolean;
   activeRunsCount?: number;
-  pausedRuns?: readonly PausedRun[];
   onRefresh?: () => void;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const [scope, setScope] = useState<Scope>("mine");
   const items = useMemo(() => (scope === "mine" ? allItems.filter((item) => item.mine) : allItems), [allItems, scope]);
-  const pausedRuns = scope === "mine" ? allPausedRuns.filter((run) => run.mine) : allPausedRuns;
   const [reviewItem, setReviewItem] = useState<InboxItem | null>(null);
 
   useEffect(() => {
@@ -209,12 +174,12 @@ export function NeedsYouView({
     },
     {
       key: "decisions",
-      label: "Run decisions",
+      label: "Runs",
       value: counts.decisions,
       caption:
         activeRunsCount > 0
-          ? `${activeRunsCount} active ${activeRunsCount === 1 ? "run" : "runs"} monitored`
-          : "Runs waiting for an answer",
+          ? `${activeRunsCount} more ${activeRunsCount === 1 ? "run is" : "runs are"} working`
+          : "Stopped, or waiting for an answer",
       icon: Flag,
       accent: counts.decisions > 0 ? "amber" : "muted",
     },
@@ -258,7 +223,7 @@ export function NeedsYouView({
                   <span className="size-1.5 animate-pulse rounded-full bg-amber-500" aria-hidden />
                   <span className="tabular-nums">{counts.all}</span> waiting
                 </Badge>
-              ) : pausedRuns.length > 0 ? null : (
+              ) : (
                 <Badge
                   variant="outline"
                   className="h-5 gap-1 border-emerald-600/25 bg-emerald-500/10 px-2 font-medium text-[11px] text-emerald-800 dark:border-emerald-400/30 dark:text-emerald-300"
@@ -269,7 +234,7 @@ export function NeedsYouView({
               ))}
           </div>
           <p className="max-w-3xl text-muted-foreground text-sm">
-            Decisions of your runs, handoffs and designs to approve, and resolved reviews across this project.
+            Runs that wait for you, handoffs and designs to approve, questions given to you, and what was decided.
           </p>
         </div>
 
@@ -345,8 +310,6 @@ export function NeedsYouView({
         })}
       </section>
 
-      {!loading && pausedRuns.length > 0 && <PausedRuns runs={pausedRuns} />}
-
       {/* Full-width Queue Table Card */}
       <section
         aria-label="Decisions and approvals"
@@ -399,15 +362,15 @@ export function NeedsYouView({
           </InputGroup>
         </div>
 
-        <Table className="[&_td]:px-4 [&_th]:px-4">
+        <Table className="[&_td]:px-2 [&_th]:px-2 sm:[&_td]:px-4 sm:[&_th]:px-4">
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead>Item</TableHead>
               <TableHead className="hidden xl:table-cell">Workspace</TableHead>
               <TableHead className="hidden w-24 sm:table-cell">Run</TableHead>
-              <TableHead className="w-36">Status</TableHead>
+              <TableHead className="sm:w-36">Status</TableHead>
               <TableHead className="hidden w-32 lg:table-cell">Updated</TableHead>
-              <TableHead className="w-28 text-right">
+              <TableHead className="text-right sm:w-28">
                 <span className="sr-only">Action</span>
               </TableHead>
             </TableRow>
@@ -449,12 +412,10 @@ export function NeedsYouView({
                         : filter === "resolved"
                           ? "No resolved reviews yet"
                           : filter === "decisions"
-                            ? "No run decisions waiting"
+                            ? "No runs waiting"
                             : filter === "approvals"
                               ? "No approvals waiting"
-                              : pausedRuns.length > 0
-                                ? "No decisions or approvals waiting"
-                                : "You are all caught up"}
+                              : "You are all caught up"}
                     </h2>
                     <p className="mt-1 max-w-md text-muted-foreground text-xs leading-relaxed">
                       {term
@@ -462,7 +423,7 @@ export function NeedsYouView({
                         : filter === "resolved"
                           ? "Decided handoffs and locked designs appear here. Answered run decisions remain in each run's timeline."
                           : activeRunsCount > 0
-                            ? `${activeRunsCount} active ${activeRunsCount === 1 ? "run is" : "runs are"} working and will ask here when they need you.`
+                            ? `${activeRunsCount} active ${activeRunsCount === 1 ? "run is" : "runs are"} working and will show here when they need you.`
                             : "Nothing across this project is waiting for your decision or approval right now."}
                     </p>
 
@@ -532,7 +493,7 @@ export function NeedsYouView({
                   <TableRow key={item.id}>
                     <TableCell className="whitespace-normal py-3 sm:min-w-56">
                       <div className="flex items-center gap-3">
-                        <ItemIcon className={cn("size-4 shrink-0", iconTone)} aria-hidden="true" />
+                        <ItemIcon className={cn("size-4 shrink-0 max-sm:hidden", iconTone)} aria-hidden="true" />
                         <div className="min-w-0">
                           {item.kind === "approval" ? (
                             <button
@@ -557,6 +518,13 @@ export function NeedsYouView({
                               ? ` · ${item.itemsCount} ${item.itemsCount === 1 ? "artifact" : "artifacts"}`
                               : ""}
                           </p>
+                          {!item.mine && item.startedBy && (
+                            <RunStarter
+                              projectId={projectId}
+                              starterId={item.startedBy}
+                              className="mt-0.5 text-muted-foreground text-xs"
+                            />
+                          )}
                         </div>
                       </div>
                     </TableCell>
@@ -618,7 +586,12 @@ export function NeedsYouView({
                           </Button>
                         )
                       ) : open ? (
-                        <Button asChild size="sm" variant={canWrite ? "default" : "outline"} className="h-7 text-xs">
+                        <Button
+                          asChild
+                          size="sm"
+                          variant={canWrite && item.mine ? "default" : "outline"}
+                          className="h-7 text-xs"
+                        >
                           <Link href={item.href}>Open</Link>
                         </Button>
                       ) : (
@@ -648,7 +621,7 @@ export function NeedsYouView({
 
 export function NeedsYouPage({ project }: { project: ProjectItem }) {
   const canWrite = useCanWrite(project);
-  const { items, activeRunsCount, pausedRuns, isPending, isFetching, isError, refetch } = useProjectInbox(project.id);
+  const { items, activeRunsCount, isPending, isFetching, isError, refetch } = useProjectInbox(project.id);
   return (
     <NeedsYouView
       projectId={project.id}
@@ -658,7 +631,6 @@ export function NeedsYouPage({ project }: { project: ProjectItem }) {
       isError={isError}
       isFetching={isFetching}
       activeRunsCount={activeRunsCount}
-      pausedRuns={pausedRuns}
       onRefresh={() => void refetch()}
     />
   );

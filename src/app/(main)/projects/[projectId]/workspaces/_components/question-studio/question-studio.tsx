@@ -50,6 +50,7 @@ import { derivePauseExplanation, type TimelineItem } from "../data-studio/timeli
 import { useOpenDecisions, WorkspaceTimeline } from "../data-studio/workspace-timeline";
 import { StudioLayout } from "../studio-layout";
 import { type StudioStep, StudioStepPage, StudioSteps } from "../studio-steps";
+import { useRunRights } from "../use-can-write";
 import { useStudioLoading } from "../use-studio-loading";
 import { askScreen, questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
 import { adaptHswGate } from "./hsw-gate-adapter";
@@ -190,7 +191,9 @@ export function QuestionStudio({
   const view: HswWorkspaceView =
     rawView === "runs" || rawView === "handoffs" || rawView === "settings" ? rawView : "run";
   const runs = runsQuery.data ?? [];
-  const [, setNewRunOpen] = useState(false);
+  const { canStart } = useRunRights(project);
+  // the stage page starts runs
+  const newRun = canStart ? () => router.push(withStageQuery(stageUrl(project, "question"), { new: "1" })) : undefined;
   const [selectedHandoffId, setSelectedHandoffId] = useState<string | null>(null);
   const [dataCardDialogOpen, setDataCardDialogOpen] = useState(false);
   const [headerPinDialogOpen, setHeaderPinDialogOpen] = useState(false);
@@ -646,7 +649,9 @@ export function QuestionStudio({
     if (!isRunWritable && !(mode === "ask" && canAsk)) {
       return (
         <p className="border-t p-3 text-muted-foreground text-xs">
-          {currentRun.status === "running" ? "Read-only workspace" : "Read-only run history"}
+          {currentRun.status === "running"
+            ? "Only who started this run and the Project Managers can continue it."
+            : "Read-only run history"}
         </p>
       );
     }
@@ -935,7 +940,7 @@ export function QuestionStudio({
                   handoff={handoffQuery.data}
                   canWrite={canWrite}
                   onOpenRun={() => navigateView("run")}
-                  onNewRun={() => setNewRunOpen(true)}
+                  onNewRun={newRun}
                 />
               )}
               {view === "handoffs" && (
@@ -951,7 +956,7 @@ export function QuestionStudio({
                     selectedId={selectedHandoffId}
                     onSelect={setSelectedHandoffId}
                     onOpenHandoffStep={() => handleSelectPhase("handoff")}
-                    onNewRun={canWrite ? () => setNewRunOpen(true) : undefined}
+                    onNewRun={newRun}
                   />
                   <HswHandoffDetailDialog
                     open={selectedHandoffId !== null}

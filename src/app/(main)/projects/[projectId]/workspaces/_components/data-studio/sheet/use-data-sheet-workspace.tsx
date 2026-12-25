@@ -171,6 +171,8 @@ export interface UseDataSheetWorkspaceOptions {
   onAdvancePhase: (targetPhase: "verify" | "handoff") => Promise<void>;
   advancingPhase?: boolean;
   returnReason: string | null;
+  /** Why the agent's last turn broke off, when it did not end by itself. */
+  stopReason?: string | null;
   deferredMoves: readonly string[];
   onOpenAddData: (tab?: AddDataTab) => void;
   onOpenSeal: () => void;
@@ -214,6 +216,7 @@ export function useDataSheetWorkspace({
   onAdvancePhase,
   advancingPhase = false,
   returnReason,
+  stopReason = null,
   deferredMoves,
   onOpenAddData,
   onOpenSeal,
@@ -1355,10 +1358,11 @@ export function useDataSheetWorkspace({
         kicker: `Data agent · ${meta.number} · ${meta.title}`,
         question: deferredMoves.length ? "Resume the deferred questions?" : `Continue work in ${meta.title}?`,
         context:
-          deferredMoves[0] ||
-          returnReason ||
-          unmet[0] ||
-          (current.ready ? "This step meets the requirements to continue." : meta.purpose),
+          stopReason ??
+          (deferredMoves[0] ||
+            returnReason ||
+            unmet[0] ||
+            (current.ready ? "This step meets the requirements to continue." : meta.purpose)),
         options: [
           {
             id: "continue-run",
@@ -2261,6 +2265,7 @@ export function useDataSheetWorkspace({
     allFindings,
     manualDiagnoseFindingId,
     returnReason,
+    stopReason,
     deferredMoves,
     pendingPatterns,
     registry.data,

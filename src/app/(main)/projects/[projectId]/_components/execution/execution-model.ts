@@ -11,6 +11,7 @@ import type {
   SandboxRun,
 } from "@/lib/api/services/fetch-execution";
 import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
+import { waitingLabel } from "@/lib/runs/waiting-label";
 
 import type { StudioStep } from "../../workspaces/_components/studio-steps";
 import { undecidedRounds } from "./round-two";
@@ -331,9 +332,13 @@ export type Now = {
 };
 
 /** One name for where an open run stands, the same on every screen that lists it. `mine`: the reader started it. */
-export function openRunState(now: Now, mine = true): { label: string; yours: boolean; ready: boolean } {
+export function openRunState(
+  now: Now,
+  mine = true,
+  starter?: string | null,
+): { label: string; yours: boolean; ready: boolean } {
   if (now.ready) return { label: "Ready to finish", yours: true, ready: true };
-  if (now.tone === "yours") return { label: mine ? "Waiting for you" : "Waiting", yours: true, ready: false };
+  if (now.tone === "yours") return { label: waitingLabel(mine, starter), yours: true, ready: false };
   return { label: "Running", yours: false, ready: false };
 }
 

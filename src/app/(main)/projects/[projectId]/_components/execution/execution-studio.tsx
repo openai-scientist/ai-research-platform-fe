@@ -62,13 +62,16 @@ export function ExecutionStudio({
   project,
   userId,
   canWrite: mayWrite,
+  canAsk,
   workspaceId,
   run,
 }: {
   project: ProjectItem;
   userId: string;
-  /** The viewer may write in this project. */
+  /** The viewer decides in this run. */
   canWrite: boolean;
+  /** The viewer may ask the assistant about it. */
+  canAsk: boolean;
   workspaceId: string;
   run: StageRun;
 }) {
@@ -146,6 +149,12 @@ export function ExecutionStudio({
   else if (now?.tone === "working") display = "running";
   else if (now?.tone === "yours") display = "waiting";
 
+  // A run that waits is named by the bar itself, after who started it.
+  const place = open && now ? openRunState(now) : null;
+  let statusLabel: string | undefined;
+  if (open && !now) statusLabel = "Loading";
+  else if (place && (place.ready || !place.yours)) statusLabel = place.label;
+
   const family = data?.family;
   const question = contents.data?.designs[0]?.question;
   const facts: [string, string][] = contents.data
@@ -182,9 +191,7 @@ export function ExecutionStudio({
             runLabel={`Run ${tag}`}
             title={title}
             status={display}
-            statusLabel={
-              open && now ? openRunState(now, !run.started_by || run.started_by === userId).label : undefined
-            }
+            statusLabel={statusLabel}
             galleryHref={stageHref}
             backLabel="Execution"
             starter={run.started_by && <RunStarter projectId={project.id} starterId={run.started_by} />}
@@ -247,7 +254,7 @@ export function ExecutionStudio({
                   live={stream.live}
                   stream={stream.state}
                   asked={data?.asked.at(-1)?.session_id ?? null}
-                  canAsk={canWrite && Boolean(family)}
+                  canAsk={open && canAsk && Boolean(family)}
                   closed={!open ? "Read-only run history · Finished runs cannot be asked." : null}
                   tab={tab}
                   onTab={setTab}

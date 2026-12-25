@@ -40,6 +40,8 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
         project,
         lists,
         research,
+        { queryKey: ["project-inbox-sessions", projectId] },
+        { queryKey: ["workspace-sessions", projectId] },
         review,
         { queryKey: projectKeys.runLists(projectId) },
         { queryKey: adminKeys.usageLists() },
@@ -56,6 +58,7 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
       return [{ queryKey: ["project-links", projectId] }, { queryKey: ["stage-history", projectId] }, ...audit];
     case NotificationKind.DesignSubmitted:
     case NotificationKind.DesignDecided:
+    case NotificationKind.DesignAssigned:
       return [{ queryKey: ["projects", "detail", projectId, "design"] }, ...audit];
     case NotificationKind.ApprovalRequested:
       return audit;

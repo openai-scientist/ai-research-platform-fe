@@ -18,6 +18,7 @@ import { useMembersQuery } from "@/hooks/use-members-query";
 import { useAppSelector } from "@/lib/redux/hooks";
 import { selectAuth } from "@/lib/redux/slices/auth-slice";
 import { createAnswerGate, isAnothersRun } from "@/lib/runs/answer-gate";
+import { waitingLabel } from "@/lib/runs/waiting-label";
 
 /** Runs this person already agreed to answer, until the page is reloaded. */
 const confirmedRuns = new Set<string>();
@@ -30,13 +31,25 @@ interface Question {
 }
 
 interface RunAnswerGate {
+  /** The viewer started this run. */
+  own: boolean;
+  /** Who started it; null when it is the viewer or not known. */
+  starter: string | null;
+  /** What this run is called while nothing works in it. */
+  waitingLabel: string;
   /** Says whose run this is; null on one's own run and for people who cannot answer. */
   notice: string | null;
   /** Ask before sending a gate answer. False means the person cancelled: send nothing, keep their input. */
   confirm(what: string, options?: { sealed?: boolean }): Promise<boolean>;
 }
 
-const OWN_RUN: RunAnswerGate = { notice: null, confirm: () => Promise.resolve(true) };
+const OWN_RUN: RunAnswerGate = {
+  own: true,
+  starter: null,
+  waitingLabel: waitingLabel(true),
+  notice: null,
+  confirm: () => Promise.resolve(true),
+};
 const RunAnswerGateContext = createContext<RunAnswerGate>(OWN_RUN);
 
 export const useRunAnswerGate = () => useContext(RunAnswerGateContext);
@@ -63,10 +76,11 @@ export function RunAnswerGateProvider({
   children: ReactNode;
 }) {
   const viewerId = useAppSelector(selectAuth).user?.id;
-  const foreign = canAct && isAnothersRun(starterId, viewerId);
+  const foreign = isAnothersRun(starterId, viewerId);
   const members = useMembersQuery(projectId, MEMBERS, { enabled: foreign });
   const member = members.data?.data.find((item) => item.user_id === starterId);
-  const name = member?.display_name?.trim() || member?.email || "another member";
+  const known = member?.display_name?.trim() || member?.email;
+  const name = known || "another member";
   const [question, setQuestion] = useState<Question | null>(null);
   // The words stay while the dialog fades out.
   const [shown, setShown] = useState<Question | null>(null);
@@ -83,7 +97,10 @@ export function RunAnswerGateProvider({
     () =>
       foreign
         ? {
-            notice: `Started by ${name}. Your answer goes on their run.`,
+            own: false,
+            starter: known ?? null,
+            waitingLabel: waitingLabel(false, known),
+            notice: canAct ? `Started by ${name}. Your answer goes on their run.` : null,
             confirm: (what, options) =>
               gate.ask(
                 { runId, starterId, viewerId, sealed: options?.sealed },
@@ -91,7 +108,7 @@ export function RunAnswerGateProvider({
               ),
           }
         : OWN_RUN,
-    [foreign, gate, name, runId, starterId, viewerId],
+    [canAct, foreign, gate, known, name, runId, starterId, viewerId],
   );
 
   return (

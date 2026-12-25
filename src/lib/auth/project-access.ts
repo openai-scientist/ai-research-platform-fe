@@ -1,3 +1,4 @@
+import { isAnothersRun } from "@/lib/runs/answer-gate";
 import { ProjectRole, ProjectStatus } from "@/types/enums";
 
 export const ASSIGNABLE_PROJECT_ROLES = [ProjectRole.Researcher] as const;
@@ -39,13 +40,25 @@ export function canChangeProjectMemberRole(
 
 export function getProjectAccess(role: ProjectRole | null | undefined, status: ProjectStatus) {
   const writable = status !== ProjectStatus.Archived;
+  const member = role === ProjectRole.ProjectManager || role === ProjectRole.Researcher;
   return {
     canRead: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher,
     canAccessSettings: role === ProjectRole.ProjectManager,
     canViewActivity: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher,
     canManage: writable && role === ProjectRole.ProjectManager,
-    canWrite: writable && (role === ProjectRole.ProjectManager || role === ProjectRole.Researcher),
+    canWrite: writable && member,
+    /** What is open in a completed project can be finished; a new run needs it reopened first. */
+    canStartRuns: writable && member && status !== ProjectStatus.Completed,
   };
+}
+
+/** Only who started a run and the Project Managers decide in it; everyone else reads it. */
+export function canDecideInRun(
+  role: ProjectRole | null | undefined,
+  starterId: string | null | undefined,
+  viewerId: string | undefined,
+) {
+  return role === ProjectRole.ProjectManager || !isAnothersRun(starterId, viewerId);
 }
 
 /**

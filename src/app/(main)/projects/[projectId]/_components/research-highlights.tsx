@@ -18,7 +18,6 @@ const stateClassNames: Record<string, string> = {
   Validated: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300",
   Running: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
   Validating: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
-  "Needs Review": "bg-amber-500/15 text-amber-800 dark:text-amber-300",
   Failed: "bg-destructive/10 text-destructive",
   Rejected: "bg-destructive/10 text-destructive",
 };
@@ -31,11 +30,14 @@ const severityStyles: Record<WarningSeverity, { className: string; icon: typeof 
   Info: { className: "bg-sky-500/12 text-sky-700 dark:text-sky-300", icon: Info },
 };
 
-function StateBadge({ label }: { readonly label: string }) {
+function StateBadge({ label, waits }: { readonly label: string; readonly waits?: boolean }) {
   return (
     <Badge
       variant="outline"
-      className={cn("shrink-0 border-transparent bg-muted text-muted-foreground", stateClassNames[label])}
+      className={cn(
+        "shrink-0 border-transparent bg-muted text-muted-foreground",
+        waits ? "bg-amber-500/15 text-amber-800 dark:text-amber-300" : stateClassNames[label],
+      )}
     >
       {label}
     </Badge>
@@ -109,7 +111,7 @@ export function RecentExperimentsCard({
             title={experiment.title}
             href={experiment.href}
             meta={experiment.method ? `${experiment.method} · ${experiment.updatedAt}` : experiment.updatedAt}
-            badge={<StateBadge label={experiment.state} />}
+            badge={<StateBadge label={experiment.state} waits={experiment.waits} />}
           />
         ))}
       </ul>
@@ -154,7 +156,7 @@ export function WarningsCard({
           </span>
           <div className="min-w-0">
             <p className="font-medium text-sm">All runs are on track</p>
-            <p className="text-muted-foreground text-xs">None is paused, waiting for a review or failing.</p>
+            <p className="text-muted-foreground text-xs">No run waits for someone, and the latest one did not fail.</p>
           </div>
         </div>
       ) : (

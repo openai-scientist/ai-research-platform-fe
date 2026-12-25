@@ -771,6 +771,12 @@ export interface Assignment {
   due: string | null;
   by: string;
   seq: number;
+  /** The question's text and the latest design of it; null before it has one. */
+  question?: string | null;
+  design_id?: string | null;
+  run_id?: string | null;
+  /** The member has not submitted a design of it since. */
+  open?: boolean;
 }
 
 /** One record of the Workspace's Study Record, as the SSE stream sends it (``event: record``). */

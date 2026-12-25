@@ -6,6 +6,7 @@ import Link from "next/link";
 
 import { ChevronLeft } from "lucide-react";
 
+import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 
 import { StatusPill } from "../../../_components/run-studio/run-bits";
@@ -32,6 +33,9 @@ export function RunBar({
   /** Who opened the run; shown only where the bar has room. */
   starter?: ReactNode;
 }) {
+  const { waitingLabel } = useRunAnswerGate();
+  // An agent that asked and one that stopped are the same news: the run waits for who started it.
+  const waits = status === "waiting" || status === "paused";
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1 py-0.5 sm:gap-2">
       <Button
@@ -56,7 +60,11 @@ export function RunBar({
 
       <div className="flex flex-wrap items-center gap-2">
         {starter && <div className="hidden max-w-40 text-muted-foreground text-xs xl:flex">{starter}</div>}
-        <StatusPill status={status} label={statusLabel} className="shrink-0" />
+        <StatusPill
+          status={waits ? "waiting" : status}
+          label={statusLabel ?? (waits ? waitingLabel : undefined)}
+          className="shrink-0"
+        />
       </div>
     </div>
   );

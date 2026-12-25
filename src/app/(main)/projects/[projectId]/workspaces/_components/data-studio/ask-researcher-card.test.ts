@@ -88,7 +88,7 @@ describe("AskResearcherCard", () => {
       }),
     );
 
-    expect(html).toContain("Read-only access");
+    expect(html).toContain("Only who started this run and the Project Managers");
     expect(html).not.toContain("Write your own answer…");
   });
 

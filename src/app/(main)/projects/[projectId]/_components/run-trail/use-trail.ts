@@ -12,7 +12,7 @@ import type { WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import { stageRunUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
 
 import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
-import { useCanWrite } from "../../workspaces/_components/use-can-write";
+import { useRunRights } from "../../workspaces/_components/use-can-write";
 import { nextRunOf, trailOf } from "./trail-model";
 
 /** Which runs belong together. The links it gives are an addition to a page, so a failure stays silent. */
@@ -46,7 +46,7 @@ export interface NextStage {
 /** Where a finished run leads: the run made from it, a new run with it already chosen, or the stage. */
 export function useNextStage(project: ProjectItem, kind: keyof typeof NEXT, runId: string): NextStage {
   const next = NEXT[kind];
-  const canWrite = useCanWrite(project);
+  const { canStart } = useRunRights(project);
   const { trail } = useTrail(project.id, kind, runId);
   const links = useProjectLinks(project.id);
   const run = nextRunOf(trail, kind);
@@ -62,7 +62,7 @@ export function useNextStage(project: ProjectItem, kind: keyof typeof NEXT, runI
   const accepted = links.data?.data.some(
     (link) => link.status === "accepted" && link.source?.run_id === runId && link.target?.kind === next.kind,
   );
-  return canWrite && accepted
+  return canStart && accepted
     ? { href: withStageQuery(stage, { new: "1", from: runId }), label: next.start, made: false }
     : { href: stage, label: `Go to ${next.name}`, made: false };
 }

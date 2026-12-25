@@ -30,12 +30,12 @@ export function ReadyToStart({
   projectId,
   workspaceId,
   links,
-  canWrite,
+  canStart,
 }: {
   projectId: string;
   workspaceId: string;
   links: WorkspaceLinkRecord[];
-  canWrite: boolean;
+  canStart: boolean;
 }) {
   const router = useRouter();
   const client = useQueryClient();
@@ -90,7 +90,7 @@ export function ReadyToStart({
               <h3 className="font-medium text-sm">{titleOf(link, design)}</h3>
               <p className="mt-0.5 text-muted-foreground text-xs">{facts.join(" · ")}</p>
             </div>
-            {canWrite && (
+            {canStart && (
               <Button size="sm" disabled={starting !== null} onClick={() => void start(link, titleOf(link, design))}>
                 {starting === link.id ? <Spinner data-icon="inline-start" /> : <Play data-icon="inline-start" />}
                 Start run

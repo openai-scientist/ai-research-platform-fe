@@ -60,7 +60,7 @@ export type RunFilter = "all" | "active" | "completed" | "ended";
 
 const FILTERS: { value: RunFilter; label: string }[] = [
   { value: "all", label: "All" },
-  { value: "active", label: "Active" },
+  { value: "active", label: "Open" },
   { value: "completed", label: "Completed" },
   { value: "ended", label: "Ended" },
 ];
@@ -73,7 +73,7 @@ export function runFilters(runs: readonly StageRun[]) {
 }
 
 function runTone(status: StageRun["status"]): Tone {
-  if (status === "running") return { ...TONES.sky, label: "Active", pulse: true };
+  if (status === "running") return { ...TONES.sky, label: "Running", pulse: true };
   if (status === "completed") return { ...TONES.emerald, label: "Completed" };
   if (status === "failed") return { ...TONES.rose, label: "Failed" };
   if (status === "stopped") return { ...TONES.amber, label: "Stopped" };
@@ -114,7 +114,8 @@ export function DesignRuns({
   retry: () => unknown;
   designsPending: boolean;
   canWrite: boolean;
-  onStart: () => void;
+  /** Missing where no run can be started. */
+  onStart?: () => void;
   /** Choose what to test in an open run. */
   onChoose: (run: StageRun) => void;
   onShowDesigns: (run: StageRun) => void;
@@ -145,7 +146,7 @@ export function DesignRuns({
               : "A design and its assistant work inside a run."
           }
         >
-          {!narrowed && canWrite && (
+          {!narrowed && onStart && (
             <Button size="sm" onClick={onStart}>
               <Plus data-icon="inline-start" />
               Start first run

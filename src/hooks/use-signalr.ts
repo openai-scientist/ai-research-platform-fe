@@ -14,6 +14,7 @@ import { getNotificationQueryFilters, notificationChangesMembership } from "@/li
 import { type NotificationConnectionStatus, subscribeNotifications } from "@/lib/realtime/signalr";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { restoreSession, selectAuth } from "@/lib/redux/slices/auth-slice";
+import { isRunOnScreen } from "@/lib/runs/viewed-run";
 import { NotificationKind } from "@/types/enums";
 
 import { useMarkNotificationReadMutation } from "./use-notifications-query";
@@ -132,6 +133,11 @@ export function useSignalR() {
           if (notification.read_at !== null || !(createdAt > baseline) || toastedIds.has(notification.id)) continue;
           toastedIds.add(notification.id);
           persistToasted = true;
+          if (isRunOnScreen(notification.subject_id)) {
+            // They are looking at that run: its own page says it already.
+            markRead(notification.id);
+            continue;
+          }
           pendingNotifications.push(notification);
         }
         hasBaseline = true;
