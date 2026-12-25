@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 import { configName, hypothesisTag, keptAside, keptAsideText, memberLabel, metricOf } from "../execution-model";
 import { Chip, Note, Panel } from "../step-parts";
+import { DeviationsPanel } from "./deviations-panel";
 import type { StepProps } from "./step-props";
 
 function LockHashProof({ hash }: { hash: string }) {
@@ -50,7 +51,9 @@ export function ReceiveStep({
   state,
   contents,
   designHref,
-}: StepProps & { designHref(designId: string): string | null }) {
+  onReview,
+  ...props
+}: StepProps & { designHref(designId: string): string | null; onReview(key: string): void }) {
   const family = state.family;
   if (!family) return null;
 
@@ -284,6 +287,8 @@ export function ReceiveStep({
           </Panel>
         );
       })}
+
+      <DeviationsPanel state={state} contents={contents} onReview={onReview} {...props} />
     </div>
   );
 }

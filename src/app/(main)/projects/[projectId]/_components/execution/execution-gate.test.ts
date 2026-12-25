@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import type { ExecutionState } from "@/lib/api/services/fetch-execution";
+import type { ExecutionPhases, ExecutionState } from "@/lib/api/services/fetch-execution";
 import { fullState } from "@/lib/api/services/fetch-execution";
 
-import { decisionView, type GateMemory, SEAL_KEY, waitingDecisions } from "./execution-gate-queue";
+import {
+  DEVIATION_KEY,
+  decisionView,
+  type GateMemory,
+  initialKey,
+  SEAL_KEY,
+  waitingDecisions,
+} from "./execution-gate-queue";
+import { comparisons, executionSteps, stoppedEarly, whatNow } from "./execution-model";
 import data from "./execution-samples.json";
 
 const sample = (n: string) => fullState((data as unknown as Record<string, { state: ExecutionState }>)[n].state);
@@ -57,5 +65,54 @@ describe("the decisions of a run", () => {
     const away = memory({ declined: new Set([view.decision?.key ?? ""]) });
     expect(decisionView(state, "read", away).decision).toBeNull();
     expect(decisionView({ ...state, conclusions: {} }, "read", memory()).decision?.kind).toBe("conclusion");
+  });
+
+  it("lets the person conclude with the rows closed, and still open them later", () => {
+    const base = sample("04");
+    const members = base.family?.members ?? [];
+    const key = initialKey(members[0].member);
+    expect(decisionView(base, "confirm", memory()).decision?.kind).toBe("seal");
+    expect(decisionView(base, "confirm", memory({ requested: key }))).toMatchObject({
+      open: true,
+      decision: { kind: "initial" },
+    });
+    const readings = [
+      {
+        design: members[0].design_id,
+        member: members[0].member,
+        part: "development" as const,
+        key: `${members[0].design_id}/development/C2-C1`,
+        item: "",
+        level: "exploration",
+        reasons: [],
+        decision: null,
+        why_no_conclusion: null,
+      },
+    ];
+    const initial = Object.fromEntries(
+      members.map((m) => [m.member, { member: m.member, text: "A lead.", by: "x", readings }]),
+    );
+    const state = { ...base, initial };
+    expect(stoppedEarly(state)).toBe(true);
+    expect(waitingDecisions(state)).toEqual([]);
+    expect(decisionView(state, "confirm", memory({ requested: SEAL_KEY })).open).toBe(true);
+    expect(comparisons(state, undefined)[0].lead).toBeDefined();
+
+    const phases = (data as unknown as Record<string, { phases: ExecutionPhases }>)["04"].phases;
+    const now = whatNow({ state, phases, finished: false, sessions: [] });
+    expect(now).toMatchObject({ tone: "yours", step: "package" });
+    const steps = executionSteps({ phases, now, early: true });
+    expect(steps.filter((s) => s.disabled)).toEqual([]);
+    // once the rows are opened the usual path goes on
+    const seal = { reason: "", opened_before: false, at: "" };
+    expect(stoppedEarly({ ...state, seal })).toBe(false);
+  });
+
+  it("records a departure from any step, only when asked", () => {
+    for (const n of ["03", "07"]) {
+      const view = decisionView(sample(n), "receive", memory({ requested: DEVIATION_KEY }));
+      expect(view).toMatchObject({ open: true, decision: { kind: "deviation", step: "receive" } });
+    }
+    expect(decisionView(sample("07"), "receive", memory()).decision).toBeNull();
   });
 });

@@ -5,7 +5,7 @@ import { Lock, LockOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useMembersQuery } from "@/hooks/use-members-query";
 
-import { SEAL_KEY } from "../execution-gate-queue";
+import { initialKey, SEAL_KEY } from "../execution-gate-queue";
 import {
   byHypothesis,
   comparisons,
@@ -13,8 +13,11 @@ import {
   inSentence,
   intervalName,
   keptAside,
+  mayStopEarly,
   metricOf,
+  missingInitial,
   sharedEdges,
+  stoppedEarly,
   verdict,
   warningText,
 } from "../execution-model";
@@ -51,6 +54,8 @@ export function ConfirmStep({
       </Panel>
     );
 
+  const stopped = stoppedEarly(state);
+  const next = missingInitial(state)[0];
   const warnings = state.seal_warnings.map(warningText).filter(Boolean);
   const confirmed = comparisons(state, contents).filter((c) => c.confirmation);
   const edges = sharedEdges(
@@ -120,13 +125,26 @@ export function ConfirmStep({
             </Note>
           ))}
 
+          {stopped && (
+            <Note>
+              You concluded with these rows closed, so the result is a lead, not confirmed. Your conclusion is in Read
+              the results.
+            </Note>
+          )}
           {!developmentDone(state) && (
             <Note>This opens when every development run is done and its code check has passed.</Note>
           )}
           {developmentDone(state) && canWrite && (
-            <Button size="sm" variant="outline" className="self-start" onClick={() => onReview(SEAL_KEY)}>
-              Review decision
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => onReview(SEAL_KEY)}>
+                {stopped ? "Open the rows after all" : "Review decision"}
+              </Button>
+              {next && mayStopEarly(state) && (
+                <Button size="sm" variant="ghost" onClick={() => onReview(initialKey(next.member))}>
+                  Conclude without opening them
+                </Button>
+              )}
+            </div>
           )}
           {developmentDone(state) && !canWrite && <Note>Waiting for a researcher to open them.</Note>}
         </Panel>

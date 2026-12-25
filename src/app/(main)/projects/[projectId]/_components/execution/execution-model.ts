@@ -208,6 +208,24 @@ export function needsRetry(state: ExecutionState, part: Part): boolean {
 export const missingConclusions = (state: ExecutionState) =>
   state.family?.members.filter((m) => !state.conclusions[m.member]) ?? [];
 
+/* ---- stopping with the rows kept aside closed ---------------------------------------------------------------- */
+
+/** The person may conclude now: the development runs are in and the rows kept aside are still closed. */
+export const mayStopEarly = (state: ExecutionState) =>
+  !state.reading && !state.seal && Boolean(state.family?.confirms.length) && developmentDone(state);
+
+export const missingInitial = (state: ExecutionState) =>
+  state.family?.members.filter((m) => !state.initial[m.member]) ?? [];
+
+/** Whether a first conclusion was written, before any reading of the results. */
+export const concludedEarly = (state: ExecutionState) => mayStopEarly(state) && Object.keys(state.initial).length > 0;
+
+/** Every hypothesis has its first conclusion: the run can be packaged without opening the rows. */
+export const stoppedEarly = (state: ExecutionState) => concludedEarly(state) && !missingInitial(state).length;
+
+/** The hypotheses a package would leave without a conclusion. */
+export const openConclusions = (state: ExecutionState) => (stoppedEarly(state) ? [] : missingConclusions(state));
+
 /* ---- the rows kept aside ------------------------------------------------------------------------------------- */
 
 export interface KeptAside {
@@ -350,7 +368,7 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
       "package",
     );
   // before the conclusions are written the reviewer reads the drafts, and the person can go on
-  if (reviewing && state.reading && !missingConclusions(state).length)
+  if (reviewing && (state.reading || stoppedEarly(state)) && !openConclusions(state).length)
     return say(
       "working",
       "A reviewer is reading the work",
@@ -364,6 +382,23 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
   if (needsRetry(state, "development")) return say("yours", "A run did not finish", "See why, then retry it.", "run");
   if (needsRetry(state, "sealed"))
     return say("yours", "A confirmation run did not finish", "See why, then retry it.", "confirm");
+  if (stoppedEarly(state)) {
+    if (!state.package)
+      return say(
+        "yours",
+        "Your turn: package",
+        "You concluded with the rows kept aside closed. The package will say that nothing is confirmed.",
+        "package",
+      );
+    if (state.package.stale.length || changed)
+      return say("yours", "The package is out of date", "Assemble a new version.", "package");
+    return say(
+      "yours",
+      "The package is ready",
+      "It holds a first answer, not confirmed. Finish the run, or open the rows kept aside to test it.",
+      "package",
+    );
+  }
   if (!state.reading) {
     if (!state.seal && state.family.confirms.length && developmentDone(state))
       return say(
@@ -371,7 +406,7 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
         "Your turn: confirm",
         keptAside(state).openedBefore
           ? "Open the rows kept aside and say why. They were opened before: this is not new confirmation."
-          : "Open the rows kept aside, once, and say why.",
+          : "Open the rows kept aside, once, and say why. Or conclude without them.",
         "confirm",
       );
     return say("waiting", "Waiting for the results", "The platform reads them once every run is in.");
@@ -405,10 +440,13 @@ export function executionSteps({
   phases,
   now,
   aside,
+  early = false,
 }: {
   phases: ExecutionPhases;
   now: Now;
   aside?: KeptAside;
+  /** Concluded with the rows kept aside closed: the last two steps are open before the server reaches them. */
+  early?: boolean;
 }): StudioStep<PhaseKey>[] {
   const at = phases.phases.findIndex((p) => p.key === phases.current);
   return phases.phases.map((phase, index) => {
@@ -421,13 +459,18 @@ export function executionSteps({
     else if (now.tone === "working" && now.step === phase.key) status = "in_progress";
     else if (phase.state === "done") status = "done";
     else if (phase.state === "in_progress") status = "in_progress";
+    const ahead = early && (phase.key === "read" || phase.key === "package");
+    if (early && phase.key === "read") status = "done";
+    if (early && phase.key === "confirm" && !yours) status = "not_started";
+    let note = phase.key === "confirm" && aside ? confirmCopy(aside).note : copy.note;
+    if (early && phase.key === "confirm") note = "Rows still closed";
     return {
       key: phase.key,
       stage: copy.stage,
       label: copy.label,
-      note: phase.key === "confirm" && aside ? confirmCopy(aside).note : copy.note,
+      note,
       status,
-      disabled: phase.state === "not_started" && index > at && !yours,
+      disabled: phase.state === "not_started" && index > at && !yours && !ahead,
     };
   });
 }
@@ -450,7 +493,9 @@ export interface Comparison {
 /** One entry per comparison of the plan, with what was read on each part. */
 export function comparisons(state: ExecutionState, contents: ExecutionContents | undefined): Comparison[] {
   const found = new Map<string, Comparison>();
-  for (const reading of state.reading?.readings ?? []) {
+  // before the results are read, a first conclusion holds what the development rows said
+  const readings = state.reading?.readings ?? Object.values(state.initial).flatMap((c) => c.readings);
+  for (const reading of readings) {
     const [compared = "", reference = ""] = (reading.key.split("/").at(-1) ?? "").split("-");
     const design = contents?.designs.find((d) => d.design === reading.design);
     const id = `${reading.design}/${compared}-${reference}`;

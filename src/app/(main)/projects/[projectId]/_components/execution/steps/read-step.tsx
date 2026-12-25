@@ -11,11 +11,12 @@ import type { Analysis, ExecutionDesign, Fork, Review } from "@/lib/api/services
 
 import { ActorAvatar } from "../../design/design-agents";
 import { ResultFigure } from "../curves";
-import { conclusionKey } from "../execution-gate-queue";
+import { conclusionKey, initialKey } from "../execution-gate-queue";
 import {
   byHypothesis,
   type Comparison,
   comparisons,
+  concludedEarly,
   hypothesisTag,
   inSentence,
   intervalName,
@@ -32,6 +33,7 @@ import { figureOf, otherAnalyses, undrawnFigures } from "../figures-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot, type IntervalRow } from "../interval-plot";
 import { Chip, Note, Panel, verdictMeta, when } from "../step-parts";
+import { DeviationsPanel } from "./deviations-panel";
 import { AnswerPanel, LimitsPanel, PapersPanel } from "./evidence-panels";
 import { RoundTwoPanel } from "./round-two-panel";
 import type { StepProps } from "./step-props";
@@ -270,16 +272,19 @@ function ConclusionRow({
   member,
   title,
   props,
+  early,
   onReview,
 }: {
   tag: string | null;
   member: string;
   title: string;
   props: StepProps;
+  /** Concluded with the rows kept aside closed. */
+  early: boolean;
   onReview(key: string): void;
 }) {
   const { state, canWrite } = props;
-  const saved = state.conclusions[member];
+  const saved = (early ? state.initial : state.conclusions)[member];
   // whoever writes finds the draft in the gate, beside the field
   const draft = !canWrite && !saved ? state.drafts[member]?.text : undefined;
   return (
@@ -314,7 +319,7 @@ function ConclusionRow({
         </div>
       )}
       {canWrite && (
-        <Button size="sm" variant="outline" onClick={() => onReview(conclusionKey(member))}>
+        <Button size="sm" variant="outline" onClick={() => onReview((early ? initialKey : conclusionKey)(member))}>
           <Pencil data-icon="inline-start" /> {saved ? "Edit conclusion" : "Write conclusion"}
         </Button>
       )}
@@ -331,7 +336,8 @@ export function ReadStep({
   onReview(key: string): void;
 }) {
   const { state, contents } = props;
-  if (!state.reading)
+  const early = concludedEarly(state);
+  if (!state.reading && !early)
     return (
       <Panel title="No results to read yet" aside={<Chip tone="muted">Waiting</Chip>}>
         <p className="text-muted-foreground text-sm leading-relaxed">
@@ -341,7 +347,7 @@ export function ReadStep({
       </Panel>
     );
 
-  const forks = state.reading.forks;
+  const forks = state.reading?.forks ?? [];
   const designs = contents?.designs ?? [];
   const read = comparisons(state, contents);
   const edges = sharedEdges(
@@ -352,12 +358,19 @@ export function ReadStep({
     })),
   );
   const members = state.family?.members ?? [];
-  const savedCount = members.filter((m) => Boolean(state.conclusions[m.member])).length;
+  const savedCount = members.filter((m) => Boolean((early ? state.initial : state.conclusions)[m.member])).length;
   const forkGroups = byHypothesis(forks, (f) => f.design, members, contents);
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
-      <AnswerPanel state={state} contents={contents} />
+      {early ? (
+        <Note tone="warn">
+          <strong className="font-semibold">A first answer, not confirmed.</strong> It comes from the development rows
+          only. The rows kept aside are still closed: you can open them in the Confirm step.
+        </Note>
+      ) : (
+        <AnswerPanel state={state} contents={contents} />
+      )}
 
       {byHypothesis(read, (c) => c.id.split("/")[0], members, contents).map((group) => (
         <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
@@ -431,13 +444,10 @@ export function ReadStep({
         </Panel>
       )}
 
-      {(state.deviations.length > 0 || state.requests.length > 0) && (
-        <Panel title="Departures from the plan and requests">
-          {state.deviations.map((d) => (
-            <Note key={`${d.design}-${d.at}`} tone="warn">
-              <strong className="font-semibold">Departed from the plan:</strong> {plain(d.what)} {plain(d.why)}
-            </Note>
-          ))}
+      <DeviationsPanel {...props} onReview={onReview} />
+
+      {state.requests.length > 0 && (
+        <Panel title="Requests to earlier stages">
           {state.requests.map((r) => (
             <Note key={r.at}>
               <strong className="font-semibold">Asked of {r.to === "design" ? "Design" : r.to}:</strong> {plain(r.what)}
@@ -451,7 +461,7 @@ export function ReadStep({
       <LimitsPanel state={state} contents={contents} />
 
       <Panel
-        title="Your conclusion"
+        title={early ? "Your first conclusion" : "Your conclusion"}
         note="One for each hypothesis. Writing again replaces it."
         aside={
           members.length > 0 && (
@@ -470,13 +480,14 @@ export function ReadStep({
               member={m.member}
               title={memberTitle(m, contents).replace(/^H\d+:\s*/, "")}
               props={props}
+              early={early}
               onReview={onReview}
             />
           ))}
         </ul>
       </Panel>
 
-      <RoundTwoPanel {...props} onReview={onReview} />
+      {!early && <RoundTwoPanel {...props} onReview={onReview} />}
     </div>
   );
 }

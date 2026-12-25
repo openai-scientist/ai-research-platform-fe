@@ -64,7 +64,12 @@ export function rowsText(draft: RoundTwoDraft): string {
 }
 
 /** Decisions a package must hold: written after it was assembled, they are missing from it. */
-const HELD = ["execution.conclusion", "execution.round_two_approved"];
+const HELD = [
+  "execution.conclusion",
+  "execution.initial_conclusion",
+  "execution.round_two_approved",
+  "execution.deviation",
+];
 
 /** Whether a conclusion or an approval came after the last package. The package's own `stale` does not say it. */
 export function changedSincePackage(state: ExecutionState, records: readonly StudyRecordItem[]): boolean {

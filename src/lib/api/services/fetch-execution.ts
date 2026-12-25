@@ -127,6 +127,8 @@ export interface PackageSummary {
   version: number;
   title: string;
   stale: string[];
+  /** Assembled with the rows kept aside closed: nothing in it is confirmed. */
+  unopened?: boolean;
 }
 
 /** Why the results of a hypothesis settle nothing; the numbers depend on the code. */
@@ -174,13 +176,23 @@ export interface ExecutionState {
   runs: SandboxRun[];
   seal: Seal | null;
   seal_warnings: unknown[];
-  deviations: { design: string; what: string; why: string; changes_test: boolean; by: string; at: string }[];
+  deviations: {
+    design: string;
+    what: string;
+    why: string;
+    changes_test: boolean;
+    after_results?: boolean;
+    by: string;
+    at: string;
+  }[];
   reading: { readings: Reading[]; forks: Fork[]; not_computed: unknown[] } | null;
   /** One per hypothesis; empty before the results are read. */
   answers: HypothesisAnswer[];
   /** The second rounds approved, by hypothesis. */
   rounds: Record<string, { note?: string }>;
   conclusions: Record<string, { member: string; text: string; by: string }>;
+  /** Written while the rows kept aside stay closed: a lead, with what the development rows say. */
+  initial: Record<string, { member: string; text: string; by: string; readings: Reading[] }>;
   drafts: Record<string, { member: string; text: string }>;
   analyses: Analysis[];
   requests: { what: string; why: string; to: string; at: string }[];
@@ -297,6 +309,7 @@ export function fullState(state: Partial<ExecutionState>): ExecutionState {
     answers: [],
     rounds: {},
     conclusions: {},
+    initial: {},
     drafts: {},
     analyses: [],
     requests: [],
@@ -370,6 +383,16 @@ export const fetchExecution = {
         member,
         text,
       }),
+    ),
+  /** Kept with whether a result had been seen, which the server reads from the record. */
+  deviate: (
+    projectId: string,
+    workspaceId: string,
+    runId: string,
+    body: { design: string; what: string; why: string; changes_test: boolean },
+  ) =>
+    data<unknown>(
+      apiService.post<ApiResult<unknown>>(scoped(projectId, workspaceId, "/execution/deviations", runId), body),
     ),
   /** Records the decision; it starts nothing. */
   approveRoundTwo: (projectId: string, workspaceId: string, runId: string, member: string, note: string) =>

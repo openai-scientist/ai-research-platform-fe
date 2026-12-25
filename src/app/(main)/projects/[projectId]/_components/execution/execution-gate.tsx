@@ -10,13 +10,22 @@ import { toast } from "sonner";
 import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { showApiError } from "@/hooks/use-api";
 import { fetchExecution, type PhaseKey } from "@/lib/api/services/fetch-execution";
 
 import { DecisionGateFrame } from "../../workspaces/_components/decision-gate-frame";
 import { ActorAvatar } from "../design/design-agents";
-import { conclusionKey, decisionView, type ExecutionDecision, type GateMemory } from "./execution-gate-queue";
+import {
+  conclusionKey,
+  DEVIATION_KEY,
+  decisionView,
+  type ExecutionDecision,
+  type GateMemory,
+  initialKey,
+} from "./execution-gate-queue";
 import {
   hypothesisTag,
   itemText,
@@ -24,6 +33,7 @@ import {
   memberName,
   memberTitle,
   missingConclusions,
+  missingInitial,
   warningText,
 } from "./execution-model";
 import type { DraftedAnswer } from "./round-two";
@@ -112,6 +122,7 @@ function SealBody({ props, gate, decision }: BodyProps) {
   const reason = gate.typed[decision.key] ?? "";
   const { confirm } = useRunAnswerGate();
   const count = rows.toLocaleString("en-US");
+  const first = missingInitial(state)[0];
   const open = useMutation({
     mutationFn: () => fetchExecution.openSeal(projectId, workspaceId, runId, reason.trim()),
     onSuccess: async () => {
@@ -141,9 +152,21 @@ function SealBody({ props, gate, decision }: BodyProps) {
       }
       onSubmit={() => void submit()}
       footer={
-        <Button type="submit" disabled={open.isPending}>
-          <LockOpen data-icon="inline-start" /> {open.isPending ? "Opening…" : `Open the ${count} rows`}
-        </Button>
+        <>
+          <Button type="submit" disabled={open.isPending}>
+            <LockOpen data-icon="inline-start" /> {open.isPending ? "Opening…" : `Open the ${count} rows`}
+          </Button>
+          {first && (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={open.isPending}
+              onClick={() => gate.review(initialKey(first.member))}
+            >
+              Conclude without them
+            </Button>
+          )}
+        </>
       }
     >
       {state.seal_warnings
@@ -170,13 +193,25 @@ function SealBody({ props, gate, decision }: BodyProps) {
   );
 }
 
-function ConclusionBody({ props, gate, decision, member: id }: BodyProps & { member: string }) {
+function ConclusionBody({
+  props,
+  gate,
+  decision,
+  member: id,
+  early = false,
+}: BodyProps & {
+  member: string;
+  /** The rows kept aside stay closed: a first conclusion, not a confirmed one. */
+  early?: boolean;
+}) {
   const { projectId, workspaceId, runId, state, contents, refresh } = props;
   const members = state.family?.members ?? [];
   const member = members.find((m) => m.member === id);
   const tag = member ? hypothesisTag(member.design_id, members, contents) : null;
   const name = member ? memberName(member, members, contents) : "Hypothesis";
-  const saved = state.conclusions[id]?.text;
+  const saved = (early ? state.initial : state.conclusions)[id]?.text;
+  const first = early ? undefined : state.initial[id]?.text;
+  const kept = keptAside(state).rows.toLocaleString("en-US");
   const said = state.drafts[id]?.text;
   const draft = said && itemText(said, contents?.designs ?? []);
   const value = gate.typed[decision.key] ?? saved ?? "";
@@ -184,10 +219,11 @@ function ConclusionBody({ props, gate, decision, member: id }: BodyProps & { mem
   const save = useMutation({
     mutationFn: () => fetchExecution.conclude(projectId, workspaceId, runId, id, value.trim()),
     onSuccess: async () => {
-      toast.success("Conclusion saved.", { description: name });
-      const next = saved ? undefined : missingConclusions(state).find((m) => m.member !== id);
+      toast.success(early ? "First conclusion saved." : "Conclusion saved.", { description: name });
+      const waiting = early ? missingInitial(state) : missingConclusions(state);
+      const next = saved ? undefined : waiting.find((m) => m.member !== id);
       await refresh();
-      gate.done(decision.key, next ? conclusionKey(next.member) : null);
+      gate.done(decision.key, next ? (early ? initialKey : conclusionKey)(next.member) : null);
     },
     onError: showApiError,
   });
@@ -200,7 +236,11 @@ function ConclusionBody({ props, gate, decision, member: id }: BodyProps & { mem
   return (
     <GateForm
       title={`${tag ? `${tag}: ` : ""}${member ? memberTitle(member, contents).replace(/^H\d+:\s*/, "") : name}`}
-      note="Check first that the comparisons answer this hypothesis: a plan can compare models without testing what the hypothesis claims."
+      note={
+        early
+          ? `The ${kept} rows kept aside stay closed, so this is a lead, not a confirmed result. You can still open them later in this run.`
+          : "Check first that the comparisons answer this hypothesis: a plan can compare models without testing what the hypothesis claims."
+      }
       onSubmit={() => void submit()}
       footer={
         <>
@@ -215,6 +255,11 @@ function ConclusionBody({ props, gate, decision, member: id }: BodyProps & { mem
         </>
       }
     >
+      {first && !saved && (
+        <Note>
+          <strong className="font-semibold">Your first conclusion, before the rows were opened:</strong> {first}
+        </Note>
+      )}
       {draft && (
         <div className="flex flex-col gap-1.5">
           <p className="flex items-center gap-2 text-muted-foreground text-xs">
@@ -233,10 +278,128 @@ function ConclusionBody({ props, gate, decision, member: id }: BodyProps & { mem
           value={value}
           maxLength={8000}
           onChange={(e) => gate.type(decision.key, e.target.value)}
-          placeholder="What do these results mean for this hypothesis, and what do they not show?"
+          placeholder={
+            early
+              ? "What do the development rows suggest, and why stop here?"
+              : "What do these results mean for this hypothesis, and what do they not show?"
+          }
         />
         <FieldDescription>In your words. It goes into the package under your name.</FieldDescription>
       </Field>
+    </GateForm>
+  );
+}
+
+const WHY_KEY = "deviation:why";
+const DESIGN_KEY = "deviation:design";
+const TEST_KEY = "deviation:test";
+
+/** Something was done otherwise than the locked plan says: written down, never undone. */
+function DeviationBody({ props, gate, decision }: BodyProps) {
+  const { projectId, workspaceId, runId, state, contents, refresh } = props;
+  const members = state.family?.members ?? [];
+  const design = gate.typed[DESIGN_KEY] ?? (members.length === 1 ? members[0].design_id : "");
+  const what = gate.typed[DEVIATION_KEY] ?? "";
+  const why = gate.typed[WHY_KEY] ?? "";
+  const test = gate.typed[TEST_KEY] ?? "";
+  const { confirm } = useRunAnswerGate();
+  const save = useMutation({
+    mutationFn: () =>
+      fetchExecution.deviate(projectId, workspaceId, runId, {
+        design,
+        what: what.trim(),
+        why: why.trim(),
+        changes_test: test === "yes",
+      }),
+    onSuccess: async () => {
+      toast.success("Departure from the plan recorded.");
+      await refresh();
+      for (const key of [WHY_KEY, DESIGN_KEY, TEST_KEY]) gate.type(key, null);
+      gate.done(decision.key);
+    },
+    onError: showApiError,
+  });
+  async function submit() {
+    if (!design) return void toast.error("Choose the hypothesis it is about.");
+    if (what.trim().length < 5) return void toast.error("Say what was done differently in at least 5 characters.");
+    if (why.trim().length < 20) return void toast.error("Say why in at least 20 characters.");
+    if (!test) return void toast.error("Say whether it changes how the hypothesis is tested.");
+    if (await confirm("a departure from the locked plan")) save.mutate();
+  }
+  return (
+    <GateForm
+      title="What was done differently from the plan?"
+      note="The locked plan stays as it is. This is added beside it, in the package, and cannot be removed."
+      onSubmit={() => void submit()}
+      footer={
+        <Button type="submit" disabled={save.isPending}>
+          <Check data-icon="inline-start" /> {save.isPending ? "Recording…" : "Record it"}
+        </Button>
+      }
+    >
+      {members.length > 1 && (
+        <Field>
+          <FieldLabel htmlFor="deviation-design">Hypothesis</FieldLabel>
+          <Select value={design} onValueChange={(value) => gate.type(DESIGN_KEY, value)}>
+            <SelectTrigger id="deviation-design" className="w-full">
+              <SelectValue placeholder="Choose one" />
+            </SelectTrigger>
+            <SelectContent>
+              {members.map((m) => (
+                <SelectItem key={m.design_id} value={m.design_id}>
+                  {memberName(m, members, contents)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      )}
+      <Field>
+        <FieldLabel htmlFor="deviation-what">What changed</FieldLabel>
+        <Textarea
+          id="deviation-what"
+          rows={2}
+          value={what}
+          maxLength={2000}
+          onChange={(e) => gate.type(DEVIATION_KEY, e.target.value)}
+          placeholder="12 rows from one school were left out."
+        />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor="deviation-why">Why</FieldLabel>
+        <Textarea
+          id="deviation-why"
+          rows={2}
+          value={why}
+          maxLength={4000}
+          onChange={(e) => gate.type(WHY_KEY, e.target.value)}
+          placeholder="The school reported that its scores were entered twice."
+        />
+        <FieldDescription>At least 20 characters.</FieldDescription>
+      </Field>
+      <fieldset className="flex flex-col gap-2.5">
+        <legend className="mb-2.5 font-medium text-sm">Does it change how the hypothesis is tested?</legend>
+        <RadioGroup value={test} onValueChange={(value) => gate.type(TEST_KEY, value)}>
+          {[
+            ["yes", "Yes: the rows, the measure, the comparison or the rule"],
+            ["no", "No: only how it is described or reported"],
+          ].map(([value, label]) => (
+            <div key={value} className="flex items-start gap-2.5">
+              <RadioGroupItem id={`deviation-test-${value}`} value={value} className="mt-0.5" />
+              <label htmlFor={`deviation-test-${value}`} className="cursor-pointer text-sm leading-snug">
+                {label}
+              </label>
+            </div>
+          ))}
+        </RadioGroup>
+      </fieldset>
+      {test === "yes" && (
+        <Note tone="warn">
+          {state.reading
+            ? "The results were already read, so a confirmed result for this hypothesis becomes a lead."
+            : "Changing the test can lower what the result may claim."}
+        </Note>
+      )}
     </GateForm>
   );
 }
@@ -296,6 +459,8 @@ function RoundBody({ props, gate, decision, answer }: BodyProps & { answer: Draf
 const WAITING: Record<ExecutionDecision["kind"], string> = {
   seal: "open the rows kept aside?",
   conclusion: "write your conclusion",
+  initial: "write your first conclusion",
+  deviation: "record a departure from the plan",
   round: "plan a second round?",
 };
 
@@ -327,6 +492,17 @@ export function ExecutionGate({
       {decision?.kind === "conclusion" && (
         <ConclusionBody key={decision.key} props={props} gate={gate} decision={decision} member={decision.member} />
       )}
+      {decision?.kind === "initial" && (
+        <ConclusionBody
+          key={decision.key}
+          props={props}
+          gate={gate}
+          decision={decision}
+          member={decision.member}
+          early
+        />
+      )}
+      {decision?.kind === "deviation" && <DeviationBody props={props} gate={gate} decision={decision} />}
       {decision?.kind === "round" && (
         <RoundBody key={decision.key} props={props} gate={gate} decision={decision} answer={decision.answer} />
       )}

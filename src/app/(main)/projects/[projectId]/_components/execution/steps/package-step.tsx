@@ -16,7 +16,7 @@ import { showApiError } from "@/hooks/use-api";
 import { fetchExecution } from "@/lib/api/services/fetch-execution";
 import { ApiError } from "@/types/api";
 
-import { anyRunning, byHypothesis, fileSize, missingConclusions, plain } from "../execution-model";
+import { anyRunning, byHypothesis, fileSize, openConclusions, plain, stoppedEarly } from "../execution-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { readZip } from "../package-files";
 import { PackageReader } from "../package-reader";
@@ -72,7 +72,7 @@ export function PackageStep({
   const elsewhere = useIsMutating({ mutationKey: ["execution-assemble", runId] }) > 0;
   const own = assemble.isPending || elsewhere || (awaited !== null && (pack?.version ?? 0) < awaited);
   // before the conclusions are written the reviewer reads the drafts: assembling is not offered twice after
-  const waiting = own || (reviewing && missingConclusions(state).length === 0);
+  const waiting = own || (reviewing && openConclusions(state).length === 0);
   useQuery({
     queryKey: ["execution", projectId, workspaceId, runId, "package-wait", awaited],
     queryFn: async () => {
@@ -120,7 +120,8 @@ export function PackageStep({
     if (await gate.confirm(`a package to assemble, titled "${name.trim()}"`)) assemble.mutate();
   }
 
-  if (!state.reading)
+  const early = stoppedEarly(state);
+  if (!state.reading && !early)
     return (
       <Panel title="Not ready yet" aside={<Chip tone="muted">Waiting</Chip>}>
         <p className="text-muted-foreground text-sm leading-relaxed">
@@ -129,7 +130,7 @@ export function PackageStep({
       </Panel>
     );
 
-  const open = missingConclusions(state).length;
+  const open = openConclusions(state).length;
   const figures = contents?.figures ?? [];
   const running = anyRunning(state);
   const reviewFailed = state.reviews.at(-1)?.state === "failed";
@@ -167,6 +168,11 @@ export function PackageStep({
                 ) : (
                   <Chip tone="emerald" className="h-5 px-2 text-[10.5px]">
                     Version {pack.version} · Up to date
+                  </Chip>
+                )}
+                {pack.unopened && (
+                  <Chip tone="amber" className="h-5 px-2 text-[10.5px]">
+                    Not confirmed
                   </Chip>
                 )}
               </span>
@@ -252,6 +258,12 @@ export function PackageStep({
             <Note tone="warn">
               {open === 1 ? "One hypothesis has" : `${open} hypotheses have`} no conclusion yet. You can write it first,
               in Read the results.
+            </Note>
+          )}
+          {early && (
+            <Note>
+              The rows kept aside are still closed. The report will open by saying that this is a first answer, not
+              confirmed.
             </Note>
           )}
           <form onSubmit={submit} noValidate>

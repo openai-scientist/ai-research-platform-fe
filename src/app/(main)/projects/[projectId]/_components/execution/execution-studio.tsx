@@ -27,6 +27,7 @@ import { PulseDot } from "../run-studio/run-bits";
 import { ExecutionAside } from "./execution-aside";
 import { ExecutionGate, useExecutionGate } from "./execution-gate";
 import {
+  concludedEarly,
   confirmCopy,
   executionSteps,
   keptAside,
@@ -106,7 +107,10 @@ export function ExecutionStudio({
       })
     : null;
   const kept = data ? keptAside(data) : undefined;
-  const steps = phases.data && now ? executionSteps({ phases: phases.data, now, aside: kept }) : [];
+  const steps =
+    phases.data && now
+      ? executionSteps({ phases: phases.data, now, aside: kept, early: data ? concludedEarly(data) : false })
+      : [];
   const doneCount = steps.filter((s) => s.status === "done").length;
   const stepCount = steps.filter((s) => s.status !== "not_applicable").length;
   let workingActor: Actor | null = null;
@@ -242,6 +246,7 @@ export function ExecutionStudio({
               {active === "receive" && (
                 <ReceiveStep
                   {...props}
+                  onReview={decisions.review}
                   designHref={(id) =>
                     sourceRun?.source_run_id ? designUrl(project, id, sourceRun.source_run_id) : null
                   }
