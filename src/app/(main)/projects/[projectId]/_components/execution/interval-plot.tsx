@@ -1,6 +1,10 @@
+"use client";
+
 import { cn } from "cn";
+import { motion } from "motion/react";
 
 import { signed } from "./execution-model";
+import { useDrawing } from "./live";
 
 export interface IntervalRow {
   label: string;
@@ -73,12 +77,21 @@ export function IntervalPlot({
     })
     .join(". ");
 
+  // new results are drawn from the zero line outwards; the others are simply there
+  const wait = useDrawing();
+  const drawn = (row: number, values: Record<string, string>, from: Record<string, string>) => ({
+    initial: wait === null ? (false as const) : from,
+    animate: values,
+    transition: { duration: 0.7, delay: (wait ?? 0) + row * 0.15, ease: [0.2, 0.8, 0.2, 1] as const },
+  });
+  const zero = at(0);
+
   const axisEdge = Number(edge.toFixed(edge < 1 ? 2 : 1));
 
   return (
     <figure className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/75 bg-muted/20 p-3.5">
       <div className="flex flex-col gap-3.5" role="img" aria-label={summary}>
-        {rows.map((r) => {
+        {rows.map((r, i) => {
           const colors = barColors(r);
           return (
             <div key={r.label} className="flex min-w-0 flex-col gap-1.5">
@@ -106,26 +119,27 @@ export function IntervalPlot({
                 <span className="absolute inset-y-0 w-px bg-foreground/45" style={{ left: at(0) }} />
                 {r.low !== null && r.high !== null && (
                   <>
-                    <span
+                    <motion.span
                       className={cn("absolute top-1/2 h-[3px] -translate-y-1/2 rounded-full", colors.bar)}
-                      style={{ left: at(r.low), width: `${((r.high - r.low) / (2 * edge)) * 100}%` }}
+                      {...drawn(
+                        i,
+                        { left: at(r.low), width: `${((r.high - r.low) / (2 * edge)) * 100}%` },
+                        { left: zero, width: "0%" },
+                      )}
                     />
-                    <span
+                    <motion.span
                       className={cn("absolute top-1/2 h-2.5 w-[1.5px] -translate-y-1/2 rounded-full", colors.bar)}
-                      style={{ left: at(r.low) }}
+                      {...drawn(i, { left: at(r.low) }, { left: zero })}
                     />
-                    <span
+                    <motion.span
                       className={cn("absolute top-1/2 h-2.5 w-[1.5px] -translate-y-1/2 rounded-full", colors.bar)}
-                      style={{ left: at(r.high) }}
+                      {...drawn(i, { left: at(r.high) }, { left: zero })}
                     />
                   </>
                 )}
-                <span
-                  className={cn(
-                    "absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full shadow-2xs",
-                    colors.dot,
-                  )}
-                  style={{ left: at(r.estimate) }}
+                <motion.span
+                  className={cn("absolute top-1/2 -mt-1.5 -ml-1.5 size-3 rounded-full shadow-2xs", colors.dot)}
+                  {...drawn(i, { left: at(r.estimate) }, { left: zero })}
                 />
               </div>
             </div>

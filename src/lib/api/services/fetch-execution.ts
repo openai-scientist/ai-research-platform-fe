@@ -48,11 +48,16 @@ export interface SandboxRun {
   failure?: unknown;
   result?: {
     items: { key: string; label: string; metric: string; compared: string; reference: string; evidence: Evidence }[];
-    arms: { config: string; name: string; metric: string; value: number }[];
+    arms: { config: string; name: string; metric: string; value: number; by_fold?: number[] }[];
     rows: number;
     not_computed: unknown[];
   } | null;
-  check?: { status: string; problems: unknown[] } | null;
+  check?: {
+    status: string;
+    problems: unknown[];
+    /** Whether the outcome could have leaked into the models: each check with how it went. */
+    leakage?: { code: string; text: string; status: string; detail?: string | null }[];
+  } | null;
   seconds?: number | null;
   at?: string | null;
 }
@@ -225,7 +230,14 @@ export interface ExecutionDesign {
   member: string;
   question: string;
   level: string;
-  estimand: { population: string; contrast: string; outcome: string; measure: string };
+  estimand: {
+    population: string;
+    contrast: string;
+    outcome: string;
+    measure: string;
+    /** The result that would refute the hypothesis, as fixed before the run. */
+    falsification?: string | null;
+  };
   metric: string;
   rule: { smallest_difference: number | null; higher_is_better: boolean; text: string };
   /** `arm` and `columns`: what a configuration that compares sets of columns is given. */
@@ -238,6 +250,22 @@ export interface ExecutionDesign {
     columns?: string[];
   }[];
   features: string[];
+  /** How the development rows are split to score a model on rows it did not learn from. */
+  validation?: {
+    scheme: string;
+    folds?: number | null;
+    repeats?: number | null;
+    origins?: number | null;
+    unit?: string[];
+    tuning?: string | null;
+  } | null;
+  /** What each result would say of the hypothesis. */
+  readings?: { id: string; when: string; conclusion: string; hypothesis: string; say: string }[];
+  /** How likely the test is to find what it looks for. */
+  diagnosis?: { adequate?: boolean | null; power_at_sesoi?: number | null } | null;
+  sample_size?: { n: number; required?: number | null; enough?: boolean | null } | null;
+  /** What the plan says it will and will not conclude, approved with it. */
+  statement?: string | null;
 }
 
 /** A figure the locked plan asked for. Its rows are the numbers to draw: their fields depend on the kind (`key`). */
@@ -258,7 +286,12 @@ export interface ExecutionContents {
   title: string;
   data: { rows: number; outcome: string | null; sealed: { rows: number } | null };
   /** The research question as the hypothesis stage handed it on. */
-  question?: { hypotheses?: { statement: string }[] } | null;
+  question?: {
+    hypotheses?: { statement: string }[];
+    question?: { text?: string | null } | null;
+    /** What the answer is for. */
+    purpose?: { use?: string | null; if_a?: string | null; if_b?: string | null } | null;
+  } | null;
   designs: ExecutionDesign[];
   figures: ExecutionFigure[];
   /** What the papers read say beside each result. */

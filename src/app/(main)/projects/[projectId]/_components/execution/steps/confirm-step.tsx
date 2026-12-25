@@ -23,7 +23,9 @@ import {
 } from "../execution-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot } from "../interval-plot";
+import { LOG_MS, Reveal, useArrival } from "../live";
 import { Chip, Note, Panel, verdictMeta, when } from "../step-parts";
+import { BeforeOpening } from "./before-opening";
 import { RunRows } from "./run-rows";
 import type { StepProps } from "./step-props";
 
@@ -43,6 +45,8 @@ export function ConfirmStep({
   const seal = state.seal;
   const members = useMembersQuery(projectId, { limit: 100, status: "active" }, { enabled: Boolean(openedBy) });
   const person = members.data?.data.find((m) => m.user_id === openedBy);
+  const confirmed = comparisons(state, contents).filter((c) => c.confirmation);
+  const arrival = useArrival(`confirmed:${props.runId}`, confirmed.length > 0);
 
   if (!state.family?.confirms.length)
     return (
@@ -57,7 +61,6 @@ export function ConfirmStep({
   const stopped = stoppedEarly(state);
   const next = missingInitial(state)[0];
   const warnings = state.seal_warnings.map(warningText).filter(Boolean);
-  const confirmed = comparisons(state, contents).filter((c) => c.confirmation);
   const edges = sharedEdges(
     confirmed.map((c) => ({
       metric: c.metric,
@@ -119,6 +122,7 @@ export function ConfirmStep({
             ))}
           </div>
 
+          <BeforeOpening state={state} contents={contents} />
           {warnings.map((text) => (
             <Note key={text} tone="warn">
               {text}
@@ -182,72 +186,74 @@ export function ConfirmStep({
             </p>
           </Panel>
 
-          <RunRows {...props} part="sealed" />
+          <RunRows {...props} part="sealed" arrival={arrival} />
 
           {confirmed.length > 0 && (
-            <Panel
-              title="Results on the rows kept aside"
-              note={
-                seal.opened_before
-                  ? "Not new confirmation: see above."
-                  : "These test the comparisons locked in the plan."
-              }
-              aside={
-                <Chip tone={seal.opened_before ? "amber" : "emerald"}>
-                  {seal.opened_before ? "Not new confirmation" : "Confirmed test"}
-                </Chip>
-              }
-            >
-              <div className="flex flex-col gap-5">
-                {byHypothesis(confirmed, (c) => c.id.split("/")[0], state.family?.members ?? [], contents).map(
-                  (group) => (
-                    <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
-                      <div className="flex flex-col gap-4">
-                        {group.items.map((c) => {
-                          const reading = c.confirmation;
-                          const d = reading?.decision;
-                          const meta = verdictMeta(d?.conclusion);
-                          return (
-                            reading && (
-                              <div key={c.id} className="flex flex-col gap-2.5">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <Chip tone={meta.tone}>{meta.label}</Chip>
-                                  <p className="font-medium text-foreground text-sm leading-snug">
-                                    {verdict(c, reading)}
-                                  </p>
-                                </div>
-                                {d && d.estimate !== null && (
-                                  <>
-                                    <IntervalPlot
-                                      rows={[
-                                        {
-                                          label: `${c.compared} against ${inSentence(c.reference)}`,
-                                          estimate: d.estimate,
-                                          low: d.interval?.[0] ?? null,
-                                          high: d.interval?.[1] ?? null,
-                                          tone: meta.plotTone,
-                                        },
-                                      ]}
-                                      margin={c.margin}
-                                      edge={edges.get(c.metric)}
-                                      unit={metricOf(c.metric).short}
-                                      higherIsBetter={c.higherIsBetter}
-                                    />
-                                    <p className="text-muted-foreground text-xs">
-                                      Dot: the difference. Bar: its {intervalName(d.alpha)}.
+            <Reveal play={arrival.play} after={LOG_MS}>
+              <Panel
+                title="Results on the rows kept aside"
+                note={
+                  seal.opened_before
+                    ? "Not new confirmation: see above."
+                    : "These test the comparisons locked in the plan."
+                }
+                aside={
+                  <Chip tone={seal.opened_before ? "amber" : "emerald"}>
+                    {seal.opened_before ? "Not new confirmation" : "Confirmed test"}
+                  </Chip>
+                }
+              >
+                <div className="flex flex-col gap-5">
+                  {byHypothesis(confirmed, (c) => c.id.split("/")[0], state.family?.members ?? [], contents).map(
+                    (group) => (
+                      <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
+                        <div className="flex flex-col gap-4">
+                          {group.items.map((c) => {
+                            const reading = c.confirmation;
+                            const d = reading?.decision;
+                            const meta = verdictMeta(d?.conclusion);
+                            return (
+                              reading && (
+                                <div key={c.id} className="flex flex-col gap-2.5">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <Chip tone={meta.tone}>{meta.label}</Chip>
+                                    <p className="font-medium text-foreground text-sm leading-snug">
+                                      {verdict(c, reading)}
                                     </p>
-                                  </>
-                                )}
-                              </div>
-                            )
-                          );
-                        })}
-                      </div>
-                    </HypothesisGroup>
-                  ),
-                )}
-              </div>
-            </Panel>
+                                  </div>
+                                  {d && d.estimate !== null && (
+                                    <>
+                                      <IntervalPlot
+                                        rows={[
+                                          {
+                                            label: `${c.compared} against ${inSentence(c.reference)}`,
+                                            estimate: d.estimate,
+                                            low: d.interval?.[0] ?? null,
+                                            high: d.interval?.[1] ?? null,
+                                            tone: meta.plotTone,
+                                          },
+                                        ]}
+                                        margin={c.margin}
+                                        edge={edges.get(c.metric)}
+                                        unit={metricOf(c.metric).short}
+                                        higherIsBetter={c.higherIsBetter}
+                                      />
+                                      <p className="text-muted-foreground text-xs">
+                                        Dot: the difference. Bar: its {intervalName(d.alpha)}.
+                                      </p>
+                                    </>
+                                  )}
+                                </div>
+                              )
+                            );
+                          })}
+                        </div>
+                      </HypothesisGroup>
+                    ),
+                  )}
+                </div>
+              </Panel>
+            </Reveal>
           )}
         </>
       )}

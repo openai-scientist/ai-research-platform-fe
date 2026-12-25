@@ -39,6 +39,7 @@ import {
 import type { DraftedAnswer } from "./round-two";
 import { RoundTwoReasons } from "./round-two-reasons";
 import { Note } from "./step-parts";
+import { BeforeOpening } from "./steps/before-opening";
 import type { StepProps } from "./steps/step-props";
 
 const TITLE_ID = "execution-gate-title";
@@ -117,7 +118,7 @@ interface BodyProps {
 }
 
 function SealBody({ props, gate, decision }: BodyProps) {
-  const { projectId, workspaceId, runId, state, refresh } = props;
+  const { projectId, workspaceId, runId, state, contents, refresh } = props;
   const { rows, openedBefore } = keptAside(state);
   const reason = gate.typed[decision.key] ?? "";
   const { confirm } = useRunAnswerGate();
@@ -169,6 +170,7 @@ function SealBody({ props, gate, decision }: BodyProps) {
         </>
       }
     >
+      <BeforeOpening state={state} contents={contents} />
       {state.seal_warnings
         .map(warningText)
         .filter(Boolean)

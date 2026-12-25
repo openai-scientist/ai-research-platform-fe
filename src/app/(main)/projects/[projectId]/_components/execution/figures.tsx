@@ -206,7 +206,10 @@ export function ConfigsFigure({ figure, design, part }: FigureProps & { part: Pa
           {ticks.map((t, i) => (
             <span
               key={t}
-              className={cn("absolute", i > 0 && (i === ticks.length - 1 ? "-translate-x-full" : "-translate-x-1/2"))}
+              className={cn(
+                "absolute whitespace-nowrap",
+                i > 0 && (i === ticks.length - 1 ? "-translate-x-full" : "-translate-x-1/2"),
+              )}
               style={{ left: at(t) }}
             >
               {t}

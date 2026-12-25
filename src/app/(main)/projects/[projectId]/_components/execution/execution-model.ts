@@ -19,14 +19,18 @@ import { undecidedRounds } from "./round-two";
 
 /** A person reads no ids: the text of a record or a reviewer, without them. */
 export function plain(text: string): string {
-  return text
-    .replace(/\b(hypothesis|question)-[0-9a-f]{8,}\b/g, "the $1")
-    .replace(/\s*\(?\b(?:id )?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b\)?/g, "")
-    .replace(/\b[0-9a-f]{32,}\b/g, "")
-    .replace(/\b(critic|data|seal):?-?[0-9a-f]{10,}(:\d+)?\b/g, "")
-    .replace(/\b([a-z]+(?:_[a-z]+)+)\b/g, (word) => (word in MODEL_NAMES ? MODEL_NAMES[word].toLowerCase() : word))
-    .replace(/ {2,}/g, " ")
-    .trim();
+  return (
+    text
+      .replace(/\b(hypothesis|question)-[0-9a-f]{8,}\b/g, "the $1")
+      .replace(/\s*\(?\b(?:id )?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b\)?/g, "")
+      .replace(/\b[0-9a-f]{32,}\b/g, "")
+      .replace(/\b(critic|data|seal):?-?[0-9a-f]{10,}(:\d+)?\b/g, "")
+      // what is left of a list of ids
+      .replace(/ ?\([\s,;]*\)/g, "")
+      .replace(/\b([a-z]+(?:_[a-z]+)+)\b/g, (word) => (word in MODEL_NAMES ? MODEL_NAMES[word].toLowerCase() : word))
+      .replace(/ {2,}/g, " ")
+      .trim()
+  );
 }
 
 /** What a warning about the rows kept aside says; the backend gives a text or an object that holds one. */

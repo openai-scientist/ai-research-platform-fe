@@ -5,18 +5,11 @@ import { type ReactNode, useState } from "react";
 import { cn } from "cn";
 import { ChevronDown } from "lucide-react";
 
-import type { ChipTone } from "../../_components/execution/step-parts";
 import type { Said } from "./report-model";
 
-/* The pieces the paper is set from: no boxes, only type, rules and space. */
+export { INK } from "../../_components/execution/step-parts";
 
-export const INK: Record<ChipTone, string> = {
-  emerald: "text-teal-800 dark:text-teal-300",
-  sky: "text-sky-800 dark:text-sky-300",
-  amber: "text-amber-800 dark:text-amber-300",
-  rose: "text-rose-800 dark:text-rose-300",
-  muted: "text-foreground",
-};
+/* The pieces the paper is set from: no boxes, only type, rules and space. */
 
 export const focusRing = "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring";
 

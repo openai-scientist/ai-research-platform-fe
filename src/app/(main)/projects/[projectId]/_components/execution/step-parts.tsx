@@ -92,6 +92,11 @@ const TONE = {
   },
 } as const;
 
+/** A small heading over a part of a card. */
+export const Eyebrow = ({ children }: { children: ReactNode }) => (
+  <h4 className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">{children}</h4>
+);
+
 export function Note({
   tone = "quiet",
   hideIcon = false,
@@ -123,6 +128,15 @@ const CHIP = {
 } as const;
 
 export type ChipTone = keyof typeof CHIP;
+
+/** A tone as the colour of a text. */
+export const INK: Record<ChipTone, string> = {
+  emerald: "text-teal-800 dark:text-teal-300",
+  sky: "text-sky-800 dark:text-sky-300",
+  amber: "text-amber-800 dark:text-amber-300",
+  rose: "text-rose-800 dark:text-rose-300",
+  muted: "text-foreground",
+};
 
 export function Chip({
   tone = "muted",

@@ -22,6 +22,7 @@ import { ACTORS, type Actor } from "../design/design-meta";
 import { activityLines } from "./execution-activity";
 import { ExecutionAssistant } from "./execution-assistant";
 import { type Now, plain, STEP_COPY } from "./execution-model";
+import { Caret } from "./live";
 
 /** The words the platform's own turns are shown as: their text is written for the model. */
 const PLATFORM = "[platform]";
@@ -159,6 +160,35 @@ function Roster({ records, now, workingActor }: { records: StudyRecordItem[]; no
         })}
       </ul>
     </div>
+  );
+}
+
+/** The end of what an agent is writing right now, as it writes it. */
+function Writing({ live, onOpen }: { live: Record<string, StreamDelta & { full: string }>; onOpen(): void }) {
+  const now = Object.values(live).findLast((l) => l.full.trim());
+  if (!now) return null;
+  const critic = now.role === "critic";
+  const text = plain(now.full.replace(/[*#`>|]+/g, ""));
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      disabled={critic}
+      className="flex w-full flex-col gap-1.5 rounded-xl border border-sky-500/30 bg-sky-500/[0.06] px-3.5 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring enabled:cursor-pointer enabled:hover:bg-sky-500/10"
+    >
+      <span className="flex items-center gap-2 font-medium text-foreground text-xs">
+        <ActorAvatar actor={critic ? "critic" : "assistant"} size="sm" />
+        {critic ? "The reviewer is writing" : "The assistant is writing"}
+      </span>
+      {/* anchored at its end: the newest words stay in view */}
+      <span className="flex max-h-24 flex-col justify-end overflow-hidden text-foreground/85 text-xs leading-relaxed [overflow-wrap:anywhere]">
+        <span>
+          {text.length > 420 && "…"}
+          {text.slice(-420)}
+          <Caret />
+        </span>
+      </span>
+    </button>
   );
 }
 
@@ -322,6 +352,8 @@ export function ExecutionAside({
                 Reconnecting…
               </span>
             )}
+
+            <Writing live={live} onOpen={() => onTab("chat")} />
 
             {/* 3-column progress stats (mirrors HSW Steps done / Pending / Activity) */}
             <div className="grid grid-cols-3 gap-2">

@@ -7,36 +7,18 @@ import { ConfigsFigure, FlowFigure } from "../figures";
 import { figureOf, flowSteps } from "../figures-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot, type IntervalRow } from "../interval-plot";
-import { Chip, ExecutionRingCard, Note, Panel } from "../step-parts";
+import { LOG_MS, Reveal, useArrival } from "../live";
+import { Chip, Panel } from "../step-parts";
 import { RunRows } from "./run-rows";
 import type { StepProps } from "./step-props";
-
-function runSummaryMeta(total: number, done: number, running: boolean, failed: boolean) {
-  if (total === 0) return { tone: "amber" as const, title: "No development runs scheduled" };
-  if (failed) return { tone: "rose" as const, title: "A development run did not finish" };
-  if (running) return { tone: "sky" as const, title: "Running locked code on development rows" };
-  if (done === total) return { tone: "teal" as const, title: "All development runs finished" };
-  return { tone: "amber" as const, title: `${done} of ${total} development runs complete` };
-}
 
 /** The development runs and what they suggest. */
 export function RunStep(props: StepProps) {
   const { state, contents } = props;
   const members = state.family?.members ?? [];
   const devRuns = partRuns(state, "development");
-  const doneCount = devRuns.filter(({ run }) => runState(run) === "done").length;
-  const passedChecks = devRuns.filter(({ run }) => run?.check?.status === "passed").length;
-  const hasFailure = devRuns.some(({ run }) => {
-    const s = runState(run);
-    return s === "failed" || s === "interrupted";
-  });
-  const isRunning = devRuns.some(({ run }) => runState(run) === "running");
-
-  const summary = runSummaryMeta(devRuns.length, doneCount, isRunning, hasFailure);
-  const ringSubtitle =
-    devRuns.length > 0
-      ? `${passedChecks} of ${devRuns.length} code checks passed · Results on development rows are a lead, not proof`
-      : undefined;
+  const finished = devRuns.length > 0 && devRuns.every(({ run }) => runState(run) === "done");
+  const arrival = useArrival(`development:${props.runId}`, finished);
 
   const read = comparisons(state, contents);
   // before the reading there are only the runs' own estimates
@@ -93,73 +75,64 @@ export function RunStep(props: StepProps) {
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
-      {devRuns.length > 0 && (
-        <ExecutionRingCard
-          passed={doneCount}
-          total={devRuns.length}
-          title={summary.title}
-          subtitle={ringSubtitle}
-          tone={summary.tone}
-        />
-      )}
+      <RunRows {...props} part="development" arrival={arrival} />
 
-      <RunRows {...props} part="development" />
+      <Reveal play={arrival.play} after={LOG_MS} className="flex flex-col gap-4">
+        {leads.some((l) => l.rows.length) && (
+          <Panel
+            title="What the development rows suggest"
+            note="A lead, not proof: these rows were also used to build the models."
+            aside={<Chip tone="amber">Lead, not proof</Chip>}
+          >
+            <div className="flex flex-col gap-5">
+              {leads.map(
+                ({ member, design, rows }) =>
+                  rows.length > 0 && (
+                    <HypothesisGroup
+                      key={member.design_id}
+                      tag={hypothesisTag(member.design_id, members, contents)}
+                      title={design?.question ?? memberName(member, members, contents)}
+                    >
+                      <div className="flex flex-col gap-2">
+                        <IntervalPlot
+                          rows={rows}
+                          margin={design?.rule.smallest_difference}
+                          edge={edges.get(design?.metric ?? "")}
+                          unit={design ? metricOf(design.metric).short : "the measure"}
+                          higherIsBetter={design?.rule.higher_is_better}
+                        />
+                        {design && (
+                          <p className="text-muted-foreground text-xs">
+                            <strong className="font-medium text-foreground">{metricOf(design.metric).short}</strong> is{" "}
+                            {metricOf(design.metric).meaning}. A difference above zero means the first model has the
+                            higher value.
+                          </p>
+                        )}
+                      </div>
+                    </HypothesisGroup>
+                  ),
+              )}
+            </div>
+          </Panel>
+        )}
 
-      {leads.some((l) => l.rows.length) && (
-        <Panel
-          title="What the development rows suggest"
-          note="Estimates from the rows used to build the models."
-          aside={<Chip tone="amber">Lead, not proof</Chip>}
-        >
-          <Note tone="warn">A lead, not proof: these rows were used to build the models.</Note>
-          <div className="flex flex-col gap-5">
-            {leads.map(
-              ({ member, design, rows }) =>
-                rows.length > 0 && (
-                  <HypothesisGroup
-                    key={member.design_id}
-                    tag={hypothesisTag(member.design_id, members, contents)}
-                    title={design?.question ?? memberName(member, members, contents)}
-                  >
-                    <div className="flex flex-col gap-2">
-                      <IntervalPlot
-                        rows={rows}
-                        margin={design?.rule.smallest_difference}
-                        edge={edges.get(design?.metric ?? "")}
-                        unit={design ? metricOf(design.metric).short : "the measure"}
-                        higherIsBetter={design?.rule.higher_is_better}
-                      />
-                      {design && (
-                        <p className="text-muted-foreground text-xs">
-                          <strong className="font-medium text-foreground">{metricOf(design.metric).short}</strong> is{" "}
-                          {metricOf(design.metric).meaning}. A difference above zero means the first model has the
-                          higher value.
-                        </p>
-                      )}
-                    </div>
-                  </HypothesisGroup>
-                ),
-            )}
-          </div>
-        </Panel>
-      )}
-
-      {sameFlow && firstFlow?.flow && (
-        <FlowFigure figure={firstFlow.flow} design={firstFlow.design} part="development" />
-      )}
-      {drawn.map(
-        ({ member, design, flow, configs }) =>
-          (configs || (flow && !sameFlow)) && (
-            <HypothesisGroup
-              key={member.design_id}
-              tag={hypothesisTag(member.design_id, members, contents)}
-              title={design?.question ?? memberName(member, members, contents)}
-            >
-              {flow && !sameFlow && <FlowFigure figure={flow} design={design} part="development" />}
-              {configs && <ConfigsFigure figure={configs} design={design} part="development" />}
-            </HypothesisGroup>
-          ),
-      )}
+        {sameFlow && firstFlow?.flow && (
+          <FlowFigure figure={firstFlow.flow} design={firstFlow.design} part="development" />
+        )}
+        {drawn.map(
+          ({ member, design, flow, configs }) =>
+            (configs || (flow && !sameFlow)) && (
+              <HypothesisGroup
+                key={member.design_id}
+                tag={hypothesisTag(member.design_id, members, contents)}
+                title={design?.question ?? memberName(member, members, contents)}
+              >
+                {flow && !sameFlow && <FlowFigure figure={flow} design={design} part="development" />}
+                {configs && <ConfigsFigure figure={configs} design={design} part="development" />}
+              </HypothesisGroup>
+            ),
+        )}
+      </Reveal>
     </div>
   );
 }

@@ -30,11 +30,13 @@ import {
 } from "../execution-model";
 import { FitFigure, FoldsFigure, OtherAnalysesFigure } from "../figures";
 import { figureOf, otherAnalyses, undrawnFigures } from "../figures-model";
+import { Fold, Folds } from "../folds";
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot, type IntervalRow } from "../interval-plot";
+import { Reveal, useArrival } from "../live";
 import { Chip, Note, Panel, verdictMeta, when } from "../step-parts";
 import { DeviationsPanel } from "./deviations-panel";
-import { AnswerPanel, LimitsPanel, PapersPanel } from "./evidence-panels";
+import { AnswerPanel, LimitsFold, PapersFold } from "./evidence-panels";
 import { RoundTwoPanel } from "./round-two-panel";
 import type { StepProps } from "./step-props";
 
@@ -91,6 +93,28 @@ function ComparisonCard({ c, openedBefore, edge }: { c: Comparison; openedBefore
       )}
     </Panel>
   );
+}
+
+const hasFigures = (designId: string, contents: StepProps["contents"]) =>
+  Boolean(figureOf(contents, designId, "folds") || figureOf(contents, designId, "residuals")) ||
+  undrawnFigures(contents, designId).length > 0;
+
+function forksChip(forks: readonly Fork[]) {
+  const tested = forks.filter((f) => f.holds !== null);
+  if (!tested.length) return undefined;
+  return tested.every((f) => f.holds)
+    ? { label: "Finding holds", tone: "emerald" as const }
+    : { label: "Finding changes", tone: "amber" as const };
+}
+
+/** What the extra checks say together. */
+function forksReading(forks: readonly Fork[]): string {
+  const tested = forks.filter((f) => f.holds !== null);
+  if (!tested.length) return "Locked before the results. None of them could be compared with the main result.";
+  const hold = tested.filter((f) => f.holds).length;
+  if (tested.length === 1)
+    return `Locked before the results. The finding ${hold ? "survives" : "does not survive"} the one that could be compared.`;
+  return `Locked before the results. The finding survives ${hold} of the ${tested.length} that could be compared.`;
 }
 
 /** What stands behind the comparisons of one design: how steady they are, and where the models miss. */
@@ -207,29 +231,23 @@ function AnalysisRow({ analysis, designs }: { analysis: Analysis; designs: reado
 function ReviewPoints({ reviews, designs }: { reviews: Review[]; designs: readonly ExecutionDesign[] }) {
   const points = reviews.flatMap((r) => r.points);
   if (!points.length) return null;
+  const open = points.filter((p) => !p.taken_up_by.length).length;
   const took: Record<string, string> = {
     draft: "Answered in draft",
     analysis: "Checked by analysis",
     request: "Sent back to Design",
   };
   return (
-    <Panel
-      title={
-        <span className="flex flex-wrap items-center gap-2">
-          <span>What the reviewer raised</span>
-          <span className="rounded bg-secondary px-1.5 py-px font-mono font-normal text-[11px] text-muted-foreground tabular-nums">
-            {points.length} {points.length === 1 ? "point" : "points"}
-          </span>
-        </span>
-      }
-      note="A second independent model read the work and looked for mistakes."
-      bodyClassName="p-0"
+    <Fold
+      title="What the reviewer raised"
+      reading={`A second, independent AI read the work and raised ${points.length === 1 ? "1 point" : `${points.length} points`}.`}
+      chip={open ? { label: `${open} still open`, tone: "amber" } : { label: "All answered", tone: "emerald" }}
     >
       <ol className="divide-y divide-border/70">
         {points.map((point, i) => {
           const taken = [...new Set(point.taken_up_by.map((t) => took[t.kind] ?? "Taken up"))];
           return (
-            <li key={point.id} className="px-4 py-3.5">
+            <li key={point.id} className="py-3.5 first:pt-0 last:pb-0">
               <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3">
                 <ActorAvatar actor="critic" size="md" />
                 <div className="flex min-w-0 flex-col gap-1.5">
@@ -263,7 +281,7 @@ function ReviewPoints({ reviews, designs }: { reviews: Review[]; designs: readon
           );
         })}
       </ol>
-    </Panel>
+    </Fold>
   );
 }
 
@@ -337,6 +355,7 @@ export function ReadStep({
 }) {
   const { state, contents } = props;
   const early = concludedEarly(state);
+  const arrival = useArrival(`read:${props.runId}`, Boolean(state.reading));
   if (!state.reading && !early)
     return (
       <Panel title="No results to read yet" aside={<Chip tone="muted">Waiting</Chip>}>
@@ -359,6 +378,7 @@ export function ReadStep({
   );
   const members = state.family?.members ?? [];
   const savedCount = members.filter((m) => Boolean((early ? state.initial : state.conclusions)[m.member])).length;
+  const results = byHypothesis(read, (c) => c.id.split("/")[0], members, contents);
   const forkGroups = byHypothesis(forks, (f) => f.design, members, contents);
 
   return (
@@ -369,38 +389,46 @@ export function ReadStep({
           only. The rows kept aside are still closed: you can open them in the Confirm step.
         </Note>
       ) : (
-        <AnswerPanel state={state} contents={contents} />
+        <AnswerPanel state={state} contents={contents} play={arrival.play} />
       )}
 
-      {byHypothesis(read, (c) => c.id.split("/")[0], members, contents).map((group) => (
-        <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
-          <div className="flex flex-col gap-3">
-            {group.items.map((c) => (
-              <ComparisonCard
-                key={c.id}
-                c={c}
-                openedBefore={Boolean(state.seal?.opened_before)}
-                edge={edges.get(c.metric)}
-              />
-            ))}
-            <ResultFigures designId={group.items[0].id.split("/")[0]} contents={contents} />
-          </div>
-        </HypothesisGroup>
-      ))}
+      <Reveal play={arrival.play} after={1400} className="flex flex-col gap-4">
+        {results.map((group) => (
+          <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
+            <div className="flex flex-col gap-3">
+              {group.items.map((c) => (
+                <ComparisonCard
+                  key={c.id}
+                  c={c}
+                  openedBefore={Boolean(state.seal?.opened_before)}
+                  edge={edges.get(c.metric)}
+                />
+              ))}
+            </div>
+          </HypothesisGroup>
+        ))}
+      </Reveal>
 
-      {forks.length > 0 && (
-        <Panel
-          title={
-            <span className="flex flex-wrap items-center gap-2">
-              <span>Extra checks the plan asked for</span>
-              <span className="rounded bg-secondary px-1.5 py-px font-mono font-normal text-[11px] text-muted-foreground tabular-nums">
-                {forks.length}
-              </span>
-            </span>
-          }
-          note="Locked before the results: does the finding survive them?"
-        >
-          <div className="flex flex-col gap-5">
+      <Folds
+        title="Look closer"
+        note="What was checked beside the main result. Open what you need for your conclusion."
+      >
+        {results.some((g) => hasFigures(g.items[0].id.split("/")[0], contents)) && (
+          <Fold
+            title="How steady it is, and where the models miss"
+            reading="Charts of the result on every test split, and of the predictions beside what was observed."
+          >
+            {results.map((group) => (
+              <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
+                <div className="flex flex-col gap-3">
+                  <ResultFigures designId={group.items[0].id.split("/")[0]} contents={contents} />
+                </div>
+              </HypothesisGroup>
+            ))}
+          </Fold>
+        )}
+        {forks.length > 0 && (
+          <Fold title="Extra checks the plan asked for" reading={forksReading(forks)} chip={forksChip(forks)}>
             {forkGroups.map((group) => {
               const id = group.items[0].design;
               const design = designs.find((d) => d.design === id);
@@ -422,43 +450,39 @@ export function ReadStep({
                 </HypothesisGroup>
               );
             })}
-          </div>
-        </Panel>
-      )}
-
-      <PapersPanel members={members} contents={contents} />
-
-      {state.analyses.length > 0 && (
-        <Panel
-          title="The assistant's own analyses"
-          note="Chosen after seeing results, so they explore. They do not test or confirm anything."
-          aside={<Chip tone="muted">Exploratory</Chip>}
-          className="border-dashed bg-muted/20"
-          bodyClassName="p-0"
-        >
-          <ul className="divide-y divide-border/70">
-            {state.analyses.map((a) => (
-              <AnalysisRow key={a.seq} analysis={a} designs={designs} />
+          </Fold>
+        )}
+        <PapersFold members={members} contents={contents} />
+        {state.analyses.length > 0 && (
+          <Fold
+            title="The assistant's own analyses"
+            reading={`${state.analyses.length === 1 ? "1 analysis" : `${state.analyses.length} analyses`}, chosen after seeing results. They explore: they do not confirm anything.`}
+          >
+            <ul className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/75 bg-muted/15">
+              {state.analyses.map((a) => (
+                <AnalysisRow key={a.seq} analysis={a} designs={designs} />
+              ))}
+            </ul>
+          </Fold>
+        )}
+        {state.requests.length > 0 && (
+          <Fold
+            title="Requests to earlier stages"
+            reading={`The assistant asked for ${state.requests.length === 1 ? "1 change" : `${state.requests.length} changes`} before this result.`}
+          >
+            {state.requests.map((r) => (
+              <Note key={r.at}>
+                <strong className="font-semibold">Asked of {r.to === "design" ? "Design" : r.to}:</strong>{" "}
+                {itemText(r.what, designs)}
+              </Note>
             ))}
-          </ul>
-        </Panel>
-      )}
+          </Fold>
+        )}
+        <ReviewPoints reviews={state.reviews} designs={designs} />
+        <LimitsFold state={state} contents={contents} />
+      </Folds>
 
       <DeviationsPanel {...props} onReview={onReview} />
-
-      {state.requests.length > 0 && (
-        <Panel title="Requests to earlier stages">
-          {state.requests.map((r) => (
-            <Note key={r.at}>
-              <strong className="font-semibold">Asked of {r.to === "design" ? "Design" : r.to}:</strong> {plain(r.what)}
-            </Note>
-          ))}
-        </Panel>
-      )}
-
-      <ReviewPoints reviews={state.reviews} designs={designs} />
-
-      <LimitsPanel state={state} contents={contents} />
 
       <Panel
         title={early ? "Your first conclusion" : "Your conclusion"}

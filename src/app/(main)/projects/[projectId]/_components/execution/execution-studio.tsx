@@ -32,11 +32,14 @@ import {
   executionSteps,
   keptAside,
   openRunState,
+  partRuns,
   reviewerReading,
+  runState,
   STEP_COPY,
   whatNow,
   wholeTitle,
 } from "./execution-model";
+import { awaitResult } from "./live";
 import { changedSincePackage } from "./round-two";
 import { ExecutionContextStrip, Panel } from "./step-parts";
 import { ConfirmStep } from "./steps/confirm-step";
@@ -87,6 +90,16 @@ export function ExecutionStudio({
   useEffect(() => {
     if (failed) toast.error(failed.message || "Could not load this run.", { id: `execution-load:${run.id}` });
   }, [failed, run.id]);
+
+  // a result that is still missing is news once it comes, whichever step is open then
+  const current = state.data;
+  useEffect(() => {
+    if (!current?.family) return;
+    for (const r of current.runs) if (r.status === "running") awaitResult(`run:${r.job_id}`);
+    if (partRuns(current, "development").some(({ run: r }) => runState(r) !== "done"))
+      awaitResult(`development:${run.id}`);
+    if (!current.reading) for (const step of ["confirmed", "read"]) awaitResult(`${step}:${run.id}`);
+  }, [current, run.id]);
 
   const decisions = useExecutionGate(canWrite);
   const [gateHost, setGateHost] = useState<HTMLDivElement | null>(null);
@@ -144,7 +157,16 @@ export function ExecutionStudio({
   // a run started on a design's cut title is shown whole
   const title = wholeTitle(run.title, question);
   const props: StepProps | null = data
-    ? { projectId: project.id, workspaceId, runId: run.id, state: data, contents: contents.data, canWrite, refresh }
+    ? {
+        projectId: project.id,
+        workspaceId,
+        runId: run.id,
+        state: data,
+        contents: contents.data,
+        records: stream.records,
+        canWrite,
+        refresh,
+      }
     : null;
 
   return (

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import Link from "next/link";
 
@@ -11,9 +11,20 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { ExecutionDesign } from "@/lib/api/services/fetch-execution";
 
-import { configName, hypothesisTag, keptAside, keptAsideText, memberLabel, metricOf } from "../execution-model";
-import { Chip, Note, Panel } from "../step-parts";
+import {
+  configName,
+  hypothesisTag,
+  itemText,
+  type KeptAside,
+  keptAside,
+  keptAsideText,
+  memberLabel,
+  metricOf,
+} from "../execution-model";
+import { outcomes, sameInputs, splitText, tuningText, weakness } from "../plan-words";
+import { Chip, Eyebrow, Note, Panel } from "../step-parts";
 import { DeviationsPanel } from "./deviations-panel";
 import type { StepProps } from "./step-props";
 
@@ -37,6 +48,68 @@ function LockHashProof({ hash }: { hash: string }) {
         </div>
       </CollapsibleContent>
     </Collapsible>
+  );
+}
+
+/** How the hypothesis is put to the test, and what each result would mean: fixed before any result. */
+function HowTested({ design, kept }: { design: ExecutionDesign; kept: KeptAside }) {
+  const weak = weakness(design);
+  const rows = kept.rows.toLocaleString("en-US");
+  const steps = [
+    splitText(design),
+    tuningText(design),
+    kept.planned &&
+      `Then the ${rows} rows kept aside are scored once, by models that learned from all the development rows.`,
+  ].filter((text): text is string => Boolean(text));
+  const facts: [string, ReactNode][] = [];
+  if (steps.length) facts.push(["How it is tested", steps.map((text) => <p key={text}>{text}</p>)]);
+  const same = sameInputs(design);
+  if (same) facts.push(["What it compares", <p key="same">{same}</p>]);
+  if (design.estimand.falsification)
+    facts.push(["What would prove it wrong", <p key="against">{itemText(design.estimand.falsification, [design])}</p>]);
+  if (weak.length)
+    facts.push([
+      "How strong it is",
+      <p key="weak" className="text-amber-900 dark:text-amber-200">
+        The test is weak. {weak.join(" ")}
+      </p>,
+    ]);
+  const results = outcomes(design);
+  if (!facts.length && !results.length) return null;
+  return (
+    <div className="flex flex-col gap-3 border-border/60 border-t pt-3">
+      <dl className="flex flex-col gap-3">
+        {facts.map(([label, said]) => (
+          <div key={label} className="grid @2xl:grid-cols-[11rem_minmax(0,1fr)] gap-x-4 gap-y-1">
+            <dt className="font-medium text-foreground text-xs leading-relaxed">{label}</dt>
+            <dd className="flex min-w-0 flex-col gap-1.5 text-foreground/85 text-xs leading-relaxed [overflow-wrap:anywhere]">
+              {said}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {results.length > 0 && (
+        <Collapsible className="group">
+          <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground text-xs outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            What each result would mean
+            <ChevronDown className="size-3.5 transition-transform group-data-[state=open]:rotate-180" aria-hidden />
+          </CollapsibleTrigger>
+          <CollapsibleContent className="pt-2.5">
+            <ul className="divide-y divide-border/60 rounded-xl border border-border/75 bg-muted/20">
+              {results.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5 px-3.5 py-2.5">
+                  <div className="min-w-0 flex-1 basis-60 text-xs leading-relaxed">
+                    <p className="font-medium text-foreground">{r.name}</p>
+                    <p className="text-muted-foreground">{r.say}</p>
+                  </div>
+                  <Chip tone={r.tone}>{r.label}</Chip>
+                </li>
+              ))}
+            </ul>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+    </div>
   );
 }
 
@@ -277,6 +350,16 @@ export function ReceiveStep({
                     <p className="text-muted-foreground text-xs">No feature columns listed.</p>
                   )}
                 </div>
+
+                <HowTested design={design} kept={kept} />
+                {design.statement && (
+                  <div className="flex flex-col gap-1.5 border-border/60 border-t pt-3">
+                    <Eyebrow>What this plan can and cannot conclude</Eyebrow>
+                    <p className="text-foreground/90 text-sm leading-relaxed [overflow-wrap:anywhere]">
+                      {itemText(design.statement, [design])}
+                    </p>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="flex flex-col gap-2.5">
