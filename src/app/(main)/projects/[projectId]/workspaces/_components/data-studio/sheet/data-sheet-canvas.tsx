@@ -295,7 +295,7 @@ export function DataSheetCanvas({
   const isViewingWorkingPhase = Boolean(liveWorking && (!workingPhase || workingPhase === activePhase));
   const workingPhaseState = workingPhase ? phaseStates.find((p) => p.key === workingPhase) : null;
   const workingPhaseLabel = workingPhaseState
-    ? `${String(workingPhaseState.phase).padStart(2, "0")} · ${workingPhaseState.key === "verify" ? "Validate" : workingPhaseState.title}`
+    ? `${String(workingPhaseState.phase).padStart(2, "0")} · ${workingPhaseState.title}`
     : "active step";
   const liveChoreography = useMemo(
     () =>

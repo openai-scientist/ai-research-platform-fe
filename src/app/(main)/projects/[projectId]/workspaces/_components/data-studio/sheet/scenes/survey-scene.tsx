@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { isActionableDiagnoseFinding } from "@/lib/api/services/dsw";
+import { NON_PROBLEM_KINDS } from "@/lib/api/services/dsw/studio-summary";
 
 import { WorkspaceAskButton } from "../../../workspace-ask";
 import { CoveragePanel } from "../../workflow/phase-4-diagnose/coverage-panel";
@@ -24,17 +25,11 @@ import {
   isEmptyCell,
   TypeCompositionBar,
 } from "../eda-visuals";
+import { plainCheckName, problemSummary } from "../finding-summary";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { formatMaybeInt, SceneBarRow, SceneDetailDialog, SceneKpiBand, SceneSectionBox } from "./scene-shared";
-
-function humanizeCheckKey(raw: string): string {
-  return raw
-    .replaceAll("_", " ")
-    .replace(/\b\w/g, (ch) => ch.toUpperCase())
-    .trim();
-}
 
 type ProfileFilter = "all" | "numeric" | "categorical" | "gaps";
 
@@ -238,18 +233,16 @@ export function SurveyScene({
 
   const columnsWithGaps = useMemo(() => colProfiles.filter((c) => c.missingCount > 0).length, [colProfiles]);
 
+  // The survey's own counts mix in what the checks only recorded about the outcome.
+  const problems = useMemo(() => (studioSummary ? problemSummary(studioSummary.diagnose) : null), [studioSummary]);
+
   const checkBars = useMemo(() => {
-    const byCheck = survey?.by_check;
-    if (byCheck && Object.keys(byCheck).length > 0) {
-      return Object.entries(byCheck)
-        .filter(([, count]) => typeof count === "number" && count > 0)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 6)
-        .map(([key, count]) => ({ key, label: humanizeCheckKey(key), count }));
+    if (problems) {
+      return problems.byCheck.slice(0, 6).map(({ key, count }) => ({ key, label: plainCheckName(key), count }));
     }
     const countsByCheck = new Map<string, Set<string>>();
     for (const f of allFindings) {
-      if (f.kind === "clear" || f.kind === "skipped" || f.source === "rejected") continue;
+      if (NON_PROBLEM_KINDS.has(f.kind) || f.source === "rejected") continue;
       const checkName = f.check || f.kind || "other";
       const set = countsByCheck.get(checkName) ?? new Set<string>();
       for (const col of f.columns) set.add(col);
@@ -257,10 +250,10 @@ export function SurveyScene({
       countsByCheck.set(checkName, set);
     }
     return Array.from(countsByCheck.entries())
-      .map(([key, set]) => ({ key, label: humanizeCheckKey(key), count: set.size }))
+      .map(([key, set]) => ({ key, label: plainCheckName(key), count: set.size }))
       .sort((a, b) => b.count - a.count)
       .slice(0, 6);
-  }, [survey?.by_check, allFindings]);
+  }, [problems, allFindings]);
 
   const fallbackHealth = useMemo(() => {
     const total = evaluatedFindings.length;
@@ -287,8 +280,8 @@ export function SurveyScene({
   const rowCount = survey?.rows ?? (totalRows > 0 ? totalRows : null);
   const colCount = survey?.columns ?? (columns.length > 0 ? columns.length : (schema?.columns?.length ?? null));
   const affectedColumnsCount =
-    typeof survey?.affected_columns === "number"
-      ? survey.affected_columns
+    survey && problems
+      ? problems.columns
       : colProfiles.filter((c) => c.findings.length > 0).length > 0
         ? colProfiles.filter((c) => c.findings.length > 0).length
         : null;
@@ -357,7 +350,7 @@ export function SurveyScene({
           { label: "Rows", value: formatMaybeInt(rowCount) },
           { label: "Columns", value: formatMaybeInt(colCount) },
           {
-            label: affectedColumnsCount !== null ? "Affected columns" : "Columns with gaps (preview)",
+            label: affectedColumnsCount !== null ? "Columns with findings" : "Columns with gaps (preview)",
             value:
               affectedColumnsCount !== null
                 ? formatMaybeInt(affectedColumnsCount)
@@ -405,7 +398,7 @@ export function SurveyScene({
                 {survey === null && allFindings.length === 0
                   ? "Column profiles below come from the current schema and masked preview."
                   : diagnoseSummary
-                    ? `${diagnoseSummary.treated} treated · ${diagnoseSummary.signals} valid signals · ${diagnoseSummary.open} awaiting classification.`
+                    ? `${diagnoseSummary.treated} treated · ${diagnoseSummary.signals} valid signals · ${diagnoseSummary.open} ${controller.diagnoseDone ? "kept open" : "awaiting classification"}.`
                     : fallbackHealth.subline}
               </p>
             </div>
@@ -437,7 +430,7 @@ export function SurveyScene({
           {/* Right: Affected columns / findings by check */}
           <div className="flex min-w-0 flex-col gap-2.5">
             <h4 className="font-medium text-foreground text-xs">
-              {survey?.by_check ? "Findings by check" : "Columns affected by each check"}
+              {problems ? "Findings by check" : "Columns affected by each check"}
             </h4>
             {checkBars.length > 0 || liveAgent?.working ? (
               <div className="flex flex-col gap-2">
@@ -468,7 +461,13 @@ export function SurveyScene({
               <p className="rounded-lg border border-dashed border-border/80 bg-muted/20 px-3 py-4 text-muted-foreground text-xs">
                 {survey === null
                   ? "Check breakdown will appear once quality checks finish."
-                  : "No check issues recorded on this version."}
+                  : "The checks found no problem in this data."}
+              </p>
+            )}
+            {(diagnoseSummary?.other_results ?? 0) > 0 && (
+              <p className="text-[11px] text-muted-foreground">
+                {diagnoseSummary?.other_results} more results need nothing from you: checks that came back clear or were
+                skipped, and what was measured about the outcome.
               </p>
             )}
           </div>
@@ -960,7 +959,7 @@ export function SurveyScene({
                     <li key={ef.finding.id} className="flex flex-col gap-0.5 px-3 py-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-foreground">
-                          {humanizeCheckKey(ef.finding.check || ef.finding.kind)}
+                          {plainCheckName(ef.finding.check || ef.finding.kind)}
                         </span>
                         <span className="flex items-center gap-1">
                           <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
@@ -969,7 +968,7 @@ export function SurveyScene({
                           <WorkspaceAskButton
                             focus={{
                               kind: "finding",
-                              label: humanizeCheckKey(ef.finding.check || ef.finding.kind),
+                              label: plainCheckName(ef.finding.check || ef.finding.kind),
                               detail: `${activeColProfile.name} · ${ef.disposition.label}`,
                             }}
                             onAsked={() => setSelectedCol(null)}

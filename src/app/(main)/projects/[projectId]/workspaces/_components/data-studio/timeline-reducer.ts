@@ -458,11 +458,20 @@ const JOB_LABELS: Record<string, { name: string; phase: WorkflowPhaseKey }> = {
   eda: { name: "EDA", phase: "explore" },
 };
 
+/** Checks that measure the outcome: what they record is no problem of the data. */
+const OUTCOME_CHECKS = ["outcome_relation", "outcome_profile", "leakage"];
+
 function formatChecksDetail(result: Record<string, unknown>): string | null {
-  const findings = asNumber(result.findings);
-  if (findings === null) return null;
-  const affected = asNumber(result.affected_columns);
-  const byCheck = asRecord(result.by_check);
+  const recorded = asNumber(result.findings);
+  if (recorded === null) return null;
+  const allChecks = asRecord(result.by_check);
+  const measured = OUTCOME_CHECKS.reduce((sum, name) => sum + (asNumber(allChecks?.[name]) ?? 0), 0);
+  const findings = Math.max(0, recorded - measured);
+  // The recorded columns cover the outcome checks too, so they only fit when there were none.
+  const affected = measured > 0 ? null : asNumber(result.affected_columns);
+  const byCheck = allChecks
+    ? Object.fromEntries(Object.entries(allChecks).filter(([name]) => !OUTCOME_CHECKS.includes(name)))
+    : null;
   const skipped = asNumber(result.skipped);
 
   if (findings === 0) {

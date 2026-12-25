@@ -15,6 +15,7 @@ import type {
 import type { MapContent } from "@/lib/run-stream/run-state";
 
 import { MapScene } from "../../../../_components/run-studio/scenes/map-scene";
+import { canvasCopy } from "../plain-copy";
 
 const VALID_ENTITY_TYPES = new Set<EntityType>([
   "evidence",
@@ -58,6 +59,9 @@ function asStr(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** A text meant to be read, as opposed to an id or a code. */
+const asCopy = (value: unknown): string => canvasCopy(asStr(value));
+
 /**
  * Adapts the backend HSW `GET .../question/canvas` payload into the Run Studio `MapContent` shape
  * so we can directly reuse `MapScene` (9-piece AMJ Research Canvas + Layered Discourse Graph + exports).
@@ -87,12 +91,12 @@ export function adaptHswCanvasToMapContent(canvas: QuestionCanvasResponse | null
     idToNormalized.set(rawId, normalizedId);
     idToCode.set(rawId, code);
 
-    const text = asStr(raw.text) || asStr(raw.label) || code;
-    const label = asStr(raw.label) || text;
+    const text = asCopy(raw.text) || asCopy(raw.label) || code;
+    const label = asCopy(raw.label) || text;
     const stage = typeof raw.stage === "number" && Number.isFinite(raw.stage) ? raw.stage : 2;
     const origin = raw.origin === "literature" || raw.origin === "proposed" ? raw.origin : undefined;
     const source = asStr(raw.source) || undefined;
-    const detail = asStr(raw.detail) || undefined;
+    const detail = asCopy(raw.detail) || undefined;
 
     const facts = Array.isArray(raw.facts)
       ? raw.facts
@@ -100,7 +104,7 @@ export function adaptHswCanvasToMapContent(canvas: QuestionCanvasResponse | null
             if (!item || typeof item !== "object") return null;
             const rec = item as Record<string, unknown>;
             const fLabel = asStr(rec.label);
-            const fValue = asStr(rec.value);
+            const fValue = asCopy(rec.value);
             return fLabel && fValue ? { label: fLabel, value: fValue } : null;
           })
           .filter((item): item is { label: string; value: string } => item !== null)
@@ -140,7 +144,7 @@ export function adaptHswCanvasToMapContent(canvas: QuestionCanvasResponse | null
       to,
       relation: relationCandidate,
       status,
-      rationale: asStr(raw.rationale),
+      rationale: asCopy(raw.rationale),
       provenance: asStr(raw.provenance),
       ...(polarity ? { polarity } : {}),
     });
@@ -157,7 +161,7 @@ export function adaptHswCanvasToMapContent(canvas: QuestionCanvasResponse | null
       .map((entry) => {
         if (!entry || typeof entry !== "object") return null;
         const rec = entry as Record<string, unknown>;
-        const text = asStr(rec.text);
+        const text = asCopy(rec.text);
         if (!text) return null;
         const refs = Array.isArray(rec.refs)
           ? Array.from(
@@ -173,7 +177,7 @@ export function adaptHswCanvasToMapContent(canvas: QuestionCanvasResponse | null
       .filter((entry): entry is { text: string; refs?: string[] } => entry !== null);
 
     const status = raw.status === "filled" || items.length > 0 ? "filled" : "pending";
-    const note = asStr(raw.note) || undefined;
+    const note = asCopy(raw.note) || undefined;
     pieces.push({ id: pieceId, items, status, ...(note ? { note } : {}) });
   }
 

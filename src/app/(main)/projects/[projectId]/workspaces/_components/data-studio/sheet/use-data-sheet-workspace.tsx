@@ -25,6 +25,7 @@ import {
   dswStudioSummaryKey,
   dswTimingQuestionsKey,
   invalidateDswWorkspace,
+  isDswReadFailure,
   useDswContextQuery,
   useDswDictionaryQuery,
   useDswFindingsQuery,
@@ -89,6 +90,7 @@ import type { WorkflowPhaseKey } from "../workflow/types";
 import { describeDswError } from "../workflow/workflow-errors";
 import { rememberSeal } from "../workspace-adapter";
 import { buildDswCollectionProvenance, parseRunPlanCombination } from "./collection-provenance";
+import { outcomeEvidence, outcomeHeadline } from "./finding-summary";
 import { explorationNote, isExploratoryLook, outcomeIntent } from "./outcome-intent";
 import { evaluateFindings } from "./phase-scene-model";
 import { PublishVersionDialogBody } from "./publish-version-dialog-body";
@@ -707,6 +709,7 @@ export function useDataSheetWorkspace({
     () => evaluatedFindings.filter((item) => item.disposition.kind !== "rejected").map((item) => item.finding),
     [evaluatedFindings],
   );
+  const diagnoseDone = progress.phases?.find((p) => p.key === "diagnose")?.state === "done";
   const unclassifiedFindings = useMemo(
     () => evaluatedFindings.filter((item) => item.disposition.needsReview).map((item) => item.finding),
     [evaluatedFindings],
@@ -2414,6 +2417,11 @@ export function useDataSheetWorkspace({
     datasetInfo?.datasetName ??
     (studioSummaryQuery.data?.review?.publication.published ? "Published dataset" : "Workspace table");
   const verifyView = verifyResult ? viewVerification(verifyResult) : null;
+  const studioSummary = studioSummaryQuery.data;
+  const recordedLinks = useMemo(
+    () => outcomeEvidence(studioSummary?.diagnose, declaredOutcome),
+    [studioSummary?.diagnose, declaredOutcome],
+  );
 
   let eyebrow = mode.eyebrowPrefix;
   let title = activeDatasetName;
@@ -2438,13 +2446,19 @@ export function useDataSheetWorkspace({
       ? `${described} of ${totalColumnsCount} columns described · outcome is ${declaredOutcome}`
       : "Choose the outcome and review column roles";
   } else if (activePhase === "survey") {
-    const countFindings = activeProblemFindings.length;
+    const countFindings = studioSummary?.diagnose.total ?? activeProblemFindings.length;
     eyebrow = "04 · SURVEY · DISTRIBUTIONS & FINDINGS";
-    title = countFindings > 0 ? `${countFindings} findings marked across the sheet` : "Whole-table checks complete";
+    title =
+      countFindings > 0
+        ? `${countFindings} ${countFindings === 1 ? "finding" : "findings"} across the data`
+        : checked
+          ? "The checks found no problem in this data"
+          : "Whole-table checks";
   } else if (activePhase === "diagnose") {
-    const remaining = unclassifiedFindings.length;
-    const diagnoseDone = progress.phases?.find((p) => p.key === "diagnose")?.state === "done";
-    const sortedCount = Math.max(0, activeProblemFindings.length - remaining);
+    // Once the step is done, count as the board below does; before that, only what still waits for the researcher.
+    const recorded = diagnoseDone ? studioSummary?.diagnose : undefined;
+    const remaining = recorded?.open ?? unclassifiedFindings.length;
+    const sortedCount = recorded?.classified ?? Math.max(0, activeProblemFindings.length - remaining);
     eyebrow = remaining > 0 && !diagnoseDone ? "05 · DIAGNOSE · WAITING FOR YOU" : "05 · DIAGNOSE";
     title =
       remaining > 0
@@ -2453,7 +2467,9 @@ export function useDataSheetWorkspace({
           : remaining === 1
             ? "1 finding needs what only you know"
             : `${remaining} findings need what only you know`
-        : "Every finding is sorted. Treat comes next.";
+        : sortedCount === 0
+          ? "Nothing in the data needs a decision"
+          : `${sortedCount === 1 ? "The one finding is" : `All ${sortedCount} findings are`} sorted`;
   } else if (activePhase === "treat") {
     eyebrow = pendingSteps.length > 0 ? "06 · TREAT · PREVIEW BEFORE APPROVAL" : "06 · TREAT";
     title =
@@ -2461,7 +2477,9 @@ export function useDataSheetWorkspace({
         ? `${pendingSteps.length} proposed ${pendingSteps.length === 1 ? "step" : "steps"} previewed on the sheet`
         : approvedSteps.length > 0
           ? `${approvedSteps.length} approved ${approvedSteps.length === 1 ? "step" : "steps"} in the recipe`
-          : "No cleaning steps proposed yet";
+          : progress.phases?.find((p) => p.key === "treat")?.state === "done"
+            ? "Nothing had to be cleaned"
+            : "No cleaning steps proposed yet";
   } else if (activePhase === "explore") {
     eyebrow = outcomeUnlocked
       ? `07 · EXPLORE · RECORDED LOOK #${Math.max(1, recordedLooksCount)}`
@@ -2471,14 +2489,27 @@ export function useDataSheetWorkspace({
     if (outcomeUnlocked)
       title = outcomeView
         ? `${outcomeView.above_noise.length} columns above the permutation noise line`
-        : "Review recorded outcome exploration";
+        : recordedLinks
+          ? outcomeHeadline(recordedLinks)
+          : `What the data shows about ${declaredOutcome ?? "the outcome"}`;
     if (isExploratoryLook(outcomeView?.prediction)) title = explorationNote;
   } else if (activePhase === "verify") {
     eyebrow = "08 · VERIFY";
-    title = "Verify data quality";
+    const { assessed, counts } = studioSummary?.review.readiness ?? {};
+    title =
+      assessed && counts?.available
+        ? `${counts.passed} of ${counts.available} readiness checks passed`
+        : "Verify data quality";
   } else if (activePhase === "handoff") {
     eyebrow = "09 · HANDOFF";
-    title = "Review the research package and its limitations";
+    const { assessed, level } = studioSummary?.review.readiness ?? {};
+    title = !assessed
+      ? "Review the research package and its limitations"
+      : level === "confirmation"
+        ? "This data can test a hypothesis"
+        : level === "analysis"
+          ? "This data is ready for analysis"
+          : "This data is ready to explore";
   }
 
   const stats: { value: string; label: string }[] = useMemo(() => {
@@ -2581,6 +2612,7 @@ export function useDataSheetWorkspace({
     isChecking,
     agentWorking,
     progress,
+    diagnoseDone,
     handoff,
     handoffLoading,
     datasetInfo,
@@ -2637,6 +2669,11 @@ export function useDataSheetWorkspace({
     studioSummary: studioSummaryQuery.data,
     studioSummaryLoading: studioSummaryQuery.isPending,
     studioSummaryError: studioSummaryQuery.error,
+    recordedLinks,
+    /** Set when the saved results could not be read: nothing may then read as zero. */
+    resultsUnavailable: !studioSummary && isDswReadFailure(studioSummaryQuery.error),
+    retryResults: () => void studioSummaryQuery.refetch(),
+    retryingResults: studioSummaryQuery.isFetching,
     activeRunId,
     sheetData,
     focusedColumn,

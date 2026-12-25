@@ -43,6 +43,7 @@ import { DraftAnswerText } from "../../../explore/_components/explore-live-activ
 import { DecisionGateFrame } from "../decision-gate-frame";
 import { StudioAgentTabs, StudioAside, useStudioPanel } from "../studio-layout";
 import { activityBadge } from "./activity-badge";
+import { type ActivityRole, type ActivityRow, activityRows, isInternalWorkflowPrompt } from "./activity-rows";
 import { AgentLiveActivity } from "./agent-live-activity";
 import { type ComposerBridge, ComposerBridgeContext } from "./composer-bridge";
 import { ComposerDecisionDock } from "./composer-decision-dock";
@@ -80,22 +81,6 @@ import "./rail.css";
 
 const INTERNAL_ID_TAG =
   /\s*\[(?:(?:finding|step|ver|version|datasetversion|check|artifact|doc|run|job)-[a-z0-9_-]+|column:[^\]]+)(?:\s*[;,]\s*(?:(?:finding|step|ver|version|datasetversion|check|artifact|doc|run|job)-[a-z0-9_-]+|column:[^\]]+))*\](?!\()/gi;
-
-function isInternalWorkflowPrompt(text: string): boolean {
-  const trimmed = text.trim();
-  return (
-    trimmed.includes("The question asked to the researcher:") ||
-    trimmed.includes("The researcher's answer:") ||
-    /^Your independent analysis is locked:/i.test(trimmed) ||
-    /^The Workspace's original inputs/i.test(trimmed) ||
-    /^Work through (Understand|Survey|Diagnose|Treat|Explore|Verify|Validate|Handoff):/i.test(trimmed) ||
-    /^Continue to (Understand|Survey|Diagnose|Treat|Explore|Verify|Validate|Handoff):/i.test(trimmed) ||
-    /^Run Survey on this dataset:/i.test(trimmed) ||
-    /^Complete Handoff:/i.test(trimmed) ||
-    /^Propose missing column meanings, units and roles/i.test(trimmed) ||
-    /^Use .+ and take it in through platform/i.test(trimmed)
-  );
-}
 
 function stripInternalIds(text: string): string {
   return text.replace(INTERNAL_ID_TAG, "").replace(/[ \t]+([.,;:])/g, "$1");
@@ -199,8 +184,6 @@ function trailingTurnItems(items: readonly TimelineItem[]): TimelineItem[] {
  * - Explore-style live streaming thinking glyph, elapsed timer, and vertical step rail while working
  * - Decision / Ask User / Approval tray expanding smoothly upward from the bottom composer shell
  */
-type ActivityRole = "agent" | "critic" | "system" | "you";
-
 const ACTIVITY_ROLE_META: Record<ActivityRole, { initials: string; name: string; badge: string; nameClass: string }> = {
   agent: {
     initials: "Da",
@@ -228,112 +211,6 @@ const ACTIVITY_ROLE_META: Record<ActivityRole, { initials: string; name: string;
   },
 };
 
-function activityRows(items: readonly TimelineItem[]) {
-  const rows: {
-    id: string;
-    seq: number;
-    role: ActivityRole;
-    text: string;
-    phase?: WorkflowPhaseKey;
-  }[] = [];
-
-  items.forEach((item, idx) => {
-    const seq = idx + 1;
-    if (item.kind === "system_job") {
-      rows.push({
-        id: item.id,
-        seq,
-        role: "system",
-        text: item.detail ? `${item.label} — ${item.detail}` : item.label,
-        phase: item.artifactPhase ?? item.phase,
-      });
-    } else if (item.kind === "tool_card") {
-      // Hide noisy pre-intake read probes that were refused or withheld by guardrails
-      if (item.status === "refused" || item.status === "withheld") {
-        return;
-      }
-      const label = toolActionLabel(item);
-      const detail = item.subtitle && item.subtitle !== "Running…" ? stripInternalIds(item.subtitle) : "";
-      rows.push({
-        id: item.id,
-        seq,
-        role: item.actor === "critic" ? "critic" : "agent",
-        text: detail && detail !== label ? `${label}: ${detail}` : label,
-        phase: item.artifactPhase ?? item.phase,
-      });
-    } else if (item.kind === "critic_card") {
-      rows.push({
-        id: item.id,
-        seq,
-        role: "critic",
-        text: stripInternalIds(item.subtitle || item.title),
-        phase: item.artifactPhase,
-      });
-    } else if (item.kind === "decision_note") {
-      rows.push({
-        id: item.id,
-        seq,
-        role: "agent",
-        text: item.detail ? `${item.title} — ${stripInternalIds(item.detail)}` : item.title,
-        phase: item.phase,
-      });
-    } else if (item.kind === "approval_request" && item.state !== "open") {
-      rows.push({
-        id: item.id,
-        seq,
-        role: "you",
-        text: `${item.state === "approved" ? "Approved" : "Rejected"} · ${item.title}`,
-        phase: item.phase,
-      });
-    } else if (item.kind === "ask_question" && item.state === "answered") {
-      rows.push({
-        id: item.id,
-        seq,
-        role: "you",
-        text: item.answerText ? `Answered: ${item.answerText}` : `Answered · ${item.question}`,
-        phase: item.phase,
-      });
-    } else if (item.kind === "user_message") {
-      const trimmed = item.text.trim();
-      if (trimmed.startsWith("Your independent analysis is locked:")) {
-        rows.push({
-          id: item.id,
-          seq,
-          role: "critic",
-          text: "Independent blind analysis locked for review",
-          phase: item.phase,
-        });
-      } else if (
-        trimmed.includes("The question asked to the researcher:") ||
-        trimmed.includes("The researcher's answer:")
-      ) {
-        rows.push({
-          id: item.id,
-          seq,
-          role: "critic",
-          text: "Checking your answer against the dataset evidence",
-          phase: item.phase,
-        });
-      } else {
-        const cleanPrompt = stripInternalIds(
-          trimmed
-            .replace(/\nView:\s*[\s\S]*$/i, "")
-            .replace(/\nDataset:\s*[\s\S]*$/i, "")
-            .trim(),
-        );
-        rows.push({
-          id: item.id,
-          seq,
-          role: "you",
-          text: cleanPrompt || stripInternalIds(item.text),
-          phase: item.phase,
-        });
-      }
-    }
-  });
-  return rows;
-}
-
 function activityRole(role: ActivityRole, agentLabel: string) {
   return role === "agent"
     ? {
@@ -347,7 +224,7 @@ function activityRole(role: ActivityRole, agentLabel: string) {
     : ACTIVITY_ROLE_META[role];
 }
 const roles: ActivityRole[] = ["you", "agent", "critic", "system"];
-type ActivityRows = ReturnType<typeof activityRows>;
+type ActivityRows = ActivityRow[];
 
 function deriveWorkingStatus({
   liveSteps,
@@ -582,6 +459,7 @@ function ActivityFeed({
               );
               return (
                 <li key={entry.id}>
+                  {/* the steps open beside the line, not inside the button that goes to the studio step */}
                   {entry.phase ? (
                     <button
                       type="button"
@@ -592,6 +470,27 @@ function ActivityFeed({
                     </button>
                   ) : (
                     body
+                  )}
+                  {entry.steps.length > 0 && (
+                    <Collapsible className="group ml-[34px]">
+                      <CollapsibleTrigger className="flex cursor-pointer items-center gap-1 rounded-sm py-0.5 text-[11px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+                        What for
+                        <ChevronDown
+                          className="size-3 transition-transform group-data-[state=open]:rotate-180"
+                          aria-hidden
+                        />
+                      </CollapsibleTrigger>
+                      <CollapsibleContent>
+                        <ul className="mt-1 flex flex-col gap-1 border-l pl-2.5 text-[11.5px] text-muted-foreground leading-snug">
+                          {entry.steps.map((step, i) => (
+                            // biome-ignore lint/suspicious/noArrayIndexKey: the steps are a record, in the order they were done
+                            <li key={i} className="[overflow-wrap:anywhere]">
+                              {step}
+                            </li>
+                          ))}
+                        </ul>
+                      </CollapsibleContent>
+                    </Collapsible>
                   )}
                 </li>
               );
@@ -1105,7 +1004,7 @@ export function WorkspaceTimeline({
     chatIsWorking ||
     (!usingTutorChat && (isWorking || allPhasesDone));
 
-  const entries = useMemo(() => activityRows(items), [items]);
+  const entries = useMemo(() => activityRows(items, toolActionLabel), [items]);
   const savedAnswers = items.filter((item) => item.kind === "ask_question" && item.state === "answered").length;
   const canStart = !isWorking && !criticRunning && studioPhase === "ready" && !allPhasesDone && !hasAgentActivity;
   function idleSummary() {

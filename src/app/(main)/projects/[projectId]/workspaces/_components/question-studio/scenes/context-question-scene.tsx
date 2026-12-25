@@ -23,10 +23,11 @@ import {
 
 import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../../data-studio/sheet/result-story";
-import { stripInternalIdsFromCopy } from "../../data-studio/timeline-reducer";
+import { stripInternalIdsFromCopy, summarizeQuestionRefs } from "../../data-studio/timeline-reducer";
 import { WorkspaceAskButton } from "../../workspace-ask";
 import { ConfirmedDecisionsStrip, type HswLiveFeedData, LiveResultTicker, LiveScanBeam } from "../hsw-live-effects";
 import { PinDataCardDialog } from "../pin-data-card-dialog";
+import { ethicsStatus } from "../plain-copy";
 import {
   capitalizeSentence,
   extractRecordText,
@@ -134,6 +135,12 @@ export function ContextScene({
 
   const ethicsItems = review?.ethics?.items ?? [];
   const ethicsReviewed = ethicsItems.filter((item) => item.answered || item.known).length;
+  const ethics = ethicsStatus(review);
+  const ethicsText = !ethics
+    ? null
+    : ethics.needed
+      ? `${ethicsReviewed}/${ethicsItems.length} ethics questions`
+      : "No ethics review needed";
   const ethicsWarnings = review?.ethics?.warnings ?? [];
   const domainLabel = formatDomainLabel(ctx?.domain);
   const constraints = data?.constraints ?? [];
@@ -248,8 +255,7 @@ export function ContextScene({
               <>Checking ethics safeguards &amp; study domain…</>
             ) : (
               <>
-                <strong>Governance</strong>:{" "}
-                {ethicsItems.length > 0 ? `${ethicsReviewed}/${ethicsItems.length} ethics checks` : domainLabel}
+                <strong>Governance</strong>: {ethicsText ?? domainLabel}
               </>
             ))}
           {contextStory.activeIndex === 3 &&
@@ -365,11 +371,7 @@ export function ContextScene({
         >
           <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Governance</span>
           <span className="font-heading font-semibold text-base text-foreground tabular-nums">
-            {b2.settled
-              ? ethicsItems.length > 0
-                ? `${ethicsReviewed}/${ethicsItems.length} ethics checks`
-                : domainLabel
-              : "Reviewing…"}
+            {b2.settled ? (ethicsText ?? domainLabel) : "Reviewing…"}
           </span>
           <span
             className={cn(
@@ -631,11 +633,8 @@ export function QuestionScene({
       for (const cols of Object.values(focusQuestion.targets ?? {})) {
         for (const col of cols) add(col);
       }
-      for (const sig of focusQuestion.signals ?? []) {
-        if (!/^[a-z0-9_-]+:[a-f0-9-]{8,}$/i.test(sig) && !/^[a-f0-9-]{16,}$/i.test(sig)) {
-          add(sig);
-        }
-      }
+      // A record behind the question is counted by its kind: its id says nothing to a reader.
+      for (const label of summarizeQuestionRefs(focusQuestion.signals)) add(label.replace(/^(?:column|doc): /, ""));
     }
     if (out.length === 0 && dataRoles) {
       for (const col of Object.keys(dataRoles).slice(0, 6)) add(col);

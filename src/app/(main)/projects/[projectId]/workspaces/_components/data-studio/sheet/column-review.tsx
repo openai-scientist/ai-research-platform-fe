@@ -216,7 +216,7 @@ export function ColumnReview({
     return [
       ...(targetRows.length > 0 ? [{ key: "target", label: "Target outcome", rows: targetRows }] : []),
       ...(predictorRows.length > 0 ? [{ key: "predictors", label: "Predictors & context", rows: predictorRows }] : []),
-      ...(excludedRows.length > 0 ? [{ key: "excluded", label: "Excluded · leakage", rows: excludedRows }] : []),
+      ...(excludedRows.length > 0 ? [{ key: "excluded", label: "Not used to predict", rows: excludedRows }] : []),
     ];
   }, [filteredRows]);
 
@@ -442,7 +442,7 @@ export function ColumnReview({
                 onClick={() => setOnlyUnconfirmed((v) => !v)}
                 className="h-7 text-xs"
               >
-                Unconfirmed ({counts.unconfirmed})
+                Not confirmed by you ({counts.unconfirmed})
               </Button>
             )}
             {needsDefinitions && canWrite && (
@@ -503,7 +503,7 @@ export function ColumnReview({
                 Assigned <strong className="font-mono text-foreground">{activeGuidedRow.name}</strong> →{" "}
                 <strong>
                   {activeGuidedRow.isForbidden
-                    ? "Excluded (leakage)"
+                    ? "Not used to predict"
                     : roleDisplayLabel(activeGuidedRow.effectiveRole, activeGuidedRow.isOutcome)}
                 </strong>
               </>
@@ -597,7 +597,7 @@ export function ColumnReview({
             <div>
               <div className="flex items-center gap-1.5 font-medium text-rose-800 dark:text-rose-300">
                 <Ban className="size-3.5" aria-hidden />
-                Excluded columns (post-outcome leakage)
+                Columns not used to predict
               </div>
               <div className="mt-1.5 flex flex-wrap gap-1.5">
                 {forbiddenColumns.map((col) => (

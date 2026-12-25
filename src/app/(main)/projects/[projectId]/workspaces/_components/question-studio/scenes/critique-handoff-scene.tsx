@@ -22,6 +22,7 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -40,11 +41,13 @@ import { ApiError } from "@/types/api";
 import { AgentAvatar } from "../../../../_components/run-studio/run-bits";
 import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../../data-studio/sheet/result-story";
+import { HandoffSummary } from "../../data-studio/sheet/scenes/handoff-summary";
 import { stripInternalIdsFromCopy } from "../../data-studio/timeline-reducer";
 import { WorkspaceAskButton } from "../../workspace-ask";
 import { critiqueFeedback } from "../critique-feedback";
 import { handoffReadiness } from "../handoff-readiness";
 import { type HswLiveFeedData, LiveResultTicker, LiveScanBeam } from "../hsw-live-effects";
+import { ethicsStatus, objectionReply, plainLimitation, reviewCopy } from "../plain-copy";
 import { countFilledCanvasPieces, HswResearchCanvasView } from "./hsw-research-canvas";
 import {
   capitalizeSentence,
@@ -117,13 +120,12 @@ function checkStateBadge(state: string): { label: string; dotClass: string; badg
 function objectionOutcomeBadge(item: HswStudioCritiqueObjection): { label: string; className: string } {
   const outcome = item.resolution?.outcome?.trim();
   if (outcome) {
-    const lower = outcome.toLowerCase();
+    const reply = objectionReply(outcome);
     return {
-      label: humanizeHswKey(outcome),
-      className:
-        lower === "fixed" || lower === "resolved" || lower === "addressed"
-          ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-          : "border-sky-600/30 bg-sky-500/10 text-sky-800 dark:border-sky-400/35 dark:text-sky-300",
+      label: reply.label,
+      className: reply.settled
+        ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+        : "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
     };
   }
   if ((item.status ?? "").toLowerCase() === "rejected") {
@@ -156,30 +158,6 @@ const REVIEW_LABELS: Record<string, string> = {
   ethics: "Ethics review",
 };
 
-function reviewCopy(text: string) {
-  return stripInternalIdsFromCopy(
-    text.replace(
-      /\b(run|question|hypothesis|protocol|sourcecard|decision|challengecheck|analysis|pattern|finding|claim|card|job|step)-[a-f0-9]{8,}(?:@\d+)?\b/gi,
-      (_, type: string) => {
-        const label = type.toLowerCase();
-        if (label === "sourcecard") return "the source";
-        if (label === "challengecheck") return "the review";
-        if (["run", "question", "hypothesis", "protocol", "decision"].includes(label)) return `the ${label}`;
-        return "the record";
-      },
-    ),
-  )
-    .replace(/\bthe the\b/gi, "the")
-    .replace(
-      /\bthe challenge scored no (\d+) of what it was on\b/gi,
-      "the independent challenge gave no score to $1 of the items it reviewed",
-    )
-    .replace(/\bthe record and the record\b/gi, "the records")
-    .replace(/\brefuted_if\b/g, "refutation")
-    .replace(/\bsesoi is null\b/gi, "no minimum effect was set")
-    .replace(/\bprediction(?: is)?\s*!=\s*0\b(?!\.\d)/gi, "prediction is nonzero");
-}
-
 function extractDoiFromText(text: string): string | null {
   const match = /\bdoi[:\s]+(10\.[^\s)]+)/i.exec(text);
   return match ? match[1].replace(/[.,;]+$/, "") : null;
@@ -209,6 +187,14 @@ function formatObjectionBody(item: HswStudioCritiqueObjection): { main: string; 
 
   return { main: cleaned, note: null };
 }
+
+/** What still needs a reader comes first; what was fixed or refused by a safeguard comes last. */
+function objectionRank(item: HswStudioCritiqueObjection): number {
+  if (item.resolution) return objectionReply(item.resolution.outcome).settled ? 4 : 2;
+  if (item.rejected_why || (item.status ?? "").toLowerCase() === "rejected") return 3;
+  return item.blocking ? 0 : 1;
+}
+const isHandled = (item: HswStudioCritiqueObjection) => objectionRank(item) > 2;
 
 function isHumanResponder(by: string | null | undefined): boolean {
   const lower = (by ?? "").trim().toLowerCase();
@@ -413,9 +399,7 @@ function HswDebateThreadCard({
               <span className="font-semibold text-foreground text-xs">
                 {humanAnswered ? "Researcher" : "Hypothesis agent"}
               </span>
-              <span className="text-[11px] text-muted-foreground">
-                replied · {humanizeHswKey(item.resolution.outcome)}
-              </span>
+              <span className="text-[11px] text-muted-foreground">replied</span>
               {streamPhase === "assistant" && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/12 px-2 py-0.5 font-medium text-[10px] text-violet-700 dark:text-violet-300">
                   <span className="size-1.5 animate-pulse rounded-full bg-violet-500" aria-hidden />
@@ -508,7 +492,10 @@ export function CritiqueScene({
   const review = summary?.review;
   const critique = review?.critique;
   const preflight = review?.preflight;
-  const objections = critique?.objections ?? [];
+  const objections = useMemo(
+    () => [...(critique?.objections ?? [])].sort((a, b) => objectionRank(a) - objectionRank(b)),
+    [critique?.objections],
+  );
 
   const isStale = (critique?.state ?? "").toLowerCase() === "stale";
   // No review round left: another one is refused, the run is completed with a restatement instead.
@@ -526,7 +513,8 @@ export function CritiqueScene({
       else open += 1;
       if (item.blocking && !item.resolution) blocking += 1;
     }
-    return { all: objections.length, open, answered, blocking, rejected };
+    const unsettled = objections.filter((item) => objectionRank(item) === 2).length;
+    return { all: objections.length, open, answered, blocking, rejected, unsettled };
   }, [objections]);
 
   const filteredObjections = useMemo(() => {
@@ -539,6 +527,8 @@ export function CritiqueScene({
       return true;
     });
   }, [objections, filter]);
+
+  const [handledOpen, setHandledOpen] = useState(false);
 
   // Live streaming debate playback (Critic -> Hypothesis agent, matching DSW CritiquePanel)
   const [debateCursor, setDebateCursor] = useState<{ index: number; speaker: "critic" | "assistant" } | null>(null);
@@ -623,6 +613,31 @@ export function CritiqueScene({
     },
     [filteredObjections.length],
   );
+
+  // A replay goes through every point in turn; at rest the handled ones wait behind one line.
+  const handledFrom = filteredObjections.findIndex(isHandled);
+  const folds = filter === "all" && !debateCursor && handledFrom >= 0;
+  const shownObjections = folds ? filteredObjections.slice(0, handledFrom) : filteredObjections;
+  const handledObjections = folds ? filteredObjections.slice(handledFrom) : [];
+  const renderObjection = (item: HswStudioCritiqueObjection, idx: number) => {
+    if (debateCursor && idx > debateCursor.index) return null;
+    const streamPhase: HswDebateStreamPhase = !debateCursor || idx < debateCursor.index ? "done" : debateCursor.speaker;
+    return (
+      <HswDebateThreadCard
+        key={`${critique?.id ?? "critique"}-v${critique?.version ?? 0}-${item.number}`}
+        item={item}
+        index={idx}
+        summary={summary}
+        streamPhase={streamPhase}
+        reducedMotion={reducedMotion}
+        onCriticDone={() => handleCriticDone(idx)}
+        onAssistantDone={() => handleAssistantDone(idx)}
+        cardRef={(el) => {
+          cardRefs.current[idx] = el;
+        }}
+      />
+    );
+  };
 
   const handleRunCritique = async () => {
     if (!canWrite || critiqueInFlight.current || liveAgent?.working) return;
@@ -737,7 +752,7 @@ export function CritiqueScene({
         <HswNotice>
           <strong className="font-semibold">Review out of date.</strong>{" "}
           {!canWrite
-            ? "The workspace changed after this review."
+            ? "The study changed after this review, so it does not cover the last changes."
             : roundsSpent
               ? `All ${critique?.rounds?.max ?? 3} review rounds are used: have the agent record the repairs, then complete the run with a restatement.`
               : "Run the review again before handoff."}
@@ -780,11 +795,6 @@ export function CritiqueScene({
                 <AgentAvatar agent="skeptic" size="sm" className="ring-2 ring-background" />
               </div>
               <span>Agent debate · Critic vs Hypothesis agent</span>
-              {critique?.version != null && (
-                <Badge variant="secondary" className="font-mono text-[10px]">
-                  v{critique.version}
-                </Badge>
-              )}
               {debateCursor && (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 font-medium text-[10.5px] text-orange-800 dark:text-orange-200">
                   <span className="size-1.5 animate-pulse rounded-full bg-orange-500" aria-hidden />
@@ -836,6 +846,11 @@ export function CritiqueScene({
                   <Handshake className="size-3.5" aria-hidden />
                   <span className="font-mono tabular-nums">{objCounts.answered}</span> answered
                 </span>
+                {objCounts.unsettled > 0 && (
+                  <span className="font-medium text-amber-800 dark:text-amber-300">
+                    <span className="font-mono tabular-nums">{objCounts.unsettled}</span> to keep in mind
+                  </span>
+                )}
                 {objCounts.rejected > 0 && (
                   <span className="text-muted-foreground">
                     <span className="font-mono tabular-nums">{objCounts.rejected}</span> safeguard rejected
@@ -900,26 +915,28 @@ export function CritiqueScene({
             </div>
           ) : (
             <div className="divide-y divide-border/70 border-border/70 border-t">
-              {filteredObjections.map((item, idx) => {
-                if (debateCursor && idx > debateCursor.index) return null;
-                const streamPhase: HswDebateStreamPhase =
-                  !debateCursor || idx < debateCursor.index ? "done" : debateCursor.speaker;
-                return (
-                  <HswDebateThreadCard
-                    key={`${critique?.id ?? "critique"}-v${critique?.version ?? 0}-${item.number}`}
-                    item={item}
-                    index={idx}
-                    summary={summary}
-                    streamPhase={streamPhase}
-                    reducedMotion={reducedMotion}
-                    onCriticDone={() => handleCriticDone(idx)}
-                    onAssistantDone={() => handleAssistantDone(idx)}
-                    cardRef={(el) => {
-                      cardRefs.current[idx] = el;
-                    }}
-                  />
-                );
-              })}
+              {shownObjections.map(renderObjection)}
+              {handledObjections.length > 0 && (
+                <Collapsible open={handledOpen} onOpenChange={setHandledOpen}>
+                  <CollapsibleTrigger className="group flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left text-xs outline-none transition-colors hover:bg-muted/25 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+                    <span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
+                      <Check className="size-3.5 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
+                      {handledObjections.length} {handledObjections.length === 1 ? "objection" : "objections"} already
+                      dealt with
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
+                      {handledOpen ? "Hide" : "Show"}
+                      <ChevronRight
+                        className="size-3.5 transition-transform group-data-[state=open]:rotate-90"
+                        aria-hidden
+                      />
+                    </span>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="divide-y divide-border/70 border-border/70 border-t">
+                    {handledObjections.map((item, i) => renderObjection(item, handledFrom + i))}
+                  </CollapsibleContent>
+                </Collapsible>
+              )}
               {(Boolean(liveAgent?.working) || runningCritique) && filter === "all" && !debateCursor && (
                 <motion.div
                   key={`ghost-obj-${objections.length}`}
@@ -1126,8 +1143,7 @@ export function HandoffScene({
 
   const verifiedLitCount = evidence?.verified_literature.length ?? 0;
   const dataEntriesCount = evidence?.data_entries.length ?? 0;
-  const ethicsItems = review?.ethics?.items ?? [];
-  const ethicsReviewed = ethicsItems.filter((item) => item.answered || item.known).length;
+  const ethics = ethicsStatus(review);
 
   const critiqueState = review?.critique.state ?? null;
   const critiqueStale = (critiqueState ?? "").toLowerCase() === "stale";
@@ -1141,15 +1157,15 @@ export function HandoffScene({
   const publishedWithRepairs =
     publishedReadiness?.level === "handoff" && latestHandoff?.published_critique_state === "repaired";
   const carriedLimits = useMemo(
-    () => (review?.limitations.carried ?? []).map((item) => extractRecordText(item)).filter(Boolean),
+    () => (review?.limitations.carried ?? []).map(extractRecordText).filter(Boolean),
     [review?.limitations.carried],
   );
   const readinessNotes = useMemo(
-    () => (review?.limitations.readiness_notes ?? []).map((item) => extractRecordText(item)).filter(Boolean),
+    () => (review?.limitations.readiness_notes ?? []).map(extractRecordText).filter(Boolean),
     [review?.limitations.readiness_notes],
   );
-  const allLimitLines = useMemo(
-    () => Array.from(new Set([...carriedLimits, ...readinessNotes])),
+  const limitations = useMemo(
+    () => Array.from(new Set([...carriedLimits, ...readinessNotes])).map(plainLimitation),
     [carriedLimits, readinessNotes],
   );
 
@@ -1169,6 +1185,48 @@ export function HandoffScene({
     .filter(Boolean)
     .join(" · ");
 
+  const pinStatus = review?.provenance.pin_status;
+  const pinned = !pinStatus
+    ? "Not pinned"
+    : pinStatus.toLowerCase() === "pass"
+      ? "Unchanged since it was published"
+      : humanizeHswKey(pinStatus);
+
+  const unsolved = critiqueObjections.filter((item) => objectionRank(item) === 2).length;
+  const main = hypotheses.flatMap((h, i) => (h.role === "rival" ? [] : [`H${i + 1}`]));
+  const rivals = hypotheses.flatMap((h, i) => (h.role === "rival" ? [`H${i + 1}`] : []));
+  const totalRows = ctx?.data.rows;
+  const exploredRows = typeof totalRows === "number" && sealedRows !== null ? totalRows - sealedRows : null;
+  const ceiling = formatClaimCeiling(ctx?.claim_ceiling, ctx?.data.readiness);
+  const ready = [
+    main.length > 0
+      ? `${main.join(" and ")} can be tested${rivals.length > 0 ? `, against ${rivals.join(" and ")} as the other explanation` : ""}.`
+      : null,
+    sealedRows !== null
+      ? `The test reads the ${formatMaybeInt(sealedRows)} rows kept aside${exploredRows !== null && exploredRows > 0 ? `. The other ${formatMaybeInt(exploredRows)} were used to form the hypotheses` : ""}.`
+      : null,
+    ceiling === "Associational"
+      ? "A result can show an association, not a cause."
+      : ceiling === "Exploration only"
+        ? "A result from this data stays exploratory."
+        : null,
+    verifiedLitCount > 0
+      ? `It rests on ${formatMaybeInt(verifiedLitCount)} checked ${verifiedLitCount === 1 ? "study" : "studies"} and ${formatMaybeInt(dataEntriesCount)} ${dataEntriesCount === 1 ? "result" : "results"} from the data.`
+      : null,
+  ].filter((line): line is string => line !== null);
+  const careful = [
+    critiqueStale && !publishedWithRepairs
+      ? "The hypotheses changed after the last review, and the reviewer has not read those changes."
+      : null,
+    unsolved > 0
+      ? `${unsolved} ${unsolved === 1 ? "objection was" : "objections were"} answered without a fix. Read ${unsolved === 1 ? "it" : "them"} in Critique before you design the test.`
+      : null,
+    ...limitations.slice(0, 3).map((item) => (/[.!?]$/.test(item.text) ? item.text : `${item.text}.`)),
+    ethics?.needed && ethics.open > 0
+      ? `${ethics.open} ethics ${ethics.open === 1 ? "question has" : "questions have"} no answer yet.`
+      : null,
+  ].filter((line): line is string => line !== null);
+
   const provenanceRows = [
     {
       key: "literature",
@@ -1179,22 +1237,20 @@ export function HandoffScene({
     {
       key: "data",
       label: "Data evidence",
-      summary: `${formatMaybeInt(dataEntriesCount)} ${dataEntriesCount === 1 ? "entry" : "entries"}`,
-      content: `${formatMaybeInt(dataEntriesCount)} ${dataEntriesCount === 1 ? "entry" : "entries"}`,
+      summary: `${formatMaybeInt(dataEntriesCount)} ${dataEntriesCount === 1 ? "result" : "results"}`,
+      content: `${formatMaybeInt(dataEntriesCount)} ${dataEntriesCount === 1 ? "result" : "results"}`,
     },
     {
       key: "pinned",
       label: "Pinned data",
-      summary: review?.provenance.pin_status ? humanizeHswKey(review.provenance.pin_status) : "Not pinned",
-      content: `${review?.provenance.pin_status ? humanizeHswKey(review.provenance.pin_status) : "Not pinned"}${
-        review?.provenance.pin_reason ? ` · ${review.provenance.pin_reason}` : ""
-      }`,
+      summary: pinned,
+      content: `${pinned}${review?.provenance.pin_reason ? ` · ${reviewCopy(review.provenance.pin_reason)}` : ""}`,
     },
     {
       key: "ethics",
       label: "Ethics",
-      summary: ethicsItems.length > 0 ? `${ethicsReviewed}/${ethicsItems.length} reviewed` : "No checklist recorded",
-      content: ethicsItems.length > 0 ? `${ethicsReviewed}/${ethicsItems.length} reviewed` : "No checklist recorded",
+      summary: ethics?.text ?? "No checklist recorded",
+      content: ethics?.text ?? "No checklist recorded",
     },
     {
       key: "critique",
@@ -1301,6 +1357,14 @@ export function HandoffScene({
         />
       ) : (
         <>
+          {finished && (
+            <HandoffSummary
+              can={ready}
+              careful={careful}
+              titles={["What Experiment Design gets", "What to keep in mind"]}
+            />
+          )}
+
           {/* 1. Overall Handoff Readiness Ring */}
           <HswRingCard
             passed={exitStats.passed}
@@ -1333,7 +1397,7 @@ export function HandoffScene({
             }
           />
 
-          {critiqueStale && (
+          {critiqueStale && (!finished || publishedWithRepairs) && (
             <HswNotice
               action={
                 finished ? undefined : (
@@ -1353,11 +1417,6 @@ export function HandoffScene({
                 <>
                   <strong className="font-semibold">Published handoff includes reviewed repairs.</strong> The live
                   review predates later changes; the published snapshot records the accepted repairs.
-                </>
-              ) : finished ? (
-                <>
-                  <strong className="font-semibold">Changed after the last review.</strong> The reviewer did not read
-                  the last changes, and the run was handed on with that limit.
                 </>
               ) : (
                 <>
@@ -1447,7 +1506,9 @@ export function HandoffScene({
                             <span className="shrink-0 rounded-md bg-foreground px-1.5 py-0.5 font-mono text-[11px] font-semibold text-background">
                               H{index + 1}
                             </span>
-                            <span className="min-w-0 flex-1 truncate font-medium text-foreground">{h.title}</span>
+                            <span className="min-w-0 flex-1 font-medium text-foreground leading-snug [overflow-wrap:anywhere]">
+                              {h.claim || h.title}
+                            </span>
                             <div className="flex shrink-0 items-center gap-1.5">
                               <Badge
                                 variant="outline"
@@ -1597,7 +1658,7 @@ export function HandoffScene({
                           <div className="min-w-0 flex-1">
                             <div className="font-semibold text-foreground">{item.label}</div>
                             <p className="mt-0.5 line-clamp-2 text-muted-foreground leading-snug">
-                              {reviewCopy(item.summary)}
+                              {capitalizeSentence(reviewCopy(item.summary))}
                             </p>
                           </div>
                           <div className="flex shrink-0 items-center gap-1.5">
@@ -1619,41 +1680,46 @@ export function HandoffScene({
                 )}
               </HswSection>
 
-              {/* Carried Limitations Card */}
-              <HswSection
-                ariaLabel="Carried limitations"
-                title={`${allLimitLines.length} ${allLimitLines.length === 1 ? "limitation" : "limitations"} carried forward`}
-                action={
-                  allLimitLines.length > 0 ? (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      className="h-7 gap-1 text-muted-foreground hover:text-foreground"
-                      onClick={() => setLimitationsDialogOpen(true)}
-                    >
-                      Detail
-                      <ChevronRight data-icon="inline-end" className="size-3" />
-                    </Button>
-                  ) : undefined
-                }
-              >
-                {allLimitLines.length > 0 ? (
-                  <ul className="flex flex-col gap-2 text-muted-foreground text-xs leading-relaxed">
-                    {allLimitLines.slice(0, 3).map((line, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <AlertCircle
-                          className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
-                          aria-hidden
-                        />
-                        <span className="line-clamp-2">{line}</span>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-muted-foreground text-xs">No limitations carried forward.</p>
-                )}
-              </HswSection>
+              {/* Carried Limitations Card, unless the summary on top already lists them all */}
+              {(!finished || limitations.length > 3) && (
+                <HswSection
+                  ariaLabel="Carried limitations"
+                  title={`${limitations.length} ${limitations.length === 1 ? "limitation" : "limitations"} carried forward`}
+                  action={
+                    limitations.length > 3 ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        className="h-7 gap-1 text-muted-foreground hover:text-foreground"
+                        onClick={() => setLimitationsDialogOpen(true)}
+                      >
+                        View all
+                        <ChevronRight data-icon="inline-end" className="size-3" />
+                      </Button>
+                    ) : undefined
+                  }
+                >
+                  {limitations.length > 0 ? (
+                    <ul className="flex flex-col gap-2 text-muted-foreground text-xs leading-relaxed">
+                      {limitations.slice(0, 3).map((item) => (
+                        <li key={item.text} className="flex items-start gap-2">
+                          <AlertCircle
+                            className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                            aria-hidden
+                          />
+                          <span className="min-w-0 [overflow-wrap:anywhere]">
+                            {item.step && <span className="font-medium text-foreground">{item.step}: </span>}
+                            {item.text}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-muted-foreground text-xs">No limitations carried forward.</p>
+                  )}
+                </HswSection>
+              )}
             </div>
           </div>
 
@@ -1661,40 +1727,22 @@ export function HandoffScene({
           <HswDetailDialog
             open={limitationsDialogOpen}
             onOpenChange={setLimitationsDialogOpen}
-            title="Carried limitations & readiness notes"
-            description={`${carriedLimits.length} carried limitations · ${readinessNotes.length} readiness notes`}
+            title="Limitations carried forward"
+            description="What stays open when this study goes on to Experiment Design."
             footer={
               <Button type="button" size="sm" variant="outline" onClick={() => setLimitationsDialogOpen(false)}>
                 Close
               </Button>
             }
           >
-            <div className="flex flex-col gap-4 text-xs">
-              {carriedLimits.length > 0 && (
-                <div className="flex flex-col gap-1.5">
-                  <div className="font-semibold text-foreground">Carried limitations ({carriedLimits.length})</div>
-                  <ul className="divide-y rounded-lg border">
-                    {carriedLimits.map((line, i) => (
-                      <li key={i} className="px-3 py-2 text-foreground/90 leading-relaxed">
-                        {line}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {readinessNotes.length > 0 && (
-                <div className="flex flex-col gap-1.5">
-                  <div className="font-semibold text-foreground">Readiness notes ({readinessNotes.length})</div>
-                  <ul className="divide-y rounded-lg border">
-                    {readinessNotes.map((line, i) => (
-                      <li key={i} className="px-3 py-2 text-muted-foreground leading-relaxed">
-                        {line}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
+            <ul className="divide-y rounded-lg border text-xs">
+              {limitations.map((item) => (
+                <li key={item.text} className="px-3 py-2 text-foreground/90 leading-relaxed">
+                  {item.step && <span className="font-medium text-foreground">{item.step}: </span>}
+                  {item.text}
+                </li>
+              ))}
+            </ul>
           </HswDetailDialog>
         </>
       )}

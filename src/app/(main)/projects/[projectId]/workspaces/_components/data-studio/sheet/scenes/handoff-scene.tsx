@@ -44,8 +44,10 @@ import { PurposeViewsCard } from "../../workflow/phase-8-handoff/purpose-views-c
 import { useSealCounts } from "../../workspace-adapter";
 import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
+import { readinessCheckName } from "../readiness-names";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
+import { HandoffSummary, handoffSummary } from "./handoff-summary";
 import { formatMaybeInt, SceneDetailDialog } from "./scene-shared";
 
 type HandoffTab = "guardrails" | "limitations" | "columns" | "questions";
@@ -59,22 +61,6 @@ const SILENT_CODES = [
   "FORBIDDEN",
   "WORKSPACE_NOT_OPENED",
 ] as const;
-
-const CONDITION_LABELS: Record<string, string> = {
-  data_version: "Raw version verified",
-  outcome_named: "Outcome column declared",
-  verified_clean: "Clean check summary recorded",
-  outcome_checked: "Outcome checked after seal",
-  outcome_declared_first: "Outcome declared before code",
-  leakage_checked: "Leakage check completed",
-  phase_exits_met: "Phase exit gates satisfied",
-  timing_answered: "Timing rules resolved",
-  confirmatory_seal: "Confirmatory holdout sealed",
-  seal_before_looks: "Sealed before any looks",
-  unit_known: "Observation unit settled",
-  seal_fits_time_order: "Time-ordered split respected",
-  units_kept_together: "Groups kept intact across split",
-};
 
 const CONSTRAINT_LABELS: Record<string, string> = {
   outcome: "Prediction target",
@@ -105,7 +91,6 @@ const CHECK_SUBTITLE_LABELS: Record<string, string> = {
 
 function humanizeKey(raw: string): string {
   return (
-    CONDITION_LABELS[raw] ??
     CONSTRAINT_LABELS[raw] ??
     CHECK_SUBTITLE_LABELS[raw] ??
     raw
@@ -202,6 +187,9 @@ function describeRule(c: HandedConstraint) {
   const original = stripInternalIdsFromCopy(c.rule || "");
   const label = CONSTRAINT_LABELS[c.kind] ?? humanizeKey(c.kind);
   if (c.kind === "outcome") return { label, rule: "The value this study aims to explain or predict." };
+  if (c.kind === "split_by_group" || c.kind === "group_unit") {
+    return { label, rule: "Rows with the same value belong together: keep them on one side of every split." };
+  }
   if (c.kind === "sealed_part") return { label, rule: "Use these rows only once, for the final test." };
   if (c.kind === "time_index" && /^the time of each row: order by it, and validate on later times/i.test(original)) {
     return { label: "Date or time", rule: "Use this column to put records in time order." };
@@ -235,7 +223,8 @@ function summarizeConstraints(list: readonly HandedConstraint[]) {
   >();
   for (const c of list) {
     const { label, rule } = describeRule(c);
-    const val = stripInternalIdsFromCopy(formatConstraintValue(c.value) ?? "")
+    const machineOnly = c.kind === "split_by_group" || c.kind === "group_unit" || c.kind === "sealed_part";
+    const val = stripInternalIdsFromCopy(machineOnly ? "" : (formatConstraintValue(c.value) ?? ""))
       .split(" · ")
       .filter((part) => part && !part.endsWith(":") && !c.rule?.includes(part.replace(/^why: /, "")))
       .join(" · ");
@@ -329,6 +318,7 @@ export function HandoffScene({
     onSelectPhase,
     setInspector,
     studioSummary,
+    recordedLinks,
     totalRows,
     headVersion,
     sortedSteps,
@@ -493,7 +483,7 @@ export function HandoffScene({
   const cleanVersionText = handoff?.clean_version
     ? `Clean v${handoff.clean_version.number}`
     : reviewSummary?.provenance.clean_version
-      ? `Clean v${reviewSummary.provenance.clean_version}`
+      ? "Clean copy"
       : headVersion
         ? `Clean ${versionLabel(headVersion)}`
         : "Working copy";
@@ -547,6 +537,22 @@ export function HandoffScene({
     ? reviewSummary.readiness.level?.toLowerCase().startsWith("explor")
     : readinessView.status === "exploration";
   const hasBlockedCols = forbiddenColumns.length > 0;
+  const summary = handoffSummary({
+    level: reviewSummary?.readiness.assessed
+      ? (reviewSummary.readiness.level?.toLowerCase() ?? null)
+      : readinessView.status,
+    split: holdoutSplit,
+    totalRows,
+    outcome: declaredOutcome ?? null,
+    inputs: columnRoles.filter((c) => c.kind === "predictor" || c.kind === "time").map((c) => c.name),
+    linked: (recordedLinks?.links ?? []).filter((link) => link.linked).map((link) => link.column),
+    rules: groupedConstraints,
+    notPassed: (reviewSummary?.readiness.tiers ?? [])
+      .flatMap((tier) => tier.checks)
+      .filter((check) => check.status === "blocked")
+      .map((check) => readinessCheckName(check.name)),
+    limitations: parsedLimitations.map((item) => stripInternalIdsFromCopy(item.title)),
+  });
 
   const effectiveTab: HandoffTab = tabs.some((t) => t.id === activeTab) ? activeTab : "guardrails";
   const showHandoffBlueprint = Boolean(liveAgent?.working && !published && groupedConstraints.length === 0);
@@ -604,6 +610,8 @@ export function HandoffScene({
   return (
     <article data-dsw-waiting={showHandoffBlueprint} className="@container relative flex w-full min-w-0 flex-col gap-4">
       {liveAgent?.working && <DswLiveActionStrip choreography={liveAgent} reducedMotion={controller.reducedMotion} />}
+
+      {!showHandoffBlueprint && <HandoffSummary {...summary} />}
 
       {/* 1. Unified Release Passport Card (ZERO duplication — replaces separate KPI row + giant anatomy box) */}
       <section
@@ -1385,8 +1393,10 @@ export function HandoffScene({
                           {c.status === "passed" ? <Check className="size-3.5" /> : c.status === "blocked" ? "!" : "–"}
                         </span>
                         <div className="min-w-0 flex-1">
-                          <div className="font-medium text-foreground">{humanizeKey(c.name)}</div>
-                          {c.why && <p className="text-muted-foreground">{stripInternalIdsFromCopy(c.why)}</p>}
+                          <div className="font-medium text-foreground">{readinessCheckName(c.name)}</div>
+                          {c.why && c.status !== "passed" && (
+                            <p className="text-muted-foreground">{stripInternalIdsFromCopy(c.why)}</p>
+                          )}
                         </div>
                       </li>
                     ))}
@@ -1408,8 +1418,10 @@ export function HandoffScene({
                           {c.holds ? "✓" : "○"}
                         </span>
                         <div className="min-w-0 flex-1">
-                          <div className="font-medium text-foreground">{humanizeKey(c.name)}</div>
-                          {c.why && <p className="text-muted-foreground">{stripInternalIdsFromCopy(c.why)}</p>}
+                          <div className="font-medium text-foreground">{readinessCheckName(c.name)}</div>
+                          {c.why && !c.holds && (
+                            <p className="text-muted-foreground">{stripInternalIdsFromCopy(c.why)}</p>
+                          )}
                         </div>
                       </li>
                     ))}

@@ -20,6 +20,7 @@ import { CorrelationHeatmap, inferColumnKind, isEmptyCell } from "../eda-visuals
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
+import { OutcomeLinks } from "./outcome-links";
 import { formatMaybeInt, SceneBarRow, SceneSectionBox } from "./scene-shared";
 
 function pearsonCorrelation(xs: readonly number[], ys: readonly number[]): number | null {
@@ -86,6 +87,7 @@ export function ExploreScene({
     edaRunning,
     handleRunEda,
     studioSummary,
+    recordedLinks,
     previewMaskingApplied,
     totalRows,
     reducedMotion,
@@ -103,14 +105,23 @@ export function ExploreScene({
 
   const forbiddenSet = useMemo(() => new Set(forbiddenColumns), [forbiddenColumns]);
   const schemaMap = useMemo(() => new Map((schema?.columns ?? []).map((c) => [c.name, c])), [schema]);
-  const typedColumnSpecs = useMemo(
-    () => columns.map((name) => ({ name, type: schemaMap.get(name)?.type ?? null })),
-    [columns, schemaMap],
-  );
+  // A column with no readable number in the preview (the outcome kept hidden, an id) would only add empty cells.
+  const heatmap = useMemo(() => {
+    const kept = columns.flatMap((name, index) => {
+      const shown =
+        name === lockedOutcome ||
+        previewRows.filter((row) => !isEmptyCell(row[index]) && Number.isFinite(Number(row[index]))).length > 2;
+      return shown ? [{ name, index, type: schemaMap.get(name)?.type ?? null }] : [];
+    });
+    const rows = previewRows.map((row) => kept.map(({ index }) => row[index]));
+    const numeric = kept.filter(({ name, type }, i) => inferColumnKind(name, type, rows, i) === "numeric").length;
+    return { columns: kept.map(({ name, type }) => ({ name, type })), rows, numeric };
+  }, [columns, schemaMap, previewRows, lockedOutcome]);
 
   // Compute top numeric predictor correlations against declaredOutcome from preview rows (only when not blocked).
   const outcomeRelationships = useMemo(() => {
-    if (!declaredOutcome || previewRows.length < 3) return [];
+    // The run's own reading on all exploration rows says more than a preview of a few rows.
+    if (recordedLinks || !declaredOutcome || previewRows.length < 3) return [];
     const targetIdx = columns.indexOf(declaredOutcome);
     if (targetIdx < 0) return [];
     const targetVals = previewRows.map((row) => row[targetIdx]);
@@ -142,7 +153,7 @@ export function ExploreScene({
     });
 
     return pairs.sort((a, b) => Math.abs(b.r) - Math.abs(a.r)).slice(0, 6);
-  }, [columns, declaredOutcome, forbiddenSet, previewRows, schemaMap]);
+  }, [columns, declaredOutcome, forbiddenSet, previewRows, recordedLinks, schemaMap]);
 
   useEffect(() => {
     if (edaRunning) {
@@ -214,7 +225,7 @@ export function ExploreScene({
     totalRows ? ` (of ${formatMaybeInt(totalRows)} total)` : ""
   }`;
 
-  const correlationDescription = `${sampleScopeText} · Missing pairs excluded · Select a cell to see the scatter plot.`;
+  const correlationDescription = `Pearson correlation on ${sampleScopeText} · Select a cell to see the scatter plot.`;
 
   const activeRel =
     guided.playing && guided.activeIndex < outcomeRelationships.length
@@ -230,54 +241,58 @@ export function ExploreScene({
       {blueprint}
       {liveAgent?.working && <DswLiveActionStrip choreography={liveAgent} reducedMotion={reducedMotion} />}
 
+      {recordedLinks && <OutcomeLinks evidence={recordedLinks} confirmLater={sealed && !exploratoryOnly} />}
+
       {/* 1. Correlation Heatmap */}
-      <SceneSectionBox
-        ariaLabel="Pearson correlation"
-        title="Pearson correlation"
-        subtitle={correlationDescription}
-        className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
-        action={
-          <>
-            {sealed && (
-              <Badge
-                variant="outline"
-                className="h-6 gap-1 border-teal-600/30 bg-teal-500/10 px-2 text-[11px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-              >
-                <Lock className="size-3" aria-hidden />
-                {exploratoryOnly ? "Exploratory only" : "Holdout sealed"}
-              </Badge>
-            )}
-            {canWrite && (
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                className="h-7 gap-1"
-                disabled={edaRunning}
-                onClick={() => void handleRunEda()}
-              >
-                {edaRunning ? (
-                  <Spinner data-icon="inline-start" />
-                ) : (
-                  <Play data-icon="inline-start" className="size-3" />
-                )}
-                {edaRunning ? "Running EDA…" : savedCharts.length > 0 ? "Re-run EDA" : "Run EDA"}
-              </Button>
-            )}
-          </>
-        }
-      >
-        {(Boolean(liveAgent?.working) || edaRunning) && (
-          <DswLiveScanBeam actor={liveAgent?.actor ?? "agent"} reducedMotion={reducedMotion} />
-        )}
-        <CorrelationHeatmap
-          columns={typedColumnSpecs}
-          rows={previewRows}
-          forbiddenColumns={forbiddenColumns}
-          lockedColumn={lockedOutcome}
-          description={correlationDescription}
-        />
-      </SceneSectionBox>
+      {(heatmap.numeric > 1 || canWrite) && (
+        <SceneSectionBox
+          ariaLabel="Pearson correlation"
+          title="How the columns relate to each other"
+          subtitle={correlationDescription}
+          className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
+          action={
+            <>
+              {sealed && (
+                <Badge
+                  variant="outline"
+                  className="h-6 gap-1 border-teal-600/30 bg-teal-500/10 px-2 text-[11px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+                >
+                  <Lock className="size-3" aria-hidden />
+                  {exploratoryOnly ? "Exploratory only" : "Holdout sealed"}
+                </Badge>
+              )}
+              {canWrite && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="h-7 gap-1"
+                  disabled={edaRunning}
+                  onClick={() => void handleRunEda()}
+                >
+                  {edaRunning ? (
+                    <Spinner data-icon="inline-start" />
+                  ) : (
+                    <Play data-icon="inline-start" className="size-3" />
+                  )}
+                  {edaRunning ? "Running EDA…" : savedCharts.length > 0 ? "Re-run EDA" : "Run EDA"}
+                </Button>
+              )}
+            </>
+          }
+        >
+          {(Boolean(liveAgent?.working) || edaRunning) && (
+            <DswLiveScanBeam actor={liveAgent?.actor ?? "agent"} reducedMotion={reducedMotion} />
+          )}
+          <CorrelationHeatmap
+            columns={heatmap.columns}
+            rows={heatmap.rows}
+            forbiddenColumns={forbiddenColumns}
+            lockedColumn={lockedOutcome}
+            description={correlationDescription}
+          />
+        </SceneSectionBox>
+      )}
 
       {/* 2. Exploratory Charts (drawn one-by-one with Recharts animation + progressive trailing ghost card) */}
       {savedCharts.length > 0 || edaRunning || liveAgent?.working ? (
@@ -449,137 +464,147 @@ export function ExploreScene({
       ) : null}
 
       {/* 3. Two-column Relationships + Saved Observations */}
-      <SceneSectionBox
-        ariaLabel="Relationships and saved observations"
-        title="Key associations & observations"
-        action={<StoryReplayButton story={guided} label="Replay findings" />}
-      >
-        <StoryNarratorBar story={guided} className="-mx-4 -mt-1 mb-4">
-          {activeRel ? (
-            guided.beat === 0 ? (
+      {(!recordedLinks || observations.length > 0 || canWrite) && (
+        <SceneSectionBox
+          ariaLabel="Relationships and saved observations"
+          title={recordedLinks ? "Saved observations" : "Key associations & observations"}
+          action={<StoryReplayButton story={guided} label="Replay findings" />}
+        >
+          <StoryNarratorBar story={guided} className="-mx-4 -mt-1 mb-4">
+            {activeRel ? (
+              guided.beat === 0 ? (
+                <>
+                  Measuring association between{" "}
+                  <strong className="font-mono text-foreground">{activeRel.column}</strong> and{" "}
+                  <strong className="font-mono text-foreground">{declaredOutcome ?? "target"}</strong>…
+                </>
+              ) : (
+                <>
+                  <strong className="font-mono text-foreground">{activeRel.column}</strong> →{" "}
+                  <strong className="font-mono">
+                    r = {activeRel.r > 0 ? "+" : ""}
+                    {activeRel.r.toFixed(2)}
+                  </strong>
+                </>
+              )
+            ) : activeObs ? (
               <>
-                Measuring association between <strong className="font-mono text-foreground">{activeRel.column}</strong>{" "}
-                and <strong className="font-mono text-foreground">{declaredOutcome ?? "target"}</strong>…
+                Noted observation: <strong>{activeObs.title ?? (activeObs.columns.join(", ") || "EDA finding")}</strong>
               </>
-            ) : (
-              <>
-                <strong className="font-mono text-foreground">{activeRel.column}</strong> →{" "}
-                <strong className="font-mono">
-                  r = {activeRel.r > 0 ? "+" : ""}
-                  {activeRel.r.toFixed(2)}
-                </strong>
-              </>
-            )
-          ) : activeObs ? (
-            <>
-              Noted observation: <strong>{activeObs.title ?? (activeObs.columns.join(", ") || "EDA finding")}</strong>
-            </>
-          ) : null}
-        </StoryNarratorBar>
-        <div className="grid grid-cols-1 gap-6 @2xl:grid-cols-2">
-          {/* Left: Outcome relationships */}
-          <div className="flex min-w-0 flex-col gap-3">
-            <div className="flex items-baseline justify-between gap-2">
-              <h3 className="font-heading font-semibold text-foreground text-sm">
-                {declaredOutcome ? `${declaredOutcome} relationships` : "Outcome relationships"}
-              </h3>
-              <span className="font-mono text-[10.5px] text-muted-foreground">Preview r</span>
-            </div>
-            {outcomeRelationships.length > 0 ? (
-              <div className="flex flex-col gap-2">
-                {outcomeRelationships.map((pair, idx) => {
-                  const gState = guided.itemState(idx);
-                  const isWaiting = guided.playing && gState === "waiting";
-                  const isActive = guided.playing && gState === "active";
-                  const showBar = !guided.playing || gState === "done" || (isActive && guided.beat >= 1);
-                  return (
-                    <div
-                      key={pair.column}
-                      ref={guided.bindItem(idx)}
-                      className={cn(
-                        "rounded-md px-1.5 py-1 transition-all duration-300",
-                        isWaiting && "opacity-30",
-                        isActive && "bg-sky-500/[0.06] ring-1 ring-sky-500/30",
-                      )}
-                    >
-                      <SceneBarRow
-                        label={pair.column}
-                        value={showBar ? pair.r : 0}
-                        max={1}
-                        signed
-                        formattedValue={showBar ? `${pair.r > 0 ? "+" : ""}${pair.r.toFixed(2)}` : "…"}
-                      />
-                    </div>
-                  );
-                })}
-                <p className="pt-1 text-[11px] text-muted-foreground">
-                  Linear correlation on eligible preview rows only. Correlation does not establish causation.
-                </p>
+            ) : null}
+          </StoryNarratorBar>
+          <div className={cn("grid grid-cols-1 gap-6", !recordedLinks && "@2xl:grid-cols-2")}>
+            {/* Left: Outcome relationships, until the run has recorded them itself */}
+            {!recordedLinks && (
+              <div className="flex min-w-0 flex-col gap-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h3 className="font-heading font-semibold text-foreground text-sm">
+                    {declaredOutcome ? `${declaredOutcome} relationships` : "Outcome relationships"}
+                  </h3>
+                  <span className="font-mono text-[10.5px] text-muted-foreground">Preview r</span>
+                </div>
+                {outcomeRelationships.length > 0 ? (
+                  <div className="flex flex-col gap-2">
+                    {outcomeRelationships.map((pair, idx) => {
+                      const gState = guided.itemState(idx);
+                      const isWaiting = guided.playing && gState === "waiting";
+                      const isActive = guided.playing && gState === "active";
+                      const showBar = !guided.playing || gState === "done" || (isActive && guided.beat >= 1);
+                      return (
+                        <div
+                          key={pair.column}
+                          ref={guided.bindItem(idx)}
+                          className={cn(
+                            "rounded-md px-1.5 py-1 transition-all duration-300",
+                            isWaiting && "opacity-30",
+                            isActive && "bg-sky-500/[0.06] ring-1 ring-sky-500/30",
+                          )}
+                        >
+                          <SceneBarRow
+                            label={pair.column}
+                            value={showBar ? pair.r : 0}
+                            max={1}
+                            signed
+                            formattedValue={showBar ? `${pair.r > 0 ? "+" : ""}${pair.r.toFixed(2)}` : "…"}
+                          />
+                        </div>
+                      );
+                    })}
+                    <p className="pt-1 text-[11px] text-muted-foreground">
+                      Linear correlation on eligible preview rows only. Correlation does not establish causation.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="rounded-lg border border-dashed border-border/80 bg-muted/20 px-3 py-4 text-muted-foreground text-xs">
+                    {lockedOutcome
+                      ? `${lockedOutcome} is locked, so its relationships are not shown yet. When the run reaches this step, you are asked before it opens.`
+                      : declaredOutcome
+                        ? "No numeric predictor correlations available for this outcome in the current preview."
+                        : "Declare a numeric outcome column in Step 3 to view top outcome correlations."}
+                  </p>
+                )}
               </div>
-            ) : (
-              <p className="rounded-lg border border-dashed border-border/80 bg-muted/20 px-3 py-4 text-muted-foreground text-xs">
-                {lockedOutcome
-                  ? `${lockedOutcome} is locked, so its relationships are not shown yet. When the run reaches this step, you are asked before it opens.`
-                  : declaredOutcome
-                    ? "No numeric predictor correlations available for this outcome in the current preview."
-                    : "Declare a numeric outcome column in Step 3 to view top outcome correlations."}
-              </p>
             )}
-          </div>
 
-          {/* Right: Saved EDA observations (max 3 valid items from studio-summary, never inferred from gated cells) */}
-          <div className="flex min-w-0 flex-col gap-3">
-            <div className="flex items-baseline justify-between gap-2">
-              <h3 className="font-heading font-semibold text-foreground text-sm">Saved observations</h3>
-              {observations.length > 0 && (
-                <Badge variant="outline" className="h-5 px-1.5 font-mono text-[10px]">
-                  {observations.length} saved
-                </Badge>
+            {/* Right: Saved EDA observations (max 3 valid items from studio-summary, never inferred from gated cells) */}
+            <div className="flex min-w-0 flex-col gap-3">
+              <div className="flex items-baseline justify-between gap-2">
+                {!recordedLinks && (
+                  <h3 className="font-heading font-semibold text-foreground text-sm">Saved observations</h3>
+                )}
+                {observations.length > 0 && (
+                  <Badge variant="outline" className="h-5 px-1.5 font-mono text-[10px]">
+                    {observations.length} saved
+                  </Badge>
+                )}
+              </div>
+              {visibleObservations.length > 0 ? (
+                <ul className="flex flex-col gap-2.5">
+                  {visibleObservations.map((obs, idx) => {
+                    const obsIdx = outcomeRelationships.length + idx;
+                    const gState = guided.itemState(obsIdx);
+                    const isWaiting = guided.playing && gState === "waiting";
+                    const isActive = guided.playing && gState === "active";
+                    return (
+                      <li
+                        ref={guided.bindItem(obsIdx)}
+                        data-dsw-reveal={`observation-${idx}`}
+                        data-dsw-value={JSON.stringify([obs.title, obs.text, obs.columns, obs.n, obs.part])}
+                        key={`${obs.title ?? obs.text.slice(0, 24)}-${idx}`}
+                        className={cn(
+                          "flex flex-col gap-1.5 rounded-lg border border-border/75 bg-muted/20 p-3 text-xs transition-all duration-300",
+                          isWaiting && "opacity-30",
+                          isActive && "border-sky-500/45 bg-sky-500/[0.06] ring-1 ring-sky-500/20",
+                        )}
+                      >
+                        {obs.title && <span className="font-semibold text-foreground">{obs.title}</span>}
+                        <p className="text-foreground/90 leading-relaxed">{obs.text}</p>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10.5px] text-muted-foreground">
+                          {obs.columns.slice(0, 4).map((col) => (
+                            <span key={col} className="rounded border border-border/70 bg-background px-1.5 py-px">
+                              {col}
+                            </span>
+                          ))}
+                          {typeof obs.n === "number" && (
+                            <span className="tabular-nums">n = {formatMaybeInt(obs.n)}</span>
+                          )}
+                          {obs.part && <span className="capitalize">· {obs.part}</span>}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="rounded-lg border border-dashed border-border/80 bg-muted/20 px-3 py-4 text-muted-foreground text-xs leading-relaxed">
+                  {canWrite
+                    ? "No observations yet. Run EDA to record what stands out in the exploration rows. The rows kept aside stay unread."
+                    : "No observations were saved in this run."}
+                </p>
               )}
             </div>
-            {visibleObservations.length > 0 ? (
-              <ul className="flex flex-col gap-2.5">
-                {visibleObservations.map((obs, idx) => {
-                  const obsIdx = outcomeRelationships.length + idx;
-                  const gState = guided.itemState(obsIdx);
-                  const isWaiting = guided.playing && gState === "waiting";
-                  const isActive = guided.playing && gState === "active";
-                  return (
-                    <li
-                      ref={guided.bindItem(obsIdx)}
-                      data-dsw-reveal={`observation-${idx}`}
-                      data-dsw-value={JSON.stringify([obs.title, obs.text, obs.columns, obs.n, obs.part])}
-                      key={`${obs.title ?? obs.text.slice(0, 24)}-${idx}`}
-                      className={cn(
-                        "flex flex-col gap-1.5 rounded-lg border border-border/75 bg-muted/20 p-3 text-xs transition-all duration-300",
-                        isWaiting && "opacity-30",
-                        isActive && "border-sky-500/45 bg-sky-500/[0.06] ring-1 ring-sky-500/20",
-                      )}
-                    >
-                      {obs.title && <span className="font-semibold text-foreground">{obs.title}</span>}
-                      <p className="text-foreground/90 leading-relaxed">{obs.text}</p>
-                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5 font-mono text-[10.5px] text-muted-foreground">
-                        {obs.columns.slice(0, 4).map((col) => (
-                          <span key={col} className="rounded border border-border/70 bg-background px-1.5 py-px">
-                            {col}
-                          </span>
-                        ))}
-                        {typeof obs.n === "number" && <span className="tabular-nums">n = {formatMaybeInt(obs.n)}</span>}
-                        {obs.part && <span className="capitalize">· {obs.part}</span>}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="rounded-lg border border-dashed border-border/80 bg-muted/20 px-3 py-4 text-muted-foreground text-xs leading-relaxed">
-                No saved EDA observations yet. Run EDA to record exploratory findings on the exploration split without
-                exposing sealed rows.
-              </p>
-            )}
           </div>
-        </div>
-      </SceneSectionBox>
+        </SceneSectionBox>
+      )}
 
       {/* 4. Expandable Features & Patterns Panel */}
       <Collapsible

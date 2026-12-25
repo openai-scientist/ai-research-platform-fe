@@ -20,6 +20,7 @@ import {
 import { WorkspaceAskButton } from "../../../workspace-ask";
 import { stepKindLabel } from "../../workflow/phase-5-treat/treat-model";
 import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
+import { plainCheckName, plainReason } from "../finding-summary";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
@@ -85,12 +86,26 @@ function groupFallback(finding: { check?: string | null; kind?: string | null })
   return "other";
 }
 
-function humanizeName(raw: string | null | undefined): string {
-  if (!raw) return "Check finding";
-  return raw
-    .replaceAll("_", " ")
-    .replace(/^\w/, (c) => c.toUpperCase())
-    .trim();
+/** What a result that needs no decision is. */
+function resultLabel(kind: string | null | undefined, source: string | null | undefined): string {
+  if (source === "rejected") return "Rejected";
+  if (kind === "skipped") return "Skipped";
+  if (kind === "clear" || !kind) return "Clear";
+  return "About the outcome";
+}
+
+const PART_LABELS: Record<string, string> = { all: "All rows", exploration: "Exploration rows" };
+const SOURCE_LABELS: Record<string, string> = { library: "Automatic check", agent: "Data agent" };
+
+/** Recorded numbers that read as one value; nested tables of numbers are left to the export. */
+function scalarEntries(record: Record<string, unknown> | null | undefined): [string, string][] {
+  return Object.entries(record ?? {}).flatMap(([key, value]): [string, string][] =>
+    typeof value === "number"
+      ? [[key.replaceAll("_", " "), value.toLocaleString("en-US", { maximumSignificantDigits: 6 })]]
+      : typeof value === "string" || typeof value === "boolean"
+        ? [[key.replaceAll("_", " "), String(value)]]
+        : [],
+  );
 }
 
 export function DiagnoseScene({
@@ -110,7 +125,7 @@ export function DiagnoseScene({
   const [otherResultsOpen, setOtherResultsOpen] = useState(false);
   const [evidenceDialogOpen, setEvidenceDialogOpen] = useState(false);
 
-  const { studioSummary, allFindings, sortedSteps, onSelectPhase, setSelectedStepId } = controller;
+  const { studioSummary, diagnoseDone, allFindings, sortedSteps, onSelectPhase, setSelectedStepId } = controller;
 
   const fullFindingById = useMemo(() => new Map(allFindings.map((f) => [f.id, f])), [allFindings]);
   const stepById = useMemo(() => new Map(sortedSteps.map((s) => [s.id, s])), [sortedSteps]);
@@ -340,8 +355,10 @@ export function DiagnoseScene({
   const fullActiveFinding = activeFinding?.id ? fullFindingById.get(activeFinding.id) : undefined;
   const activeCategory = activeFinding ? classifyFindingCategory(activeFinding) : null;
 
-  const displayReason = activeFinding?.display?.reason ?? activeFinding?.reason ?? fullActiveFinding?.reason ?? null;
-  const fullReason = activeFinding?.reason ?? fullActiveFinding?.reason ?? displayReason;
+  const shownReason = activeFinding?.display?.reason ?? activeFinding?.reason ?? fullActiveFinding?.reason;
+  const displayReason = shownReason ? plainReason(shownReason) : null;
+  const wholeReason = activeFinding?.reason ?? fullActiveFinding?.reason;
+  const fullReason = wholeReason ? plainReason(wholeReason) : displayReason;
   const hasExcerpt = Boolean(activeFinding?.display?.reason_excerpt && fullReason && fullReason !== displayReason);
 
   const filterTabs: Array<{ id: BoardFilter; label: string; count: number }> = [
@@ -349,7 +366,9 @@ export function DiagnoseScene({
     ...(normalized.treated > 0 ? [{ id: "treated" as const, label: "Treated", count: normalized.treated }] : []),
     ...(limitationCount > 0 ? [{ id: "limitation" as const, label: "Limitations", count: limitationCount }] : []),
     ...(normalized.signals > 0 ? [{ id: "signal" as const, label: "Valid signals", count: normalized.signals }] : []),
-    ...(normalized.open > 0 ? [{ id: "open" as const, label: "Awaiting", count: normalized.open }] : []),
+    ...(normalized.open > 0
+      ? [{ id: "open" as const, label: diagnoseDone ? "Kept open" : "Awaiting", count: normalized.open }]
+      : []),
   ];
 
   const handleSelectCell = (cellKey: string) => {
@@ -406,7 +425,8 @@ export function DiagnoseScene({
 
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span className="font-mono text-[11px] tabular-nums">
-            {normalized.classified} classified · {normalized.open} awaiting classification
+            {normalized.classified} classified · {normalized.open}{" "}
+            {diagnoseDone ? "kept open" : "awaiting classification"}
           </span>
           {normalized.otherResultsCount > 0 && (
             <Button
@@ -478,7 +498,7 @@ export function DiagnoseScene({
                           : "border-border bg-background text-foreground/80 hover:bg-muted",
                       )}
                     >
-                      {humanizeName(item.check || item.kind)}
+                      {plainCheckName(item.check || item.kind)}
                     </button>
                   ))}
                 </div>
@@ -488,7 +508,7 @@ export function DiagnoseScene({
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-semibold text-foreground text-xs">
-                      {humanizeName(activeFinding.check || activeFinding.kind)}
+                      {plainCheckName(activeFinding.check || activeFinding.kind)}
                     </span>
                     <span className="rounded border border-border bg-background px-1.5 py-px font-mono text-[11px] text-foreground">
                       {activeScope}
@@ -510,7 +530,7 @@ export function DiagnoseScene({
                     <WorkspaceAskButton
                       focus={{
                         kind: "finding",
-                        label: humanizeName(activeFinding.check || activeFinding.kind),
+                        label: plainCheckName(activeFinding.check || activeFinding.kind),
                         detail: `${activeScope} · ${categoryMeta(activeCategory).label}`,
                       }}
                     />
@@ -771,7 +791,7 @@ export function DiagnoseScene({
       <SceneDetailDialog
         open={evidenceDialogOpen && Boolean(activeFinding)}
         onOpenChange={setEvidenceDialogOpen}
-        title={activeFinding ? humanizeName(activeFinding.check || activeFinding.kind) : "Finding evidence"}
+        title={activeFinding ? plainCheckName(activeFinding.check || activeFinding.kind) : "Finding evidence"}
         description={
           activeScope && activeGroupKey ? `${activeScope} · ${DIAGNOSE_GROUP_LABELS[activeGroupKey]}` : undefined
         }
@@ -789,12 +809,12 @@ export function DiagnoseScene({
               )}
               {activeFinding.part && (
                 <Badge variant="outline" className="h-5 px-2 font-mono text-[10.5px]">
-                  part: {activeFinding.part}
+                  {PART_LABELS[activeFinding.part] ?? activeFinding.part}
                 </Badge>
               )}
               {activeFinding.source && (
                 <Badge variant="outline" className="h-5 px-2 font-mono text-[10.5px]">
-                  source: {activeFinding.source}
+                  {SOURCE_LABELS[activeFinding.source] ?? activeFinding.source}
                 </Badge>
               )}
             </div>
@@ -802,30 +822,30 @@ export function DiagnoseScene({
             <div>
               <div className="font-medium text-foreground">Full rationale</div>
               <p className="mt-1 text-muted-foreground leading-relaxed">
-                {fullReason || "No rationale recorded for this finding."}
+                {fullReason ?? "No rationale recorded for this finding."}
               </p>
             </div>
 
-            {activeFinding.counts && Object.keys(activeFinding.counts).length > 0 && (
+            {scalarEntries(activeFinding.counts).length > 0 && (
               <div>
                 <div className="font-medium text-foreground">Counts</div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5 font-mono text-[11px]">
-                  {Object.entries(activeFinding.counts).map(([k, v]) => (
+                  {scalarEntries(activeFinding.counts).map(([k, v]) => (
                     <span key={k} className="rounded border bg-muted/40 px-2 py-0.5 tabular-nums">
-                      {k.replaceAll("_", " ")}: <strong className="text-foreground">{String(v)}</strong>
+                      {k}: <strong className="text-foreground">{v}</strong>
                     </span>
                   ))}
                 </div>
               </div>
             )}
 
-            {activeFinding.statistics && Object.keys(activeFinding.statistics).length > 0 && (
+            {scalarEntries(activeFinding.statistics).length > 0 && (
               <div>
                 <div className="font-medium text-foreground">Statistics</div>
                 <div className="mt-1.5 flex flex-wrap gap-1.5 font-mono text-[11px]">
-                  {Object.entries(activeFinding.statistics).map(([k, v]) => (
+                  {scalarEntries(activeFinding.statistics).map(([k, v]) => (
                     <span key={k} className="rounded border bg-muted/40 px-2 py-0.5 tabular-nums">
-                      {k.replaceAll("_", " ")}: <strong className="text-foreground">{String(v)}</strong>
+                      {k}: <strong className="text-foreground">{v}</strong>
                     </span>
                   ))}
                 </div>
@@ -839,8 +859,8 @@ export function DiagnoseScene({
       <SceneDetailDialog
         open={otherResultsOpen}
         onOpenChange={setOtherResultsOpen}
-        title="Clear, skipped & rejected check results"
-        description={`${normalized.otherResultsCount} non-actionable results excluded from the main diagnosis count.`}
+        title="Results that need nothing from you"
+        description={`${normalized.otherResultsCount} results: checks that came back clear or were skipped, and what was measured about the outcome.`}
       >
         {normalized.otherResults.length === 0 ? (
           <p className="text-muted-foreground text-xs">No additional records available.</p>
@@ -849,15 +869,15 @@ export function DiagnoseScene({
             {normalized.otherResults.map((item, idx) => (
               <li key={item.id ?? `${item.check}-${idx}`} className="flex flex-col gap-0.5 px-3 py-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-foreground">{humanizeName(item.check || item.kind)}</span>
-                  <Badge variant="outline" className="h-4.5 px-1.5 font-mono text-[10px] capitalize">
-                    {item.source === "rejected" ? "rejected" : (item.kind ?? "clear")}
+                  <span className="font-medium text-foreground">{plainCheckName(item.check || item.kind)}</span>
+                  <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
+                    {resultLabel(item.kind, item.source)}
                   </Badge>
                 </div>
                 {item.columns && item.columns.length > 0 && (
                   <span className="font-mono text-[10.5px] text-muted-foreground">{item.columns.join(", ")}</span>
                 )}
-                {item.reason && <p className="text-muted-foreground">{item.reason}</p>}
+                {item.reason && <p className="text-muted-foreground">{plainReason(item.reason)}</p>}
               </li>
             ))}
           </ul>

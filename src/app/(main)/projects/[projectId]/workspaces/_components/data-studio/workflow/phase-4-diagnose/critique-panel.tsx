@@ -195,6 +195,11 @@ function summarizeEvidence(ids: string[]): string | null {
 
 function getAssistantDefenseText(disagreement: CritiqueDisagreement, assistantCited: string | null): string {
   const raw = disagreement.reason?.trim();
+  if (raw && /^both sides reproduced: you decide\.?$/i.test(raw)) {
+    return disagreement.resolved
+      ? "Checked again and still saw it differently, so the decision was yours."
+      : "Checked again and still sees it differently, so the decision is yours.";
+  }
   if (raw) return raw.charAt(0).toUpperCase() + raw.slice(1);
   if (assistantCited) return `Stands by the current treatment (${assistantCited.toLowerCase()}).`;
   return "No counter-evidence recorded by the Data agent.";
@@ -797,14 +802,6 @@ export function CritiquePanel({
             <AgentAvatar agent="skeptic" size="sm" className="ring-2 ring-background" />
           </div>
           <h3 className="font-heading font-semibold text-foreground text-sm">Agent debate · Critic vs Data agent</h3>
-          {detail && (
-            <Badge variant="secondary" className="font-mono text-[10px]">
-              v{detail.version}
-            </Badge>
-          )}
-          {detail?.critique?.model && (
-            <span className="font-mono text-[11px] text-muted-foreground">{detail.critique.model}</span>
-          )}
           {debateCursor && (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 font-medium text-[10.5px] text-orange-800 dark:text-orange-200">
               <span className="size-1.5 animate-pulse rounded-full bg-orange-500" aria-hidden />

@@ -143,9 +143,7 @@ export function SceneBarRow({
 
   return (
     <div className="grid grid-cols-[minmax(0,9.5rem)_1fr_3rem] items-center gap-2.5 text-xs">
-      <span className="truncate text-foreground/90" title={label}>
-        {label}
-      </span>
+      <span className="text-foreground/90 leading-snug [overflow-wrap:anywhere]">{label}</span>
       <div className="relative h-2 overflow-hidden rounded-full bg-muted">
         {signed ? (
           <>

@@ -28,29 +28,10 @@ import { stepKindLabel } from "../../workflow/phase-5-treat/treat-model";
 import { splitLabel, viewLimitations } from "../../workflow/phase-7-verify/verify-model";
 import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
+import { readinessCheckName as humanizeCheck } from "../readiness-names";
 import { type GuidedStoryController, StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
 import { SceneDetailDialog, SceneNotice, SceneSectionBox } from "./scene-shared";
-
-const CHECK_LABELS: Record<string, string> = {
-  findings: "Each finding has a recorded decision",
-  steps: "Cleaning steps follow the data handling rules",
-  rebuild: "Rebuilding from the source produces the same data",
-  rerun: "Repeat checks find no new unresolved issues",
-  data_version: "Original dataset verified",
-  outcome_named: "Target column defined",
-  verified_clean: "Cleaning verification",
-  outcome_checked: "Target inspected only after sealing the holdout",
-  outcome_declared_first: "Target declared before code execution",
-  leakage_checked: "Leakage check completed",
-  phase_exits_met: "Workflow requirements met",
-  timing_answered: "Inputs available at prediction time",
-  confirmatory_seal: "Confirmatory holdout sealed",
-  seal_before_looks: "Holdout sealed before exploration",
-  unit_known: "Unit of observation defined",
-  seal_fits_time_order: "Time-ordered split respected",
-  units_kept_together: "Groups kept intact across split",
-};
 
 function cleaningFacts(controller: DataSheetWorkspaceController) {
   const facts = controller.verifyConditions.find((condition) => condition.name === "steps")?.facts;
@@ -67,16 +48,6 @@ function cleaningFacts(controller: DataSheetWorkspaceController) {
     label,
     value: match[index + 1],
   }));
-}
-
-function humanizeCheck(name: string): string {
-  return (
-    CHECK_LABELS[name] ??
-    name
-      .replaceAll("_", " ")
-      .replace(/^\w/, (c) => c.toUpperCase())
-      .trim()
-  );
 }
 
 function tierLabel(level: string): string {
@@ -194,7 +165,7 @@ function CheckResult({ status }: { status: StudioCheckStatus }) {
     >
       {status === "passed" && <Check className="size-3" aria-hidden />}
       {status === "blocked" && <AlertCircle className="size-3" aria-hidden />}
-      {status === "passed" ? "Passed" : status === "blocked" ? "Blocked" : "Unavailable"}
+      {status === "passed" ? "Passed" : status === "blocked" ? "Not passed" : "Not checked"}
     </span>
   );
 }
@@ -206,7 +177,8 @@ function CheckList({ checks }: { checks: StudioReviewSummary["verification"]["ch
         <li key={item.name} className="flex items-start justify-between gap-3 py-2 text-sm">
           <div className="min-w-0 [overflow-wrap:anywhere]">
             {humanizeCheck(item.name)}
-            {item.why && (
+            {/* A passed check says it all in its name; the reason matters where one did not pass. */}
+            {item.why && item.status !== "passed" && (
               <p className="text-muted-foreground text-xs leading-relaxed">{stripInternalIdsFromCopy(item.why)}</p>
             )}
           </div>
@@ -265,10 +237,12 @@ function checkSegmentClass(status: StudioCheckStatus, waiting: boolean): string 
   return "bg-muted-foreground/25";
 }
 
-function tierVerdictCopy(entry: TierScorecardItem, hasNextTier: boolean): string {
+function tierVerdictCopy(entry: TierScorecardItem, hasNextTier: boolean, finished: boolean): string {
   if (entry.ready) {
     return entry.index === 0 ? "Cleared for exploratory work" : "All requirements met";
   }
+  // Nothing can be fixed in a run that is over: say how far it got.
+  if (finished) return "Not reached in this run";
   if (entry.blocked > 0) {
     const unit = entry.blocked === 1 ? "item" : "items";
     return hasNextTier
@@ -319,7 +293,7 @@ function ReadinessRingBanner({
     ? "Readiness checks not yet evaluated"
     : blocked === 0
       ? "All readiness checks passed"
-      : `${blocked} readiness ${blocked === 1 ? "check" : "checks"} blocked`;
+      : `${blocked} readiness ${blocked === 1 ? "check" : "checks"} did not pass`;
 
   return (
     <section
@@ -395,10 +369,12 @@ function ReadinessRingBanner({
 
 function AuditGatesStack({
   review,
+  finished,
   guided,
   onInspectTier,
 }: {
   review: StudioReviewSummary;
+  finished: boolean;
   guided: GuidedStoryController;
   onInspectTier: (tier: StudioReadinessTier, showCleaning: boolean) => void;
 }) {
@@ -461,7 +437,7 @@ function AuditGatesStack({
                 : passedChecks.length;
 
             const hasNextTier = index < items.length - 1;
-            const footerVerdict = tierVerdictCopy(entry, hasNextTier);
+            const footerVerdict = tierVerdictCopy(entry, hasNextTier, finished);
             const totalChecksCount = tier.checks.length + (showCleaning ? cleaning.length : 0);
             const gState = guided.itemState(index);
             const isGateWaiting = guided.playing && gState === "waiting";
@@ -561,7 +537,7 @@ function AuditGatesStack({
                       <li className="flex items-start gap-2 text-amber-800 dark:text-amber-300">
                         <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                         <span>
-                          +{hiddenBlockedCount} more blocked {hiddenBlockedCount === 1 ? "check" : "checks"}
+                          {hiddenBlockedCount} more {hiddenBlockedCount === 1 ? "check" : "checks"} did not pass
                         </span>
                       </li>
                     )}
@@ -598,8 +574,8 @@ function AuditGatesStack({
                         <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                         <span>
                           {unavailableChecks.length === 1
-                            ? `${humanizeCheck(unavailableChecks[0].name)} (unavailable)`
-                            : `${unavailable} checks unavailable`}
+                            ? `${humanizeCheck(unavailableChecks[0].name)} (not checked)`
+                            : `${unavailable} checks were not run`}
                         </span>
                       </li>
                     )}
@@ -684,16 +660,17 @@ export function VerifyScene({
   const approved = studioSummary?.treat.steps.filter((step) => step.state === "approved") ?? [];
   const hasStaleStep = approved.some((step) => step.stale);
   const facts = cleaningFacts(controller);
-  const diffFacts = facts.filter(
-    (fact) => fact.label !== "Steps in recipe" && (fact.label !== "Columns dropped" || fact.value !== "0"),
-  );
+  const diffFacts = facts.filter((fact) => fact.label !== "Steps in recipe" && fact.value !== "0");
   const summaryParts = [
+    facts.length > 0 && diffFacts.length === 0 && approved.length === 0 ? "Nothing had to be cleaned" : null,
     ...diffFacts.map((fact) => `${fact.value} ${fact.label.toLowerCase()}`),
     approved.length > 0
       ? `${approved.length} ${approved.length === 1 ? "step" : "steps"} (${approved.map((step) => stepKindLabel(step.kind ?? "transform")).join(", ")})`
       : null,
     limitations
-      ? `${limitations.total} ${limitations.total === 1 ? "limitation carried" : "limitations carried"}`
+      ? limitations.total === 0
+        ? "No limitation to keep in mind"
+        : `${limitations.total} ${limitations.total === 1 ? "limitation" : "limitations"} to keep in mind`
       : null,
   ].filter((part): part is string => Boolean(part));
 
@@ -821,7 +798,7 @@ export function VerifyScene({
                   <>
                     <strong>{tierLabel(activeGate.level)}</strong>: {activeGate.counts.passed}/
                     {activeGate.counts.available} passed
-                    {activeGate.counts.blocked > 0 ? ` · ${activeGate.counts.blocked} blocked` : " · Cleared"}
+                    {activeGate.counts.blocked > 0 ? ` · ${activeGate.counts.blocked} not passed` : " · Cleared"}
                   </>
                 ))}
             </StoryNarratorBar>
@@ -830,6 +807,7 @@ export function VerifyScene({
               <AuditGatesStack
                 key={activeRunId}
                 review={review}
+                finished={review.publication.published}
                 guided={guided}
                 onInspectTier={(tier, showCleaning) => setInspected({ tier, showCleaning })}
               />
@@ -925,7 +903,9 @@ export function VerifyScene({
                   </div>
                   <ul className="space-y-1 text-foreground/85">
                     {readiness.scoped.map((sc) => {
-                      const text = String(sc.why ?? sc.reason ?? sc.text ?? sc.name ?? JSON.stringify(sc));
+                      const text = stripInternalIdsFromCopy(
+                        String(sc.why ?? sc.reason ?? sc.text ?? sc.name ?? "Recorded note"),
+                      );
                       return (
                         <li key={text} className="leading-relaxed">
                           • {text}
@@ -952,8 +932,8 @@ export function VerifyScene({
         }
         description={
           inspected && inspected.tier.counts.blocked > 0
-            ? `${inspected.tier.counts.blocked} blocked ${inspected.tier.counts.blocked === 1 ? "requirement" : "requirements"} in this gate.`
-            : "Detailed readiness verification results for this tier."
+            ? `${inspected.tier.counts.blocked} ${inspected.tier.counts.blocked === 1 ? "check" : "checks"} did not pass.`
+            : "What was checked before the data could be used this way."
         }
       >
         {inspected && (

@@ -9,6 +9,7 @@ import type {
   SealMethod,
   StepItem,
 } from "@/lib/api/services/dsw";
+import { NON_PROBLEM_KINDS } from "@/lib/api/services/dsw/studio-summary";
 
 import { cellKey, isBlankCell, MAX_PREVIEW_ROWS } from "../../../../_components/dataset-sheet-utils";
 import { formatFindingKind } from "../workflow/phase-4-diagnose/diagnose-model";
@@ -930,15 +931,7 @@ function findOddCellsFromFindings(
   const colIdx = new Map(columns.map((c, i) => [c, i] as const));
 
   for (const finding of findings) {
-    if (
-      finding.source === "rejected" ||
-      finding.kind === "clear" ||
-      finding.kind === "skipped" ||
-      finding.kind === "noise_reference" ||
-      finding.kind === "leakage_reference"
-    ) {
-      continue;
-    }
+    if (finding.source === "rejected" || NON_PROBLEM_KINDS.has(finding.kind)) continue;
 
     for (const col of finding.columns) {
       columnFindingCounts.set(col, (columnFindingCounts.get(col) ?? 0) + 1);

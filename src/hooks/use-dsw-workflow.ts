@@ -22,6 +22,7 @@ import {
   type FindingSource,
 } from "@/lib/api/services/dsw";
 import { extractRunRecipeRevision, stageRuns } from "@/lib/api/services/stage-runs";
+import { ApiError } from "@/types/api";
 
 const SILENT_DSW_CODES = [
   "DATA_REFUSED",
@@ -32,6 +33,13 @@ const SILENT_DSW_CODES = [
   "RUN_ID_REQUIRED",
   "RUN_MISMATCH",
 ] as const;
+
+/** True for a failed read that is not just "this run has nothing here yet". */
+export function isDswReadFailure(error: Error | null): boolean {
+  if (!error) return false;
+  const waiting: readonly string[] = [...SILENT_DSW_CODES, "WORKSPACE_NOT_OPENED"];
+  return !(error instanceof ApiError && waiting.includes(error.code));
+}
 
 export const dswRootKey = (projectId: string, workspaceId: string) =>
   [...workspacesKey(projectId), workspaceId, "dsw"] as const;
