@@ -56,13 +56,15 @@ import { ApiError } from "@/types/api";
 import { DataStudioSkeleton } from "../../workspaces/_components/data-studio/data-studio";
 import { DecisionGateFrame } from "../../workspaces/_components/decision-gate-frame";
 import { StudioAside, StudioLayout, StudioStepHeader } from "../../workspaces/_components/studio-layout";
-import { HandOnPanel } from "../execution/hand-on-panel";
+import { handedRecords } from "../execution/hand-on-model";
+import { HAND_ON_ID, HandOnPanel } from "../execution/hand-on-panel";
 import { PulseDot } from "../run-studio/run-bits";
 import { RunTrail } from "../run-trail/run-trail";
 import type { WorkspaceProps } from "../workspace-ui";
 import { type SectionKey, sectionOf } from "./decision-sections";
 import { DecisionsSheet } from "./decisions-sheet";
 import { mayChangeDesign, questionKeyOf, waitsForLine } from "./design-access";
+import { APPROVE_TITLE_ID, DesignApproveBody } from "./design-approve-gate";
 import { DesignAside, designRecords, workingActors } from "./design-aside";
 import { AskContext, type Focus, questionFor } from "./design-ask";
 import type { Asked } from "./design-assistant";
@@ -84,7 +86,16 @@ import { FamilyCard } from "./design-reading";
 import { savedDespiteLoss } from "./design-recover";
 import { DiagnosisScene } from "./design-scenes";
 import { DesignSidebar } from "./design-sidebar";
-import { criticState, decisionWaits, designSteps, stepTurn, type Turn, type Viewer } from "./design-steps";
+import {
+  criticState,
+  decisionWaits,
+  designSteps,
+  handOnState,
+  stepTurn,
+  type Turn,
+  untouchedReturn,
+  type Viewer,
+} from "./design-steps";
 import { BuildDiff, BuildStream, buildsOf, DryRunStream, WaitingDecision } from "./design-stream";
 import { TeachButton, WhyButton } from "./design-teach";
 import { criticTurns, fixTurns, lastStart, reviewTurns, Transcript } from "./design-transcript";
@@ -387,6 +398,7 @@ function DesignWorkspace({
   const setView = go;
   const [draft, setDraft] = useState<Draft>(() => draftOf(design));
   const [returning, setReturning] = useState(false);
+  const [approvalHidden, setApprovalHidden] = useState(false);
   const [improveTab, setImproveTab] = useState<"plan" | "happened">("plan");
   // the part of the plan whose decisions are being changed
   const [changingPart, setChangingPart] = useState<SectionKey | null>(null);
@@ -409,12 +421,14 @@ function DesignWorkspace({
     questionKey: questionKeyOf(design.question),
     assignments: assignments.data,
   });
+  const assignee = assignments.data?.find((a) => a.question_key === questionKeyOf(design.question))?.assignee_user_id;
+  // a Project Manager may change any design, but it waits for whoever makes it
+  const others = Boolean(userId && design.created_by) && userId !== design.created_by && userId !== assignee;
   const members = useMembersQuery(
     projectId,
     { limit: 100, status: "active" },
-    { enabled: canWrite && mayChange === false },
+    { enabled: canWrite && (others || mayChange === false) },
   );
-  const assignee = assignments.data?.find((a) => a.question_key === questionKeyOf(design.question))?.assignee_user_id;
   const waitsFor = [design.created_by, assignee].flatMap((id) => {
     const member = members.data?.data.find((m) => m.user_id === id);
     return member ? [member.display_name?.trim() || member.email] : [];
@@ -538,7 +552,27 @@ function DesignWorkspace({
   const approvals = useMyApprovals(projectId, workspaceId, mine);
   // the critic may be reading because of this screen, or of someone else's: the record says
   const critic = critique.isPending || verify.isPending ? ("working" as const) : criticState(mine, design.id);
-  const viewer: Viewer = { canEdit: editable, canManage, closed, critic };
+  const handOn = handOnState(
+    { id: design.id, status: design.status, version: latest?.version },
+    run && run.status === "running",
+    handedRecords(stream.records),
+  );
+  const viewer: Viewer = {
+    canEdit: editable,
+    canManage,
+    closed,
+    critic,
+    owner: others ? [...new Set(waitsFor)].join(" and ") || "its designer" : null,
+    returned: untouchedReturn(design.status, mine, design.id),
+    handOn: changing ? null : handOn,
+    canHandOn: mayWrite && handOn === "due",
+  };
+  const openHandOn = useRef<(() => void) | null>(null);
+  const showHandOn = () => {
+    panel.current?.closeIfCompact();
+    document.getElementById(HAND_ON_ID)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    openHandOn.current?.();
+  };
   const builds = buildsOf(mine, design.id);
   const gate = useDesignGate({ design, builds, editable, onStep: view === "draft" });
   const restOfGate = gate.gate ? sectionOf(gate.gate.field) : null;
@@ -598,6 +632,12 @@ function DesignWorkspace({
       Save your decisions in step 1 first: the standard fills this step from them.
     </p>
   );
+  // the decision on a submitted plan is taken on a sheet over the page, never on the page itself
+  const approvable = canManage && design.status === "proposed";
+  const showApproval = () => {
+    setApprovalHidden(false);
+    go("approve");
+  };
   const onApprove = () =>
     approve.mutate(undefined, { onSuccess: () => toast.success(`Design ${name} approved and locked.`) });
 
@@ -686,6 +726,7 @@ function DesignWorkspace({
         panel.current?.closeIfCompact();
         gate.review();
       }}
+      onHandOn={showHandOn}
     />
   );
 
@@ -701,7 +742,7 @@ function DesignWorkspace({
               design={design}
               run={run}
               approving={approve.isPending}
-              onApprove={canManage && design.status === "proposed" ? onApprove : undefined}
+              onApprove={approvable ? showApproval : undefined}
             />
           }
           trail={trail}
@@ -785,6 +826,7 @@ function DesignWorkspace({
                       run={run}
                       records={stream.records}
                       canWrite={mayWrite}
+                      opener={openHandOn}
                     />
                   )}
                   {(design.stale.data || design.stale.question) && (
@@ -793,7 +835,8 @@ function DesignWorkspace({
                       icon={<RefreshCw className="size-4" />}
                       action={
                         editable &&
-                        design.stale.data && (
+                        design.stale.data &&
+                        design.stale.movable !== false && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -808,7 +851,11 @@ function DesignWorkspace({
                       }
                     >
                       {design.stale.data
-                        ? "The Data stage published a newer version since this design was made."
+                        ? `The Data stage published a newer version since this design was made.${
+                            design.stale.movable === false
+                              ? " This plan stays on the version it reads, because the new one keeps other rows aside. To use the new one, start a new design run."
+                              : ""
+                          }`
                         : "The question has a newer version since this design was made."}
                     </Notice>
                   )}
@@ -1023,8 +1070,17 @@ function DesignWorkspace({
                         onAsk={(item) =>
                           askFrom(
                             { kind: "critique_item", label: `${item.ref}, item ${item.id}`, text: item.text },
-                            `What does this critique item mean, and how should I answer it? Please draft my answer. (${item.ref}, item ${item.id}): "${item.text}"`,
+                            `What does this critique item mean, and how should I answer it? Please draft my answer in my own words, as I would sign it. (${item.ref}): "${item.text}"`,
                           )
+                        }
+                        onAskStatement={
+                          assistantClosed
+                            ? undefined
+                            : () =>
+                                askFrom(
+                                  { kind: "part", label: "Your commitment" },
+                                  "Please draft my statement for this plan, in my own words: what I will conclude, from which metric and which smallest difference, and when I will call it inconclusive.",
+                                )
                         }
                         onRestore={
                           restored
@@ -1065,10 +1121,11 @@ function DesignWorkspace({
                       design={design}
                       records={mine}
                       canManage={canManage}
-                      approving={approve.isPending}
-                      onApprove={onApprove}
-                      onReturn={() => setReturning(true)}
+                      handOn={viewer.handOn ?? null}
+                      canHandOn={Boolean(viewer.canHandOn)}
+                      onDecide={showApproval}
                       onReview={() => setView("review")}
+                      onHandOn={showHandOn}
                     />
                   )}
                   {view === "approve" && design.family && (
@@ -1091,6 +1148,29 @@ function DesignWorkspace({
             <div ref={setActionHost} className="shrink-0 empty:hidden" />
           </main>
           {actionHost &&
+            approvable &&
+            createPortal(
+              <DecisionGateFrame
+                host={actionHost}
+                present
+                open={view === "approve" && !approvalHidden}
+                onOpenChange={(open) => (open ? showApproval() : setApprovalHidden(true))}
+                waitingFor="Approve this plan, or return it"
+                focusId={APPROVE_TITLE_ID}
+              >
+                <DesignApproveBody
+                  design={design}
+                  records={mine}
+                  approving={approve.isPending || giveBack.isPending}
+                  onApprove={onApprove}
+                  onReturn={() => setReturning(true)}
+                  onReadPlan={() => go("plan")}
+                />
+              </DecisionGateFrame>,
+              actionHost,
+            )}
+          {actionHost &&
+            !approvable &&
             createPortal(
               <DecisionGateFrame
                 host={actionHost}

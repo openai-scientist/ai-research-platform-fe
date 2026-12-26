@@ -86,11 +86,12 @@ export function DesignsTab({
 
   // named against every design, not only those a filter leaves visible
   const hrefOf = (design: ProjectDesign) => listedDesignUrl(projectRefOf(projectId), design, designs);
-  const viewerOf = (design: ProjectDesign): Viewer => ({
-    canEdit: canWrite,
-    canManage,
-    closed: readOnlyReason(design.run?.id ?? NO_RUN, runs) !== null,
-  });
+  const viewerOf = (design: ProjectDesign): Viewer => {
+    const closed = readOnlyReason(design.run?.id ?? NO_RUN, runs) !== null;
+    // handing a plan on finishes its run: a locked one in an open run still has to go
+    const handOn = design.status === "committed" && design.run && !closed ? "due" : null;
+    return { canEdit: canWrite, canManage, closed, handOn, canHandOn: canWrite };
+  };
 
   if (pending)
     return (

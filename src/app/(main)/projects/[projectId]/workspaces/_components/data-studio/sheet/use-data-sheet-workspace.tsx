@@ -60,7 +60,7 @@ import { type RunDataset, stageRuns } from "@/lib/api/services/stage-runs";
 
 import { MAX_PREVIEW_ROWS } from "../../../../_components/dataset-sheet-utils";
 import type { AddDataTab } from "../add-data-dialog";
-import { cardSchema } from "../card-schema";
+import { cardSchema, publishedSplitOf } from "../card-schema";
 import type { StudioInlineError } from "../data-studio-errors";
 import { currentHandoffForVersion } from "../readiness-model";
 import { detectTimeColumn, SEAL_METHOD_OPTIONS } from "../seal-dialog";
@@ -2613,6 +2613,9 @@ export function useDataSheetWorkspace({
     checked,
     sealed,
     exploratoryOnly,
+    /** This run published its table: what is shown of it is counted on that version. */
+    hasPublished: Boolean(publishedSchema),
+    publishedSplit: publishedSplitOf(publishedSchema),
     activePhase,
     isChecking,
     agentWorking,

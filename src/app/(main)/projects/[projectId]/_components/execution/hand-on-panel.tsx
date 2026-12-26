@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type RefObject, useState } from "react";
 
 import Link from "next/link";
 
@@ -33,8 +33,9 @@ import { projectRefOf } from "@/lib/projects/project-ref";
 import { designUrl, stageRunUrl, stageUrl } from "@/lib/projects/project-url";
 
 import { HANDOFF_STATE, HANDOFF_TONE_CLASS } from "../../workspaces/_components/data-studio/handoff-link";
-import { HandoffPanel } from "../../workspaces/_components/data-studio/handoff-panel";
-import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
+import { handoffNext } from "../../workspaces/_components/data-studio/handoff-next";
+import { LinkHandoffDialog } from "../../workspaces/_components/data-studio/link-handoff-dialog";
+import { useHandoffViewer, useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
 import { nextRunOf } from "../run-trail/trail-model";
 import { useTrail } from "../run-trail/use-trail";
 import { wholeTitle } from "./execution-model";
@@ -49,9 +50,39 @@ import {
   type RunDesign,
 } from "./hand-on-model";
 
+/** Where the page scrolls to when someone asks for the way to Execution. */
+export const HAND_ON_ID = "hand-on";
+
 const REQUEST_MESSAGE = "Run the locked design as planned.";
 
 const say = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback);
+
+/** Where one request stands, with the one button that opens it. */
+function RequestLine({
+  state,
+  next,
+  onOpen,
+}: {
+  state: keyof typeof HANDOFF_STATE;
+  next: ReturnType<typeof handoffNext>;
+  onOpen: () => void;
+}) {
+  const { label, tone } = HANDOFF_STATE[state];
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1">
+        <Badge variant="outline" className={cn("self-start", HANDOFF_TONE_CLASS[tone])}>
+          {label}
+        </Badge>
+        {next && <p className="text-muted-foreground text-sm">{next.text}</p>}
+      </div>
+      <Button size="sm" variant={next && !next.waiting ? "default" : "outline"} onClick={onOpen}>
+        {next?.label ?? "See the request"}
+        <ArrowRight data-icon="inline-end" />
+      </Button>
+    </div>
+  );
+}
 
 /** A locked design leaves Design here: handed on, the run finished, and the Project Manager asked. */
 export function HandOnPanel({
@@ -61,6 +92,7 @@ export function HandOnPanel({
   run,
   records,
   canWrite,
+  opener,
 }: {
   projectId: string;
   workspaceId: string;
@@ -68,6 +100,8 @@ export function HandOnPanel({
   run: StageRun;
   records: StudyRecordItem[];
   canWrite: boolean;
+  /** Filled with what opens the question to hand on, so another button of the page can ask it. */
+  opener?: RefObject<(() => void) | null>;
 }) {
   const client = useQueryClient();
   const runOpen = run.status === "running";
@@ -75,6 +109,9 @@ export function HandOnPanel({
   const [busy, setBusy] = useState(false);
   const [unchosen, setUnchosen] = useState<string[]>([]);
   const [first, setFirst] = useState<string>();
+  // the request being read: it is decided in its dialog, never on the page
+  const [reading, setReading] = useState<string | null>(null);
+  const viewer = useHandoffViewer(projectId);
 
   const list = useQuery({
     queryKey: [...designKeys.list(projectId, workspaceId), run.id],
@@ -142,6 +179,7 @@ export function HandOnPanel({
     details.find((d) => d.data?.id === design.id)?.data?.family?.members.filter((m) => m.primary && !m.design_id) ?? [];
   const several = offered.length > 1;
   const waitsFor = openRequest(runLinks);
+  const shown = families.find((f) => f.link && f.link.id === reading);
 
   const refresh = () =>
     Promise.all(
@@ -191,9 +229,12 @@ export function HandOnPanel({
 
   const pending = runOpen && Boolean(plan.handOn.length || plan.finish);
   const accepted = families.some((f) => f.link?.status === "accepted");
+  const canHandOn = canWrite && pending && Boolean(mine?.ready);
+  if (opener) opener.current = canHandOn && !busy ? () => setOpen(true) : null;
 
   return (
     <section
+      id={HAND_ON_ID}
       aria-label="Hand on to Execution"
       className="flex flex-col gap-3 rounded-2xl bg-card p-4 ring-1 ring-foreground/10"
     >
@@ -208,7 +249,7 @@ export function HandOnPanel({
                 : "The run finished without handing this design on, so it cannot be run."}
           </p>
         </div>
-        {canWrite && pending && mine?.ready && (
+        {canHandOn && (
           <Button onClick={() => setOpen(true)} disabled={busy}>
             <Send data-icon="inline-start" />
             Hand on to Execution
@@ -257,16 +298,10 @@ export function HandOnPanel({
           <div key={family.key} className="flex flex-col gap-2 rounded-xl bg-muted/50 p-3">
             {(families.length > 1 || family !== mine) && <p className="font-medium text-sm">{family.title}</p>}
             {family.link && family.handed ? (
-              <HandoffPanel
-                projectId={projectId}
-                sourceWorkspaceId={workspaceId}
-                sourceKind="design"
-                runId={run.id}
-                runCompleted={!runOpen}
-                label={family.title}
-                canWrite={canWrite && (!waitsFor || waitsFor.id === family.link.id)}
-                linkId={family.link.id}
-                items={[{ object_id: family.handed.objectId, version: family.handed.version }]}
+              <RequestLine
+                state={family.link.status}
+                next={handoffNext(family.link, { ...viewer, canWrite: viewer.canWrite && canWrite }, "Execution")}
+                onOpen={() => setReading(family.link?.id ?? null)}
               />
             ) : (
               <>
@@ -293,6 +328,18 @@ export function HandOnPanel({
             )}
           </div>
         ))}
+
+      {shown?.link && shown.handed && (
+        <LinkHandoffDialog
+          projectId={projectId}
+          link={shown.link}
+          sourceKind="design"
+          label={runLabel(run)}
+          canWrite={canWrite && (!waitsFor || waitsFor.id === shown.link.id)}
+          items={[{ object_id: shown.handed.objectId, version: shown.handed.version }]}
+          onClose={() => setReading(null)}
+        />
+      )}
 
       <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
         <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">

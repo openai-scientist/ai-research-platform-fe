@@ -155,6 +155,7 @@ export function DesignNow({
   approvals,
   activity,
   onReviewGate,
+  onHandOn,
   onView,
   onTab,
 }: {
@@ -170,6 +171,8 @@ export function DesignNow({
   approvals: number;
   activity: number;
   onReviewGate(): void;
+  /** Opens the way to Execution of a locked plan. */
+  onHandOn(): void;
   onView(view: DesignView): void;
   onTab(tab: string): void;
 }) {
@@ -182,28 +185,39 @@ export function DesignNow({
   const pending = gatesWaiting + approvals + (!gatesWaiting && turn === "yours" ? 1 : 0);
   const stepName = (view: DesignView) => `${stepMeta(view).number}. ${stepMeta(view).label}`;
 
+  const goNext = () => {
+    if (!next) return;
+    if (viewer.handOn === "due") onHandOn();
+    else onView(next.view);
+  };
   const openPending = () => {
     if (decision) onReviewGate();
     else if (approvals) onTab("chat");
-    else if (next) onView(next.view);
+    else goNext();
   };
 
   let status = <Quiet done title="Locked" detail="Execution runs exactly this plan." />;
+  if (viewer.handOn === "handed")
+    status = <Quiet done title="Locked and handed on" detail="Execution runs exactly this plan." />;
+  if (viewer.handOn === "missed")
+    status = (
+      <Quiet title="Locked, never handed on" detail="Its run was finished without it, so Execution cannot run it." />
+    );
   if (!decision && next?.pm) status = <Quiet title="Waiting for the Project Manager" detail={stepName(next.view)} />;
   else if (!decision && next && viewer.closed) status = <Quiet title="Not done" detail={stepName(next.view)} />;
   else if (decision || next) {
     const working = !decision && (active.size > 0 || turn === "working");
     const mine = Boolean(decision) || turn === "yours";
-    let lead = "Next step";
+    let lead = next?.lead ?? "Next step";
     if (mine) lead = `Next for you · ${stepMeta(decision ? "draft" : (next as { view: DesignView }).view).label}`;
     else if (working) lead = "Current step";
-    let title = next ? stepName(next.view) : "";
+    let title = next ? (next.title ?? stepName(next.view)) : "";
     if (viewer.critic === "working" || viewer.critic === "failed") title = next?.lead ?? title;
     if (yours) title = yours;
     status = (
       <button
         type="button"
-        onClick={() => (decision ? onReviewGate() : next && onView(next.view))}
+        onClick={() => (decision ? onReviewGate() : goNext())}
         className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl bg-foreground px-3.5 py-3 text-left text-background shadow-sm outline-none transition-[transform,opacity] hover:opacity-95 focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.99]"
       >
         <span className="flex min-w-0 flex-col gap-0.5">

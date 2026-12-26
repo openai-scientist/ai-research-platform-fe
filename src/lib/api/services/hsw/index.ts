@@ -661,6 +661,8 @@ export interface WorkspaceLinkRecord {
     kind?: string;
     /** Only on a single link read: `committed` until the publication is replaced. */
     current_status?: string | null;
+    /** What a reviewer reads of the item; its fields depend on the kind. */
+    preview?: { family_key?: string | null; [key: string]: unknown } | null;
   }>;
   message?: string;
   requested_by?: string;

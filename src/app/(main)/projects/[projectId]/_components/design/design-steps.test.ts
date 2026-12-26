@@ -2,7 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { criticState, decisionWaits, designSteps, nextStop, stepTurn, type Viewer } from "./design-steps";
+import {
+  criticState,
+  decisionWaits,
+  designSteps,
+  handOnState,
+  nextStop,
+  stepTurn,
+  untouchedReturn,
+  type Viewer,
+} from "./design-steps";
 
 const design = (status: Design["status"], steps: { step: string; state: string }[] = []) =>
   ({ status, steps, protocol: {}, plan_hash: "a", reviews: { plan: { plan_hash: "a" } } }) as unknown as Design;
@@ -80,6 +89,64 @@ describe("nextStop", () => {
     expect(nextStop(proposed, researcher)).toMatchObject({ lead: "Waiting for", pm: true });
     expect(nextStop(draft, reader)?.lead).toBe("Next step");
     expect(nextStop(draft, finished)?.lead).toBe("Not done");
+  });
+});
+
+describe("a locked plan on its way to Execution", () => {
+  const plan = { id: "d", status: "committed" as const, version: 4 };
+  const went = [{ members: [{ designId: "d", version: 4 }] }];
+  const lockedPlan = design("committed");
+  const due: Viewer = { canEdit: false, canManage: false, closed: false, handOn: "due", canHandOn: true };
+
+  it("is still to be handed on while its run is open", () => {
+    expect(handOnState(plan, true, [])).toBe("due");
+    expect(handOnState(plan, false, went)).toBe("handed");
+    expect(handOnState({ ...plan, version: 5 }, false, went)).toBe("missed");
+    expect(handOnState(plan, undefined, [])).toBeNull();
+    expect(handOnState({ ...plan, status: "proposed" }, true, [])).toBeNull();
+  });
+
+  it("keeps the step open and names the act as the next one", () => {
+    expect(of(lockedPlan, "approve", due)).toMatchObject({ status: "needs_you", note: "Locked, not handed on yet" });
+    expect(nextStop(lockedPlan, due)).toMatchObject({ view: "approve", title: "Hand on to Execution" });
+    expect(decisionWaits(lockedPlan, due)).toBe(true);
+    expect(decisionWaits(lockedPlan, { ...due, canHandOn: false })).toBe(false);
+  });
+
+  it("is done once handed on, and says when it never was", () => {
+    expect(of(lockedPlan, "approve", { ...due, handOn: "handed" })?.status).toBe("done");
+    expect(nextStop(lockedPlan, { ...due, handOn: "handed" })).toBeNull();
+    expect(of(lockedPlan, "approve", { ...finished, handOn: "missed" })?.note).toBe("Locked, never handed on");
+  });
+});
+
+describe("a returned plan", () => {
+  const back = design("rejected", [
+    { step: "dry_run", state: "done" },
+    { step: "lock", state: "open" },
+  ]);
+  const record = (seq: number, kind: string) => ({ seq, kind, object_id: "d" }) as unknown as StudyRecordItem;
+
+  it("sends its designer to the plan and tells the Project Manager whom it waits for", () => {
+    const next = nextStop(back, { ...researcher, returned: true });
+    expect(next).toMatchObject({
+      view: "draft",
+      lead: "Next for you",
+      title: "Fix what the Project Manager returned",
+    });
+    const pm: Viewer = { canEdit: true, canManage: true, closed: false, owner: "Linh", returned: true };
+    expect(nextStop(back, pm)?.lead).toBe("Waiting for Linh or you");
+    expect(decisionWaits(back, pm)).toBe(false);
+    expect(nextStop(back, { ...pm, returned: false })).toMatchObject({
+      view: "review",
+      lead: "Waiting for Linh or you",
+    });
+  });
+
+  it("is being worked on from the first change after the return", () => {
+    expect(untouchedReturn("rejected", [record(1, "design.decided"), record(2, "object.rejected")], "d")).toBe(true);
+    expect(untouchedReturn("rejected", [record(2, "object.rejected"), record(3, "design.decided")], "d")).toBe(false);
+    expect(untouchedReturn("draft", [record(2, "object.rejected")], "d")).toBe(false);
   });
 });
 

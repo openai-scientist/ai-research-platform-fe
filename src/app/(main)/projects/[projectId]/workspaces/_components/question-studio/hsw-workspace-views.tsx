@@ -67,11 +67,20 @@ import { ApiError } from "@/types/api";
 
 import { RunStarter } from "../../../_components/run-starter";
 import { SettingsGroup, SettingsHeading, SettingsRow } from "../../../_components/settings-panel";
-import { HANDOFF_STATE, HANDOFF_TONE_CLASS, runHandoffState } from "../data-studio/handoff-link";
+import { hypothesisBrief } from "../data-studio/handoff-brief";
+import {
+  focusTargetId,
+  HANDOFF_STATE,
+  HANDOFF_TONE_CLASS,
+  linkForTarget,
+  runHandoffState,
+} from "../data-studio/handoff-link";
+import { handoffVerb } from "../data-studio/handoff-next";
 import { HandoffActionBar, HandoffPanel } from "../data-studio/handoff-panel";
 import { LoadingHandoffDialog } from "../data-studio/loading-handoff-dialog";
 import { stripInternalIdsFromCopy, summarizeQuestionRefs } from "../data-studio/timeline-reducer";
-import { useHandoffTargets, useProjectLinks } from "../data-studio/use-handoffs";
+import { useHandoffTargets, useHandoffViewer, useProjectLinks } from "../data-studio/use-handoffs";
+import { DecisionSummary } from "../decision-summary";
 import { useStudioPanel } from "../studio-layout";
 import type { StudioStep } from "../studio-steps";
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
@@ -726,6 +735,16 @@ export function HswHandoffsView({
   const panel = useStudioPanel();
   const links = useProjectLinks(projectId);
   const { targets } = useHandoffTargets(projectId, "question");
+  const person = useHandoffViewer(projectId);
+  const verbOf = (id: string) => {
+    const all = links.data?.data ?? [];
+    const target = focusTargetId(
+      all,
+      id,
+      targets.map((item) => item.id),
+    );
+    return handoffVerb(linkForTarget(all, id, target), { ...person, canWrite: person.canWrite && canWrite });
+  };
   const handoffState = (id: string) =>
     runHandoffState(
       links.data?.data ?? [],
@@ -832,6 +851,7 @@ export function HswHandoffsView({
                 const status = HANDOFF_STATE[handoffState(entry.id)];
                 const isSelected = selectedId === entry.id;
                 const isPending = status.tone === "waiting";
+                const verb = verbOf(entry.id);
 
                 return (
                   <TableRow
@@ -901,11 +921,11 @@ export function HswHandoffsView({
                       <Button
                         type="button"
                         size="xs"
-                        variant={canWrite && isPending ? "default" : "outline"}
+                        variant={verb.acts ? "default" : "outline"}
                         className="h-7 gap-1 whitespace-nowrap"
                         onClick={() => onSelect(entry.id)}
                       >
-                        {canWrite && isPending ? "Review" : "Inspect"}
+                        {verb.label}
                         <ArrowRight data-icon="inline-end" className="size-3" />
                       </Button>
                     </TableCell>
@@ -1066,7 +1086,6 @@ function HswHandoffDetailDialogBody({
   ).length;
   const activeCritique = handoff?.critique ?? canvas?.critique ?? null;
   const critiqueObjections = activeCritique?.objections ?? [];
-  const resolvedObjections = critiqueObjections.filter((o) => Boolean(o.answer?.outcome)).length;
 
   const carriedLimits = useMemo(() => {
     const out: Array<{ text: string; source: string }> = [];
@@ -1113,6 +1132,12 @@ function HswHandoffDetailDialogBody({
     (run) => run.id === selectedEntry.runId && run.status === "completed",
   );
 
+  const brief = hypothesisBrief({
+    hypotheses,
+    objections: critiqueObjections.map((o) => ({ outcome: o.answer?.outcome })),
+    reviewStale: activeCritique?.state?.toLowerCase() === "stale",
+    limitations: carriedLimits.length,
+  });
   const rolesEntries = Object.entries(pinnedData?.roles ?? {});
   const visibleLimitations = showAllLimitations ? carriedLimits : carriedLimits.slice(0, 4);
   const otherConsideredQuestions = (handoff?.considered ?? []).filter((item) => item.kind === "question" && !item.kept);
@@ -1189,7 +1214,6 @@ function HswHandoffDetailDialogBody({
               <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/75 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-foreground/85">
                 <ShieldCheck className="size-3" aria-hidden />
                 {pinnedData?.readiness ?? "Exploratory"}
-                {allExits.length > 0 && ` · ${metExits}/${allExits.length}`}
               </span>
               <span>{(progress?.questions ?? []).length} questions</span>
               <span aria-hidden>·</span>
@@ -1211,6 +1235,8 @@ function HswHandoffDetailDialogBody({
 
         {/* 2. Scrollable Brief Body */}
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
+          <DecisionSummary brief={brief} decided={status.tone === "done"} />
+
           {/* 2. Readiness Strip + Expandable Exit Requirements */}
           <div className="flex flex-col gap-2 rounded-xl border border-border/80 bg-background/80 p-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1227,7 +1253,6 @@ function HswHandoffDetailDialogBody({
                 </span>
                 <span className="truncate text-muted-foreground">
                   {doneCount}/{stepCount} phases completed
-                  {activeCritique ? ` · Critique ${resolvedObjections}/${critiqueObjections.length} resolved` : ""}
                 </span>
               </div>
               {allExits.length > 0 && (
@@ -1241,7 +1266,9 @@ function HswHandoffDetailDialogBody({
                   ) : (
                     <ChevronRight className="size-3.5" aria-hidden />
                   )}
-                  {metExits} of {allExits.length} checks passed
+                  {metExits === allExits.length
+                    ? "Every check passed"
+                    : `${allExits.length - metExits} ${allExits.length - metExits === 1 ? "check" : "checks"} still open`}
                 </button>
               )}
             </div>

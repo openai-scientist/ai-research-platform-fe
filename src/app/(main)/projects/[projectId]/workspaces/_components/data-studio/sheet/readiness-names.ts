@@ -27,7 +27,7 @@ const READINESS_GAPS: Record<string, string> = {
   rerun: "Checking the cleaned data again finds something new",
   data_version: "The original file has changed",
   outcome_named: "No outcome column is named",
-  verified_clean: "The cleaned data has not passed its checks",
+  verified_clean: "The cleaned data did not pass every check",
   outcome_checked: "The outcome was not checked after rows were kept aside",
   outcome_declared_first: "The outcome was read before it was named",
   leakage_checked: "Not every column was checked for giving the outcome away",

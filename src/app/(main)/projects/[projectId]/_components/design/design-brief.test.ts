@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+
+import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
+
+import { designBrief, designWeakness, handedBrief, sentAgain } from "./design-brief";
+
+const point = (over: object) => ({
+  id: "c1",
+  source: "critic",
+  ref: "",
+  text: "Rows are weighed, not people.",
+  verdict: "fix",
+  blocking: false,
+  resolution: null,
+  reason: null,
+  ...over,
+});
+
+const design = (protocol: object, data: object = {}) =>
+  ({
+    title: "Sleep helps",
+    question: { text: "Sleep helps to predict reaction time." },
+    data: { sealed_rows: 96, sealed_spent: false, ...data },
+    protocol: {
+      level: "confirmation",
+      analysis: { rule: { sesoi: 1 } },
+      diagnosis: { adequate: false, power_at_sesoi: 0.04 },
+      dry_run: { status: "passed" },
+      critique: { items: [] },
+      ...protocol,
+    },
+  }) as unknown as Design;
+
+describe("designBrief", () => {
+  it("says a weak test in plain words before the plan is locked", () => {
+    const got = designBrief(design({}));
+    expect(got.weak).toEqual([
+      "If a difference just big enough to matter exists, this test finds it only about 4 times in 100.",
+    ]);
+    expect(got.facts).toContain("Tested once on 96 rows nobody has looked at.");
+  });
+
+  it("does not promise a confirmed result on rows already opened", () => {
+    const got = designBrief(design({}, { sealed_spent: true }));
+    expect(got.weak[0]).toMatch(/already opened/);
+    expect(got.facts.join(" ")).not.toMatch(/nobody has looked/);
+  });
+
+  it("lists what was left open and what was accepted, with its reason", () => {
+    const got = designBrief(
+      design({
+        critique: {
+          items: [
+            point({}),
+            point({ id: "code:promise", source: "code", text: "Changed.", resolution: "limit", reason: "Fine here." }),
+          ],
+        },
+      }),
+    );
+    expect(got.open).toEqual(["Rows are weighed, not people."]);
+    expect(got.accepted).toEqual([{ text: "Changed.", reason: "Fine here." }]);
+    expect(got.weak).toContain("1 point of the review left without an answer.");
+  });
+
+  it("says when the chance to find the difference was not estimated", () => {
+    expect(designWeakness(design({ diagnosis: undefined }))).toEqual([
+      "The chance that this test finds a difference of 1 was not estimated.",
+    ]);
+  });
+
+  it("does not promise an acceptance to whoever asked for it themselves", () => {
+    expect(handedBrief([design({})], true).after).toMatch(/^it is accepted at once/);
+    expect(handedBrief([design({})]).after).toMatch(/^the person who asked accepts it/);
+  });
+
+  it("says when no smallest difference is set", () => {
+    const got = designWeakness(design({ analysis: { rule: { sesoi: null } }, diagnosis: undefined }));
+    expect(got[0]).toMatch(/^No smallest difference/);
+  });
+});
+
+describe("sentAgain", () => {
+  const record = (seq: number, kind: string, payload: object) =>
+    ({ seq, kind, payload, object_id: "d" }) as unknown as StudyRecordItem;
+  const first = record(1, "design.decided", { decisions: { sesoi: null, primary_metric: "mae", features: [] } });
+
+  it("has nothing to say of a plan never returned", () => {
+    expect(sentAgain([first], "d")).toBeNull();
+  });
+
+  it("gives the reason of the return and what was changed since", () => {
+    const got = sentAgain(
+      [
+        first,
+        record(2, "object.rejected", { reason: "Set 1 ms." }),
+        record(3, "design.decided", { decisions: { sesoi: 1, primary_metric: "mae", features: ["age"] } }),
+        record(4, "design.statement", {}),
+      ],
+      "d",
+    );
+    expect(got).toEqual({
+      reason: "Set 1 ms.",
+      changes: [
+        "The smallest difference that matters: not set → 1",
+        "The variables the models read: changed",
+        "The researcher's statement was written again.",
+      ],
+    });
+  });
+});

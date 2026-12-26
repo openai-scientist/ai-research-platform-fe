@@ -9,7 +9,7 @@ import { motion, useReducedMotion } from "motion/react";
 import type { Design, Protocol } from "@/lib/api/services/fetch-design";
 
 import { AnimatedNumber } from "../run-studio/animated-number";
-import { gapStep, hypothesisBadge, words } from "./design-labels";
+import { gapStep, hypothesisBadge, planMethod, words } from "./design-labels";
 import { FigurePlanList, ReadingsTable } from "./design-reading";
 
 /* The plan as one board, the way the run's experiment design shows it: a strip of facts, which rows the test reads,
@@ -73,7 +73,7 @@ export function PlanFacts({ design, protocol }: { design: Design; protocol: Prot
   const a = protocol.analysis;
   const s = protocol.strategy;
   const kept = (protocol.forks ?? []).filter((f) => f.kept).length;
-  const method = words(protocol.matrix[0]?.model.replace(/^registered:|^estimate:/, "") ?? a.test);
+  const method = planMethod(protocol.matrix, a.test);
   const rows =
     s?.rows_used ?? (s?.part === "exploration_rows" ? s.rows_total - (design.data.sealed_rows ?? 0) : s?.rows_total);
   const g = protocol.diagnosis;
@@ -178,7 +178,7 @@ function Compares({ design, protocol }: { design: Design; protocol: Protocol }) 
       ? `${d.groups.a_label} vs ${d.groups.b_label}`
       : (e?.exposure.replace(/^The arms compared: |^The models: /, "") ?? "–");
   const held = protocol.adjust_for;
-  const method = words(protocol.matrix[0]?.model.replace(/^registered:|^estimate:/, "") ?? protocol.analysis.test);
+  const method = planMethod(protocol.matrix, protocol.analysis.test);
   return (
     <div className="flex flex-col gap-3">
       <span className="text-muted-foreground text-xs">What the test compares</span>

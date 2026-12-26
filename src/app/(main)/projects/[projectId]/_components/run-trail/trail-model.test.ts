@@ -81,4 +81,11 @@ describe("nextRunOf", () => {
     expect(nextRunOf(trailOf(found, "question", "question-2"), "question")).toBeNull();
     expect(nextRunOf(trailOf(found, "execution", "execution-1"), "execution")).toBeNull();
   });
+
+  it("passes over a run that ended early", () => {
+    const trail = trailOf(found, "question", "question-1");
+    const newest = trail?.stops.find((stop) => stop.kind === "design")?.runs[0];
+    if (newest) newest.status = "stopped";
+    expect(nextRunOf(trail, "question")?.id).not.toBe("design-4");
+  });
 });

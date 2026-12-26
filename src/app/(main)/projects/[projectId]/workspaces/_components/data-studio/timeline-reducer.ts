@@ -3048,7 +3048,7 @@ export function deriveUnifiedComposerReason(input: {
 }
 
 export interface PauseExplanation {
-  kind: "failed" | "cancelled" | "budget" | "interrupted" | "data_need" | "blocker" | "turn_done" | "idle";
+  kind: "ended" | "failed" | "cancelled" | "budget" | "interrupted" | "data_need" | "blocker" | "turn_done" | "idle";
   tone: "error" | "warning" | "neutral";
   title: string;
   reason: string;

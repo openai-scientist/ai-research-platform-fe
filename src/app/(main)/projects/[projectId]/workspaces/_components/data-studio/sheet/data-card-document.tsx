@@ -276,7 +276,8 @@ export function DataCardDocument({
 
   const reviewSummary = studioSummary?.review ?? null;
   const published =
-    reviewSummary?.publication.published ?? progress.phases?.find((p) => p.key === "handoff")?.published === true;
+    controller.hasPublished ||
+    (reviewSummary?.publication.published ?? progress.phases?.find((p) => p.key === "handoff")?.published === true);
 
   const workingRevision = useDswWorkingRevisionQuery({
     projectId,
@@ -323,6 +324,7 @@ export function DataCardDocument({
 
   // Fallback: derive exact holdout split counts from confirmatory_seal condition if API seal counts are unavailable
   const holdoutSplit = useMemo(() => {
+    if (controller.publishedSplit) return { ...controller.publishedSplit, method: null as string | null };
     if (sealCountsFromApi && sealCountsFromApi.exploration + sealCountsFromApi.confirmation > 0) {
       const sum = sealCountsFromApi.exploration + sealCountsFromApi.confirmation;
       const explorePct = Math.round((sealCountsFromApi.exploration / sum) * 100);
@@ -353,7 +355,15 @@ export function DataCardDocument({
       }
     }
     return null;
-  }, [sealCountsFromApi, controller.sealed, controller.exploratoryOnly, totalRows, allConditions, constraints]);
+  }, [
+    controller.publishedSplit,
+    sealCountsFromApi,
+    controller.sealed,
+    controller.exploratoryOnly,
+    totalRows,
+    allConditions,
+    constraints,
+  ]);
 
   // Build interactive Column Blueprint from real schema/headers, dictionary, and constraints
   const blueprintColumns = useMemo<BlueprintColumn[]>(() => {

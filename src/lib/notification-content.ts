@@ -19,14 +19,18 @@ import { NotificationKind } from "@/types/enums";
 
 /** The note reads "approved", "changes requested: why" or "rejected: why". */
 function handoffDecision(note: string | null | undefined) {
-  const [state, ...rest] = (note ?? "").split(": ");
+  // an approval goes on with what is left to do: "approved: reason. Accept it so Hypothesis can use it"
+  const [, said, next] = /^([\s\S]*?)(?:\. (Accept it so [\s\S]+))?$/.exec(note ?? "") ?? [];
+  const [state, ...rest] = (said ?? "").split(": ");
   const outcome = {
     approved: "was approved",
     "changes requested": "was sent back for changes",
     rejected: "was rejected",
   }[state];
   if (!outcome) return "has a decision.";
-  return rest.length ? `${outcome}: ${rest.join(": ")}` : `${outcome}.`;
+  const told = rest.length ? `${outcome}: ${rest.join(": ")}` : `${outcome}.`;
+  if (!next) return told;
+  return `${/[.!?]$/.test(told) ? told : `${told}.`} ${next}.`;
 }
 
 /** Why a run waits: the note reads "asks: title", "paused: title" or "failed: title". */

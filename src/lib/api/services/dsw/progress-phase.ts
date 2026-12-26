@@ -137,6 +137,8 @@ export interface VersionSchema {
   columns: SchemaColumn[];
   rows: number;
   column_count: number;
+  /** Rows open and kept aside in a version published here, counted on that version. */
+  split?: { exploration: number; confirmation: number } | null;
 }
 
 export type SealMethod = "none" | "random" | "tail_by_order" | "by_time" | "by_group";

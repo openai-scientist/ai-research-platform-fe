@@ -102,7 +102,7 @@ export function DesignBar({
         {onApprove && (
           <Button size="xs" className="h-7 max-sm:hidden" disabled={approving} onClick={onApprove}>
             <Lock data-icon="inline-start" />
-            Approve and lock
+            Review and approve
           </Button>
         )}
       </div>

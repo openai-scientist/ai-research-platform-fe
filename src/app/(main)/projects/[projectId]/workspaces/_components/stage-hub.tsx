@@ -70,6 +70,7 @@ import { RunStarter } from "../../_components/run-starter";
 import { CompletedProjectNote } from "./completed-project-note";
 import { deriveAllPhaseStatuses, WORKFLOW_PHASES } from "./data-studio/workflow/phase-status";
 import { EndRunButton } from "./end-run-dialog";
+import { RunNextStep } from "./next-handoff";
 import { StageManagement } from "./stage-management";
 import { StartRunDialog } from "./start-run-dialog";
 import { useRunRights } from "./use-can-write";
@@ -908,7 +909,7 @@ function LatestStageRunSkeleton({ kind }: { kind: WorkspaceKind }) {
 
 /** Featured latest run card at the top of the Stage Hub (mirrors Experiment Design's LatestDesign). */
 function LatestStageRunCard({
-  projectId,
+  project,
   kind,
   run,
   progressInfo,
@@ -916,7 +917,7 @@ function LatestStageRunCard({
   canAnswer,
   canEnd,
 }: {
-  projectId: string;
+  project: ProjectItem;
   kind: WorkspaceKind;
   run: StageRun;
   progressInfo: RunProgressInfo;
@@ -925,6 +926,7 @@ function LatestStageRunCard({
   canAnswer: boolean;
   canEnd: boolean;
 }) {
+  const projectId = project.id;
   const status = statusMeta(run.status, progressInfo.waiting && waitsAs);
   const datasets: RunDataset[] = run.datasets ?? [];
   const primaryInput = datasets.find((item) => item.role === "primary") ?? datasets[0];
@@ -1094,6 +1096,9 @@ function LatestStageRunCard({
       </div>
 
       <p className="text-muted-foreground text-xs sm:text-sm">{factsParts.join(" · ")}</p>
+      {run.status === "completed" && (kind === "data" || kind === "question") && (
+        <RunNextStep project={project} kind={kind} run={run} />
+      )}
     </section>
   );
 }
@@ -1192,8 +1197,11 @@ export function StageHub({
     );
   });
 
+  // a run ended early leads nowhere: the one before it that goes on, or is finished, says what comes next
   const featuredRun =
-    (kind === "data" || kind === "question") && !term && filter === "all" && runs.length > 0 ? runs[0] : null;
+    (kind === "data" || kind === "question") && !term && filter === "all"
+      ? (runs.find((run) => run.status !== "stopped" && run.status !== "abandoned") ?? runs[0] ?? null)
+      : null;
   const listRuns = featuredRun ? visible.filter((run) => run.id !== featuredRun.id) : visible;
 
   const totalPages = Math.max(1, Math.ceil(listRuns.length / PAGE_SIZE));
@@ -1670,7 +1678,7 @@ export function StageHub({
             <div className="flex flex-col gap-4">
               {featuredRun && (
                 <LatestStageRunCard
-                  projectId={project.id}
+                  project={project}
                   kind={kind}
                   run={featuredRun}
                   progressInfo={rowOf(featuredRun).progressInfo}

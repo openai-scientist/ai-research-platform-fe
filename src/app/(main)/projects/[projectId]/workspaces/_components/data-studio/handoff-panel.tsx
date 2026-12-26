@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
+import { Check } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +16,7 @@ import { useMembersQuery } from "@/hooks/use-members-query";
 import { workspaceLinksApi } from "@/lib/api/services/hsw";
 
 import { focusTargetId, HANDOFF_STATE, HANDOFF_TONE_CLASS, handoffView, shownLink } from "./handoff-link";
+import { handoffTurns } from "./handoff-next";
 import {
   HANDOFF_TARGETS,
   type HandoffSourceKind,
@@ -57,6 +59,37 @@ export function HandoffActionBar({
         {children}
       </div>
     </div>
+  );
+}
+
+/** The three turns of a request, so each side sees what comes after its own. */
+function Turns({ state }: { state: string }) {
+  const turns = handoffTurns(state);
+  if (!turns) return null;
+  return (
+    <ol aria-label="How far this handoff is" className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+      {turns.map((turn, i) => (
+        <li
+          key={turn.label}
+          aria-current={turn.now ? "step" : undefined}
+          className={cn(
+            "flex items-center gap-1.5",
+            turn.done ? "text-foreground" : "text-muted-foreground",
+            turn.now && "font-medium text-amber-800 dark:text-amber-300",
+          )}
+        >
+          {i > 0 && <span aria-hidden className="h-px w-4 bg-border" />}
+          {turn.done ? (
+            <Check className="size-3.5 text-emerald-700 dark:text-emerald-400" aria-label="Done" />
+          ) : (
+            <span aria-hidden className="tabular-nums">
+              {i + 1}.
+            </span>
+          )}
+          {turn.label}
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -245,6 +278,7 @@ export function HandoffPanel({
       )}
 
       <div className="flex flex-col gap-1">
+        <Turns state={view.state} />
         <Badge variant="outline" className={cn("h-5 self-start px-1.5 text-[10.5px]", HANDOFF_TONE_CLASS[state.tone])}>
           {state.label}
         </Badge>

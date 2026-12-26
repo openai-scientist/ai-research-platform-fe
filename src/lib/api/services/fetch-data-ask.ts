@@ -23,6 +23,8 @@ export type SchemaColumnType = "integer" | "number" | "boolean" | "datetime" | "
 export interface SchemaColumn {
   name: string;
   type: SchemaColumnType | string | null;
+  /** Empty cells recorded at the publication; null when not known. */
+  missing?: number | null;
 }
 
 export interface SchemaPreviewData {
@@ -30,6 +32,8 @@ export interface SchemaPreviewData {
   columns: SchemaColumn[];
   rows: number;
   column_count: number;
+  /** Rows open and kept aside in a version published here, counted on that version. */
+  split?: { exploration: number; confirmation: number } | null;
 }
 
 export interface DeclareOutcomeData {

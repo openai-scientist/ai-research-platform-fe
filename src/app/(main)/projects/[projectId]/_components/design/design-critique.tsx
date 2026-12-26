@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { cn } from "cn";
 import { CircleCheck, CircleDashed, ScanSearch, Send, ShieldCheck, Sparkles, Undo2 } from "lucide-react";
@@ -45,6 +45,13 @@ const TONE = {
 } as const;
 
 const itemAnchor = (id: string) => `review-${id.replace(/[^\w-]/g, "-")}`;
+
+/** Whether a text names a number, as that number and not as part of another: 1 is not named by 10 or 0.1. */
+export function namesNumber(text: string, value: number | null | undefined): boolean {
+  if (value === null || value === undefined) return true;
+  const digits = String(value).replace(".", "\\.");
+  return new RegExp(`(?<![\\d.])${digits}(?!\\d|\\.\\d)`).test(text);
+}
 
 function goTo(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -214,19 +221,13 @@ function ItemCard({
   );
 }
 
-function criticLine(
-  ran: boolean,
-  independent: boolean | undefined,
-  model: string | null | undefined,
-  reading = false,
-  failed = false,
-): string {
+function criticLine(ran: boolean, independent: boolean | undefined, reading = false, failed = false): string {
   if (!ran && reading) return "The critic is reading the plan. This screen updates by itself.";
   if (!ran && failed)
     return "The last critique did not finish, so nothing was recorded. Run it again. If the AI service was busy, wait a few minutes first.";
   if (!ran)
     return "Not run on this version yet. It reads the plan alone, never the assistant's reasoning or your chat.";
-  if (independent) return `Model ${model}, another family than the assistant.`;
+  if (independent) return "Read by a different AI model than the assistant, so it does not check its own work.";
   return "No independent model on this server: the plan carries that limit.";
 }
 
@@ -267,6 +268,7 @@ export function CritiqueStep({
   onStatement,
   onSubmit,
   onAsk,
+  onAskStatement,
   onRestore,
   onVerify,
   verifying,
@@ -285,6 +287,8 @@ export function CritiqueStep({
   onSubmit: () => void;
   /** Ask the assistant about one item: it explains it and drafts an answer the researcher uses or not. */
   onAsk?: (item: CritiqueItem) => void;
+  /** Ask the assistant for a draft of the statement; it answers in its own panel. */
+  onAskStatement?: () => void;
   /** Put back what the approved question asked; absent when no decision of the plan can. */
   onRestore?: () => void;
   /** Ask the critic to check the items marked fixed against the plan as it is now. */
@@ -293,7 +297,15 @@ export function CritiqueStep({
 }) {
   const critique = design.protocol?.critique;
   const ran = design.critique.runs > 0;
-  const [statement, setStatement] = useState(design.statement ?? "");
+  const saved = design.statement ?? "";
+  const [statement, setStatement] = useState(saved);
+  // a draft the assistant wrote shows as it arrives, never over what is being typed
+  const shown = useRef(saved);
+  useEffect(() => {
+    const before = shown.current;
+    shown.current = saved;
+    setStatement((text) => (text === before || !text.trim() ? saved : text));
+  }, [saved]);
   // what holds up the submission first, then what is still open
   const rank = (i: CritiqueItem) => (isRequired(i) ? 0 : 2) + (isSettled(i) ? 1 : 0);
   const items = (critique?.items ?? []).filter((i) => i.verdict !== "pass").sort((a, b) => rank(a) - rank(b));
@@ -308,8 +320,11 @@ export function CritiqueStep({
   const sesoi = design.decisions?.sesoi;
   const lower = statement.toLowerCase();
   const namesMetric = Boolean(metric && lower.includes(words(metric).toLowerCase()));
-  const namesSesoi = sesoi === null || sesoi === undefined ? true : lower.includes(String(sesoi));
+  const namesSesoi = namesNumber(statement, sesoi);
   const ready = design.submit_blockers.length === 0;
+  // the plan may be sent, but what was written no longer says what the plan decides by
+  const statementOff = ready && Boolean(design.statement) && !namesNumber(design.statement ?? "", sesoi);
+  const earlier = !ran && items.some((i) => i.source === "critic");
 
   return (
     <div className="flex flex-col gap-6">
@@ -320,7 +335,7 @@ export function CritiqueStep({
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="font-medium">Independent critic</span>
           <span className="text-muted-foreground text-sm">
-            {criticLine(ran, critique?.independent, critique?.model, critiquing, critiqueFailed)}
+            {criticLine(ran, critique?.independent, critiquing, critiqueFailed)}
           </span>
           {read.characters != null && (
             <span className="font-mono text-muted-foreground text-xs">read the plan only, nothing else</span>
@@ -347,8 +362,14 @@ export function CritiqueStep({
 
       {items.length > 0 && (
         <section className="flex flex-col gap-3">
+          {earlier && (
+            <p className="rounded-xl bg-amber-500/[0.08] px-4 py-3 text-sm ring-1 ring-amber-500/30">
+              The plan changed after this review, so the critic's points below are about the earlier version.
+              {editable && !critiquing && " Run the critique again to have this version read."}
+            </p>
+          )}
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="font-medium">What the review found</h3>
+            <h3 className="font-medium">{earlier ? "What the earlier review found" : "What the review found"}</h3>
             <span className="text-muted-foreground text-sm">
               {counts.required
                 ? `${counts.requiredAnswered} of ${counts.required} required points answered`
@@ -415,7 +436,8 @@ export function CritiqueStep({
         <div className="flex flex-col gap-0.5">
           <h3 className="font-medium">Your commitment</h3>
           <p className="text-muted-foreground text-sm">
-            Written before any result. It goes into the plan word for word, and your committee reads it.
+            Written before any result. It goes into the plan word for word, and the Project Manager reads it before
+            locking the plan.
           </p>
         </div>
         <Textarea
@@ -433,11 +455,17 @@ export function CritiqueStep({
           {sesoi !== null && sesoi !== undefined && (
             <Check ok={namesSesoi} label={`Names the smallest difference (${sesoi})`} />
           )}
+          {editable && onAskStatement && (
+            <Button variant="ghost" size="sm" className={cn("ml-auto", TONE.ask)} onClick={onAskStatement}>
+              <Sparkles data-icon="inline-start" />
+              Ask the assistant to draft it
+            </Button>
+          )}
           {editable && (
             <Button
               variant="outline"
               size="sm"
-              className="ml-auto"
+              className={cn(!onAskStatement && "ml-auto")}
               disabled={saving || statement.trim() === (design.statement ?? "") || !statement.trim()}
               onClick={() => onStatement(statement.trim())}
             >
@@ -447,9 +475,28 @@ export function CritiqueStep({
         </div>
       </section>
 
-      <section className={cn("flex flex-col gap-3 rounded-xl p-4", ready ? "bg-emerald-500/8" : "bg-muted/50")}>
-        <h3 className="font-medium">{ready ? "Ready for the Project Manager" : "Before you submit"}</h3>
-        {ready ? (
+      <section
+        className={cn(
+          "flex flex-col gap-3 rounded-xl p-4",
+          ready ? "bg-emerald-500/8" : "bg-muted/50",
+          statementOff && "bg-amber-500/[0.08]",
+        )}
+      >
+        <h3 className="font-medium">
+          {ready && !statementOff ? "Ready for the Project Manager" : "Before you submit"}
+        </h3>
+        {statementOff ? (
+          <div className="flex items-start gap-2 text-sm">
+            <CircleDashed className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+            <span className="min-w-0 flex-1">
+              Your statement does not name the smallest difference that matters ({sesoi}). Read it again: it should say
+              what this version of the plan decides by.
+            </span>
+            <Button size="sm" variant="outline" className="shrink-0" onClick={() => goTo("commitment")}>
+              Go to it
+            </Button>
+          </div>
+        ) : ready ? (
           <p className="text-muted-foreground text-sm">Nothing is left. The Project Manager approves and locks it.</p>
         ) : (
           <Blockers design={design} items={items} />

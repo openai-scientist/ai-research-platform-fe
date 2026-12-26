@@ -327,7 +327,8 @@ export function HandoffScene({
 
   const reviewSummary = studioSummary?.review ?? null;
   const published =
-    reviewSummary?.publication.published ?? progress.phases?.find((p) => p.key === "handoff")?.published === true;
+    controller.hasPublished ||
+    (reviewSummary?.publication.published ?? progress.phases?.find((p) => p.key === "handoff")?.published === true);
 
   const workingRevision = useDswWorkingRevisionQuery({
     projectId,
@@ -381,6 +382,7 @@ export function HandoffScene({
 
   const sealCountsFromApi = useSealCounts(projectId, workspaceId, controller.sealed ? datasetInfo?.versionId : null);
   const holdoutSplit = useMemo(() => {
+    if (controller.publishedSplit) return controller.publishedSplit;
     if (sealCountsFromApi && sealCountsFromApi.exploration + sealCountsFromApi.confirmation > 0) {
       const sum = sealCountsFromApi.exploration + sealCountsFromApi.confirmation;
       return {
@@ -408,6 +410,7 @@ export function HandoffScene({
     }
     return null;
   }, [
+    controller.publishedSplit,
     sealCountsFromApi,
     controller.sealed,
     controller.exploratoryOnly,

@@ -23,6 +23,12 @@ const list = (names: readonly string[]) =>
 const few = (names: readonly string[]) =>
   names.length > 5 ? `${names.slice(0, 4).join(", ")} and ${names.length - 4} more` : list(names);
 
+/** The first statement of a limitation written at length: the rest stands under Limitations. */
+function shortly(text: string): string {
+  const [first] = text.replace(/\s*\([^()]{40,}\)/g, "").split(/[.;]\s+(?=\S)/);
+  return first.trim().replace(/[.;]$/, "");
+}
+
 /** The two things a reader wants first: what this data is good for, and what would make a result from it wrong. */
 export function handoffSummary(input: HandoffSummaryInput): { can: string[]; careful: string[] } {
   const { level, split, totalRows, outcome, inputs, linked, rules, notPassed, limitations } = input;
@@ -67,8 +73,8 @@ export function handoffSummary(input: HandoffSummaryInput): { can: string[]; car
   if (limitations.length > 0) {
     careful.push(
       limitations.length === 1
-        ? `One limitation was recorded: ${limitations[0]}.`
-        : `${limitations.length} limitations were recorded, among them: ${limitations[0]}.`,
+        ? `One limitation was recorded: ${shortly(limitations[0])}.`
+        : `${limitations.length} limitations were recorded, among them: ${shortly(limitations[0])}.`,
     );
   }
   return { can, careful };

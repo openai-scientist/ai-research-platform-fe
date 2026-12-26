@@ -189,7 +189,7 @@ export function activityRows(items: readonly TimelineItem[], labelOf: (tool: Too
     }
 
     if (item.kind === "decision_note") {
-      const text = item.detail ? `${item.title}: ${item.detail}` : item.title;
+      const text = item.detail ? `${item.title.replace(/\.$/, "")}: ${item.detail}` : item.title;
       const move = rows.findLast((row) => row.move);
       const summary = /^Summary of (?:\d+ )?(.+?)(?: — |: )([\s\S]+)$/.exec(text);
       if (summary) {

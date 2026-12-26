@@ -39,6 +39,7 @@ import {
 import { ApiError } from "@/types/api";
 
 import { AgentAvatar } from "../../../../_components/run-studio/run-bits";
+import { objectionCount } from "../../data-studio/handoff-brief";
 import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../../data-studio/sheet/result-story";
 import { HandoffSummary } from "../../data-studio/sheet/scenes/handoff-summary";
@@ -1275,7 +1276,9 @@ export function HandoffScene({
       summary: critiqueObjections.length > 0 ? `${critiqueAnswered}/${critiqueObjections.length} answered` : "Not run",
       content: (
         <>
-          {critiqueObjections.length > 0 ? `${critiqueAnswered}/${critiqueObjections.length} answered` : "Not run"}
+          {critiqueObjections.length > 0
+            ? objectionCount(critiqueObjections.map((o) => ({ outcome: o.resolution?.outcome }))).text
+            : "Not run"}
           {critiqueStale ? (
             <span className="ml-1.5 font-medium text-amber-800 dark:text-amber-300">
               ·{" "}
@@ -1285,7 +1288,7 @@ export function HandoffScene({
                   ? "Before the last changes"
                   : "Review out of date"}
             </span>
-          ) : critiqueState ? (
+          ) : critiqueState && critiqueObjections.length === 0 ? (
             <span> · {humanizeHswKey(critiqueState)}</span>
           ) : null}
         </>

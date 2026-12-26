@@ -64,8 +64,10 @@ export function trailOf(found: Studies | null | undefined, kind: WorkspaceKind, 
   };
 }
 
-/** The newest run of the stage after `kind`, made from the run the trail is read for. */
+const ENDED_EARLY = new Set(["stopped", "abandoned", "failed"]);
+
+/** The newest run of the stage after `kind` that still leads on: one that ended early leads nowhere. */
 export function nextRunOf(trail: Trail | null, kind: WorkspaceKind): StudyRun | null {
   const next = TRAIL_STAGES[TRAIL_STAGES.indexOf(kind) + 1];
-  return trail?.stops.find((stop) => stop.kind === next)?.runs[0] ?? null;
+  return trail?.stops.find((stop) => stop.kind === next)?.runs.find((run) => !ENDED_EARLY.has(run.status)) ?? null;
 }

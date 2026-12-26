@@ -23,7 +23,7 @@ type StageState = "done" | "needs" | "pm" | "open" | "working" | "upcoming";
 /** The stages of a design from its step states and its status, as this viewer should read them. */
 export function stagesOf(
   design: DesignListItem,
-  { canEdit, canManage, closed }: Viewer,
+  { canEdit, canManage, closed, handOn, canHandOn }: Viewer,
 ): { number: string; label: string; state: StageState }[] {
   const mine = canEdit && !closed && (design.status === "draft" || design.status === "rejected");
   const of = (from: number, to: number): StageState => {
@@ -34,7 +34,8 @@ export function stagesOf(
     return "upcoming";
   };
   let lock: StageState = "upcoming";
-  if (design.status === "committed" || design.status === "approved") lock = "done";
+  if (handOn === "due") lock = canHandOn ? "needs" : "open";
+  else if (design.status === "committed" || design.status === "approved") lock = "done";
   else if (design.status === "proposed") {
     if (closed) lock = "open";
     else lock = canManage ? "needs" : "pm";

@@ -38,10 +38,11 @@ import { ApiError } from "@/types/api";
 
 import { RunStarter } from "../../../_components/run-starter";
 import { RunTrail } from "../../../_components/run-trail/run-trail";
-import { useNextStage } from "../../../_components/run-trail/use-trail";
 import { exploreUrl } from "../../../explore/_components/explore-url";
 import { EndRunButton } from "../end-run-dialog";
+import { useNextHandoff } from "../next-handoff";
 import { StudioLayout } from "../studio-layout";
+import { useEndedRun } from "../use-ended-run";
 import { useStudioLoading } from "../use-studio-loading";
 import { askScreen, questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./add-data-dialog";
@@ -260,6 +261,8 @@ export function DataStudio({
   publishedVersionId = null,
   runPlan,
   runStartedBy,
+  runFinishedBy,
+  runReason,
   researchGoal,
   goalReview,
   historyHref,
@@ -286,6 +289,9 @@ export function DataStudio({
   publishedVersionId?: string | null;
   runPlan?: RunDetail["plan"];
   runStartedBy?: RunDetail["started_by"];
+  runFinishedBy?: RunDetail["finished_by"];
+  /** Why the run was ended early. */
+  runReason?: RunDetail["reason"];
   researchGoal?: string | null;
   goalReview?: RunDetail["goal_review"];
   /** The workspace's run history, where the run bar's back link goes. */
@@ -298,7 +304,7 @@ export function DataStudio({
 }) {
   const getDataRunId = useDataRunScope();
   const projectId = project.id;
-  const nextStage = useNextStage(project, "data", runId);
+  const nextStage = useNextHandoff(project, "data", { id: runId, workspaceId: workspace.id, title: runTitle });
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
 
@@ -472,9 +478,10 @@ export function DataStudio({
     !isChecking &&
     !completed &&
     agent.timeline.hasAgentActivity;
+  const endedRun = useEndedRun(projectId, { status: serverRunStatus, finished_by: runFinishedBy, reason: runReason });
   const dswPauseExplanation = useMemo(
-    () => (showDswPausedBanner ? derivePauseExplanation(agent.timeline) : null),
-    [agent.timeline, showDswPausedBanner],
+    () => endedRun ?? (showDswPausedBanner ? derivePauseExplanation(agent.timeline) : null),
+    [agent.timeline, endedRun, showDswPausedBanner],
   );
 
   // Automatically finalize the Data run once all 9 steps reach done (covers both UI publish and agent-driven publish).
@@ -1300,7 +1307,7 @@ export function DataStudio({
             busyAgentAction={agent.busyAction}
             submittingCallId={agent.submittingCallId}
             allPhasesDone={allPhasesDone}
-            runResult={dataRunResult(sheetController.studioSummary, sheetController.recordedLinks, nextStage)}
+            runResult={dataRunResult(sheetController.studioSummary, sheetController.recordedLinks, nextStage.next)}
             hasAgentActivity={agent.timeline.hasAgentActivity}
             actionHost={actionHost}
             activeDecision={railDecision}
@@ -1472,6 +1479,7 @@ export function DataStudio({
           />
         </main>
       </StudioLayout>
+      {nextStage.dialog}
       <AddDataDialog
         project={project}
         workspaceId={workspace.id}

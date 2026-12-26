@@ -17,30 +17,28 @@ const data = (open: number, blocked: string[]) =>
     },
   }) as unknown as StudioSummary;
 
-const go = { href: "/h", label: "Go to Hypothesis", made: false };
+const go = { href: "/h", label: "Go to Hypothesis", text: "Go on." };
 
 describe("dataRunResult", () => {
   it("marks what is still open as something to be careful with", () => {
     const got = dataRunResult(data(3, ["unit_known"]), null, go);
     expect(got?.title).toBe("This data can test a hypothesis");
     expect(got?.points).toEqual([
-      { text: "6 of 9 findings are settled, 3 left open.", careful: true },
+      { text: "6 of 9 findings of the first checks are settled, 3 left open.", careful: true },
       { text: "It is not known what one row stands for, so one case may be on several rows.", careful: true },
     ]);
     expect(got?.next).toMatchObject({ href: "/h", label: "Go to Hypothesis" });
   });
 
   it("leads to the run that was already made from it", () => {
-    const made = { href: "/h/runs/1", label: "Open Hypothesis #001", made: true };
-    expect(dataRunResult(data(0, []), null, made)?.next).toEqual({
-      href: "/h/runs/1",
-      label: "Open Hypothesis #001",
-      text: "A hypothesis run already works on this data.",
-    });
+    const made = { href: "/h/runs/1", label: "Open Hypothesis #001", text: "A run already works on this data." };
+    expect(dataRunResult(data(0, []), null, made)?.next).toEqual(made);
   });
 
   it("has nothing to warn about when all is settled", () => {
-    expect(dataRunResult(data(0, []), null, go)?.points).toEqual([{ text: "All 9 findings are settled." }]);
+    expect(dataRunResult(data(0, []), null, go)?.points).toEqual([
+      { text: "All 9 findings of the first checks are settled." },
+    ]);
     expect(dataRunResult(null, null, go)).toBeNull();
   });
 });
@@ -58,7 +56,10 @@ describe("hypothesisRunResult", () => {
     } as unknown as HswStudioSummary;
     expect(hypothesisRunResult(summary, go)?.points).toEqual([
       { text: "H1 can be tested, against H2 as the other explanation." },
-      { text: "1 of 2 objections of the reviewer are settled, 1 is not.", careful: true },
+      {
+        text: "1 of 3 objections of the reviewer settled by a fix, 1 answered without a fix, 1 not answered.",
+        careful: true,
+      },
       { text: "The reviewer has not read the last changes.", careful: true },
     ]);
   });

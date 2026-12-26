@@ -11,7 +11,9 @@ import { fetchResearch } from "@/lib/api/services/fetch-research";
 import type { WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import { stageRunUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
 
-import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
+import { isOpenLink } from "../../workspaces/_components/data-studio/handoff-link";
+import { handoffNext } from "../../workspaces/_components/data-studio/handoff-next";
+import { useHandoffViewer, useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
 import { useRunRights } from "../../workspaces/_components/use-can-write";
 import { nextRunOf, trailOf } from "./trail-model";
 
@@ -32,37 +34,71 @@ export function useTrail(projectId: string, kind: WorkspaceKind, runId: string) 
 }
 
 const NEXT = {
-  data: { kind: "question", name: "Hypothesis", start: "Start a hypothesis run" },
-  question: { kind: "design", name: "Design", start: "Start a design run" },
+  data: {
+    kind: "question",
+    name: "Hypothesis",
+    start: "Start a hypothesis run",
+    about: "Turn what this data shows into a question and hypotheses you can test.",
+    works: "A hypothesis run already works on this data.",
+  },
+  question: {
+    kind: "design",
+    name: "Design",
+    start: "Start a design run",
+    about: "Choose how to test the hypothesis on the rows kept aside.",
+    works: "A design run already plans how to test it.",
+  },
 } as const;
 
 export interface NextStage {
   href: string;
   label: string;
+  /** One sentence over the button. */
+  text: string;
+  /** The run has to be handed on first: the button opens its handoff instead of the address. */
+  handoff?: { waiting: boolean };
   /** A run of the next stage already works on what this one handed on. */
   made: boolean;
 }
 
-/** Where a finished run leads: the run made from it, a new run with it already chosen, or the stage. */
+/** Where a finished run leads: the run made from it, a new run with it already chosen, its handoff, or the stage. */
 export function useNextStage(project: ProjectItem, kind: keyof typeof NEXT, runId: string): NextStage {
   const next = NEXT[kind];
   const { canStart } = useRunRights(project);
   const { trail } = useTrail(project.id, kind, runId);
   const links = useProjectLinks(project.id);
+  const viewer = useHandoffViewer(project.id);
   const run = nextRunOf(trail, kind);
   if (run) {
     return {
       href: stageRunUrl(project, run),
       label: `Open ${next.name} #${String(run.number).padStart(3, "0")}`,
+      text: next.works,
       made: true,
     };
   }
   const stage = stageUrl(project, next.kind);
   // a new run can only start from what was handed on and accepted
-  const accepted = links.data?.data.some(
-    (link) => link.status === "accepted" && link.source?.run_id === runId && link.target?.kind === next.kind,
-  );
-  return canStart && accepted
-    ? { href: withStageQuery(stage, { new: "1", from: runId }), label: next.start, made: false }
-    : { href: stage, label: `Go to ${next.name}`, made: false };
+  const sent = links.data?.data.filter((link) => link.source?.run_id === runId && link.target?.kind === next.kind);
+  const accepted = sent?.some((link) => link.status === "accepted");
+  if (canStart && accepted) {
+    return {
+      href: withStageQuery(stage, { new: "1", from: runId }),
+      label: next.start,
+      text: next.about,
+      made: false,
+    };
+  }
+  const handoff =
+    sent && !accepted && !viewer.isPending ? handoffNext(sent.find(isOpenLink) ?? sent[0], viewer, next.name) : null;
+  if (handoff) {
+    return {
+      href: stage,
+      label: handoff.label,
+      text: handoff.text,
+      handoff: { waiting: handoff.waiting },
+      made: false,
+    };
+  }
+  return { href: stage, label: `Go to ${next.name}`, text: next.about, made: false };
 }

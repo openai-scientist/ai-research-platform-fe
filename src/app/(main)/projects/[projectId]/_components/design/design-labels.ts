@@ -119,6 +119,12 @@ export function words(code: string | null | undefined): string {
   return WORDS[code] ?? code.replaceAll("_", " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 
+/** The method a plan rests on: the fullest model it compares, not the constant guess the others are set against. */
+export function planMethod(matrix: readonly { model: string; role: string }[], otherwise = ""): string {
+  const main = matrix.findLast((c) => c.role === "compared" || c.role === "estimate") ?? matrix[0];
+  return words(main?.model.replace(/^registered:|^estimate:/, "") ?? otherwise);
+}
+
 const DECISIONS: Record<string, string> = {
   level: "What you aim for",
   outcome: "The outcome",

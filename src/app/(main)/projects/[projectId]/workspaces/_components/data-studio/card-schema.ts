@@ -1,4 +1,13 @@
 import type { StepItem, VersionSchema } from "@/lib/api/services/dsw";
+
+/** The split of a published version with the share it leaves open, or null when none is kept aside. */
+export function publishedSplitOf(schema: { split?: VersionSchema["split"] } | null | undefined) {
+  const split = schema?.split;
+  if (!split) return null;
+  const { exploration, confirmation } = split;
+  return { exploration, confirmation, explorePct: Math.round((exploration / (exploration + confirmation)) * 100) };
+}
+
 import type { StageRun } from "@/lib/api/services/stage-runs";
 
 /** The dataset version a run published last, or null while it has published none. */

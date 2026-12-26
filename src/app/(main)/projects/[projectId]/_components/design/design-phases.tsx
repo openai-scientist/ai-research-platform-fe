@@ -448,7 +448,7 @@ export function ReviewHead({ protocol }: { protocol: Protocol }) {
       counts={[
         { label: "Items checked", value: items.length },
         { label: "From the critic", value: critic },
-        { label: "Still to fix", value: toFix, tone: toFix ? "text-amber-700 dark:text-amber-300" : undefined },
+        { label: "Required, open", value: toFix, tone: toFix ? "text-amber-700 dark:text-amber-300" : undefined },
         { label: "Optional, open", value: points.optional - points.optionalAnswered },
       ]}
     />

@@ -1271,19 +1271,24 @@ export function WorkspaceTimeline({
                   ) : runTerminalStatus === "stopped" ? (
                     <div
                       role="status"
-                      className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/40 px-3.5 py-2.5 text-muted-foreground text-xs"
+                      className="flex flex-col gap-1 rounded-xl border border-border/80 bg-muted/40 px-3.5 py-2.5 text-muted-foreground text-xs"
                     >
-                      <span className="flex items-center gap-1.5 font-medium text-foreground">
-                        <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/65" aria-hidden="true" />
-                        Run stopped
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setRailTab("activity")}
-                        className="cursor-pointer text-[11px] underline-offset-4 hover:text-foreground hover:underline"
-                      >
-                        Activity
-                      </button>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+                          <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/65" aria-hidden="true" />
+                          <span className="truncate">{pauseExplanation?.title ?? "Run ended"}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setRailTab("activity")}
+                          className="shrink-0 cursor-pointer text-[11px] underline-offset-4 hover:text-foreground hover:underline"
+                        >
+                          Activity
+                        </button>
+                      </div>
+                      {pauseExplanation && (
+                        <p className="leading-relaxed [overflow-wrap:anywhere]">{pauseExplanation.reason}</p>
+                      )}
                     </div>
                   ) : shownResult ? (
                     <RunResultPanel
@@ -1328,44 +1333,48 @@ export function WorkspaceTimeline({
                       </span>
                     </button>
                   )}
-                  {pauseExplanation && !isWorking && !hasOpenDockDecision && !allPhasesDone && (
-                    <div
-                      role="status"
-                      className={cn(
-                        "flex flex-col gap-1.5 rounded-xl border px-3 py-2.5 text-xs",
-                        pauseExplanation.tone === "error"
-                          ? "border-rose-500/35 bg-rose-500/[0.06] dark:border-rose-400/35"
-                          : pauseExplanation.tone === "warning"
-                            ? "border-amber-500/35 bg-amber-500/[0.06] dark:border-amber-400/35"
-                            : "border-border/80 bg-muted/35",
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="flex min-w-0 items-center gap-1.5 font-semibold text-foreground">
-                          <span
-                            className={cn(
-                              "size-1.5 shrink-0 rounded-full",
-                              pauseExplanation.tone === "error"
-                                ? "bg-rose-500"
-                                : pauseExplanation.tone === "warning"
-                                  ? "bg-amber-500"
-                                  : "bg-muted-foreground/65",
-                            )}
-                            aria-hidden="true"
-                          />
-                          <span className="truncate">{pauseExplanation.title}</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setRailTab("activity")}
-                          className="shrink-0 cursor-pointer text-[11px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                        >
-                          Activity
-                        </button>
+                  {pauseExplanation &&
+                    runTerminalStatus !== "stopped" &&
+                    !isWorking &&
+                    !hasOpenDockDecision &&
+                    !allPhasesDone && (
+                      <div
+                        role="status"
+                        className={cn(
+                          "flex flex-col gap-1.5 rounded-xl border px-3 py-2.5 text-xs",
+                          pauseExplanation.tone === "error"
+                            ? "border-rose-500/35 bg-rose-500/[0.06] dark:border-rose-400/35"
+                            : pauseExplanation.tone === "warning"
+                              ? "border-amber-500/35 bg-amber-500/[0.06] dark:border-amber-400/35"
+                              : "border-border/80 bg-muted/35",
+                        )}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="flex min-w-0 items-center gap-1.5 font-semibold text-foreground">
+                            <span
+                              className={cn(
+                                "size-1.5 shrink-0 rounded-full",
+                                pauseExplanation.tone === "error"
+                                  ? "bg-rose-500"
+                                  : pauseExplanation.tone === "warning"
+                                    ? "bg-amber-500"
+                                    : "bg-muted-foreground/65",
+                              )}
+                              aria-hidden="true"
+                            />
+                            <span className="truncate">{pauseExplanation.title}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setRailTab("activity")}
+                            className="shrink-0 cursor-pointer text-[11px] text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                          >
+                            Activity
+                          </button>
+                        </div>
+                        <p className="text-[11.5px] text-muted-foreground leading-relaxed">{pauseExplanation.reason}</p>
                       </div>
-                      <p className="text-[11.5px] text-muted-foreground leading-relaxed">{pauseExplanation.reason}</p>
-                    </div>
-                  )}
+                    )}
                   {streamStatus === "reconnecting" && (
                     <span
                       role="status"

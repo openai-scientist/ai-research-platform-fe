@@ -54,17 +54,21 @@ import { workspacesUrl, workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { SettingsGroup, SettingsHeading, SettingsRow, useUnsavedWarning } from "../../../_components/settings-panel";
+import { DecisionSummary } from "../decision-summary";
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
-import { publishedVersionOf } from "./card-schema";
-import { HANDOFF_STATE, HANDOFF_TONE_CLASS, runHandoffState } from "./handoff-link";
+import { publishedSplitOf, publishedVersionOf } from "./card-schema";
+import { dataBrief } from "./handoff-brief";
+import { focusTargetId, HANDOFF_STATE, HANDOFF_TONE_CLASS, linkForTarget, runHandoffState } from "./handoff-link";
+import { handoffVerb } from "./handoff-next";
 import { HandoffActionBar, HandoffPanel } from "./handoff-panel";
 import { LoadingHandoffDialog } from "./loading-handoff-dialog";
 import { currentHandoffForVersion, deriveReadinessView } from "./readiness-model";
 import { setupFor } from "./run-adapter";
 import { deriveHoldoutSplit, outputOf } from "./run-history-view";
+import { readinessGap } from "./sheet/readiness-names";
 import { SplitBasis } from "./split-basis";
 import { dswTone } from "./studio-tone";
-import { useHandoffTargets, useProjectLinks } from "./use-handoffs";
+import { useHandoffTargets, useHandoffViewer, useProjectLinks } from "./use-handoffs";
 import type { useWorkspaceDataset } from "./use-workspace-dataset";
 import { viewLimitations } from "./workflow/phase-7-verify/verify-model";
 import { partitionConstraints } from "./workflow/phase-8-handoff/handoff-helpers";
@@ -224,6 +228,16 @@ export function HandoffsView({
   const base = workspacesUrl(projectRefOf(projectId));
   const links = useProjectLinks(projectId);
   const { targets } = useHandoffTargets(projectId, "data");
+  const person = useHandoffViewer(projectId);
+  const verbOf = (id: string) => {
+    const all = links.data?.data ?? [];
+    const target = focusTargetId(
+      all,
+      id,
+      targets.map((item) => item.id),
+    );
+    return handoffVerb(linkForTarget(all, id, target), { ...person, canWrite: person.canWrite && canWrite });
+  };
   const handoffState = (id: string) =>
     runHandoffState(
       links.data?.data ?? [],
@@ -356,6 +370,7 @@ export function HandoffsView({
                 const isSelected = selectedId === entry.id;
                 const status = HANDOFF_STATE[state];
                 const isPending = status.tone === "waiting";
+                const verb = verbOf(entry.id);
                 return (
                   <TableRow
                     key={entry.id}
@@ -386,7 +401,7 @@ export function HandoffsView({
                             <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
                               {entry.columns !== null
                                 ? `${formatCount(entry.rows)} × ${entry.columns}`
-                                : `${formatCount(entry.rows)} rows`}
+                                : `from ${formatCount(entry.rows)} rows`}
                             </span>
                           </>
                         )}
@@ -420,11 +435,11 @@ export function HandoffsView({
                       <Button
                         type="button"
                         size="xs"
-                        variant={canWrite && isPending ? "default" : "outline"}
+                        variant={verb.acts ? "default" : "outline"}
                         className="h-7 gap-1 whitespace-nowrap"
                         onClick={() => onSelect(entry.id)}
                       >
-                        {canWrite && isPending ? "Review" : "Inspect"}
+                        {verb.label}
                         <ArrowRight data-icon="inline-end" className="size-3" />
                       </Button>
                     </TableCell>
@@ -579,7 +594,9 @@ export function HandoffDetailDialog({
 
   const counts = useSealCounts(projectId, runWorkspaceId, targetVersionId);
   // the split was drawn on the rows as they came in, not on the cleaned ones
-  const split = deriveHoldoutSplit(summary.rows ?? selectedEntry?.rows ?? null, counts, summary.runs);
+  // the run's own input is what the split was drawn on; the summary may already count the cleaned rows
+  const publishedSplit = publishedSplitOf(schemaQuery.data);
+  const split = publishedSplit ?? deriveHoldoutSplit(selectedEntry?.rows ?? summary.rows ?? null, counts, summary.runs);
 
   const liveProgress = progressQuery.data ?? selectedEntry?.legacyRun?.progress;
   const handoffDoc = currentHandoffForVersion(handoffQuery.data, liveProgress?.clean_version);
@@ -674,6 +691,8 @@ export function HandoffDetailDialog({
     const out: { key: string; title: string; tag: string }[] = [];
     const seen = new Set<string>();
     for (const lim of previewQuery.data?.limitations ?? []) {
+      // a published run replaced the data it read itself, so this says nothing about the package
+      if (lim.code === "parent_superseded" && selectedEntry?.publishedVersionId) continue;
       const text = (lim.text || lim.code).trim();
       if (!text || seen.has(text)) continue;
       seen.add(text);
@@ -691,7 +710,7 @@ export function HandoffDetailDialog({
       out.push({ key: `ver:${lim.key}`, title: sentenceStart(text), tag: "Limitation" });
     }
     return out;
-  }, [handoffDoc?.verification?.limitations, previewQuery.data?.limitations]);
+  }, [handoffDoc?.verification?.limitations, previewQuery.data?.limitations, selectedEntry?.publishedVersionId]);
 
   if (!selectedEntry) {
     return null;
@@ -729,6 +748,20 @@ export function HandoffDetailDialog({
     blueprintColumns.find((c) => c.role === "target") ??
     blueprintColumns[0] ??
     null;
+  const brief = dataBrief({
+    name: `${datasetName}${cleanNum !== null ? `, clean version ${cleanNum}` : ""}`,
+    rows: totalRows,
+    rowsBefore: selectedEntry.runId ? selectedEntry.rows : null,
+    columns: totalCols,
+    outcome: outcomeName,
+    noFinalCheck: noHoldout || !summary.sealed,
+    keptAside: split && !noHoldout ? split.confirmation : null,
+    keptIsClean: publishedSplit !== null,
+    missing: (schemaQuery.data?.columns ?? []).flatMap((c) => (c.missing ? [{ name: c.name, cells: c.missing }] : [])),
+    blocked: forbiddenColumns,
+    gaps: allConditions.filter((c) => !c.holds).map((c) => readinessGap(c.name)),
+    limitations: combinedLimitations.map((lim) => lim.title),
+  });
   const visibleLimitations = showAllLimitations ? combinedLimitations : combinedLimitations.slice(0, 4);
   const candidateQuestions = handoffDoc?.candidate_questions ?? [];
   const datasheetLink = (
@@ -819,6 +852,8 @@ export function HandoffDetailDialog({
 
         {/* 2. Scrollable Datasheet Body */}
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
+          <DecisionSummary brief={brief} decided={status.tone === "done"} />
+
           {/* 2. Verified Clean Strip + Expandable Readiness Criteria */}
           <div className="flex flex-col gap-2 rounded-xl border border-border/80 bg-background/80 p-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -830,10 +865,12 @@ export function HandoffDetailDialog({
                       : "font-medium text-teal-800 dark:text-teal-300"
                   }
                 >
-                  {verification?.clean === false ? "Usable, with checks still open" : "Verified clean"}
+                  {verification?.clean === false ? "Usable, with checks still open" : "Checked and clean"}
                 </span>
                 <span className="min-w-0 text-muted-foreground">
-                  {verification?.clean === false ? plainVerification(verificationDetail) : verificationDetail}
+                  {verification?.clean === false
+                    ? plainVerification(verificationDetail)
+                    : "The cleaned data passed every check."}
                 </span>
               </div>
               {allConditions.length > 0 && (

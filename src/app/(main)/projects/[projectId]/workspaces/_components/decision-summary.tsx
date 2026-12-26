@@ -1,0 +1,82 @@
+import type { ReactNode } from "react";
+
+import { cn } from "cn";
+import { Check, ShieldCheck, TriangleAlert } from "lucide-react";
+
+export interface DecisionBrief {
+  /** What is handed over or fixed by saying yes. */
+  approves: string;
+  /** What was done or holds, each as one line. */
+  facts: string[];
+  /** What could make the result wrong or weak, worst first. */
+  weak: string[];
+  /** What happens after the yes, and whether it can be taken back. */
+  after: string;
+}
+
+/** What a Project Manager reads before saying yes: what it is, what is weak in it, and what follows. */
+export function DecisionSummary({
+  brief,
+  decided = false,
+  className,
+  children,
+}: {
+  brief: DecisionBrief;
+  /** The yes was given: what follows it is no longer news. */
+  decided?: boolean;
+  className?: string;
+  /** Shown under the summary's own lines, over what follows. */
+  children?: ReactNode;
+}) {
+  return (
+    <section
+      aria-label="Before you decide"
+      className={cn("flex flex-col gap-3 rounded-xl border border-border/80 bg-card p-3.5 text-[13px]", className)}
+    >
+      <div className="flex flex-col gap-1">
+        <h3 className="text-muted-foreground text-xs">What this hands over</h3>
+        <p className="font-medium text-foreground leading-snug [overflow-wrap:anywhere]">{brief.approves}</p>
+      </div>
+      {brief.facts.length > 0 && (
+        <Lines
+          lines={brief.facts}
+          icon={<Check className="mt-0.5 size-3.5 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />}
+        />
+      )}
+      {brief.weak.length > 0 ? (
+        <div className="flex flex-col gap-1.5 rounded-lg bg-amber-500/10 p-2.5">
+          <h3 className="font-medium text-amber-900 text-xs dark:text-amber-200">Weak points to weigh</h3>
+          <Lines
+            lines={brief.weak}
+            icon={<TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />}
+          />
+        </div>
+      ) : (
+        <p className="flex items-start gap-2 text-foreground/90">
+          <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
+          No weak point was recorded.
+        </p>
+      )}
+      {children}
+      {!decided && (
+        <p className="border-t pt-2.5 text-muted-foreground text-xs leading-relaxed">
+          <span className="font-medium text-foreground/85">Once approved: </span>
+          {brief.after}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Lines({ lines, icon }: { lines: readonly string[]; icon: ReactNode }) {
+  return (
+    <ul className="flex flex-col gap-1.5">
+      {lines.map((line) => (
+        <li key={line} className="flex items-start gap-2 text-foreground/90 leading-snug">
+          {icon}
+          <span className="min-w-0 [overflow-wrap:anywhere]">{line}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}

@@ -27,6 +27,14 @@ describe("notification content", () => {
 
   it.each([
     ["approved", "Your handoff request in Study was approved."],
+    [
+      "approved. Accept it so Hypothesis can use it",
+      "Your handoff request in Study was approved. Accept it so Hypothesis can use it.",
+    ],
+    [
+      "approved: Looks fine. Accept it so Design can use it",
+      "Your handoff request in Study was approved: Looks fine. Accept it so Design can use it.",
+    ],
     ["changes requested: Add limits", "Your handoff request in Study was sent back for changes: Add limits"],
     ["rejected: Wrong data: again", "Your handoff request in Study was rejected: Wrong data: again"],
     [null, "Your handoff request in Study has a decision."],

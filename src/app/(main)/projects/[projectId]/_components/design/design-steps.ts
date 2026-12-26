@@ -12,7 +12,48 @@ export type Viewer = {
   closed: boolean;
   /** The critic is reading the plan now, or its last reading did not finish. */
   critic?: CriticState;
+  /** Whose design it is, when this person may change it but it does not wait for them. */
+  owner?: string | null;
+  /** The Project Manager returned the plan and nothing was changed since. */
+  returned?: boolean;
+  /** Where a locked plan of a run stands on its way to Execution; absent for a plan made outside any run. */
+  handOn?: HandOn;
+  /** This person may hand a locked plan on. */
+  canHandOn?: boolean;
 };
+
+/** due: still to be handed on; handed: it was; missed: its run was finished without it. */
+export type HandOn = "due" | "handed" | "missed" | null;
+
+/** Handing on finishes the run, so a locked plan in an open run is still to be handed on. */
+export function handOnState(
+  design: { id: string; status: Design["status"]; version: number | undefined },
+  runOpen: boolean | undefined,
+  handed: readonly { members: readonly { designId: string; version: number }[] }[],
+): HandOn {
+  if (design.status !== "committed" || runOpen === undefined) return null;
+  if (runOpen) return "due";
+  const went = handed.some((h) => h.members.some((m) => m.designId === design.id && m.version === design.version));
+  return went ? "handed" : "missed";
+}
+
+/** What the researcher did to a plan: a returned one that has one of these after the return is being worked on. */
+const WORK = [
+  "design.decided",
+  "design.deviation",
+  "design.statement",
+  "design.refreshed",
+  "design.run_function",
+  "design.critique_answered",
+];
+
+/** Whether the plan was returned and nobody changed it since. */
+export function untouchedReturn(status: Design["status"], records: readonly StudyRecordItem[], designId: string) {
+  if (status !== "rejected") return false;
+  const own = records.filter((r) => r.object_id === designId);
+  const at = own.findLast((r) => r.kind === "object.rejected");
+  return Boolean(at) && !own.some((r) => WORK.includes(r.kind) && r.seq > (at?.seq ?? 0));
+}
 
 export type CriticState = "working" | "failed" | null;
 
@@ -37,7 +78,12 @@ export function criticState(records: readonly StudyRecordItem[], designId: strin
 export type Turn = "done" | "working" | "yours" | "pm" | "open" | "waiting";
 
 /** Where a step stands, as this viewer should read it: a turn is named only for someone who can take it. */
-export function stepTurn(design: Design, view: DesignView, { canEdit, canManage, closed, critic }: Viewer): Turn {
+export function stepTurn(design: Design, view: DesignView, viewer: Viewer): Turn {
+  const { canEdit, canManage, closed, critic, owner, handOn, canHandOn } = viewer;
+  if (view === "approve" && handOn === "due") return canHandOn ? "yours" : "open";
+  if (view === "approve" && handOn === "missed") return "open";
+  // the plan itself has to change first, whatever its steps say
+  if (view === "draft" && viewer.returned && !closed) return canEdit && !owner ? "yours" : "open";
   const state = stepState(design, view);
   if (state === "done" || state === "waiting") return state;
   if (closed) return "open";
@@ -46,7 +92,7 @@ export function stepTurn(design: Design, view: DesignView, { canEdit, canManage,
   // while the critic reads, the person has nothing to do
   if (critic === "working") return "open";
   if (waitsFor === "pm") return canManage ? "yours" : "pm";
-  return waitsFor === "you" && canEdit ? "yours" : "open";
+  return waitsFor === "you" && canEdit && !owner ? "yours" : "open";
 }
 
 const STATUS_OF: Record<Turn, StudioStep["status"]> = {
@@ -65,6 +111,12 @@ export function designSteps(design: Design, viewer: Viewer): StudioStep<DesignVi
       if (locked(design, step.key))
         return { ...base, status: "not_started", note: "Locked until the step before is done", disabled: true };
       const turn = stepTurn(design, step.key, viewer);
+      if (step.key === "approve" && (viewer.handOn === "due" || viewer.handOn === "missed"))
+        return {
+          ...base,
+          status: STATUS_OF[turn],
+          note: viewer.handOn === "due" ? "Locked, not handed on yet" : "Locked, never handed on",
+        };
       // a locked plan takes no more work: a step left out on the way does not count against it
       if (design.status === "committed" && !viewer.canEdit && turn !== "done")
         return { ...base, status: "not_applicable", note: "Skipped" };
@@ -79,21 +131,41 @@ export function designSteps(design: Design, viewer: Viewer): StudioStep<DesignVi
 
 /** Whether the design waits for a decision of this viewer. */
 export function decisionWaits(design: Design, viewer: Viewer): boolean {
-  if (design.status === "committed" && !viewer.canEdit) return false;
+  if (design.status === "committed" && !viewer.canEdit)
+    return viewer.handOn === "due" && Boolean(viewer.canHandOn) && !viewer.closed;
   return designSteps(design, viewer).some((step) => step.status === "needs_you");
 }
 
-/** The step to go to from the panel, and the words over it. A locked design has none. */
-export function nextStop(design: Design, viewer: Viewer): { view: DesignView; lead: string; pm: boolean } | null {
-  if (design.status === "committed") return null;
+/** The step to go to from the panel, and the words over it; `title` names the act where the step's name does not. */
+export function nextStop(
+  design: Design,
+  viewer: Viewer,
+): { view: DesignView; lead: string; pm: boolean; title?: string } | null {
+  if (design.status === "committed") {
+    if (viewer.handOn !== "due" || viewer.canEdit) return null;
+    const lead = viewer.canHandOn ? "Next for you" : "Next step";
+    return { view: "approve", lead, pm: false, title: "Hand on to Execution" };
+  }
   if (viewer.critic === "working") return { view: "review", lead: "The critic is reading the plan", pm: false };
   if (viewer.critic === "failed" && !viewer.closed)
     return { view: "review", lead: "The critique did not finish: run it again", pm: false };
+  if (viewer.returned && !viewer.closed) {
+    const title = "Fix what the Project Manager returned";
+    if (viewer.canEdit && !viewer.owner) return { view: "draft", lead: "Next for you", pm: false, title };
+    return { view: "draft", lead: waiting(viewer), pm: false, title };
+  }
   const view = design.status === "proposed" ? "approve" : firstOpen(design);
   const turn = stepTurn(design, view, viewer);
   if (turn === "pm") return { view, lead: "Waiting for", pm: true };
   let lead = "Next step";
   if (turn === "yours") lead = "Next for you";
   else if (viewer.closed) lead = "Not done";
+  else if (viewer.owner && turn === "open") lead = waiting(viewer);
   return { view, lead, pm: false };
+}
+
+/** Whom an open step waits for, read by someone it does not wait for first. */
+function waiting({ owner, canEdit }: Viewer): string {
+  if (!owner) return "Next step";
+  return `Waiting for ${owner}${canEdit ? " or you" : ""}`;
 }

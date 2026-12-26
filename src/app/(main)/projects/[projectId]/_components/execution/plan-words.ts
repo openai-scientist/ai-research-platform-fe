@@ -50,7 +50,7 @@ export function besideTheHypothesis(design: ExecutionDesign): boolean {
 }
 
 /** Why the test may miss what it looks for; empty when the plan found it strong enough. */
-export function weakness(design: ExecutionDesign): string[] {
+export function weakness(design: Pick<ExecutionDesign, "diagnosis" | "sample_size">): string[] {
   const said: string[] = [];
   const { diagnosis, sample_size: size } = design;
   if (diagnosis?.adequate === false)

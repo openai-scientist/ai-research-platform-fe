@@ -12,6 +12,7 @@ import type { Design, HandedExperiment, Protocol, StudyRecordItem } from "@/lib/
 import { fetchDesign } from "@/lib/api/services/fetch-design";
 
 import { critiqueCounts, hypothesisBadge, words } from "./design-labels";
+import type { HandOn } from "./design-steps";
 
 /* Stage 5 as the researcher watches it: the plan submitted, checked, decided by the Project Manager, locked and
    handed on; what Execution receives is shown as Execution will read it. Stage 6 opens on how the plan covers what
@@ -125,20 +126,23 @@ export function LockStream({
   design,
   records,
   canManage,
-  approving,
-  onApprove,
-  onReturn,
+  handOn,
+  canHandOn,
+  onDecide,
   onReview,
+  onHandOn,
 }: {
   projectId: string;
   workspaceId: string;
   design: Design;
   records: StudyRecordItem[];
   canManage: boolean;
-  approving: boolean;
-  onApprove(): void;
-  onReturn(): void;
+  handOn: HandOn;
+  canHandOn: boolean;
+  /** Opens the sheet on which the Project Manager decides. */
+  onDecide(): void;
   onReview(): void;
+  onHandOn(): void;
 }) {
   const still = useReducedMotion();
   const mine = records.filter((r) => r.object_id === design.id);
@@ -166,6 +170,17 @@ export function LockStream({
   const answeredLine = unanswered
     ? `every required critique point answered and the statement signed. ${unanswered} optional ${unanswered === 1 ? "point was" : "points were"} left unanswered.`
     : "every critique point answered and the statement signed.";
+  let handLine = "Handed on once the plan is locked.";
+  let handState: State = "waiting";
+  if (locked && handOn === "due") {
+    handLine = "Not handed on yet: Execution cannot run this plan until it is. This is how it will read it.";
+    handState = "now";
+  } else if (locked && handOn === "missed") {
+    handLine = "The run was finished without handing this plan on, so Execution cannot run it.";
+  } else if (locked) {
+    handLine = "One program per hypothesis, as Execution will read it.";
+    handState = "done";
+  }
   const steps: { key: string; icon: ReactNode; title: string; line: string; state: State; body?: ReactNode }[] = [
     {
       key: "submit",
@@ -200,16 +215,9 @@ export function LockStream({
       state: decideState,
       body:
         status === "proposed" && canManage ? (
-          <div className="flex flex-wrap gap-2 rounded-xl bg-amber-500/[0.07] p-3 ring-1 ring-amber-500/40">
-            <span className="w-full font-medium text-amber-900 text-sm dark:text-amber-200">Your decision</span>
-            <Button disabled={approving} onClick={onApprove}>
-              <Lock data-icon="inline-start" />
-              Approve and lock
-            </Button>
-            <Button variant="outline" onClick={onReturn}>
-              Return with a reason
-            </Button>
-          </div>
+          <Button size="sm" className="self-start" onClick={onDecide}>
+            Review decision
+          </Button>
         ) : undefined,
     },
     {
@@ -225,9 +233,18 @@ export function LockStream({
       key: "handoff",
       icon: <ShieldCheck className="size-3.5" aria-hidden />,
       title: "Execution receives the plan",
-      line: locked ? "One program per hypothesis, as Execution will read it." : "Handed on once the plan is locked.",
-      state: locked ? "done" : "waiting",
-      body: locked ? <HandedOn projectId={projectId} workspaceId={workspaceId} design={design} /> : undefined,
+      line: handLine,
+      state: handState,
+      body: locked ? (
+        <>
+          {handOn === "due" && canHandOn && (
+            <Button size="sm" className="self-start" onClick={onHandOn}>
+              Hand on to Execution
+            </Button>
+          )}
+          <HandedOn projectId={projectId} workspaceId={workspaceId} design={design} />
+        </>
+      ) : undefined,
     },
   ];
   return (

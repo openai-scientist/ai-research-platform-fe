@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+
+import { handoffNext, handoffTurns, handoffVerb } from "./handoff-next";
+
+const researcher = { userId: "r", canManage: false, canWrite: true, otherManagers: true };
+const manager = { userId: "m", canManage: true, canWrite: true, otherManagers: false };
+const reader = { userId: "x", canManage: false, canWrite: false, otherManagers: true };
+const link = (status: string, by = "r") => ({ status, requested_by: by }) as never;
+
+describe("handoffNext", () => {
+  it("names the next button for the person who sent it", () => {
+    const label = (status?: string) => handoffNext(status ? link(status) : undefined, researcher, "Design")?.label;
+    expect(label()).toBe("Hand on to Design");
+    expect(label("changes_requested")).toBe("Change and send again");
+    expect(label("approved")).toBe("Accept the handoff");
+    expect(label("rejected")).toBe("Request handoff again");
+    expect(label("accepted")).toBeUndefined();
+  });
+
+  it("only shows where it stands while someone else decides", () => {
+    expect(handoffNext(link("submitted"), researcher, "Design")?.waiting).toBe(true);
+    expect(handoffNext(link("approved"), manager, "Design")?.waiting).toBe(true);
+    expect(handoffNext(undefined, reader, "Design")).toBeNull();
+  });
+
+  it("asks the Project Manager to approve", () => {
+    expect(handoffNext(link("submitted"), manager, "Design")).toMatchObject({
+      label: "Review and approve",
+      waiting: false,
+    });
+  });
+});
+
+describe("handoffVerb", () => {
+  it("says what pressing the row's button is for", () => {
+    expect(handoffVerb(link("submitted"), manager)).toEqual({ label: "Approve", acts: true });
+    expect(handoffVerb(link("submitted"), researcher)).toEqual({ label: "View", acts: false });
+    expect(handoffVerb(link("accepted"), researcher)).toEqual({ label: "View", acts: false });
+    expect(handoffVerb(undefined, researcher).label).toBe("Request");
+  });
+});
+
+describe("handoffTurns", () => {
+  it("marks whose turn is next", () => {
+    expect(handoffTurns("approved")?.map((t) => [t.done, t.now])).toEqual([
+      [true, false],
+      [true, false],
+      [false, true],
+    ]);
+    expect(handoffTurns("rejected")).toBeNull();
+  });
+});

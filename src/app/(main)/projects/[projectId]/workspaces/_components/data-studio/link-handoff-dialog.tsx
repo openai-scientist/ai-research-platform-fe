@@ -3,6 +3,7 @@
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
 
+import { HandedDesigns } from "../../../_components/design/handed-designs";
 import { HandoffPanel } from "./handoff-panel";
 import type { HandoffSourceKind } from "./use-handoffs";
 
@@ -13,6 +14,7 @@ export function LinkHandoffDialog({
   sourceKind,
   label,
   canWrite,
+  items,
   onClose,
 }: {
   projectId: string;
@@ -21,17 +23,20 @@ export function LinkHandoffDialog({
   /** The source run, as the person knows it. */
   label: string;
   canWrite: boolean;
+  /** What a new request names, when the last one was turned down. */
+  items?: Array<{ object_id: string; version: number }>;
   onClose: () => void;
 }) {
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Handoff from {label}</DialogTitle>
           <DialogDescription className="wrap-break-word">
             {link.message?.trim() ? link.message : "No message was written."}
           </DialogDescription>
         </DialogHeader>
+        {sourceKind === "design" && <HandedDesigns projectId={projectId} link={link} />}
         {/* a request can only be made from a finished run */}
         <HandoffPanel
           key={link.id}
@@ -43,6 +48,7 @@ export function LinkHandoffDialog({
           label={label}
           canWrite={canWrite}
           linkId={link.id}
+          items={items}
           onClose={onClose}
         />
       </DialogContent>

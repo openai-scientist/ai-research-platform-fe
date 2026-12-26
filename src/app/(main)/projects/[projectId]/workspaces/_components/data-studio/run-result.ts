@@ -1,7 +1,7 @@
 import type { StudioSummary } from "@/lib/api/services/dsw";
 import type { HswStudioSummary } from "@/lib/api/services/hsw/studio-summary";
 
-import { objectionReply } from "../question-studio/plain-copy";
+import { objectionCount } from "./handoff-brief";
 import { type OutcomeEvidence, outcomeHeadline } from "./sheet/finding-summary";
 import { readinessGap } from "./sheet/readiness-names";
 
@@ -9,11 +9,17 @@ import { readinessGap } from "./sheet/readiness-names";
 export interface RunResult {
   title: string;
   points: { text: string; careful?: boolean }[];
-  next: { label: string; text: string; href: string };
+  next: Next;
 }
 
-/** Where the run leads: `made` when a run of the next stage already works on it. */
-type Next = { href: string; label: string; made: boolean };
+/** Where the run leads. With `onOpen` the button opens something here instead of going to `href`. */
+interface Next {
+  href: string;
+  label: string;
+  text: string;
+  onOpen?: () => void;
+  handoff?: { waiting: boolean };
+}
 
 export function dataRunResult(
   summary: StudioSummary | null | undefined,
@@ -27,8 +33,14 @@ export function dataRunResult(
   if (links) points.push({ text: `${outcomeHeadline(links)}.` });
   if (total === 0) points.push({ text: "The checks found no problem in the data." });
   else if (open === 0)
-    points.push({ text: `${total === 1 ? "The one finding is" : `All ${total} findings are`} settled.` });
-  else points.push({ text: `${classified} of ${total} findings are settled, ${open} left open.`, careful: true });
+    points.push({
+      text: `${total === 1 ? "The one finding" : `All ${total} findings`} of the first checks ${total === 1 ? "is" : "are"} settled.`,
+    });
+  else
+    points.push({
+      text: `${classified} of ${total} findings of the first checks are settled, ${open} left open.`,
+      careful: true,
+    });
   for (const check of readiness.assessed ? readiness.tiers.flatMap((tier) => tier.checks) : []) {
     if (check.status === "blocked") points.push({ text: `${readinessGap(check.name)}.`, careful: true });
   }
@@ -41,13 +53,7 @@ export function dataRunResult(
           ? "This data is ready for analysis"
           : "This data is ready to explore",
     points,
-    next: {
-      label: next.label,
-      text: next.made
-        ? "A hypothesis run already works on this data."
-        : "Turn what this data shows into a question and hypotheses you can test.",
-      href: next.href,
-    },
+    next,
   };
 }
 
@@ -64,20 +70,9 @@ export function hypothesisRunResult(summary: HswStudioSummary | null | undefined
       text: `${main.join(" and ")} can be tested${rivals.length > 0 ? `, against ${rivals.join(" and ")} as the other explanation` : ""}.`,
     });
   }
-  const answered = critique.objections.filter((item) => item.resolution?.outcome);
-  const settled = answered.filter((item) => objectionReply(item.resolution?.outcome ?? "").settled).length;
-  if (answered.length > 0) {
-    points.push(
-      settled === answered.length
-        ? {
-            text: `${settled === 1 ? "The one objection" : `All ${settled} objections`} of the reviewer ${settled === 1 ? "is" : "are"} settled.`,
-          }
-        : {
-            text: `${settled} of ${answered.length} objections of the reviewer are settled, ${answered.length - settled} ${answered.length - settled === 1 ? "is" : "are"} not.`,
-            careful: true,
-          },
-    );
-  }
+  const review = objectionCount(critique.objections.map((item) => ({ outcome: item.resolution?.outcome })));
+  if (review.total > 0)
+    points.push(review.settled === review.total ? { text: review.text } : { text: review.text, careful: true });
   if (critique.state?.toLowerCase() === "stale") {
     points.push({ text: "The reviewer has not read the last changes.", careful: true });
   }
@@ -87,12 +82,6 @@ export function hypothesisRunResult(summary: HswStudioSummary | null | undefined
         ? "The hypothesis is ready for its test design"
         : "The hypotheses are ready for their test design",
     points,
-    next: {
-      label: next.label,
-      text: next.made
-        ? "A design run already plans how to test it."
-        : "Choose how to test the hypothesis on the rows kept aside.",
-      href: next.href,
-    },
+    next,
   };
 }

@@ -39,7 +39,6 @@ import { RunStarter } from "../../../_components/run-starter";
 import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
 import { RunTrail } from "../../../_components/run-trail/run-trail";
-import { useNextStage } from "../../../_components/run-trail/use-trail";
 import { affectTheme } from "../data-studio/affect-theme";
 import { DataStudioSkeleton } from "../data-studio/data-studio";
 import { RunBar } from "../data-studio/run-bar";
@@ -49,9 +48,11 @@ import { StudioComposer, useNowComposerMode } from "../data-studio/studio-compos
 import { derivePauseExplanation, type TimelineItem } from "../data-studio/timeline-reducer";
 import { useOpenDecisions, WorkspaceTimeline } from "../data-studio/workspace-timeline";
 import { EndRunButton } from "../end-run-dialog";
+import { useNextHandoff } from "../next-handoff";
 import { StudioLayout } from "../studio-layout";
 import { type StudioStep, StudioStepPage, StudioSteps } from "../studio-steps";
 import { useRunRights } from "../use-can-write";
+import { useEndedRun } from "../use-ended-run";
 import { useStudioLoading } from "../use-studio-loading";
 import { askScreen, questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
 import { adaptHswGate } from "./hsw-gate-adapter";
@@ -179,7 +180,11 @@ export function QuestionStudio({
   const openRun = run;
   const isRunWritable = canWrite && currentRun.status === "running";
 
-  const nextStage = useNextStage(project, "question", currentRun.id);
+  const nextStage = useNextHandoff(project, "question", {
+    id: currentRun.id,
+    workspaceId: workspace.id,
+    title: workspace.name,
+  });
   const phasesQuery = useHswPhases(project.id, workspace.id, currentRun.id);
   const progressQuery = useHswProgress(project.id, workspace.id, currentRun.id);
   const studioSummaryQuery = useHswStudioSummary(project.id, workspace.id, currentRun.id);
@@ -457,17 +462,19 @@ export function QuestionStudio({
   const showPausedBanner =
     currentRun.status === "running" && !turnRunning && !hasWaiting && doneCount < 7 && agent.timeline.hasAgentActivity;
   const critiqueBlockers = studioSummaryQuery.data?.review?.critique?.blockers;
+  const endedRun = useEndedRun(project.id, currentRun);
   const pauseExplanation = useMemo(
     () =>
-      showPausedBanner
+      endedRun ??
+      (showPausedBanner
         ? derivePauseExplanation(agent.timeline, {
             // each blocker is an open review finding; the banner names it by its text
             blockers: (critiqueBlockers ?? []).flatMap((blocker) =>
               typeof blocker.text === "string" ? [blocker.text] : [],
             ),
           })
-        : null,
-    [agent.timeline, showPausedBanner, critiqueBlockers],
+        : null),
+    [agent.timeline, endedRun, showPausedBanner, critiqueBlockers],
   );
   // The review runs once per round; another round is the researcher's call, which the agent cannot
   // make for them. When the review went stale, the banner offers that round instead of "Continue".
@@ -504,6 +511,7 @@ export function QuestionStudio({
     lastPublicationDeclined(agent.timeline.items);
   const rerunReview = critiqueStale || (critiqueFailed && !roundsSpent);
   const bannerExplanation = useMemo(() => {
+    if (endedRun) return endedRun;
     if (pauseExplanation && critiqueFailed && !roundsSpent) {
       return {
         ...pauseExplanation,
@@ -538,6 +546,7 @@ export function QuestionStudio({
     critiqueFailed,
     critiqueRounds?.max,
     critiqueStale,
+    endedRun,
     pauseExplanation,
     publicationDeclined,
     roundsSpent,
@@ -903,7 +912,7 @@ export function QuestionStudio({
                   locks: [],
                   pending: Number(Boolean(openAsk)) + openApprovals.length,
                 }}
-                runResult={hypothesisRunResult(studioSummaryQuery.data, nextStage)}
+                runResult={hypothesisRunResult(studioSummaryQuery.data, nextStage.next)}
                 completedCopy="All seven hypothesis phases are complete. Review the handoff brief for Experiment Design."
                 readyCopy={{
                   title: "Workspace ready for the Hypothesis agent",
@@ -1285,6 +1294,7 @@ export function QuestionStudio({
             </main>
           )}
         </StudioLayout>
+        {nextStage.dialog}
       </TooltipProvider>
     </WorkspaceAskContext.Provider>
   );

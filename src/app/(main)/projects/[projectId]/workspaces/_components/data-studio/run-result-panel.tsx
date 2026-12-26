@@ -53,12 +53,25 @@ export function RunResultPanel({
           <p className="text-[11px] text-muted-foreground">Next step</p>
           <p className="mt-0.5 text-foreground text-xs leading-relaxed">{result.next.text}</p>
         </div>
-        <Button asChild size="sm" className="w-full justify-between">
-          <Link href={result.next.href}>
+        {result.next.onOpen ? (
+          <Button
+            type="button"
+            size="sm"
+            variant={result.next.handoff?.waiting ? "outline" : "default"}
+            className="w-full justify-between"
+            onClick={result.next.onOpen}
+          >
             {result.next.label}
             <ArrowRight data-icon="inline-end" />
-          </Link>
-        </Button>
+          </Button>
+        ) : (
+          <Button asChild size="sm" className="w-full justify-between">
+            <Link href={result.next.href}>
+              {result.next.label}
+              <ArrowRight data-icon="inline-end" />
+            </Link>
+          </Button>
+        )}
       </section>
 
       <Button

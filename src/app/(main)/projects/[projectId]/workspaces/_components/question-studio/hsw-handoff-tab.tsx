@@ -21,6 +21,7 @@ import {
   type QuestionProgressResponse,
 } from "@/lib/api/services/hsw";
 
+import { objectionCount } from "../data-studio/handoff-brief";
 import {
   AgentSpotlightBadge,
   type LiveAgentChoreography,
@@ -422,8 +423,6 @@ export function HswHandoffTab({
     const critiqueObj = activeCritique;
     const objections = critiqueObj?.objections ?? [];
     const resolvedCount = objections.filter((o) => Boolean(o.answer?.outcome)).length;
-    const fixedCount = objections.filter((o) => o.answer?.outcome?.toLowerCase() === "fixed").length;
-    const limitationCount = objections.filter((o) => o.answer?.outcome?.toLowerCase() === "limitation").length;
     const metChecks = checks.filter((c) => c.met);
     const pendingChecks = checks.filter((c) => !c.met);
     const orderedChecks = [...pendingChecks, ...metChecks];
@@ -433,13 +432,6 @@ export function HswHandoffTab({
     const ringCircumference = 2 * Math.PI * 16;
     const ringRatio = checks.length > 0 ? metChecks.length / checks.length : 0;
     const ringDash = Math.round(ringCircumference * ringRatio);
-
-    const summaryBreakdown = [
-      fixedCount > 0 ? `${fixedCount} fixed` : null,
-      limitationCount > 0 ? `${limitationCount} limitation` : null,
-    ]
-      .filter(Boolean)
-      .join(", ");
 
     return (
       <article className="@container flex w-full min-w-0 flex-col gap-6">
@@ -488,7 +480,7 @@ export function HswHandoffTab({
               </div>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {objections.length > 0
-                  ? `${resolvedCount}/${objections.length} review objections resolved${summaryBreakdown ? ` (${summaryBreakdown})` : ""}.`
+                  ? objectionCount(objections.map((o) => ({ outcome: o.answer?.outcome }))).text
                   : "No objections raised yet."}
                 {isStale ? " Workspace changed since last critique." : ""}
               </p>
@@ -518,7 +510,7 @@ export function HswHandoffTab({
               <div className="flex flex-wrap items-center gap-2.5">
                 <h3 className="font-heading text-sm font-semibold text-foreground">Review threads</h3>
                 <span className="font-mono text-xs text-muted-foreground tabular-nums">
-                  {resolvedCount}/{objections.length} resolved
+                  {resolvedCount}/{objections.length} answered
                 </span>
 
                 {objections.length > 0 && (
@@ -527,7 +519,7 @@ export function HswHandoffTab({
                       [
                         { id: "all", label: "All", count: objections.length },
                         { id: "open", label: "Open", count: objections.length - resolvedCount },
-                        { id: "resolved", label: "Resolved", count: resolvedCount },
+                        { id: "resolved", label: "Answered", count: resolvedCount },
                       ] as const
                     ).map((tab) => (
                       <button
@@ -1193,7 +1185,7 @@ export function HswHandoffTab({
                   <dd className="flex items-center gap-2 font-mono text-xs tabular-nums">
                     <span className="font-medium text-foreground">
                       {(handoff?.critique?.objections ?? []).filter((o) => Boolean(o.answer?.outcome)).length}/
-                      {(handoff?.critique?.objections ?? []).length} resolved
+                      {(handoff?.critique?.objections ?? []).length} answered
                     </span>
                     <button
                       type="button"

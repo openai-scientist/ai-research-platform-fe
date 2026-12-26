@@ -607,7 +607,8 @@ export interface Design {
   problems: Problem[];
   submit_blockers: Problem[];
   limits: string[];
-  stale: { question: boolean; data: boolean };
+  /** `movable`: the plan can move to the newer version of its data. */
+  stale: { question: boolean; data: boolean; movable?: boolean };
   sealed_held_by: string | null;
   run_function: { by: "platform" | "user" | "agent"; sha256: string | null };
   dry_run: { running: boolean; attempts: number; budget: number };
