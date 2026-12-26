@@ -52,9 +52,11 @@ describe("the address of a study", () => {
   });
 
   it("names the hypothesis run, and the test when it is not the first one", () => {
-    expect(studyUrl(project, twice)).toBe("/projects/sleep/report/6");
-    expect(studyUrl(project, twice, twice.lines[0])).toBe("/projects/sleep/report/6");
-    expect(studyUrl(project, twice, twice.lines[1])).toBe("/projects/sleep/report/6?result=execution-1");
+    expect(studyUrl(project, twice)).toBe("/projects/sleep/report/006");
+    expect(studyUrl(project, twice, twice.lines[0])).toBe("/projects/sleep/report/006");
+    expect(studyUrl(project, twice, twice.lines[1])).toBe("/projects/sleep/report/006?result=execution-001");
+    expect(findLine(twice, "execution-001")).toBe(twice.lines[1]);
+    // as older addresses wrote it
     expect(findLine(twice, "execution-1")).toBe(twice.lines[1]);
     expect(findLine(twice, "execution-9")).toBe(twice.lines[0]);
     expect(findLine(study(), null)).toBeNull();
@@ -65,6 +67,7 @@ describe("the address of a study", () => {
     const typed = study({ id: "design-id-1", hypothesis: null, lines: [line(run("design", 1))] });
     expect(studyUrl(project, old)).toBe("/projects/sleep/report/old");
     expect(studyUrl(project, typed)).toBe("/projects/sleep/report/design-id-1");
+    expect(findStudy([old, study(), typed], "006")?.id).toBe("question-id-6");
     expect(findStudy([old, study(), typed], "6")?.id).toBe("question-id-6");
     expect(findStudy([old, study()], "old")).toBe(old);
     expect(titleOf(typed)).toBe("design 1");

@@ -1,7 +1,7 @@
 import type { ExecutionContents, ExecutionState, HypothesisAnswer, Reading } from "@/lib/api/services/fetch-execution";
 import type { Study, StudyLine, StudyRun } from "@/lib/api/services/fetch-research";
 import type { WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
-import { type ProjectRef, projectUrl } from "@/lib/projects/project-url";
+import { type ProjectRef, projectUrl, runDigits } from "@/lib/projects/project-url";
 
 import { answerMeta, worthOf } from "../../_components/execution/evidence";
 import { type Comparison, comparisons, isDraft } from "../../_components/execution/execution-model";
@@ -19,29 +19,33 @@ export const titleOf = (study: Study) => study.question ?? rootOf(study)?.title 
 
 /** The number of its hypothesis run; its id where a number would not name one run. */
 export const studySegment = (study: Study) =>
-  study.hypothesis?.workspace.primary ? String(study.hypothesis.number) : study.id;
+  study.hypothesis?.workspace.primary ? runDigits(study.hypothesis.number) : study.id;
+
+/** "6" and "execution-2", as older addresses wrote them, with the zeros of today's. */
+const withZeros = (segment: string) =>
+  segment.replace(/^((?:execution|design)-)?(\d+)$/, (_, stage = "", digits) => `${stage}${runDigits(Number(digits))}`);
 
 export const findStudy = (studies: readonly Study[], segment: string) =>
-  studies.find((study) => studySegment(study) === segment || study.id === segment);
+  studies.find((study) => studySegment(study) === withZeros(segment) || study.id === segment);
 
 const tipOf = (line: StudyLine) => line.execution ?? line.design;
 
-/** "execution-2": the run a line ends with. */
+/** "execution-002": the run a line ends with. */
 export function lineSegment(line: StudyLine): string {
   const tip = tipOf(line);
-  return tip.workspace.primary ? `${line.execution ? "execution" : "design"}-${tip.number}` : tip.id;
+  return tip.workspace.primary ? `${line.execution ? "execution" : "design"}-${runDigits(tip.number)}` : tip.id;
 }
 
 /** The line an address names, else the one to read first. */
 export const findLine = (study: Study, segment: string | null): StudyLine | null =>
-  study.lines.find((line) => lineSegment(line) === segment) ?? study.lines[0] ?? null;
+  study.lines.find((line) => segment && lineSegment(line) === withZeros(segment)) ?? study.lines[0] ?? null;
 
 export function studyUrl(project: ProjectRef, study: Study, line?: StudyLine): string {
   const query = line && line !== study.lines[0] ? `?result=${encodeURIComponent(lineSegment(line))}` : "";
   return projectUrl(project, `/report/${encodeURIComponent(studySegment(study))}${query}`);
 }
 
-export const runNumber = (run: Pick<StudyRun, "number">) => `#${String(run.number).padStart(3, "0")}`;
+export const runNumber = (run: Pick<StudyRun, "number">) => `#${runDigits(run.number)}`;
 
 export function stageRunsOf(study: Study, line: StudyLine | null): Record<WorkspaceKind, StudyRun | null> {
   return {

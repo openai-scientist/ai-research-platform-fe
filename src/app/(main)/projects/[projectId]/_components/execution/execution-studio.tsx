@@ -24,7 +24,7 @@ import { DesignPanel, PanelBridge, type PanelControls } from "../design/design-f
 import type { Actor } from "../design/design-meta";
 import { RunStarter } from "../run-starter";
 import { PulseDot } from "../run-studio/run-bits";
-import { RunTrail, useReportHref } from "../run-trail/run-trail";
+import { useReportHref } from "../run-trail/use-trail";
 import { ExecutionAside } from "./execution-aside";
 import { ExecutionGate, useExecutionGate } from "./execution-gate";
 import {
@@ -197,7 +197,6 @@ export function ExecutionStudio({
             starter={run.started_by && <RunStarter projectId={project.id} starterId={run.started_by} />}
           />
         }
-        trail={<RunTrail project={project} kind="execution" runId={run.id} />}
         sidebar={
           <nav aria-label="Steps of the run" className="flex min-h-0 w-[15.5rem] flex-1 flex-col bg-sidebar">
             <div className="flex shrink-0 flex-col gap-1.5 border-border/70 border-b px-2 pt-2.5 pb-2.5">

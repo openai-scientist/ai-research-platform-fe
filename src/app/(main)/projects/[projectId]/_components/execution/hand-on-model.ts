@@ -31,6 +31,12 @@ export function handedRecords(records: readonly StudyRecordItem[]): Handed[] {
   return [...found.values()];
 }
 
+/** Whether every object the run handed on is among the records read so far. */
+export function allRead(run: { outputs?: unknown }, handed: readonly Handed[]): boolean {
+  const made = (run.outputs as { objects?: { id: string; kind: string }[] } | null | undefined)?.objects ?? [];
+  return made.every((o) => o.kind !== "design.handed" || handed.some((h) => h.objectId === o.id));
+}
+
 export interface RunDesign {
   id: string;
   title: string;

@@ -23,9 +23,9 @@ const getProjectRuns = cache(
     ).data,
 );
 
-/** The run a short address names; numbers are read in the stage's first Workspace only. */
+/** The run a short address names ("003", or "3" as it was once written); numbers are read in the stage's first Workspace only. */
 export async function findRunByNumber(projectId: string, kind: string, number: string) {
-  if (!/^[1-9]\d*$/.test(number)) return undefined;
+  if (!/^0*[1-9]\d*$/.test(number)) return undefined;
   const runs = await getProjectRuns(projectId);
   return runs.find((run) => run.workspace.kind === kind && run.workspace.primary && run.number === Number(number));
 }
@@ -47,7 +47,7 @@ export async function findStageWorkspaceId(projectId: string, kind: string) {
 }
 
 /** The query of the long address, less what the short one says by itself. */
-function keptQuery(search: SearchParams): string {
+export function keptQuery(search: SearchParams): string {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(search)) {
     if (key === "runId" || value === undefined) continue;

@@ -37,7 +37,6 @@ import { workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { RunStarter } from "../../../_components/run-starter";
-import { RunTrail } from "../../../_components/run-trail/run-trail";
 import { exploreUrl } from "../../../explore/_components/explore-url";
 import { EndRunButton } from "../end-run-dialog";
 import { useNextHandoff } from "../next-handoff";
@@ -1279,7 +1278,6 @@ export function DataStudio({
             }
           />
         }
-        trail={<RunTrail project={project} kind="data" runId={runId} />}
         aside={
           <WorkspaceTimeline
             currentStep={meta.title}

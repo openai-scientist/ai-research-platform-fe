@@ -22,19 +22,22 @@ export type Viewer = {
   canHandOn?: boolean;
 };
 
-/** due: still to be handed on; handed: it was; missed: its run was finished without it. */
-export type HandOn = "due" | "handed" | "missed" | null;
+/** due: still to be handed on; handed: it was; missed: its run was finished without it; reading: not known yet. */
+export type HandOn = "due" | "handed" | "missed" | "reading" | null;
 
 /** Handing on finishes the run, so a locked plan in an open run is still to be handed on. */
 export function handOnState(
   design: { id: string; status: Design["status"]; version: number | undefined },
   runOpen: boolean | undefined,
   handed: readonly { members: readonly { designId: string; version: number }[] }[],
+  /** All the run handed on is in `handed`: before that, a plan not in it may only not be read yet. */
+  complete = true,
 ): HandOn {
   if (design.status !== "committed" || runOpen === undefined) return null;
   if (runOpen) return "due";
   const went = handed.some((h) => h.members.some((m) => m.designId === design.id && m.version === design.version));
-  return went ? "handed" : "missed";
+  if (went) return "handed";
+  return complete ? "missed" : "reading";
 }
 
 /** What the researcher did to a plan: a returned one that has one of these after the return is being worked on. */
@@ -81,7 +84,7 @@ export type Turn = "done" | "working" | "yours" | "pm" | "open" | "waiting";
 export function stepTurn(design: Design, view: DesignView, viewer: Viewer): Turn {
   const { canEdit, canManage, closed, critic, owner, handOn, canHandOn } = viewer;
   if (view === "approve" && handOn === "due") return canHandOn ? "yours" : "open";
-  if (view === "approve" && handOn === "missed") return "open";
+  if (view === "approve" && (handOn === "missed" || handOn === "reading")) return "open";
   // the plan itself has to change first, whatever its steps say
   if (view === "draft" && viewer.returned && !closed) return canEdit && !owner ? "yours" : "open";
   const state = stepState(design, view);
@@ -104,6 +107,12 @@ const STATUS_OF: Record<Turn, StudioStep["status"]> = {
   waiting: "not_started",
 };
 
+const HAND_ON_NOTE = {
+  due: "Locked, not handed on yet",
+  missed: "Locked, never handed on",
+  reading: "Locked",
+} as const;
+
 export function designSteps(design: Design, viewer: Viewer): StudioStep<DesignView>[] {
   return STAGES.flatMap((stage) =>
     stage.steps.map((step) => {
@@ -111,11 +120,11 @@ export function designSteps(design: Design, viewer: Viewer): StudioStep<DesignVi
       if (locked(design, step.key))
         return { ...base, status: "not_started", note: "Locked until the step before is done", disabled: true };
       const turn = stepTurn(design, step.key, viewer);
-      if (step.key === "approve" && (viewer.handOn === "due" || viewer.handOn === "missed"))
+      if (step.key === "approve" && viewer.handOn && viewer.handOn !== "handed")
         return {
           ...base,
           status: STATUS_OF[turn],
-          note: viewer.handOn === "due" ? "Locked, not handed on yet" : "Locked, never handed on",
+          note: HAND_ON_NOTE[viewer.handOn],
         };
       // a locked plan takes no more work: a step left out on the way does not count against it
       if (design.status === "committed" && !viewer.canEdit && turn !== "done")

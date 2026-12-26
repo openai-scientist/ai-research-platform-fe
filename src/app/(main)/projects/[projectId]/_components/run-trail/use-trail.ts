@@ -9,8 +9,9 @@ import { studyKeys } from "@/lib/api/query-keys";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { fetchResearch } from "@/lib/api/services/fetch-research";
 import type { WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
-import { stageRunUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
+import { projectUrl, stageRunUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
 
+import { studyUrl } from "../../report/_components/study-model";
 import { isOpenLink } from "../../workspaces/_components/data-studio/handoff-link";
 import { handoffNext } from "../../workspaces/_components/data-studio/handoff-next";
 import { useHandoffViewer, useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
@@ -31,6 +32,13 @@ export function useTrail(projectId: string, kind: WorkspaceKind, runId: string) 
   const { data, isPending } = useStudies(projectId);
   const trail = useMemo(() => trailOf(data, kind, runId), [data, kind, runId]);
   return { trail, isPending };
+}
+
+/** The address of the report that tells of a run; null while there is none. */
+export function useReportHref(project: ProjectItem, kind: WorkspaceKind, runId: string): string | null {
+  const { trail } = useTrail(project.id, kind, runId);
+  if (trail?.report) return studyUrl(project, trail.report.study, trail.report.line ?? undefined);
+  return trail && trail.studyCount > 1 ? projectUrl(project, "/report") : null;
 }
 
 const NEXT = {

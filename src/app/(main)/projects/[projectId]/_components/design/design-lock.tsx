@@ -40,8 +40,9 @@ function Mark({ state }: { state: State }) {
   );
 }
 
+/** The time of a record with the space before it, or nothing while the record is not read yet. */
 function clock(at?: string) {
-  return at ? new Date(at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "";
+  return at ? ` ${new Date(at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}` : "";
 }
 
 /** How Execution will read one program, in words. */
@@ -163,7 +164,7 @@ export function LockStream({
     decideLine = "The Project Manager reads the plan as pages and approves it, or returns it with a reason.";
     decideState = "now";
   } else if (returned && status === "rejected") {
-    decideLine = `Returned ${clock(returned.created_at)}: ${String(returned.payload.reason ?? "")}`;
+    decideLine = `Returned${clock(returned.created_at)}: ${String(returned.payload.reason ?? "")}`;
   }
   const points = critiqueCounts(design.protocol?.critique?.items ?? []);
   const unanswered = points.optional - points.optionalAnswered;
@@ -177,6 +178,8 @@ export function LockStream({
     handState = "now";
   } else if (locked && handOn === "missed") {
     handLine = "The run was finished without handing this plan on, so Execution cannot run it.";
+  } else if (locked && handOn === "reading") {
+    handLine = "Reading whether this plan was handed on…";
   } else if (locked) {
     handLine = "One program per hypothesis, as Execution will read it.";
     handState = "done";
@@ -187,7 +190,7 @@ export function LockStream({
       icon: <Send className="size-3.5" aria-hidden />,
       title: "The researcher submits the plan",
       line: submitted
-        ? `Submitted ${clock(proposed?.created_at)}, with ${answeredLine}`
+        ? `Submitted${clock(proposed?.created_at)}, with ${answeredLine}`
         : "Submit from the review once every required point is answered and the statement is written.",
       state: submitted ? "done" : "now",
       body:
@@ -225,7 +228,7 @@ export function LockStream({
       icon: <Lock className="size-3.5" aria-hidden />,
       title: "The plan is locked",
       line: locked
-        ? `Locked ${clock(committed?.created_at)}. Execution runs exactly this version; a change is a recorded deviation, approved again.`
+        ? `Locked${clock(committed?.created_at)}. Execution runs exactly this version; a change is a recorded deviation, approved again.`
         : "Locked at the approval, with nothing to change after it.",
       state: locked ? "done" : "waiting",
     },

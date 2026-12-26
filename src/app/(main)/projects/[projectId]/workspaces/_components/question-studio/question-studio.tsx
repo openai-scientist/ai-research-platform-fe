@@ -38,7 +38,6 @@ import { ApiError } from "@/types/api";
 import { RunStarter } from "../../../_components/run-starter";
 import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
-import { RunTrail } from "../../../_components/run-trail/run-trail";
 import { affectTheme } from "../data-studio/affect-theme";
 import { DataStudioSkeleton } from "../data-studio/data-studio";
 import { RunBar } from "../data-studio/run-bar";
@@ -827,7 +826,6 @@ export function QuestionStudio({
               </div>
             </nav>
           }
-          trail={view === "run" && <RunTrail project={project} kind="question" runId={currentRun.id} />}
           header={
             view === "run" ? (
               <RunBar

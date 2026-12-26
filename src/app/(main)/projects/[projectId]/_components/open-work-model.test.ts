@@ -29,7 +29,7 @@ describe("the open work of a project", () => {
         id: "a",
         label: "Hypothesis #003 is not finished",
         title: "Hours",
-        href: "/projects/study/hypothesis/runs/3",
+        href: "/projects/study/hypothesis/runs/003",
       },
     ]);
   });

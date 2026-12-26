@@ -1,5 +1,5 @@
-import { StageRunPage } from "../../../_components/stage-run-page";
+import { StageRunPage, type StageRunPageProps } from "../../../_components/stage-run-page";
 
-export default function Page({ params }: { params: Promise<{ projectId: string; number: string }> }) {
-  return <StageRunPage kind="execution" params={params} />;
+export default function Page({ params, searchParams }: StageRunPageProps) {
+  return <StageRunPage kind="execution" params={params} searchParams={searchParams} />;
 }

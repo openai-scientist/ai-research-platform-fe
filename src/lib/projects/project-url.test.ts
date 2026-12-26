@@ -12,7 +12,7 @@ describe("project addresses", () => {
   });
 
   it("uses a run's number only in the stage's first Workspace", () => {
-    expect(runUrl(project, { ...run, primary: true })).toBe("/projects/sleep-study/dataset/runs/3");
+    expect(runUrl(project, { ...run, primary: true })).toBe("/projects/sleep-study/dataset/runs/003");
     expect(runUrl(project, { ...run, primary: false })).toBe("/projects/sleep-study/workspaces/w1?runId=r1");
     expect(runUrl(project, run)).toBe("/projects/sleep-study/workspaces/w1?runId=r1");
   });
@@ -28,7 +28,7 @@ describe("project addresses", () => {
       { id: "a", hypothesis: "H1", run: first },
       { id: "b", hypothesis: "H1", run: null },
     ];
-    expect(listedDesignUrl(project, designs[0], designs)).toBe("/projects/sleep-study/design/runs/1/h1");
+    expect(listedDesignUrl(project, designs[0], designs)).toBe("/projects/sleep-study/design/runs/001/h1");
     expect(listedDesignUrl(project, designs[1], designs)).toBe("/projects/sleep-study/design/outside/h1");
   });
 });

@@ -56,10 +56,9 @@ import { ApiError } from "@/types/api";
 import { DataStudioSkeleton } from "../../workspaces/_components/data-studio/data-studio";
 import { DecisionGateFrame } from "../../workspaces/_components/decision-gate-frame";
 import { StudioAside, StudioLayout, StudioStepHeader } from "../../workspaces/_components/studio-layout";
-import { handedRecords } from "../execution/hand-on-model";
-import { HAND_ON_ID, HandOnPanel } from "../execution/hand-on-panel";
+import { allRead, handedRecords } from "../execution/hand-on-model";
+import { HAND_ON_ID, HandOnPanel, useRunOutputs } from "../execution/hand-on-panel";
 import { PulseDot } from "../run-studio/run-bits";
-import { RunTrail } from "../run-trail/run-trail";
 import type { WorkspaceProps } from "../workspace-ui";
 import { type SectionKey, sectionOf } from "./decision-sections";
 import { DecisionsSheet } from "./decisions-sheet";
@@ -200,7 +199,6 @@ function OpenDesign({
   return (
     <DesignWorkspace
       key={query.data.id}
-      trail={run && <RunTrail project={project} kind="design" runId={run.id} />}
       projectId={project.id}
       workspaceId={workspaceId}
       design={query.data}
@@ -354,7 +352,6 @@ const SLIDE = {
 };
 
 function DesignWorkspace({
-  trail,
   projectId,
   workspaceId,
   design,
@@ -368,8 +365,6 @@ function DesignWorkspace({
   notice,
   assistantClosed,
 }: {
-  /** The runs this design's run belongs with; absent for a design made outside any run. */
-  trail?: ReactNode;
   projectId: string;
   workspaceId: string;
   design: Design;
@@ -552,10 +547,14 @@ function DesignWorkspace({
   const approvals = useMyApprovals(projectId, workspaceId, mine);
   // the critic may be reading because of this screen, or of someone else's: the record says
   const critic = critique.isPending || verify.isPending ? ("working" as const) : criticState(mine, design.id);
+  const ended = Boolean(run) && run?.status !== "running" && design.status === "committed";
+  const outputs = useRunOutputs(projectId, workspaceId, run?.id ?? "", ended);
+  const handed = handedRecords(stream.records);
   const handOn = handOnState(
     { id: design.id, status: design.status, version: latest?.version },
     run && run.status === "running",
-    handedRecords(stream.records),
+    handed,
+    outputs.isSuccess && allRead(outputs.data.data, handed),
   );
   const viewer: Viewer = {
     canEdit: editable,
@@ -745,7 +744,6 @@ function DesignWorkspace({
               onApprove={approvable ? showApproval : undefined}
             />
           }
-          trail={trail}
           sidebar={
             <DesignSidebar design={design} view={view} onView={setView} run={run} outside={outside} viewer={viewer} />
           }

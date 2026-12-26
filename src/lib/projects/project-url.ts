@@ -35,6 +35,9 @@ export const workspacesUrl = (project: ProjectRef) => projectUrl(project, "/work
 export const workspaceUrl = (project: ProjectRef, workspaceId: string) =>
   `${workspacesUrl(project)}/${encodeURIComponent(workspaceId)}`;
 
+/** A run's number as addresses write it, like the "#003" on its page: "003". */
+export const runDigits = (number: number) => String(number).padStart(3, "0");
+
 export interface RunAddress {
   id: string;
   workspaceId: string;
@@ -50,7 +53,7 @@ export interface RunAddress {
  */
 export function runUrl(project: ProjectRef, run: RunAddress): string {
   if (run.primary && run.number && run.kind && isStageKind(run.kind)) {
-    return projectUrl(project, `/${STAGE_SEGMENTS[run.kind]}/runs/${run.number}`);
+    return projectUrl(project, `/${STAGE_SEGMENTS[run.kind]}/runs/${runDigits(run.number)}`);
   }
   return `${workspaceUrl(project, run.workspaceId)}?runId=${encodeURIComponent(run.id)}`;
 }
@@ -103,7 +106,7 @@ export function shortDesignUrl(
   segment: string,
 ): string | null {
   if (run && !run.primary) return null;
-  const scope = run ? `runs/${run.number}` : "outside";
+  const scope = run ? `runs/${runDigits(run.number)}` : "outside";
   return projectUrl(project, `/design/${scope}/${segment}`);
 }
 

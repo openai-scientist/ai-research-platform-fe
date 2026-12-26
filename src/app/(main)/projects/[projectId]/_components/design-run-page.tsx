@@ -1,10 +1,16 @@
 import { notFound, redirect } from "next/navigation";
 
 import { AddressScopeProvider } from "@/lib/projects/address-scope";
-import { designSegments, NO_RUN } from "@/lib/projects/project-url";
+import { designSegments, NO_RUN, runDigits, shortDesignUrl } from "@/lib/projects/project-url";
 import { getAuthenticatedUser } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
-import { findRunByNumber, findStageWorkspaceId, getRunDesigns } from "@/server/run-address";
+import {
+  findRunByNumber,
+  findStageWorkspaceId,
+  getRunDesigns,
+  keptQuery,
+  type SearchParams,
+} from "@/server/run-address";
 
 import { WorkspaceSection } from "./workspace-section";
 
@@ -13,10 +19,12 @@ export async function DesignRunPage({
   projectId,
   number,
   segment,
+  searchParams,
 }: {
   projectId: string;
   number: string | null;
   segment: string;
+  searchParams: Promise<SearchParams>;
 }) {
   const user = await getAuthenticatedUser();
   if (!user) redirect("/auth/login");
@@ -29,6 +37,11 @@ export async function DesignRunPage({
   const segments = designSegments(await getRunDesigns(project.id, workspaceId, runId));
   const designId = [...segments].find(([, name]) => name === segment)?.[0];
   if (!designId) notFound();
+  // an older address without the zeros
+  if (run && number !== runDigits(run.number)) {
+    const to = shortDesignUrl(project, { number: run.number, primary: run.workspace.primary }, segment);
+    if (to) redirect(`${to}${keptQuery(await searchParams)}`);
+  }
 
   return (
     <AddressScopeProvider projectId={project.id} workspaceId={null} runId={runId}>

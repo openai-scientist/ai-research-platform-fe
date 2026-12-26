@@ -40,6 +40,7 @@ import { nextRunOf } from "../run-trail/trail-model";
 import { useTrail } from "../run-trail/use-trail";
 import { wholeTitle } from "./execution-model";
 import {
+  allRead,
   type Handed,
   type HandFamily,
   handedRecords,
@@ -52,6 +53,16 @@ import {
 
 /** Where the page scrolls to when someone asks for the way to Execution. */
 export const HAND_ON_ID = "hand-on";
+
+/** What a run made: its handed objects must all be in the record before anything is said of them. */
+export function useRunOutputs(projectId: string, workspaceId: string, runId: string, enabled = true) {
+  return useQuery({
+    queryKey: ["stage-run-detail", projectId, workspaceId, runId, "hand-on"],
+    queryFn: ({ signal }) => stageRuns.detail(projectId, workspaceId, runId, 0, signal, 1),
+    refetchOnMount: "always",
+    enabled,
+  });
+}
 
 const REQUEST_MESSAGE = "Run the locked design as planned.";
 
@@ -125,12 +136,7 @@ export function HandOnPanel({
       queryFn: ({ signal }: { signal: AbortSignal }) => fetchDesign.get(projectId, workspaceId, d.id, signal, run.id),
     })),
   });
-  // what the run made: its handed objects must all be in the record before anything is offered
-  const detail = useQuery({
-    queryKey: ["stage-run-detail", projectId, workspaceId, run.id, "hand-on"],
-    queryFn: ({ signal }) => stageRuns.detail(projectId, workspaceId, run.id, 0, signal, 1),
-    refetchOnMount: "always",
-  });
+  const detail = useRunOutputs(projectId, workspaceId, run.id);
   const links = useProjectLinks(projectId);
   const workspaces = useQuery({
     queryKey: ["handoff-target-workspaces", projectId],
@@ -140,10 +146,14 @@ export function HandOnPanel({
   const execution = nextRunOf(useTrail(projectId, "design", run.id).trail, "design");
 
   const handed = handedRecords(records);
-  const made =
-    (detail.data?.data.outputs as { objects?: { id: string; kind: string }[] } | null | undefined)?.objects ?? [];
-  const unread = made.some((o) => o.kind === "design.handed" && !handed.some((h) => h.objectId === o.id));
-  if (!list.data || details.some((d) => !d.data) || !detail.data || !links.data || !workspaces.data || unread) {
+  if (
+    !list.data ||
+    details.some((d) => !d.data) ||
+    !detail.data ||
+    !links.data ||
+    !workspaces.data ||
+    !allRead(detail.data.data, handed)
+  ) {
     return <p className="text-muted-foreground text-sm">Reading where this design stands…</p>;
   }
 

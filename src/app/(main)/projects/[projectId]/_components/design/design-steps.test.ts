@@ -103,6 +103,9 @@ describe("a locked plan on its way to Execution", () => {
     expect(handOnState(plan, false, went)).toBe("handed");
     expect(handOnState({ ...plan, version: 5 }, false, went)).toBe("missed");
     expect(handOnState(plan, undefined, [])).toBeNull();
+    // not called "never handed on" before all that was handed on is read
+    expect(handOnState(plan, false, [], false)).toBe("reading");
+    expect(handOnState(plan, false, went, false)).toBe("handed");
     expect(handOnState({ ...plan, status: "proposed" }, true, [])).toBeNull();
   });
 

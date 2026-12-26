@@ -2,21 +2,24 @@ import { notFound, redirect } from "next/navigation";
 
 import { getProjectAccess } from "@/lib/auth/project-access";
 import { AddressScopeProvider } from "@/lib/projects/address-scope";
-import { designUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
+import { designUrl, runDigits, stageRunUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
 import { getAuthenticatedUser } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
-import { findRunByNumber, getRunDesigns } from "@/server/run-address";
+import { findRunByNumber, getRunDesigns, keptQuery, type SearchParams } from "@/server/run-address";
 
 import { WorkspaceStudio } from "../workspaces/_components/workspace-studio";
+
+export interface StageRunPageProps {
+  params: Promise<{ projectId: string; number: string }>;
+  searchParams: Promise<SearchParams>;
+}
 
 /** `/{stage}/runs/{number}`: the run of that number, as its Workspace shows it. */
 export async function StageRunPage({
   kind,
   params,
-}: {
-  kind: "data" | "question" | "design" | "execution";
-  params: Promise<{ projectId: string; number: string }>;
-}) {
+  searchParams,
+}: StageRunPageProps & { kind: "data" | "question" | "design" | "execution" }) {
   const { projectId, number } = await params;
   const user = await getAuthenticatedUser();
   if (!user) redirect("/auth/login");
@@ -33,10 +36,13 @@ export async function StageRunPage({
         ? designUrl(project, opened.id, run.id)
         : withStageQuery(stageUrl(project, "design"), {
             tab: "runs",
-            find: `Run #${String(run.number).padStart(3, "0")}`,
+            find: `Run #${runDigits(run.number)}`,
           }),
     );
   }
+
+  // an older address without the zeros
+  if (number !== runDigits(run.number)) redirect(`${stageRunUrl(project, run)}${keptQuery(await searchParams)}`);
 
   return (
     <AddressScopeProvider projectId={project.id} workspaceId={run.workspace.id} runId={run.id}>
