@@ -106,6 +106,13 @@ export function ExecutionStudio({
     if (!current.reading) for (const step of ["confirmed", "read"]) awaitResult(`${step}:${run.id}`);
   }, [current, run.id]);
 
+  // whoever watches a run sees its scores come in: the page does not move on by itself once it ends
+  const working = current?.runs.find((r) => r.status === "running" && !r.fork)?.part;
+  const [watched, setWatched] = useState<PhaseKey | null>(null);
+  useEffect(() => {
+    if (working) setWatched(working === "sealed" ? "confirm" : "run");
+  }, [working]);
+
   const decisions = useExecutionGate(canWrite);
   const [gateHost, setGateHost] = useState<HTMLDivElement | null>(null);
 
@@ -140,7 +147,7 @@ export function ExecutionStudio({
   else if (statuses.includes("running")) workingActor = "assistant";
   // where the person is asked for something comes first: the server's phase may be behind it
   const asked = now?.tone === "yours" || now?.tone === "done" ? now.step : undefined;
-  const active = picked ?? asked ?? phases.data?.current ?? "receive";
+  const active = picked ?? watched ?? asked ?? phases.data?.current ?? "receive";
   const show = (step: PhaseKey) => {
     setPicked(step);
     panel.current?.closeIfCompact();

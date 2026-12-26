@@ -13,6 +13,8 @@ import { anyRunning } from "./execution-model";
 /** Records after which the state or the steps may read differently. */
 const CHANGES = ["execution.", "turn.", "object.committed", "approval.", "run.finished"];
 const POLL = 5000;
+/** The stage of a run at work is told by the state alone, not by the record. */
+const STAGE_POLL = 2500;
 
 /** One Execution Run as the server tells it, kept current by the study record with a poll to fall back on. */
 export function useExecution({
@@ -39,7 +41,10 @@ export function useExecution({
   const state = useQuery({
     queryKey: [...key, "state"],
     queryFn: ({ signal }) => fetchExecution.state(projectId, workspaceId, runId, signal),
-    refetchInterval: (query) => (open && (busy || anyRunning(query.state.data)) ? POLL : false),
+    refetchInterval: (query) => {
+      if (open && anyRunning(query.state.data)) return STAGE_POLL;
+      return open && busy ? POLL : false;
+    },
   });
   const running = busy || anyRunning(state.data);
   const phases = useQuery({

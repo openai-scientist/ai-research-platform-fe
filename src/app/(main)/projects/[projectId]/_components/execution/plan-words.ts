@@ -155,10 +155,6 @@ export function runLog(run: SandboxRun, design: ExecutionDesign | undefined): Lo
   return lines;
 }
 
-/** What a run that has not reported yet is working through, from the locked plan. */
-export const workAhead = (design: ExecutionDesign | undefined) =>
-  design?.configs.map((c) => ({ id: c.id, name: configName(c, design.configs) })) ?? [];
-
 /** What a reader must know before relying on an answer, worst first. */
 export function caveats(state: ExecutionState, designs: readonly ExecutionDesign[]): string[] {
   const said = designs.flatMap((d) => {

@@ -45,6 +45,8 @@ export interface SandboxRun {
   job_id: string;
   fork?: string | null;
   deadline?: string | null;
+  /** While it runs: "rows" read, "sandbox" open, "harness" training or "scorer" scoring. */
+  stage?: string | null;
   failure?: unknown;
   result?: {
     items: { key: string; label: string; metric: string; compared: string; reference: string; evidence: Evidence }[];

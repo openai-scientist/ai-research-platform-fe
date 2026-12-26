@@ -10,6 +10,7 @@ import {
   byHypothesis,
   comparisons,
   developmentDone,
+  hypothesisTag,
   inSentence,
   intervalName,
   keptAside,
@@ -24,10 +25,12 @@ import {
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot } from "../interval-plot";
 import { LOG_MS, Reveal, useArrival } from "../live";
+import { scoresOf } from "../scene-model";
 import { Chip, Note, Panel, verdictMeta, when } from "../step-parts";
 import { BeforeOpening } from "./before-opening";
 import { RunRows } from "./run-rows";
 import type { StepProps } from "./step-props";
+import { UnseenLines } from "./test-scene";
 
 /** Opening the rows kept aside: what it means before, what it found after. */
 export function ConfirmStep({
@@ -69,31 +72,12 @@ export function ConfirmStep({
     })),
   );
 
-  const rules = [
-    {
-      step: "01 · What it means",
-      accent: "text-teal-800 dark:text-teal-300",
-      text: kept.openedBefore
-        ? `These ${rows} rows were opened before. The locked models are run on them, which is not new confirmation.`
-        : `Nobody has looked at these ${rows} rows. The locked models are now tested on them.`,
-    },
-    kept.openedBefore
-      ? {
-          step: "02 · It is recorded",
-          accent: "text-amber-800 dark:text-amber-300",
-          text: "Opening them in this run is written down with your reason.",
-        }
-      : {
-          step: "02 · It happens once",
-          accent: "text-amber-800 dark:text-amber-300",
-          text: "Once opened, they can never again count as unseen for this claim.",
-        },
-    {
-      step: "03 · What follows",
-      accent: "text-sky-800 dark:text-sky-300",
-      text: "The confirmation runs start by themselves, then the results are read by the locked rules.",
-    },
-  ];
+  const testing = (state.family?.members ?? []).flatMap((member) => {
+    if (!state.family?.confirms.includes(member.design_id)) return [];
+    const design = contents?.designs.find((d) => d.design === member.design_id);
+    const run = state.runs.find((r) => r.design === member.design_id && r.part === "development" && !r.fork);
+    return design && run?.result ? [{ member, design, scores: scoresOf(run, design) }] : [];
+  });
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
@@ -108,19 +92,20 @@ export function ConfirmStep({
             </Chip>
           }
         >
-          <div className="grid @xl:grid-cols-3 grid-cols-1 gap-3">
-            {rules.map((rule) => (
-              <div
-                key={rule.step}
-                className="flex flex-col gap-1.5 rounded-xl border border-border/75 bg-muted/20 p-3.5"
-              >
-                <span className={`font-medium font-mono text-[10px] uppercase tracking-wider ${rule.accent}`}>
-                  {rule.step}
-                </span>
-                <p className="text-foreground/90 text-xs leading-relaxed">{rule.text}</p>
-              </div>
-            ))}
-          </div>
+          {testing.map(({ member, design, scores }) => (
+            <HypothesisGroup
+              key={member.design_id}
+              tag={hypothesisTag(member.design_id, state.family?.members ?? [], contents)}
+              title={design.question}
+            >
+              <UnseenLines design={design} development={scores} sealed={new Map()} kept={rows} locked />
+            </HypothesisGroup>
+          ))}
+          <p className="text-foreground/90 text-sm leading-relaxed">
+            {kept.openedBefore
+              ? `These ${rows} rows were opened before. The locked models are run on them, which is not new confirmation. Opening them here is recorded with your reason.`
+              : `Nobody has looked at these ${rows} rows. Opening them tests the locked models on them, once: after that they never count as unseen again.`}
+          </p>
 
           <BeforeOpening state={state} contents={contents} />
           {warnings.map((text) => (
@@ -172,17 +157,12 @@ export function ConfirmStep({
                 These rows had been opened before, so this result does not count as new confirmation.
               </Note>
             )}
-            <div className="border-teal-600/75 border-l-2 pl-3.5 dark:border-teal-400/75">
-              <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
-                Recorded reason
-              </div>
-              <blockquote className="font-(family-name:--font-lora) mt-1 text-[15px] text-foreground leading-relaxed">
-                {seal.reason}
-              </blockquote>
-            </div>
-            <p className="text-muted-foreground text-xs">
-              Opened {person ? `by ${person.display_name || person.email} · ` : ""}
-              {when(seal.at)}
+            <p className="text-foreground/90 text-sm leading-relaxed">
+              “{seal.reason}”
+              <span className="block text-muted-foreground text-xs">
+                {person ? `${person.display_name || person.email} · ` : ""}
+                {when(seal.at)}
+              </span>
             </p>
           </Panel>
 

@@ -5,7 +5,7 @@ import { type ReactNode, useState } from "react";
 import Link from "next/link";
 
 import { cn } from "cn";
-import { ArrowRight, ArrowUpRight, ChevronDown, Lock, ShieldCheck, Target } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Lock, ShieldCheck } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { ExecutionDesign } from "@/lib/api/services/fetch-execution";
 
 import {
-  configName,
   hypothesisTag,
   itemText,
   type KeptAside,
@@ -24,9 +23,11 @@ import {
   metricOf,
 } from "../execution-model";
 import { outcomes, sameInputs, splitText, tuningText, weakness } from "../plan-words";
+import { scoreUnit } from "../scene-model";
 import { Chip, Eyebrow, Note, Panel } from "../step-parts";
 import { DeviationsPanel } from "./deviations-panel";
 import type { StepProps } from "./step-props";
+import { PlanPath } from "./test-scene";
 
 function LockHashProof({ hash }: { hash: string }) {
   const [open, setOpen] = useState(false);
@@ -113,13 +114,6 @@ function HowTested({ design, kept }: { design: ExecutionDesign; kept: KeptAside 
   );
 }
 
-function outcomeScopeNote({ planned, opened, openedBefore }: KeptAside): string {
-  if (planned && opened && !openedBefore) return "The rows kept aside were opened once, in the Confirm step.";
-  if (planned && !openedBefore) return "Confirmatory test scheduled on unread holdout rows.";
-  if (planned && openedBefore) return "Holdout rows were opened before; results are not new confirmation.";
-  return "Development rows only; results stay a lead, not proof.";
-}
-
 /** The locked plan in plain words. Read only. */
 export function ReceiveStep({
   state,
@@ -133,93 +127,30 @@ export function ReceiveStep({
 
   const kept = keptAside(state);
   const rows = contents?.data.rows;
-  const sealed = kept.rows;
-  const devRows = rows === undefined ? null : Math.max(0, rows - sealed);
-  const devPct = rows && rows > 0 && devRows !== null ? Math.round((devRows / rows) * 100) : null;
-  const sealedPct = devPct !== null ? 100 - devPct : null;
   const outcome = contents?.data.outcome ?? null;
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
       {state.data_readable === false && <Note tone="warn">The data cannot be read right now, so nothing can run.</Note>}
 
-      {/* 1. Dataset & Holdout Facts Band (mirrors HSW Step 1 ContextScene) */}
-      <section aria-label="Dataset and holdout split" className="grid @xl:grid-cols-3 grid-cols-1 gap-3">
-        <div className="flex flex-col gap-1 rounded-xl border border-border/80 bg-card p-4">
-          <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Locked dataset</span>
-          <span className="font-heading font-semibold text-base text-foreground tabular-nums">
-            {rows !== undefined ? `${rows.toLocaleString("en-US")} rows` : "—"}
-          </span>
-          <span className="text-[11px] text-muted-foreground leading-relaxed">
-            The same rows the approved design was built on.
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-1.5 rounded-xl border border-border/80 bg-card p-4">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Holdout split</span>
-            {devPct !== null && sealedPct !== null && sealed > 0 && (
-              <span className="font-medium font-mono text-[11px] text-foreground tabular-nums">
-                {devPct}% / {sealedPct}%
-              </span>
-            )}
-          </div>
-          <span className="font-heading font-semibold text-base text-foreground tabular-nums">
-            {devRows !== null ? `${devRows.toLocaleString("en-US")} dev` : "—"}
-            {sealed > 0 && (
-              <span className="ml-1.5 font-normal text-muted-foreground text-xs">
-                · {sealed.toLocaleString("en-US")} kept aside
-              </span>
-            )}
-          </span>
-          {devPct !== null && sealedPct !== null && sealed > 0 && (
-            <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
-              <div className="h-full bg-sky-600/80 dark:bg-sky-400/80" style={{ width: `${devPct}%` }} />
-              <div className="h-full bg-amber-500/80 dark:bg-amber-400/80" style={{ width: `${sealedPct}%` }} />
-            </div>
-          )}
-          <span className="text-[11px] text-muted-foreground leading-relaxed">
-            {sealed > 0 ? keptAsideText(kept) : "All rows are used for development; no holdout was set aside."}
-          </span>
-        </div>
-
-        <div className="flex flex-col gap-1.5 rounded-xl border border-border/80 bg-card p-4">
-          <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
-            Predicted outcome
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
-            {outcome ? (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-teal-600/35 bg-teal-500/10 px-2 py-0.5 font-mono font-semibold text-teal-900 text-xs dark:border-teal-400/35 dark:text-teal-200">
-                <Target className="size-3 shrink-0" aria-hidden />
-                {outcome}
-              </span>
-            ) : (
-              <span className="font-heading font-semibold text-base text-foreground">—</span>
-            )}
-          </div>
-          <span className="text-[11px] text-muted-foreground leading-relaxed">{outcomeScopeNote(kept)}</span>
-        </div>
-      </section>
-
-      {/* 2. Locked Hypothesis Plans */}
-      {family.members.map((member, index) => {
+      {family.members.map((member) => {
         const design = contents?.designs.find((d) => d.design === member.design_id);
-        const base = design?.configs.find((c) => c.role === "baseline");
-        const others = design?.configs.filter((c) => c !== base) ?? [];
         const href = designHref(member.design_id);
         const metric = design ? metricOf(design.metric) : null;
         const margin = design?.rule.smallest_difference;
         const label = memberLabel(member, family.members, contents);
-        const tag = hypothesisTag(member.design_id, family.members, contents) ?? `H${index + 1}`;
+        const tag = hypothesisTag(member.design_id, family.members, contents);
 
         return (
           <Panel
             key={member.design_id}
             title={
               <span className="flex flex-wrap items-center gap-2">
-                <span className="rounded-md bg-foreground px-1.5 py-0.5 font-mono font-semibold text-[11px] text-background">
-                  {tag}
-                </span>
+                {tag && (
+                  <span className="rounded-md bg-foreground px-1.5 py-0.5 font-mono font-semibold text-[11px] text-background">
+                    {tag}
+                  </span>
+                )}
                 <span>{label}</span>
                 <Chip tone="emerald" className="h-5 px-2 text-[10.5px]">
                   <Lock className="size-2.5" aria-hidden />
@@ -249,116 +180,104 @@ export function ReceiveStep({
                   </p>
                 </div>
 
-                <div className="grid @2xl:grid-cols-2 grid-cols-1 gap-3">
-                  <div className="flex flex-col gap-2.5 rounded-xl border border-border/75 bg-muted/20 p-3.5">
-                    <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
-                      Comparison setup
-                    </span>
-                    <div className="flex flex-col gap-2">
-                      <div className="flex flex-col gap-1">
-                        <span className="text-[11px] text-muted-foreground">Baseline to beat</span>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge
-                            variant="outline"
-                            className="h-auto min-h-6 whitespace-normal border-border bg-background px-2.5 py-0.5 font-medium text-foreground text-xs"
-                          >
-                            {base ? configName(base, design.configs) : "—"}
-                          </Badge>
+                {rows !== undefined && (
+                  <PlanPath
+                    design={design}
+                    development={Math.max(0, rows - kept.rows)}
+                    kept={kept}
+                    unit={scoreUnit(design, contents)}
+                  />
+                )}
+                {kept.rows > 0 && (
+                  <p className="text-muted-foreground text-xs leading-relaxed">{keptAsideText(kept)}</p>
+                )}
+                {weakness(design).length > 0 && (
+                  <Note tone="warn">
+                    <strong className="font-semibold">The test is weak.</strong> {weakness(design).join(" ")}
+                  </Note>
+                )}
+
+                <Collapsible className="group/plan border-border/60 border-t pt-2">
+                  <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-sm py-1 text-left font-medium text-foreground text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    Read the plan in full
+                    <ChevronDown
+                      className="size-4 text-muted-foreground transition-transform group-data-[state=open]/plan:rotate-180"
+                      aria-hidden
+                    />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="flex flex-col gap-4 pt-3">
+                    <div>
+                      <div className="flex flex-col gap-2.5 rounded-xl border border-border/75 bg-muted/20 p-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
+                            Measure &amp; decision rule
+                          </span>
+                          {metric && (
+                            <Badge
+                              variant="outline"
+                              className="h-5 border-sky-600/30 bg-sky-500/10 px-2 font-mono text-[10.5px] text-sky-800 dark:border-sky-400/35 dark:text-sky-300"
+                            >
+                              {metric.short}
+                            </Badge>
+                          )}
+                        </div>
+                        {metric && (
+                          <p className="text-foreground/90 text-xs leading-relaxed">
+                            <strong className="font-semibold text-foreground">{metric.short}:</strong> {metric.meaning}.
+                          </p>
+                        )}
+                        <div className="border-border/60 border-t pt-2">
+                          <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
+                            What counts
+                          </div>
+                          <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
+                            {margin
+                              ? `A difference of at least ${margin} in ${metric?.short}. Anything smaller does not matter.`
+                              : design.rule.text}
+                          </p>
                         </div>
                       </div>
+                    </div>
 
-                      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                        <ArrowRight className="size-3 text-teal-700 dark:text-teal-400" aria-hidden />
-                        <span>Compared with</span>
-                      </div>
-
-                      <div className="flex flex-wrap gap-1.5">
-                        {others.length > 0 ? (
-                          others.map((arm) => (
-                            <Badge
-                              key={arm.id}
-                              variant="outline"
-                              className="h-auto min-h-6 whitespace-normal border-teal-600/30 bg-teal-500/[0.08] px-2.5 py-0.5 font-medium text-teal-900 text-xs dark:border-teal-400/35 dark:text-teal-200"
-                            >
-                              {configName(arm, design.configs)}
-                            </Badge>
-                          ))
-                        ) : (
-                          <span className="text-muted-foreground text-xs">—</span>
+                    <div className="flex flex-col gap-2 border-border/60 border-t pt-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
+                          Inputs used ({design.features.length})
+                        </span>
+                        {outcome && (
+                          <span className="font-mono text-[10.5px] text-muted-foreground">
+                            Target: <strong className="font-medium text-foreground">{outcome}</strong>
+                          </span>
                         )}
                       </div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col gap-2.5 rounded-xl border border-border/75 bg-muted/20 p-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
-                        Measure &amp; decision rule
-                      </span>
-                      {metric && (
-                        <Badge
-                          variant="outline"
-                          className="h-5 border-sky-600/30 bg-sky-500/10 px-2 font-mono text-[10.5px] text-sky-800 dark:border-sky-400/35 dark:text-sky-300"
-                        >
-                          {metric.short}
-                        </Badge>
+                      {design.features.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {design.features.map((col) => (
+                            <Badge
+                              key={col}
+                              variant="outline"
+                              className="h-auto min-h-6 border-border/80 bg-muted/35 px-2 font-mono font-normal text-[11px] text-foreground/90"
+                            >
+                              {col}
+                            </Badge>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-muted-foreground text-xs">No feature columns listed.</p>
                       )}
                     </div>
-                    {metric && (
-                      <p className="text-foreground/90 text-xs leading-relaxed">
-                        <strong className="font-semibold text-foreground">{metric.short}:</strong> {metric.meaning}.
-                      </p>
-                    )}
-                    <div className="border-border/60 border-t pt-2">
-                      <div className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
-                        What counts
+
+                    <HowTested design={design} kept={kept} />
+                    {design.statement && (
+                      <div className="flex flex-col gap-1.5 border-border/60 border-t pt-3">
+                        <Eyebrow>What this plan can and cannot conclude</Eyebrow>
+                        <p className="text-foreground/90 text-sm leading-relaxed [overflow-wrap:anywhere]">
+                          {itemText(design.statement, [design])}
+                        </p>
                       </div>
-                      <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
-                        {margin
-                          ? `A difference of at least ${margin} in ${metric?.short}. Anything smaller does not matter.`
-                          : design.rule.text}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-2 border-border/60 border-t pt-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
-                      Inputs used ({design.features.length})
-                    </span>
-                    {outcome && (
-                      <span className="font-mono text-[10.5px] text-muted-foreground">
-                        Target: <strong className="font-medium text-foreground">{outcome}</strong>
-                      </span>
                     )}
-                  </div>
-                  {design.features.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {design.features.map((col) => (
-                        <Badge
-                          key={col}
-                          variant="outline"
-                          className="h-auto min-h-6 border-border/80 bg-muted/35 px-2 font-mono font-normal text-[11px] text-foreground/90"
-                        >
-                          {col}
-                        </Badge>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-muted-foreground text-xs">No feature columns listed.</p>
-                  )}
-                </div>
-
-                <HowTested design={design} kept={kept} />
-                {design.statement && (
-                  <div className="flex flex-col gap-1.5 border-border/60 border-t pt-3">
-                    <Eyebrow>What this plan can and cannot conclude</Eyebrow>
-                    <p className="text-foreground/90 text-sm leading-relaxed [overflow-wrap:anywhere]">
-                      {itemText(design.statement, [design])}
-                    </p>
-                  </div>
-                )}
+                  </CollapsibleContent>
+                </Collapsible>
               </div>
             ) : (
               <div className="flex flex-col gap-2.5">

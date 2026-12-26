@@ -579,6 +579,12 @@ export function unitWord(unit: string | null | undefined): string | null {
   return /^(percent|percentage|%|pct)$/i.test(said) ? "percentage points" : said;
 }
 
+/** A number with its unit: "1 millisecond", "2 milliseconds". */
+export const amount = (value: number | string, unit: string | null | undefined): string =>
+  [value, Number(value) === 1 ? unit?.replace(/(second|minute|hour|day|week|month|year|point)s$/, "$1") : unit]
+    .filter(Boolean)
+    .join(" ");
+
 /** One entry per comparison of the plan, with what was read on each part. */
 export function comparisons(state: ExecutionState, contents: ExecutionContents | undefined): Comparison[] {
   const found = new Map<string, Comparison>();
@@ -634,7 +640,7 @@ export function verdict(c: Comparison, reading: Reading): string {
   const what = known?.what ?? (c.metric ? metricOf(c.metric).short : "result");
   const verb = known ? "predicts" : "does";
   const reference = inSentence(c.reference);
-  const inUnit = (value: number | string) => (known?.inUnit && c.unit ? `${value} ${c.unit}` : String(value));
+  const inUnit = (value: number | string) => amount(value, known?.inUnit ? c.unit : null);
   const measured = (value: number) => {
     const size = Math.abs(value);
     return inUnit(Number(size.toFixed(size < 0.1 ? 3 : 2)));

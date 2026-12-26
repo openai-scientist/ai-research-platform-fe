@@ -5,6 +5,7 @@ import type { ExecutionFigure } from "@/lib/api/services/fetch-execution";
 import { comparisons, hypothesisTag, memberName, metricOf, partRuns, runState, sharedEdges } from "../execution-model";
 import { ConfigsFigure, FlowFigure } from "../figures";
 import { figureOf, flowSteps } from "../figures-model";
+import { Fold, Folds } from "../folds";
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot, type IntervalRow } from "../interval-plot";
 import { LOG_MS, Reveal, useArrival } from "../live";
@@ -116,21 +117,30 @@ export function RunStep(props: StepProps) {
           </Panel>
         )}
 
-        {sameFlow && firstFlow?.flow && (
-          <FlowFigure figure={firstFlow.flow} design={firstFlow.design} part="development" />
-        )}
-        {drawn.map(
-          ({ member, design, flow, configs }) =>
-            (configs || (flow && !sameFlow)) && (
-              <HypothesisGroup
-                key={member.design_id}
-                tag={hypothesisTag(member.design_id, members, contents)}
-                title={design?.question ?? memberName(member, members, contents)}
-              >
-                {flow && !sameFlow && <FlowFigure figure={flow} design={design} part="development" />}
-                {configs && <ConfigsFigure figure={configs} design={design} part="development" />}
-              </HypothesisGroup>
-            ),
+        {drawn.some((d) => d.flow || d.configs) && (
+          <Folds
+            title="The figures of the plan"
+            note="As the locked plan asked for them. They are also in the package."
+          >
+            {sameFlow && firstFlow?.flow && (
+              <Fold title="From the data to the analysis" reading="Which rows were used, and which were left out.">
+                <FlowFigure figure={firstFlow.flow} design={firstFlow.design} part="development" />
+              </Fold>
+            )}
+            {drawn.map(
+              ({ member, design, flow, configs }) =>
+                (configs || (flow && !sameFlow)) && (
+                  <Fold
+                    key={member.design_id}
+                    title={drawn.length > 1 ? memberName(member, members, contents) : "Each configuration"}
+                    reading="The measure of every model, with its spread over the tests."
+                  >
+                    {flow && !sameFlow && <FlowFigure figure={flow} design={design} part="development" />}
+                    {configs && <ConfigsFigure figure={configs} design={design} part="development" />}
+                  </Fold>
+                ),
+            )}
+          </Folds>
         )}
       </Reveal>
     </div>

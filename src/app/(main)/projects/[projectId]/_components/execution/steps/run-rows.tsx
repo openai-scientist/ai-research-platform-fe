@@ -16,10 +16,19 @@ import {
   type SandboxRun,
 } from "@/lib/api/services/fetch-execution";
 
-import { failureText, hypothesisTag, memberName, needsRetry, partRuns, runState } from "../execution-model";
+import {
+  failureText,
+  hypothesisTag,
+  type KeptAside,
+  keptAside,
+  memberName,
+  needsRetry,
+  partRuns,
+  runState,
+} from "../execution-model";
 import { useArrival } from "../live";
 import { Chip, Note, Panel, when } from "../step-parts";
-import { RunAtWork, RunLog } from "./run-log";
+import { RunScene } from "./run-scene";
 import type { StepProps } from "./step-props";
 
 const STATE = {
@@ -43,6 +52,10 @@ function RunRow({
   name,
   since,
   replays,
+  part,
+  kept,
+  rows,
+  first,
 }: {
   member: ExecutionMember;
   run: SandboxRun | undefined;
@@ -51,6 +64,10 @@ function RunRow({
   name: string;
   since: string | undefined;
   replays: number;
+  part: Part;
+  kept: KeptAside;
+  rows: number | undefined;
+  first: SandboxRun | undefined;
 }) {
   const now = runState(run);
   const [tone, label] = STATE[now];
@@ -91,8 +108,18 @@ function RunRow({
           {label}
         </Chip>
       </div>
-      {now === "running" && <RunAtWork design={design} since={since} />}
-      {run && now === "done" && <RunLog run={run} design={design} play={arrival.play + replays} />}
+      {(now === "running" || now === "done" || now === "waiting") && (
+        <RunScene
+          run={run}
+          design={design}
+          part={part}
+          since={since}
+          play={arrival.play + replays}
+          kept={kept}
+          rows={rows}
+          first={first}
+        />
+      )}
       {run && (now === "failed" || now === "interrupted") && <Note tone="bad">{failureText(run)}</Note>}
     </li>
   );
@@ -125,6 +152,7 @@ export function RunRows({
 
   const runs = partRuns(state, part);
   const members = state.family?.members ?? [];
+  const kept = keptAside(state);
   const doneCount = runs.filter(({ run }) => runState(run) === "done").length;
 
   return (
@@ -176,6 +204,14 @@ export function RunRows({
             name={memberName(member, members, contents)}
             since={startOf(records, run)}
             replays={arrival.replays}
+            part={part}
+            kept={kept}
+            rows={contents?.data.rows}
+            first={
+              part === "sealed"
+                ? state.runs.find((r) => r.design === member.design_id && r.part === "development" && !r.fork)
+                : undefined
+            }
           />
         ))}
       </ul>
