@@ -138,7 +138,9 @@ export function ExecutionStudio({
   if (data?.runs.some((r) => r.status === "running")) workingActor = "sandbox";
   else if (reviewing || assembling) workingActor = "critic";
   else if (statuses.includes("running")) workingActor = "assistant";
-  const active = picked ?? phases.data?.current ?? "receive";
+  // where the person is asked for something comes first: the server's phase may be behind it
+  const asked = now?.tone === "yours" || now?.tone === "done" ? now.step : undefined;
+  const active = picked ?? asked ?? phases.data?.current ?? "receive";
   const show = (step: PhaseKey) => {
     setPicked(step);
     panel.current?.closeIfCompact();
@@ -312,6 +314,7 @@ export function ExecutionStudio({
                   refreshRun={refreshRun}
                   reviewing={reviewing}
                   changed={changed}
+                  onRead={() => show("read")}
                 />
               )}
             </StudioStepPage>

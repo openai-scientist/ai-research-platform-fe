@@ -113,7 +113,8 @@ function HowTested({ design, kept }: { design: ExecutionDesign; kept: KeptAside 
   );
 }
 
-function outcomeScopeNote(planned: boolean, openedBefore: boolean): string {
+function outcomeScopeNote({ planned, opened, openedBefore }: KeptAside): string {
+  if (planned && opened && !openedBefore) return "The rows kept aside were opened once, in the Confirm step.";
   if (planned && !openedBefore) return "Confirmatory test scheduled on unread holdout rows.";
   if (planned && openedBefore) return "Holdout rows were opened before; results are not new confirmation.";
   return "Development rows only; results stay a lead, not proof.";
@@ -196,9 +197,7 @@ export function ReceiveStep({
               <span className="font-heading font-semibold text-base text-foreground">—</span>
             )}
           </div>
-          <span className="text-[11px] text-muted-foreground leading-relaxed">
-            {outcomeScopeNote(kept.planned, kept.openedBefore)}
-          </span>
+          <span className="text-[11px] text-muted-foreground leading-relaxed">{outcomeScopeNote(kept)}</span>
         </div>
       </section>
 

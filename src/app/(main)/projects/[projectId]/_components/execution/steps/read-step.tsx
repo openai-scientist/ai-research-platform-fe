@@ -476,12 +476,16 @@ export function ReadStep({
         {state.requests.length > 0 && (
           <Fold
             title="Requests to earlier stages"
-            reading={`The assistant asked for ${state.requests.length === 1 ? "1 change" : `${state.requests.length} changes`} before this result.`}
+            reading={`The assistant asked for ${state.requests.length === 1 ? "1 thing" : `${state.requests.length} things`} nobody has answered here. Weigh what it means for your conclusion.`}
+            chip={{ label: "Not answered", tone: "amber" }}
           >
             {state.requests.map((r) => (
               <Note key={r.at}>
-                <strong className="font-semibold">Asked of {r.to === "design" ? "Design" : r.to}:</strong>{" "}
+                <strong className="font-semibold">Asked of {r.to === "design" ? "Design" : "Data"}:</strong>{" "}
                 {itemText(r.what, designs)}
+                {r.why && r.why !== r.what && (
+                  <span className="mt-1 block text-muted-foreground">Why: {itemText(r.why, designs)}</span>
+                )}
               </Note>
             ))}
           </Fold>

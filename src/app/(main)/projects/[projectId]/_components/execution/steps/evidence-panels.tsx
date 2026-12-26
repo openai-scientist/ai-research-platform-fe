@@ -46,6 +46,8 @@ export function AnswerPanel({
   ].filter((d): d is [string, string] => Boolean(d[1]));
   // a test sent back to Design may not test what the hypothesis says
   const sentBack = state.requests.filter((r) => r.to === "design");
+  // nor may the data hold what the assistant asked to have checked
+  const unchecked = state.requests.filter((r) => r.to !== "design");
   const cautions = caveats(state, designs);
   return (
     <Panel bodyClassName="p-0">
@@ -120,7 +122,7 @@ export function AnswerPanel({
           );
         })}
       </ul>
-      {(sentBack.length > 0 || cautions.length > 0) && (
+      {(sentBack.length > 0 || unchecked.length > 0 || cautions.length > 0) && (
         <div className="px-4 pb-4">
           <Note tone="warn">
             <strong className="font-semibold">Before you rely on this answer</strong>
@@ -131,6 +133,11 @@ export function AnswerPanel({
               {sentBack.map((r) => (
                 <li key={r.at}>
                   The assistant asked Design for another test. Why: {itemText(r.why || r.what, designs)}
+                </li>
+              ))}
+              {unchecked.map((r) => (
+                <li key={r.at}>
+                  The assistant asked for a check of the data that nobody has answered: {itemText(r.what, designs)}
                 </li>
               ))}
             </ul>

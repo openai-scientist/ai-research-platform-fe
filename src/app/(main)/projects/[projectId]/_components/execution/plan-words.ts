@@ -22,12 +22,17 @@ export function splitText(design: ExecutionDesign): string | null {
   return null;
 }
 
+/** The models the standard gives settings to choose from; the others run as they are. */
+const HAS_SETTINGS = /^(logistic_regression|random_forest|gradient_boosting(_lags)?|svm|knn)(:|$)/;
+
 export function tuningText(design: ExecutionDesign): string | null {
   switch (design.validation?.tuning) {
     case "none":
       return "No model is tuned: each one runs with its default settings.";
     case "small_random_search":
-      return "The settings of each model are picked by a small random search, only on the rows it learns from.";
+      if (!design.configs.some((c) => HAS_SETTINGS.test(c.model)))
+        return "The models compared here have no settings to pick, so nothing is tuned.";
+      return "The settings of each model that has any are picked by a small random search, only on the rows it learns from.";
     default:
       return null;
   }

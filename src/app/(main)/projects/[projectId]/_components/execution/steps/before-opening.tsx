@@ -1,4 +1,4 @@
-import { hypothesisTag } from "../execution-model";
+import { hypothesisTag, itemText } from "../execution-model";
 import { sameInputs, weakness } from "../plan-words";
 import { Note } from "../step-parts";
 import type { StepProps } from "./step-props";
@@ -16,7 +16,21 @@ export function BeforeOpening({ state, contents }: Pick<StepProps, "state" | "co
       if (!same && !weak.length) return [];
       return [{ id: m.design_id, tag: hypothesisTag(m.design_id, members, contents), same, weak }];
     });
-  return found.map(({ id, tag, same, weak }) => (
+  const requests = state.seal ? [] : state.requests;
+  const designs = contents?.designs ?? [];
+  const asked = requests.length > 0 && (
+    <Note key="requests" tone="warn">
+      <strong className="font-semibold">The assistant asked for this before the rows are opened.</strong>
+      <ul className="mt-1 flex list-disc flex-col gap-1 pl-4 [overflow-wrap:anywhere]">
+        {requests.map((r) => (
+          <li key={r.at}>
+            Asked of {r.to === "design" ? "Design" : "Data"}: {itemText(r.what, designs)}
+          </li>
+        ))}
+      </ul>
+    </Note>
+  );
+  const warnings = found.map(({ id, tag, same, weak }) => (
     <Note key={id} tone="warn">
       <strong className="font-semibold">{tag && `${tag}: `}Know this before you open them.</strong>
       <ul className="mt-1 flex list-disc flex-col gap-1 pl-4">
@@ -27,4 +41,10 @@ export function BeforeOpening({ state, contents }: Pick<StepProps, "state" | "co
       </ul>
     </Note>
   ));
+  return (
+    <>
+      {asked}
+      {warnings}
+    </>
+  );
 }

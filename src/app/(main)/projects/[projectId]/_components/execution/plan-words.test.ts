@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ExecutionDesign, SandboxRun } from "@/lib/api/services/fetch-execution";
 
 import { activityLines } from "./execution-activity";
-import { besideTheHypothesis, outcomes, runLog, sameInputs, splitText, weakness } from "./plan-words";
+import { besideTheHypothesis, outcomes, runLog, sameInputs, splitText, tuningText, weakness } from "./plan-words";
 
 const config = (id: string, model: string, extra = {}) => ({ id, model, role: "compared", arm_label: null, ...extra });
 const design = {
@@ -27,6 +27,12 @@ describe("the locked plan in words", () => {
     );
     expect(splitText({ ...design, validation: { scheme: "something_new" } })).toBeNull();
     expect(splitText({ ...design, validation: undefined })).toBeNull();
+  });
+
+  it("says that settings are searched only when a model has some", () => {
+    const searched = { ...design, validation: { scheme: "kfold", tuning: "small_random_search" } };
+    expect(tuningText(searched)).toContain("small random search");
+    expect(tuningText({ ...searched, configs: [design.configs[0]] })).toContain("nothing is tuned");
   });
 
   it("warns that a comparison of models does not test an input, and only then", () => {

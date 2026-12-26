@@ -90,6 +90,10 @@ const GROUP_OF: Record<string, LimitGroup["key"]> = {
   dry_run: "data",
 };
 
+/** What the Hypothesis stage chose in the researcher's place, by the name it is recorded under. */
+const JUDGED =
+  /^([a-z_]+)(?: \([^)]*\))?: decided by the assistant, not by the researcher: (['"])([\s\S]+?)\2, because ([\s\S]+)$/;
+
 const FOUND = /^data stage found (.+?) (?:on|in) (.+)$/;
 
 /** One limit as a sentence for a reader; null when it says nothing they can use. */
@@ -105,6 +109,16 @@ export function limitText(l: Limitation, designs: readonly ExecutionDesign[]): s
   // a check that raised a warning is named by what should hold: only its detail says what was found
   const raw = l.source === "dry_run" ? (l.detail ?? l.text) : l.text;
   if (!raw) return null;
+  const judged = raw.match(JUDGED);
+  if (judged) {
+    const [, stop, , choice, why] = judged;
+    if (stop !== "sesoi")
+      return `Chosen by the assistant in the Hypothesis stage (${stop.replaceAll("_", " ")}): ${choice}. Why: ${why}`;
+    // the plan was signed after this: the size it uses is no longer the assistant's alone
+    const used = [...new Set(designs.flatMap((d) => d.rule.smallest_difference ?? []))];
+    const signed = used.length ? ` The plan signed in Design uses ${used.join(" and ")}.` : "";
+    return `The smallest difference that matters was first proposed by the assistant, in the Hypothesis stage: ${choice}.${signed} Why: ${why}`;
+  }
   const found = raw.match(FOUND);
   if (found) {
     if (NON_PROBLEM_KINDS.has(found[1].replaceAll(" ", "_"))) return null;

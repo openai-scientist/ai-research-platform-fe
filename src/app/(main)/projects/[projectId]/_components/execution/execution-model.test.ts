@@ -70,6 +70,26 @@ describe("what happens now", () => {
     expect(whatNow(situation("04", { sessions: ["running"] })).title).toBe("Your turn: confirm");
   });
 
+  it("asks for the conclusion also while the assistant writes its draft", () => {
+    expect(whatNow(situation("06", { sessions: ["running"] }))).toMatchObject({ tone: "yours", step: "read" });
+  });
+
+  it("names the reviewer's open points before the package is made", () => {
+    const at = structuredClone(situation("07"));
+    const point = (id: string, taken: boolean) => ({
+      id,
+      on: "",
+      text: "",
+      taken_up_by: taken ? [{ kind: "draft", ref: 1 }] : [],
+    });
+    at.state.reviews = [
+      { stage: "read", state: "done", reason: null, seq: 1, points: [point("a", false), point("b", true)] },
+    ];
+    expect(whatNow(at).detail).toContain("The reviewer raised 1 point nobody has answered.");
+    at.state.reviews = [];
+    expect(whatNow(at).detail).not.toContain("reviewer");
+  });
+
   it("says a finished run can only be read", () => {
     expect(whatNow(situation("08", { finished: true })).tone).toBe("done");
   });

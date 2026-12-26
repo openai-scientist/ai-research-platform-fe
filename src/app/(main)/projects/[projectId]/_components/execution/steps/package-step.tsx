@@ -16,7 +16,15 @@ import { showApiError } from "@/hooks/use-api";
 import { fetchExecution } from "@/lib/api/services/fetch-execution";
 import { ApiError } from "@/types/api";
 
-import { anyRunning, byHypothesis, fileSize, openConclusions, plain, stoppedEarly } from "../execution-model";
+import {
+  anyRunning,
+  byHypothesis,
+  fileSize,
+  openConclusions,
+  openPointsText,
+  plain,
+  stoppedEarly,
+} from "../execution-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { readZip } from "../package-files";
 import { PackageReader } from "../package-reader";
@@ -42,6 +50,7 @@ export function PackageStep({
   finished,
   reviewing,
   changed,
+  onRead,
 }: StepProps & {
   runTitle: string;
   finished: boolean;
@@ -50,6 +59,8 @@ export function PackageStep({
   reviewing: boolean;
   /** A conclusion or an approval came after the package was assembled. */
   changed: boolean;
+  /** Goes to the results, where the reviewer's points are. */
+  onRead(): void;
 }) {
   const pack = state.package;
   const [title, setTitle] = useState<string | null>(null);
@@ -131,6 +142,7 @@ export function PackageStep({
     );
 
   const open = openConclusions(state).length;
+  const points = openPointsText(state);
   const figures = contents?.figures ?? [];
   const running = anyRunning(state);
   const reviewFailed = state.reviews.at(-1)?.state === "failed";
@@ -147,6 +159,21 @@ export function PackageStep({
                 ? "Assembling the package. This takes about a minute: a reviewer reads the conclusions first. You can stay or come back later."
                 : "A reviewer is reading the work, as happens before the package is assembled. This screen updates by itself."}
             </span>
+          </span>
+        </Note>
+      )}
+
+      {points && !waiting && (
+        <Note tone="warn">
+          <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <span className="min-w-0 flex-1 basis-56">
+              {finished
+                ? `${points} They are part of what limits this work.`
+                : `${points} Weigh them before you ${pack ? "finish the run" : "assemble the package"}: a point may change your conclusion.`}
+            </span>
+            <Button size="xs" variant="outline" className="ml-auto" onClick={onRead}>
+              Read the points
+            </Button>
           </span>
         </Note>
       )}

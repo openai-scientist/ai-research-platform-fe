@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ExecutionDesign, ExecutionFigure, PaperComparison } from "@/lib/api/services/fetch-execution";
 
 import { balanceRows, curves, figureOfFile, groupSpreads, partsOf } from "./curves-model";
-import { limitGroups, papersReading } from "./evidence";
+import { limitGroups, limitText, papersReading } from "./evidence";
 import { fitPanels, flowSteps } from "./figures-model";
 import { parseCsv } from "./package-files";
 
@@ -34,6 +34,24 @@ describe("a figure file of the package", () => {
     const f = figureOfFile(figure("residuals"), parseCsv(csv));
     expect(fitPanels(f, design, "development").panels).toHaveLength(1);
     expect(fitPanels(f, design).panels.map((p) => p.points[0].predicted)).toEqual([3, 3]);
+  });
+});
+
+describe("a limit chosen by the assistant", () => {
+  const text = (stop: string) =>
+    `${stop}: decided by the assistant, not by the researcher: '1 ms of error', because A working margin.`;
+
+  it("says which size the signed plan uses", () => {
+    const planned = { ...design, rule: { smallest_difference: 1 } } as ExecutionDesign;
+    expect(limitText({ source: "question", text: text("sesoi (question-1)") }, [planned])).toBe(
+      "The smallest difference that matters was first proposed by the assistant, in the Hypothesis stage: 1 ms of error. The plan signed in Design uses 1. Why: A working margin.",
+    );
+  });
+
+  it("names any other choice in words", () => {
+    expect(limitText({ source: "question", text: text("search_scope") }, [])).toBe(
+      "Chosen by the assistant in the Hypothesis stage (search scope): 1 ms of error. Why: A working margin.",
+    );
   });
 });
 

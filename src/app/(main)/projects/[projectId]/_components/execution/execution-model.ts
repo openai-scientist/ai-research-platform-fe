@@ -210,6 +210,17 @@ export function needsRetry(state: ExecutionState, part: Part): boolean {
   return partRuns(state, part).some(({ run }) => runState(run) !== "done");
 }
 
+/** The points of the independent reviewer nobody took up: the person weighs them. */
+export const openPoints = (state: ExecutionState) =>
+  state.reviews.flatMap((r) => r.points).filter((p) => !p.taken_up_by.length);
+
+/** Said beside the package while the reviewer's points are open; empty when there are none. */
+export function openPointsText(state: ExecutionState): string {
+  const n = openPoints(state).length;
+  if (!n) return "";
+  return `The reviewer raised ${n === 1 ? "1 point" : `${n} points`} nobody has answered.`;
+}
+
 export const missingConclusions = (state: ExecutionState) =>
   state.family?.members.filter((m) => !state.conclusions[m.member]) ?? [];
 
@@ -425,7 +436,16 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
         : "Open the rows kept aside, once, and say why. Or conclude without them.",
       "confirm",
     );
-  if (sessions.includes("running"))
+  // the conclusion is asked for on screen too, while the assistant still writes its draft
+  const drafting = sessions.includes("running");
+  if (drafting && state.reading && !needsRetry(state, "sealed") && missingConclusions(state).length)
+    return say(
+      "yours",
+      "Your turn: conclude",
+      "Write what the results mean for each hypothesis. The assistant is still writing: you can wait for its draft.",
+      "read",
+    );
+  if (drafting)
     return say("working", "The assistant is working", "It reads the results and writes to you when it is done.");
   if (needsRetry(state, "development")) return say("yours", "A run did not finish", "See why, then retry it.", "run");
   if (needsRetry(state, "sealed"))
@@ -455,13 +475,18 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
     return say("yours", "Your turn: conclude", "Write what the results mean for each hypothesis.", "read");
   // a second round is a choice, never a step to pass: it is only pointed to
   const round = undecidedRounds(state).length > 0;
+  const points = openPointsText(state);
   if (!state.package)
     return say(
       "yours",
       "Your turn: package",
-      round
-        ? "Assemble the files of this run. A second round is suggested in Read the results: decide on it first if you want one."
-        : "Assemble the files of this run.",
+      [
+        "Assemble the files of this run.",
+        points && `${points} Weigh them in Read the results first.`,
+        round && "A second round is suggested in Read the results: decide on it first if you want one.",
+      ]
+        .filter(Boolean)
+        .join(" "),
       "package",
     );
   if (state.package.stale.length || changed)
@@ -470,9 +495,15 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
     ...say(
       "yours",
       "The package is ready",
-      round
-        ? "Download it. A second round is suggested in Read the results: decide before you finish the run."
-        : "Download it. Finish the run when nothing more is needed.",
+      [
+        "Download it.",
+        points && `${points} Weigh them in Read the results before you finish.`,
+        round
+          ? "A second round is suggested in Read the results: decide before you finish the run."
+          : "Finish the run when nothing more is needed.",
+      ]
+        .filter(Boolean)
+        .join(" "),
       "package",
     ),
     ready: true,
