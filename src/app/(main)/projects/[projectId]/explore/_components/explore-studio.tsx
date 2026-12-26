@@ -13,7 +13,7 @@ import {
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { BookOpen, ChevronDown, PanelRight, Sparkles, Table2, Upload } from "lucide-react";
+import { BookOpen, PanelRight, Sparkles, Table2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -30,13 +30,12 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
@@ -296,6 +295,11 @@ export function ExploreStudioSkeleton() {
 }
 
 const EMPTY_COLUMNS_MAP = new Map<string, string[]>();
+const EXPLORE_MODES = [
+  { value: "data", label: "Data", title: "Ask questions about selected datasets" },
+  { value: "papers", label: "Documents", title: "Ask questions about selected documents" },
+] as const;
+
 const EMPTY_DATASET_RESOURCES: Record<string, string[]> = {};
 
 /**
@@ -3555,57 +3559,33 @@ export function ExploreStudio({
 
   const workspaceModeSelector = papersEnabled ? (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            aria-label={`Explore mode: ${workspaceMode === "data" ? "Data" : "Documents"}`}
-            className="h-7 gap-1 rounded-full border-primary/20 bg-primary/10 px-2.5 text-primary transition-colors duration-200 hover:bg-primary/15 hover:text-primary motion-reduce:transition-none"
+      <ToggleGroup
+        type="single"
+        value={workspaceMode}
+        onValueChange={(value) => {
+          if (value === "data" || value === "papers") handleWorkspaceModeChange(value);
+        }}
+        spacing={0}
+        aria-label="Explore mode"
+        className="h-7 rounded-full bg-muted p-0.5"
+      >
+        {EXPLORE_MODES.map((mode) => (
+          <ToggleGroupItem
+            key={mode.value}
+            value={mode.value}
+            title={mode.title}
+            className="h-6 min-w-0 rounded-full! px-2.5! text-muted-foreground text-xs hover:bg-transparent data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-sm dark:data-[state=on]:bg-input"
           >
-            {workspaceMode === "data" ? "Data" : "Documents"}
-            <ChevronDown data-icon="inline-end" aria-hidden="true" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          side="top"
-          className="w-72 max-w-[calc(100vw-2rem)] rounded-xl p-1.5 duration-150 motion-reduce:animate-none"
-        >
-          <DropdownMenuRadioGroup
-            value={workspaceMode}
-            onValueChange={(value) => {
-              if (value === "data" || value === "papers") handleWorkspaceModeChange(value);
-            }}
-            aria-label="Explore mode"
-          >
-            <DropdownMenuRadioItem
-              value="data"
-              className="min-h-13 items-center gap-3 rounded-lg py-2 pr-8 pl-3 transition-colors duration-150 motion-reduce:transition-none"
-            >
-              <span className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                <span className="font-medium text-sm">Data</span>
-                <span className="text-muted-foreground text-xs">Ask questions about selected datasets</span>
-              </span>
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem
-              value="papers"
-              className="min-h-13 items-center gap-3 rounded-lg py-2 pr-8 pl-3 transition-colors duration-150 motion-reduce:transition-none"
-            >
-              <span className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                <span className="font-medium text-sm">Documents</span>
-                <span className="text-muted-foreground text-xs">Ask questions about selected documents</span>
-              </span>
-            </DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            {mode.label}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
       {workspaceMode === "data" && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button type="button" variant="outline" size="xs">
-              References ({referenceDocumentIds.length})
+              <BookOpen data-icon="inline-start" className="sm:hidden" aria-hidden />
+              <span className="max-sm:sr-only">References</span> ({referenceDocumentIds.length})
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" side="top" className="w-72 max-w-[calc(100vw-2rem)]">
