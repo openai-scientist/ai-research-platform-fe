@@ -332,8 +332,10 @@ describe("Data studio UI rendering", () => {
         onStop: () => undefined,
       }),
     );
-    expect(html).toContain("Ask · read only");
-    expect(html).toContain("Ask about this run");
+    expect(html).toContain("the assistant explains, it changes nothing in the run");
+    expect(html).toContain('aria-label="Send"');
+    expect(html).not.toContain("Add context or actions");
+    expect(html).not.toContain("Ask · read only");
     expect(html).not.toContain("Answer question");
     expect(html).not.toContain("Change proposal");
     expect(html).not.toContain("Branch a new run");

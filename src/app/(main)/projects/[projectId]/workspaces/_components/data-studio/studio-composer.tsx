@@ -125,13 +125,16 @@ export function StudioComposer({
   const effectiveCanQueue = canQueueWhileRunning && mode !== "ask";
   const inputDisabled = blocked || (setupChat && (!canWrite || blockedByError)) || (running && !effectiveCanQueue);
   bridge.current = {
-    submit: (text) =>
+    submit: (text) => {
       void sendKeepingDraft(
         () => onSubmit(text, attach && mode !== "answer" ? context : null),
         () => {
           if (!aui.composer().getState().text.trim()) aui.composer().setText(text);
         },
-      ),
+      );
+      // No menu brings a removed view back here, so removing it counts for one question.
+      if (isReadOnlyAsk) setAttach(true);
+    },
     stop: mode === "ask" ? () => undefined : onStop,
     canQueue: effectiveCanQueue,
     disabled: inputDisabled,
@@ -280,147 +283,153 @@ export function StudioComposer({
             </Badge>
           </div>
         )}
-        <label htmlFor={inputId} className="block">
-          <span className="sr-only">Message</span>
-          <ComposerPrimitive.Input
-            id={inputId}
-            aria-label="Message"
-            ref={inputRef}
-            rows={setupChat || docked ? 1 : 2}
-            maxLength={4000}
-            disabled={inputDisabled}
-            placeholder={placeholder}
-            className={cn(
-              "block max-h-30 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-70",
-              docked ? "min-h-8" : "min-h-11",
-            )}
-          />
-        </label>
+        {/* Asking has nothing to choose, so only the input and Send are shown, on one row. */}
+        <div className={isReadOnlyAsk ? "flex items-end gap-2" : "contents"}>
+          <label htmlFor={inputId} className={cn("block", isReadOnlyAsk && "min-w-0 flex-1")}>
+            <span className="sr-only">Message</span>
+            <ComposerPrimitive.Input
+              id={inputId}
+              aria-label="Message"
+              ref={inputRef}
+              rows={setupChat || docked ? 1 : 2}
+              maxLength={4000}
+              disabled={inputDisabled}
+              placeholder={placeholder}
+              className={cn(
+                "block max-h-30 w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-70",
+                docked ? "min-h-8" : "min-h-11",
+              )}
+            />
+          </label>
 
-        <ChatComposerToolbar className="flex-wrap gap-y-1.5">
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Add context or actions"
-                  className="size-7 shrink-0 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  <Plus className="size-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" side="top" className="w-60 rounded-xl p-1">
-                <DropdownMenuGroup>
-                  <DropdownMenuItem
-                    onSelect={() => setAttach((prev) => !prev)}
-                    className="gap-2 rounded-lg py-1.5 text-xs"
-                  >
-                    <Eye className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                    <span className="min-w-0 flex-1 truncate">
-                      {setupChat ? "Include setup context" : "Include current view"}
-                    </span>
-                    {attach && <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />}
-                  </DropdownMenuItem>
-                  {onUploadDataset && canAct && !isReadOnlyAsk && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem onSelect={onUploadDataset} className="gap-2 rounded-lg py-1.5 text-xs">
-                        <Upload className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                        <span>Upload dataset</span>
+          <ChatComposerToolbar className="flex-wrap gap-y-1.5">
+            {!isReadOnlyAsk && (
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Add context or actions"
+                      className="size-7 shrink-0 rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <Plus className="size-4" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" side="top" className="w-60 rounded-xl p-1">
+                    <DropdownMenuGroup>
+                      <DropdownMenuItem
+                        onSelect={() => setAttach((prev) => !prev)}
+                        className="gap-2 rounded-lg py-1.5 text-xs"
+                      >
+                        <Eye className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                        <span className="min-w-0 flex-1 truncate">
+                          {setupChat ? "Include setup context" : "Include current view"}
+                        </span>
+                        {attach && <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />}
                       </DropdownMenuItem>
-                    </>
-                  )}
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+                      {onUploadDataset && canAct && (
+                        <>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem onSelect={onUploadDataset} className="gap-2 rounded-lg py-1.5 text-xs">
+                            <Upload className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                            <span>Upload dataset</span>
+                          </DropdownMenuItem>
+                        </>
+                      )}
+                    </DropdownMenuGroup>
+                  </DropdownMenuContent>
+                </DropdownMenu>
 
-            {activeMode && ActiveModeIcon && (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={`Message mode: ${activeMode.label}`}
-                    className={cn(
-                      "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-medium text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-                      activeMode.pillTone,
-                    )}
-                  >
-                    <ActiveModeIcon className={cn("size-3.5 shrink-0", activeMode.iconTone)} aria-hidden="true" />
-                    <span className="truncate">{extraControls ? activeMode.shortLabel : activeMode.label}</span>
-                    <ChevronDown className="size-3 shrink-0 opacity-65" aria-hidden="true" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" side="top" className="w-64 rounded-xl p-1">
-                  <DropdownMenuGroup>
-                    {modeOptions.map((option) => {
-                      const OptionIcon = option.icon;
-                      const isSelected = option.value === activeMode.value;
-                      return (
-                        <DropdownMenuItem
-                          key={option.value}
-                          onSelect={() => setMode(option.value)}
-                          className="items-start gap-2.5 rounded-lg px-2 py-2 text-xs"
-                        >
-                          <OptionIcon className={cn("mt-0.5 size-3.5 shrink-0", option.iconTone)} aria-hidden="true" />
-                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <span className="font-medium text-foreground leading-tight">{option.label}</span>
-                            <span className="text-[11px] text-muted-foreground leading-snug">{option.description}</span>
-                          </span>
-                          {isSelected && (
-                            <Check className="mt-0.5 size-3.5 shrink-0 text-foreground" aria-hidden="true" />
-                          )}
-                        </DropdownMenuItem>
-                      );
-                    })}
-                  </DropdownMenuGroup>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-
-            {!activeMode && (
-              <span className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-muted/70 px-2.5 font-medium text-muted-foreground text-xs">
-                {isReadOnlyAsk ? (
-                  <MessageCircleQuestion className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                ) : (
-                  <Compass className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                {activeMode && ActiveModeIcon && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button
+                        type="button"
+                        aria-label={`Message mode: ${activeMode.label}`}
+                        className={cn(
+                          "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-medium text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                          activeMode.pillTone,
+                        )}
+                      >
+                        <ActiveModeIcon className={cn("size-3.5 shrink-0", activeMode.iconTone)} aria-hidden="true" />
+                        <span className="truncate">{extraControls ? activeMode.shortLabel : activeMode.label}</span>
+                        <ChevronDown className="size-3 shrink-0 opacity-65" aria-hidden="true" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" side="top" className="w-64 rounded-xl p-1">
+                      <DropdownMenuGroup>
+                        {modeOptions.map((option) => {
+                          const OptionIcon = option.icon;
+                          const isSelected = option.value === activeMode.value;
+                          return (
+                            <DropdownMenuItem
+                              key={option.value}
+                              onSelect={() => setMode(option.value)}
+                              className="items-start gap-2.5 rounded-lg px-2 py-2 text-xs"
+                            >
+                              <OptionIcon
+                                className={cn("mt-0.5 size-3.5 shrink-0", option.iconTone)}
+                                aria-hidden="true"
+                              />
+                              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                <span className="font-medium text-foreground leading-tight">{option.label}</span>
+                                <span className="text-[11px] text-muted-foreground leading-snug">
+                                  {option.description}
+                                </span>
+                              </span>
+                              {isSelected && (
+                                <Check className="mt-0.5 size-3.5 shrink-0 text-foreground" aria-hidden="true" />
+                              )}
+                            </DropdownMenuItem>
+                          );
+                        })}
+                      </DropdownMenuGroup>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 )}
-                <span className="truncate">{isReadOnlyAsk ? "Ask · read only" : "Read only"}</span>
-              </span>
+
+                {!activeMode && (
+                  <span className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-muted/70 px-2.5 font-medium text-muted-foreground text-xs">
+                    <Compass className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="truncate">Read only</span>
+                  </span>
+                )}
+
+                {extraControls}
+              </div>
             )}
 
-            {extraControls}
-          </div>
-
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            {running && mode !== "ask" && canAct && (
-              <ComposerPrimitive.Cancel
-                type="button"
-                aria-label="Stop"
-                onClickCapture={(event) => {
-                  event.preventDefault();
-                  aui.thread().cancelRun();
-                }}
-                className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-muted-foreground text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <Square data-icon="inline-start" className="size-3 fill-current" />
-                Stop
-              </ComposerPrimitive.Cancel>
-            )}
-            <ComposerPrimitive.Send asChild>
-              <Button
-                type="submit"
-                size="icon-sm"
-                aria-label={running && !effectiveCanQueue ? "Running" : "Send"}
-                disabled={inputDisabled}
-                className="size-7 shrink-0 rounded-full bg-foreground text-background hover:bg-foreground/90"
-              >
-                {running && !effectiveCanQueue ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" />}
-              </Button>
-            </ComposerPrimitive.Send>
-          </div>
-        </ChatComposerToolbar>
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              {running && mode !== "ask" && canAct && (
+                <ComposerPrimitive.Cancel
+                  type="button"
+                  aria-label="Stop"
+                  onClickCapture={(event) => {
+                    event.preventDefault();
+                    aui.thread().cancelRun();
+                  }}
+                  className="inline-flex h-6 items-center gap-1 rounded-md px-2 text-muted-foreground text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Square data-icon="inline-start" className="size-3 fill-current" />
+                  Stop
+                </ComposerPrimitive.Cancel>
+              )}
+              <ComposerPrimitive.Send asChild>
+                <Button
+                  type="submit"
+                  size="icon-sm"
+                  aria-label={running && !effectiveCanQueue ? "Running" : "Send"}
+                  disabled={inputDisabled}
+                  className="size-7 shrink-0 rounded-full bg-foreground text-background hover:bg-foreground/90"
+                >
+                  {running && !effectiveCanQueue ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" />}
+                </Button>
+              </ComposerPrimitive.Send>
+            </div>
+          </ChatComposerToolbar>
+        </div>
         {running && effectiveCanQueue && <p className="text-muted-foreground text-xs">Message will be queued</p>}
       </ComposerPrimitive.Root>
     </div>
