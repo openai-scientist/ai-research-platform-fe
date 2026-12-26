@@ -2,7 +2,7 @@ import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import type { StudioStep } from "../../workspaces/_components/studio-steps";
 import { type DesignView, firstOpen, locked, STAGES, stepMeta, stepState } from "./design-meta";
-import { leftToDo } from "./design-sign";
+import { isReviewed, leftToDo, readyToSign } from "./design-sign";
 
 /** The act that ends the review: the words over it, and what opens its sheet. */
 export const SIGN_ACT = "Sign and submit";
@@ -114,8 +114,9 @@ export function stepTurn(design: Design, view: DesignView, viewer: Viewer): Turn
   const { canEdit, canManage, closed, critic, owner, handOn, canHandOn } = viewer;
   if (view === "approve" && handOn === "due") return canHandOn ? "yours" : "open";
   if (view === "approve" && handOn && handOn !== "handed") return "open";
-  // the plan itself has to change first, whatever its steps say
-  if (view === "draft" && viewer.returned && !closed) return canEdit && !owner ? "yours" : "open";
+  // the plan itself has to change first, whatever its steps say; one that can be signed again as it is may not
+  if (view === "draft" && viewer.returned && !closed && !readyToSign(design))
+    return canEdit && !owner ? "yours" : "open";
   const state = stepState(design, view);
   if (state === "done" || state === "waiting") return state;
   if (closed) return "open";
@@ -194,9 +195,12 @@ export function nextStop(
   if (viewer.critic === "failed" && !viewer.closed)
     return { view: "review", lead: "The critique did not finish: run it again", pm: false };
   if (viewer.returned && !viewer.closed) {
-    const title = "Fix what the Project Manager returned";
-    if (viewer.canEdit && !viewer.owner) return { view: "draft", lead: "Next for you", pm: false, title };
-    return { view: "draft", lead: waiting(viewer), pm: false, title };
+    // nothing in the plan is open: the reason says whether to change it or to sign it again
+    const asIs = readyToSign(design);
+    const title = asIs ? "Read why it was returned" : "Fix what the Project Manager returned";
+    const view = asIs ? "review" : "draft";
+    if (viewer.canEdit && !viewer.owner) return { view, lead: "Next for you", pm: false, title };
+    return { view, lead: waiting(viewer), pm: false, title };
   }
   const view = design.status === "proposed" ? "approve" : firstOpen(design);
   const turn = stepTurn(design, view, viewer);
@@ -211,7 +215,7 @@ export function nextStop(
 
 /** What the review asks of the person now. */
 function reviewAct(design: Design): string {
-  if (design.critique.runs === 0) return "Run the critique";
+  if (!isReviewed(design)) return "Run the critique";
   return leftToDo(design).length > 0 ? "Answer the review" : SIGN_ACT;
 }
 

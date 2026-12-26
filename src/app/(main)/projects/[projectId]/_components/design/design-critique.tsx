@@ -15,7 +15,7 @@ import type { CritiqueItem, Design, StudyRecordItem } from "@/lib/api/services/f
 
 import { PulseDot } from "../run-studio/run-bits";
 import { critiqueCounts, isRequired, isSettled, PROMISE_ITEM, pointText } from "./design-labels";
-import { leftToDo } from "./design-sign";
+import { isReviewed, leftToDo } from "./design-sign";
 
 const STATE_WORDS: Record<string, { label: string; dot: string; text: string }> = {
   blocking: { label: "Required: fix it", dot: "bg-rose-500", text: "text-rose-700 dark:text-rose-300" },
@@ -224,7 +224,8 @@ const SENT: Partial<Record<Design["status"], { title: string; text: string }>> =
 };
 
 function criticLine(ran: boolean, independent: boolean | undefined, reading = false, failed = false): string {
-  if (!ran && reading) return "The critic is reading the plan. This screen updates by itself.";
+  if (!ran && reading)
+    return "The critic is reading the plan, usually for about a minute. This screen updates by itself.";
   if (!ran && failed)
     return "The last critique did not finish, so nothing was recorded. Run it again. If the AI service was busy, wait a few minutes first.";
   if (!ran)
@@ -289,7 +290,9 @@ export function CritiqueStep({
   verifying?: boolean;
 }) {
   const critique = design.protocol?.critique;
-  const ran = design.critique.runs > 0;
+  const ran = isReviewed(design);
+  // a returned plan may be read once more, though the review of it still holds
+  const mayRunAgain = ran && design.critique.runs === 0;
   // what holds up the submission first, then what is still open
   const rank = (i: CritiqueItem) => (isRequired(i) ? 0 : 2) + (isSettled(i) ? 1 : 0);
   const items = (critique?.items ?? []).filter((i) => i.verdict !== "pass").sort((a, b) => rank(a) - rank(b));
@@ -321,9 +324,14 @@ export function CritiqueStep({
           )}
         </div>
         {editable && (
-          <Button onClick={onCritique} disabled={critiquing || ran} variant={ran ? "outline" : "default"}>
+          <Button
+            onClick={onCritique}
+            disabled={critiquing || (ran && !mayRunAgain)}
+            variant={ran ? "outline" : "default"}
+          >
             {critiquing ? <Spinner data-icon="inline-start" /> : <ScanSearch data-icon="inline-start" />}
-            {(ran && "Critique done") || (critiquing ? "Reading the plan…" : "Run the critique")}
+            {(critiquing && "Reading the plan…") ||
+              (mayRunAgain ? "Run it again" : ran ? "Critique done" : "Run the critique")}
           </Button>
         )}
       </section>

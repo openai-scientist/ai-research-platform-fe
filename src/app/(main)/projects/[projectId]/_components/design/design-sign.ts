@@ -107,9 +107,16 @@ export function offeredStatement(
 /** What still holds up the submission besides the sentence that is signed with it. */
 export const leftToDo = (design: Design) => design.submit_blockers.filter((p) => p.field !== "statement");
 
+/**
+ * Whether the critic read the plan as it stands. `runs` counts the readings since the plan was last returned, so it
+ * is 0 again after a return even though the review of an unchanged plan still holds.
+ */
+export const isReviewed = (design: Design) =>
+  design.critique.runs > 0 || (Boolean(design.protocol?.critique?.model) && !design.critique.stale);
+
 /** Whether the plan was reviewed as it is now and only its signature is missing. */
 export const readyToSign = (design: Design) =>
-  Boolean(design.protocol) && design.critique.runs > 0 && leftToDo(design).length === 0;
+  Boolean(design.protocol) && isReviewed(design) && leftToDo(design).length === 0;
 
 /** Whether the statement last written is the plan's own sentence. */
 export const isPlanWorded = (records: readonly StudyRecordItem[], designId: string) =>

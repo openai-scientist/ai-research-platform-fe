@@ -577,8 +577,7 @@ function DesignWorkspace({
     closed,
     critic,
     owner: others ? [...new Set(waitsFor)].join(" and ") || "its designer" : null,
-    // read again by the critic with nothing left to answer, it only waits to be signed
-    returned: untouchedReturn(design.status, mine, design.id) && !readyToSign(design),
+    returned: untouchedReturn(design.status, mine, design.id),
     handOn: changing ? null : handOn,
     canHandOn: mayWrite && (handOn === "due" || handOn === "stopped"),
   };
@@ -816,9 +815,31 @@ function DesignWorkspace({
                     <Notice icon={<Info className="size-4" />}>{waitsForLine(waitsFor)}</Notice>
                   )}
                   {design.status === "rejected" && latest?.reason && (
-                    <Notice tone="rose" icon={<Flag className="size-4" />}>
+                    <Notice
+                      tone="rose"
+                      icon={<Flag className="size-4" />}
+                      action={
+                        editable &&
+                        viewer.returned &&
+                        readyToSign(design) &&
+                        (view === "draft" ? (
+                          <Button size="sm" variant="outline" onClick={() => setView("review")}>
+                            Sign it again
+                          </Button>
+                        ) : (
+                          <Button size="sm" variant="outline" onClick={() => setView("draft")}>
+                            Change the plan
+                          </Button>
+                        ))
+                      }
+                    >
                       <b className="font-medium">Returned by the Project Manager: </b>
                       {latest.reason}
+                      {editable && viewer.returned && readyToSign(design) && view === "review" && (
+                        <span className="mt-0.5 block text-muted-foreground">
+                          Change the plan if the reason asks for it. If not, sign it again below.
+                        </span>
+                      )}
                     </Notice>
                   )}
                   {design.status === "committed" && (

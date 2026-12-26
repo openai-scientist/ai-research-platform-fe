@@ -612,7 +612,8 @@ export interface Design {
   sealed_held_by: string | null;
   run_function: { by: "platform" | "user" | "agent"; sha256: string | null };
   dry_run: { running: boolean; attempts: number; budget: number };
-  critique: { runs: number; budget: number };
+  /** `stale`: the critic read an earlier version of the plan. */
+  critique: { runs: number; budget: number; stale?: boolean };
   suggestions: { field: string; value: unknown; why: string | null; by: string | null; seq: number }[];
   /** The latest review of each step by its agents (ed-1.2). */
   reviews?: Record<string, StepReview>;

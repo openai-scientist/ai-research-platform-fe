@@ -15,7 +15,15 @@ import {
 } from "./design-steps";
 
 const design = (status: Design["status"], steps: { step: string; state: string }[] = []) =>
-  ({ status, steps, protocol: {}, plan_hash: "a", reviews: { plan: { plan_hash: "a" } } }) as unknown as Design;
+  ({
+    status,
+    steps,
+    protocol: {},
+    plan_hash: "a",
+    reviews: { plan: { plan_hash: "a" } },
+    critique: { runs: 0, budget: 1 },
+    submit_blockers: [],
+  }) as unknown as Design;
 
 const researcher: Viewer = { canEdit: true, canManage: false, closed: false };
 const manager: Viewer = { canEdit: false, canManage: true, closed: false };
@@ -183,6 +191,20 @@ describe("a returned plan", () => {
       view: "review",
       lead: "Waiting for Linh or you",
     });
+  });
+
+  it("is sent to where it is signed again when nothing in it is open, though the count of readings starts over", () => {
+    const whole = {
+      ...back,
+      submit_blockers: [],
+      critique: { runs: 0, budget: 1, stale: false },
+      protocol: { critique: { items: [], independent: true, model: "critic", note: "" } },
+    } as unknown as Design;
+    const returned: Viewer = { ...researcher, returned: true };
+    expect(nextStop(whole, returned)).toMatchObject({ view: "review", title: "Read why it was returned" });
+    expect(stepTurn(whole, "draft", returned)).toBe("done");
+    const outdated = { ...whole, critique: { runs: 0, budget: 1, stale: true } } as unknown as Design;
+    expect(nextStop(outdated, returned)).toMatchObject({ view: "draft" });
   });
 
   it("is being worked on from the first change after the return", () => {
