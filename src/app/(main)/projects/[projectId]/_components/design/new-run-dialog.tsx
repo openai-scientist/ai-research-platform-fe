@@ -189,7 +189,8 @@ export function NewRunDialog({
   };
   const ids = draft?.fields.hypotheses.map((h) => h.id) ?? [];
   const chosen = ids.filter((id) => (checked ? checked.includes(id) : !inRun(id)));
-  const ready = Boolean(draft?.fields.data) && chosen.length > 0;
+  const outdated = draft?.current === false;
+  const ready = Boolean(draft?.fields.data) && !outdated && chosen.length > 0;
 
   const key = draft ? `${card?.linkId}:${draft.sha256}` : "";
   const work = typed?.key === key ? typed : draft ? { key, form: initialForm(draft), asked: [] as string[] } : null;
@@ -274,6 +275,15 @@ export function NewRunDialog({
     window.setTimeout(() => document.getElementById(`nd-${field}`)?.focus(), 80);
   }
 
+  /** Asks for the answer a refusal names as missing. */
+  function markIncomplete(error: unknown, hypothesisId: string) {
+    if (!work || !(error instanceof ApiError) || error.code !== "INPUT_INCOMPLETE") return;
+    const field = error.details.map((d) => problemField(d.field, hypothesisId)).find(Boolean);
+    if (!field) return;
+    setTyped({ key, form: work.form, asked: [...new Set([...work.asked, ...asked, field])] });
+    markField(field);
+  }
+
   function createFromDraft() {
     if (!draft || !work || !ready || !card) return;
     const problem =
@@ -289,9 +299,29 @@ export function NewRunDialog({
       setInvalid(null);
       // a retry sends the same choice, whatever the refreshed lists would offer
       setChecked(chosen);
+      const jobs = designJobs(draft, work.form, chosen, boundRun ? statementTitle : title);
+      if (!run) {
+        // nothing is opened for designs that cannot be made: a refusal would leave an empty run
+        const { sha256, fields } = jobs[0].body;
+        try {
+          await fetchDesign.checkInput(projectId, workspaceId, {
+            hypothesis_ids: chosen,
+            link_id: card.linkId,
+            sha256,
+            fields,
+          });
+        } catch (error) {
+          showApiError(error);
+          markIncomplete(error, chosen[0]);
+          if (error instanceof ApiError && error.code === "HANDOFF_STALE") {
+            void draftQuery.refetch();
+            move(0);
+          }
+          return;
+        }
+      }
       const target = await ensureRun(title.trim().slice(0, TITLE_MAX));
       const record: Made = made.current.get(key) ?? { runId: target.id, designs: new Map() };
-      const jobs = designJobs(draft, work.form, chosen, boundRun ? statementTitle : title);
       const failed = await createInOrder(
         jobs,
         record.designs,
@@ -319,13 +349,7 @@ export function NewRunDialog({
           description: `${note} ${reasons}`.trim(),
         });
       }
-      if (error instanceof ApiError && error.code === "INPUT_INCOMPLETE") {
-        const field = error.details.map((d) => problemField(d.field, job.hypothesisId)).find(Boolean);
-        if (field) {
-          setTyped({ key, form: work.form, asked: [...new Set([...work.asked, ...asked, field])] });
-          markField(field);
-        }
-      }
+      markIncomplete(error, job.hypothesisId);
     });
   }
 
@@ -355,9 +379,13 @@ export function NewRunDialog({
     }
     void once(async () => {
       const input = doc.body as Record<string, unknown>;
-      const target = await ensureRun(fileTitle.trim());
       const label = (id: string) => `H${doc.body.hypotheses.findIndex((h) => h.id === id) + 1}`;
       const only = fileHypothesis || (doc.body.hypotheses[0]?.id ?? "");
+      if (!run) {
+        const wanted = fileHypothesis === ALL ? doc.body.hypotheses.map((h) => h.id).slice(0, 20) : [only];
+        await fetchDesign.checkInput(projectId, workspaceId, { hypothesis_ids: wanted, input });
+      }
+      const target = await ensureRun(fileTitle.trim());
       const statement = doc.body.hypotheses.find((h) => h.id === only)?.statement ?? doc.name;
       const designTitle = (boundRun ? statement : fileTitle).trim().slice(0, TITLE_MAX);
       if (fileHypothesis === ALL) {
@@ -536,6 +564,18 @@ export function NewRunDialog({
                       )}
                       {draft && !draft.fields.data && (
                         <p className="text-xs">This handoff has no published data, so it cannot start a design.</p>
+                      )}
+                      {outdated && (
+                        <p className="text-amber-900 text-xs leading-relaxed dark:text-amber-200">
+                          The study changed after this handoff was approved, so no design can start from it. Hand the
+                          study off again from Hypothesis, have it approved, then accept the new handoff.{" "}
+                          <Link
+                            href={stageUrl(projectRefOf(projectId), "question")}
+                            className="font-medium underline underline-offset-4"
+                          >
+                            Go to Hypothesis
+                          </Link>
+                        </p>
                       )}
                     </HandoffCards>
                   )}

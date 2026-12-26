@@ -668,6 +668,8 @@ export interface DraftHypothesisFields {
 
 export interface HandoffDraft {
   sha256: string;
+  /** False when the study changed after it was handed on: no design can be made from this one. */
+  current?: boolean;
   hypotheses: {
     id: string;
     statement: string | null;
@@ -691,6 +693,12 @@ export interface HandoffDesignBody {
   sha256: string;
   fields: Record<string, unknown>;
 }
+
+/** What designs would be made from: a handoff file, or the reviewed fields of an accepted handoff. */
+export type DesignCheckBody = { hypothesis_ids: string[] } & (
+  | { input: Record<string, unknown> }
+  | { link_id: string; sha256: string; fields: Record<string, unknown> }
+);
 
 export interface DesignListItem {
   id: string;
@@ -878,6 +886,16 @@ export const fetchDesign = {
   ) =>
     data<Design>(
       apiService.post<ApiResult<Design>>(`${base(projectId, workspaceId)}/designs/from-input${runQuery(runId)}`, body),
+    ),
+  /** Asked before a run is opened for the designs: refused when none of them could be made. */
+  checkInput: (projectId: string, workspaceId: string, body: DesignCheckBody) =>
+    data<{ ready: string[]; refused: { hypothesis: string; message: string }[] }>(
+      apiService.post<ApiResult<{ ready: string[]; refused: { hypothesis: string; message: string }[] }>>(
+        `${base(projectId, workspaceId)}/designs/check`,
+        body,
+        // a file is checked against its data, which is read for it
+        { timeout: 600_000 },
+      ),
     ),
   /** The draft of the design fields of each snapshot an accepted Hypothesis handoff hands on. */
   handoffDraft: (projectId: string, workspaceId: string, linkId: string, signal?: AbortSignal) =>
