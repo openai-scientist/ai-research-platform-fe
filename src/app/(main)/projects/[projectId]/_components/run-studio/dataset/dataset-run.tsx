@@ -484,7 +484,7 @@ export function DatasetRun({
   ]);
 
   useEffect(() => {
-    if (failed && failure) toast.error(failure, { position: "bottom-right", id: `dataset-failed:${state.stageId}` });
+    if (failed && failure) toast.error(failure, { id: `dataset-failed:${state.stageId}` });
   }, [failed, failure, state.stageId]);
 
   useLayoutEffect(() => {

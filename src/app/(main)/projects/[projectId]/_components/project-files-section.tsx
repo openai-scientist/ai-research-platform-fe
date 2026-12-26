@@ -78,9 +78,8 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
       if (item.status === "failed") {
         toast.error(`${name} could not be indexed`, {
           description: item.error?.trim() || undefined,
-          position: "bottom-right",
         });
-      } else toast.success("Document indexed", { description: name, position: "bottom-right" });
+      } else toast.success("Document indexed", { description: name });
     }
   }, [papersByFileId]);
 

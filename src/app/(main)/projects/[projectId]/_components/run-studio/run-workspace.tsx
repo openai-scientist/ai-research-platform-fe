@@ -1280,7 +1280,6 @@ export function RunWorkspaceHost({ projectId }: { projectId: string }) {
     told.current = gate.id;
     toast.warning(`${label} needs you`, {
       description: compactToastLine(gate.title || "A decision is needed to continue."),
-      position: "bottom-right",
       duration: 12_000,
       action: { label: "Review now", onClick: () => openWorkspace(runId) },
     });
@@ -1302,12 +1301,10 @@ export function RunWorkspaceHost({ projectId }: { projectId: string }) {
     if (completed && !before.completed && away)
       toast.success(`${label} finished`, {
         description: withPaper ? "The paper is in Findings." : "The hypotheses are ready.",
-        position: "bottom-right",
       });
     if (failed && !before.failed)
       toast.error(`${label} stopped`, {
         description: compactToastLine(failure ?? "The agents could not finish this run.", 160),
-        position: "bottom-right",
       });
   }, [runId, completed, failed, away, label, withPaper, failure, live]);
 

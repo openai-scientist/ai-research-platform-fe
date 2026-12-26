@@ -108,7 +108,7 @@ Keep a component inside its route until it is reused by another feature. Do not 
 
 - Success toasts are written here and say what was acted on. A short name fits one line: `Dataset "Survey 2024" deleted.` A name that can be long (an email, a person, a file) goes in the description under a short title: `toast.success("Invitation cancelled", { description: email })`. `perform()` in `projects/[projectId]/_components/workspace-ui.tsx` accepts `{ title, description }` for this.
 - Bulk actions give a count: `3 datasets deleted.`
-- Toasts that answer the user's own action use the default position (top centre). News that arrives on its own (realtime notifications, a run that needs a decision, finishes or stops) passes `position: "bottom-right"`.
+- Every toast shows at the top centre, set once on `<Toaster>` in `src/app/layout.tsx`. This includes news that arrives on its own (realtime notifications, a run that needs a decision, finishes or stops). Do not pass `position` to a toast.
 - Pick the type by meaning: `success`, `error`, `warning` (something needs the user), `info`. The colour and icon come from the type; do not style toasts one by one.
 
 ## Branding and metadata

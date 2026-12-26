@@ -102,8 +102,6 @@ export function useSignalR() {
           notification.kind === NotificationKind.IntegrationFailed || budgetNotice ? toast.warning : toast.info;
         notify(title, {
           id: toastId,
-          // News that arrives on its own stays out of the way of what the user is doing.
-          position: "bottom-right",
           // Our motion uses wall time instead of a frozen browser animation timeline.
           className: "notification-toast transition-none! select-none",
           classNames: { description: "text-muted-foreground!" },
@@ -167,7 +165,6 @@ export function useSignalR() {
           pendingNotifications = [];
           toast.info(`${count} new notifications`, {
             id: "notification:burst",
-            position: "bottom-right",
             className: "notification-toast transition-none! select-none",
             classNames: { description: "text-muted-foreground!" },
             description: "Open the bell to review them.",
