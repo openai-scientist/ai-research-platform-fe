@@ -3,11 +3,21 @@
 import type { ReactNode } from "react";
 
 import { cn } from "cn";
-import { ArrowRight, CircleAlert, CircleCheck, FileCheck, MessageSquareWarning, Save, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  CircleAlert,
+  CircleCheck,
+  FileCheck,
+  MessageSquareWarning,
+  Save,
+  Sparkles,
+  TriangleAlert,
+} from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 
 import type { Decisions, Design, Problem, Protocol, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
+import { weakness } from "../execution/plan-words";
 import { AskButton } from "./design-ask";
 import { critiqueCounts, minutes, words } from "./design-labels";
 import { buildsOf } from "./design-stream";
@@ -26,7 +36,18 @@ function clock(at: string) {
 
 export type Count = { label: string; value: ReactNode; tone?: string };
 
-export function PhaseHead({ title, line, counts }: { title: string; line: string; counts: Count[] }) {
+export function PhaseHead({
+  title,
+  line,
+  counts,
+  weak,
+}: {
+  title: string;
+  line: string;
+  counts: Count[];
+  /** What is weak in what the numbers say. */
+  weak?: string;
+}) {
   return (
     <section className="flex flex-col gap-4 rounded-2xl bg-card p-5 ring-1 ring-foreground/10">
       <div className="flex flex-col gap-1">
@@ -42,6 +63,12 @@ export function PhaseHead({ title, line, counts }: { title: string; line: string
             </div>
           ))}
         </dl>
+      )}
+      {weak && (
+        <p className="flex items-start gap-2 rounded-xl bg-amber-500/10 p-3 text-[13px] leading-snug">
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />
+          {weak}
+        </p>
       )}
     </section>
   );
@@ -418,6 +445,8 @@ export function CheckHead({ protocol }: { protocol: Protocol }) {
   const ok = dry ? dry.configs.filter((c) => c.ok).length : 0;
   const seconds = dry ? dry.configs.reduce((n, c) => n + c.seconds, 0) : 0;
   const power = protocol.diagnosis?.power_at_sesoi;
+  // a plan that runs may still be too weak to answer
+  const weak = weakness({ diagnosis: protocol.diagnosis, sample_size: protocol.sample_size });
   const status = dry ? words(dry.status) : "Not run";
   let tone: string | undefined;
   if (dry)
@@ -426,11 +455,16 @@ export function CheckHead({ protocol }: { protocol: Protocol }) {
     <PhaseHead
       title="How the plan was checked"
       line="The whole plan runs in a sandbox on a twin of the data: the exploration rows with the outcome shuffled, so no real result can be seen. Its folds tell how precise the test will be."
+      weak={dry && weak.length > 0 ? `The plan runs, but the test is weak. ${weak.join(" ")}` : undefined}
       counts={[
         { label: "Dry run", value: status, tone },
         { label: "Configurations that ran", value: dry ? `${ok}/${dry.configs.length}` : "–" },
         { label: "Time", value: dry ? minutes(seconds) : "–" },
-        { label: "Power at the margin", value: power != null ? `${Math.round(power * 100)}%` : "–" },
+        {
+          label: "Power at the margin",
+          value: power != null ? `${Math.round(power * 100)}%` : "–",
+          tone: protocol.diagnosis?.adequate === false ? "text-amber-700 dark:text-amber-300" : undefined,
+        },
       ]}
     />
   );

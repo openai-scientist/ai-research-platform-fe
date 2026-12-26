@@ -11,6 +11,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import type { Design } from "@/lib/api/services/fetch-design";
 
+import { WeakPoints } from "../../workspaces/_components/decision-summary";
+import { designBrief } from "./design-brief";
 import { words } from "./design-labels";
 import { CLEARLY, offeredStatement, planStatement, unusedSize, type Verdict, verdicts } from "./design-sign";
 
@@ -56,6 +58,8 @@ export function DesignSignBody({
       sesoi === null || sesoi === undefined
         ? "No result of this plan can show that the hypothesis holds, because no smallest difference that matters is set."
         : "No result of this plan can show that the hypothesis holds.";
+  // the warning above already says that no smallest difference is set
+  const weak = designBrief(design).weak.filter((line) => !warning || !line.startsWith("No smallest difference"));
   const clearly = rows.some((row) => row.when.some((when) => when.includes("clearly")));
   const explores = design.protocol?.level === "exploration";
   const [reading, setReading] = useState(false);
@@ -84,6 +88,8 @@ export function DesignSignBody({
               </Button>
             </div>
           )}
+
+          {weak.length > 0 && <WeakPoints lines={weak} />}
 
           {rows.length > 0 && (
             <section

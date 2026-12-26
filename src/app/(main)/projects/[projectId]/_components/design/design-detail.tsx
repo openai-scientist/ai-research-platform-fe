@@ -571,35 +571,8 @@ function DesignWorkspace({
     design.family,
     links && own && requestOf(own, links),
   );
-  const viewer: Viewer = {
-    canEdit: editable,
-    canManage,
-    closed,
-    critic,
-    owner: others ? [...new Set(waitsFor)].join(" and ") || "its designer" : null,
-    returned: untouchedReturn(design.status, mine, design.id),
-    handOn: changing ? null : handOn,
-    canHandOn: mayWrite && (handOn === "due" || handOn === "stopped"),
-  };
-  const openHandOn = useRef<(() => void) | null>(null);
-  const showHandOn = () => {
-    panel.current?.closeIfCompact();
-    document.getElementById(HAND_ON_ID)?.scrollIntoView({ behavior: "smooth", block: "center" });
-    openHandOn.current?.();
-  };
   const builds = buildsOf(mine, design.id);
   const gate = useDesignGate({ design, builds, editable, onStep: view === "draft" });
-  // the last act of the review: nothing is left but the sentence that is signed with the plan
-  const signable = view === "review" && editable && !gate.present && readyToSign(design);
-  const restOfGate = gate.gate ? sectionOf(gate.gate.field) : null;
-  /** Each part opens on what is saved, so nothing typed and left in another part is saved with it. */
-  const changePart = (part: SectionKey | null) => {
-    setDraft(draftOf(design));
-    setChangingPart(part);
-  };
-  const waits = decisionWaits(design, viewer) || (gate.present && !gate.open);
-  const [actionHost, setActionHost] = useState<HTMLDivElement | null>(null);
-  const active = workingActors(design, mine, critic === "working");
   // the agents' latest review of the plan: started, running, or stopped with a reason
   const review = (() => {
     const own = mine.filter((r) => r.object_id === design.id);
@@ -612,6 +585,35 @@ function DesignWorkspace({
         : null;
     return { started: started?.seq ?? 0, running, failed };
   })();
+  const viewer: Viewer = {
+    canEdit: editable,
+    canManage,
+    closed,
+    critic,
+    owner: others ? [...new Set(waitsFor)].join(" and ") || "its designer" : null,
+    returned: untouchedReturn(design.status, mine, design.id),
+    handOn: changing ? null : handOn,
+    canHandOn: mayWrite && (handOn === "due" || handOn === "stopped"),
+    deciding: gate.waiting > 0,
+    reading: review.running,
+  };
+  const openHandOn = useRef<(() => void) | null>(null);
+  const showHandOn = () => {
+    panel.current?.closeIfCompact();
+    document.getElementById(HAND_ON_ID)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    openHandOn.current?.();
+  };
+  // the last act of the review: nothing is left but the sentence that is signed with the plan
+  const signable = view === "review" && editable && !gate.present && readyToSign(design);
+  const restOfGate = gate.gate ? sectionOf(gate.gate.field) : null;
+  /** Each part opens on what is saved, so nothing typed and left in another part is saved with it. */
+  const changePart = (part: SectionKey | null) => {
+    setDraft(draftOf(design));
+    setChangingPart(part);
+  };
+  const waits = decisionWaits(design, viewer) || (gate.present && !gate.open);
+  const [actionHost, setActionHost] = useState<HTMLDivElement | null>(null);
+  const active = workingActors(design, mine, critic === "working");
   const aims = aimsOf(mine, {
     dryRun: design.dry_run.running,
     assistant: active.has("assistant"),

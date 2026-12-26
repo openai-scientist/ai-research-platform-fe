@@ -304,6 +304,7 @@ export function CritiqueStep({
   const last = [...records].reverse().find((r) => r.kind === "design.critique" && r.object_id === design.id);
   const read = (last?.payload.read ?? {}) as { sha256?: string; characters?: number };
   const left = leftToDo(design);
+  const unanswered = counts.optional - counts.optionalAnswered;
   const sent = SENT[design.status];
   const listed = editable && ran && left.length > 0;
   const earlier = !ran && items.some((i) => i.source === "critic");
@@ -434,11 +435,12 @@ export function CritiqueStep({
           )}
         >
           <h3 className="font-medium">
-            {sent?.title ?? (left.length === 0 ? "The review is answered" : "Before you submit")}
+            {sent?.title ?? (left.length === 0 ? "Nothing blocks submitting" : "Before you submit")}
           </h3>
           {sent || left.length === 0 ? (
             <p className="text-muted-foreground text-sm">
-              {sent?.text ?? "What is left is to sign what the plan will conclude, and send it to the Project Manager."}
+              {sent?.text ??
+                `${unanswered > 0 ? `${unanswered} optional ${unanswered === 1 ? "point has" : "points have"} no answer. You can answer them above, or leave them: the Project Manager sees how many are open. ` : ""}What is left is to sign what the plan will conclude, and send it to the Project Manager.`}
             </p>
           ) : (
             <Blockers design={design} items={items} />

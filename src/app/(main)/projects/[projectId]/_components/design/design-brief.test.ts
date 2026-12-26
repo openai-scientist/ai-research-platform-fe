@@ -83,6 +83,15 @@ describe("designBrief", () => {
     expect(handedBrief([design({})]).after).toMatch(/^the person who asked accepts it/);
   });
 
+  it("says when the plan holds on less than the hypothesis names", () => {
+    const readings = [{ id: "better_size_unclear", hypothesis: "fits" }];
+    const of = (text: string) => designWeakness({ ...design({ readings }), question: { text } } as unknown as Design);
+    const less = /names a difference of 1, but this plan also says it holds/;
+    expect(of("Sleep lowers the error by more than one millisecond.").join(" ")).toMatch(less);
+    expect(of("Sleep lowers the error by more than 1 ms.").join(" ")).toMatch(less);
+    expect(of("Sleep lowers the error, one of three.").join(" ")).not.toMatch(less);
+  });
+
   it("says when no smallest difference is set", () => {
     const got = designWeakness(design({ analysis: { rule: { sesoi: null } }, diagnosis: undefined }));
     expect(got[0]).toMatch(/^No smallest difference/);

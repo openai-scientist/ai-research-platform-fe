@@ -3,8 +3,17 @@ import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 import type { DecisionBrief } from "../../workspaces/_components/decision-summary";
 import { weakness } from "../execution/plan-words";
 import { critiqueCounts, decisionLabel, PROMISE_ITEM, pointText, words } from "./design-labels";
+import { namesNumber } from "./design-sign";
 
 const count = (n: number) => n.toLocaleString("en-US");
+
+const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+
+/** Whether the hypothesis names this size, in digits or as a word: "by more than one millisecond". */
+function namesSize(text: string, size: number): boolean {
+  const word = NUMBER_WORDS[size];
+  return namesNumber(text, size) || (Boolean(word) && new RegExp(`\\b(?:than|least) ${word}\\b`, "i").test(text));
+}
 
 /** What is weak in one plan, worst first. */
 export function designWeakness(design: Design): string[] {
@@ -21,6 +30,12 @@ export function designWeakness(design: Design): string[] {
     );
   else if (protocol.diagnosis?.adequate !== false && protocol.diagnosis?.power_at_sesoi == null)
     weak.push(`The chance that this test finds a difference of ${protocol.analysis.rule.sesoi} was not estimated.`);
+  const sesoi = protocol.analysis.rule.sesoi;
+  const anyGain = protocol.readings?.some((r) => r.id === "better_size_unclear" && r.hypothesis === "fits");
+  if (sesoi != null && anyGain && namesSize(design.question.text, sesoi))
+    weak.push(
+      `The hypothesis names a difference of ${sesoi}, but this plan also says it holds when there is clearly a gain that may be smaller.`,
+    );
   return weak;
 }
 

@@ -36,13 +36,19 @@ const draft = design("draft", [
   { step: "dry_run", state: "running" },
   { step: "lock", state: "open" },
 ]);
+const checked = design("draft", [
+  { step: "dry_run", state: "done" },
+  { step: "lock", state: "open" },
+]);
 const proposed = design("proposed");
 
 describe("designSteps", () => {
   it("maps the states of the design to the shared statuses", () => {
     expect(of(draft, "draft", researcher)?.status).toBe("done");
     expect(of(draft, "check", researcher)?.status).toBe("in_progress");
-    expect(of(draft, "review", researcher)?.status).toBe("needs_you");
+    // the review is asked for once the check before it is done
+    expect(of(draft, "review", researcher)?.status).toBe("not_started");
+    expect(of(checked, "review", researcher)?.status).toBe("needs_you");
     expect(of(draft, "approve", researcher)?.status).toBe("not_started");
     expect(of(draft, "plan", researcher)?.status).toBe("not_started");
   });
@@ -86,7 +92,7 @@ describe("decisionWaits", () => {
   it("counts only what this viewer can decide", () => {
     expect(decisionWaits(proposed, researcher)).toBe(false);
     expect(decisionWaits(proposed, manager)).toBe(true);
-    expect(decisionWaits(draft, researcher)).toBe(true);
+    expect(decisionWaits(checked, researcher)).toBe(true);
     expect(decisionWaits(draft, reader)).toBe(false);
     expect(decisionWaits(draft, finished)).toBe(false);
   });
@@ -233,6 +239,13 @@ describe("the critic at work", () => {
     expect(of(draft, "review", reading)?.status).toBe("in_progress");
     expect(designSteps(draft, reading).some((s) => s.status === "needs_you")).toBe(false);
     expect(nextStop(draft, reading)?.lead).toBe("The critic is reading the plan");
+  });
+
+  it("keeps a step open while its decision or its readers are not done, and asks for one step at a time", () => {
+    const deciding: Viewer = { ...researcher, deciding: true, reading: true };
+    expect(of(draft, "draft", deciding)?.status).toBe("needs_you");
+    expect(of(draft, "improve", deciding)?.status).toBe("in_progress");
+    expect(designSteps(draft, deciding).filter((s) => s.status === "needs_you")).toHaveLength(1);
   });
 
   it("does not count a step a locked plan left out", () => {

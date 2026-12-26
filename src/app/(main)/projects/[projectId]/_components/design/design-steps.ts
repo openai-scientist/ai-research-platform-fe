@@ -24,6 +24,10 @@ export type Viewer = {
   handOn?: HandOn;
   /** This person may hand a locked plan on. */
   canHandOn?: boolean;
+  /** A decision of the plan waits, whatever its parts say. */
+  deciding?: boolean;
+  /** The agents are reading the plan now. */
+  reading?: boolean;
 };
 
 /**
@@ -117,6 +121,8 @@ export function stepTurn(design: Design, view: DesignView, viewer: Viewer): Turn
   // the plan itself has to change first, whatever its steps say; one that can be signed again as it is may not
   if (view === "draft" && viewer.returned && !closed && !readyToSign(design))
     return canEdit && !owner ? "yours" : "open";
+  if (view === "draft" && viewer.deciding && !closed) return canEdit && !owner ? "yours" : "open";
+  if (view === "improve" && viewer.reading && !closed) return "working";
   const state = stepState(design, view);
   if (state === "done" || state === "waiting") return state;
   if (closed) return "open";
@@ -125,7 +131,9 @@ export function stepTurn(design: Design, view: DesignView, viewer: Viewer): Turn
   // while the critic reads, the person has nothing to do
   if (critic === "working") return "open";
   if (waitsFor === "pm") return canManage ? "yours" : "pm";
-  return waitsFor === "you" && canEdit && !owner ? "yours" : "open";
+  // one step at a time is asked of a person: those after it wait
+  const behind = Boolean(viewer.deciding) || (viewer.returned && !readyToSign(design)) || view !== firstOpen(design);
+  return waitsFor === "you" && canEdit && !owner && !behind ? "yours" : "open";
 }
 
 const STATUS_OF: Record<Turn, StudioStep["status"]> = {
