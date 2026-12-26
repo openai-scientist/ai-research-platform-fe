@@ -221,6 +221,17 @@ function ItemCard({
   );
 }
 
+/** What this step says once the plan has left it: it no longer asks for anything here. */
+const SENT: Partial<Record<Design["status"], { title: string; text: string }>> = {
+  proposed: { title: "Submitted", text: "The plan is with the Project Manager, who approves it or sends it back." },
+  approved: { title: "Approved", text: "The Project Manager approved the plan." },
+  superseded: { title: "Replaced", text: "A later version of this plan took its place." },
+  committed: {
+    title: "Approved and locked",
+    text: "This step is done. What is left is in Lock & hand off.",
+  },
+};
+
 function criticLine(ran: boolean, independent: boolean | undefined, reading = false, failed = false): string {
   if (!ran && reading) return "The critic is reading the plan. This screen updates by itself.";
   if (!ran && failed)
@@ -323,7 +334,8 @@ export function CritiqueStep({
   const namesSesoi = namesNumber(statement, sesoi);
   const ready = design.submit_blockers.length === 0;
   // the plan may be sent, but what was written no longer says what the plan decides by
-  const statementOff = ready && Boolean(design.statement) && !namesNumber(design.statement ?? "", sesoi);
+  const sent = SENT[design.status];
+  const statementOff = !sent && ready && Boolean(design.statement) && !namesNumber(design.statement ?? "", sesoi);
   const earlier = !ran && items.some((i) => i.source === "critic");
 
   return (
@@ -478,14 +490,16 @@ export function CritiqueStep({
       <section
         className={cn(
           "flex flex-col gap-3 rounded-xl p-4",
-          ready ? "bg-emerald-500/8" : "bg-muted/50",
+          ready && !sent ? "bg-emerald-500/8" : "bg-muted/50",
           statementOff && "bg-amber-500/[0.08]",
         )}
       >
         <h3 className="font-medium">
-          {ready && !statementOff ? "Ready for the Project Manager" : "Before you submit"}
+          {sent?.title ?? (ready && !statementOff ? "Ready for the Project Manager" : "Before you submit")}
         </h3>
-        {statementOff ? (
+        {sent ? (
+          <p className="text-muted-foreground text-sm">{sent.text}</p>
+        ) : statementOff ? (
           <div className="flex items-start gap-2 text-sm">
             <CircleDashed className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
             <span className="min-w-0 flex-1">
@@ -497,7 +511,9 @@ export function CritiqueStep({
             </Button>
           </div>
         ) : ready ? (
-          <p className="text-muted-foreground text-sm">Nothing is left. The Project Manager approves and locks it.</p>
+          <p className="text-muted-foreground text-sm">
+            Nothing is left here. Submit the plan, then the Project Manager approves and locks it.
+          </p>
         ) : (
           <Blockers design={design} items={items} />
         )}
