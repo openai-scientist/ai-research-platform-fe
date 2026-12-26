@@ -1241,7 +1241,7 @@ function HswHandoffDetailDialogBody({
                   ) : (
                     <ChevronRight className="size-3.5" aria-hidden />
                   )}
-                  {metExits}/{allExits.length} exit criteria
+                  {metExits} of {allExits.length} checks passed
                 </button>
               )}
             </div>
@@ -1337,7 +1337,7 @@ function HswHandoffDetailDialogBody({
                       <div className="flex items-center gap-1.5">
                         {h.sesoi && typeof h.sesoi.value === "number" && (
                           <span className="rounded-full border border-teal-600/30 bg-teal-500/10 px-2 py-px font-mono text-[10px] text-teal-800 tabular-nums dark:text-teal-300">
-                            SESOI {h.sesoi.value}
+                            Smallest effect that matters: {h.sesoi.value}
                           </span>
                         )}
                         <span

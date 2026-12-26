@@ -1108,8 +1108,8 @@ export function StartRunDialog({
         resetForm();
         onOpenChange(false);
         if (isQuestion && heldQuestion)
-          toast.info("Run started. Your question goes to the agent", {
-            description: `It could not be saved yet (${heldQuestion.reason}); the agent proposes it as yours once the stage accepts it.`,
+          toast.info("Run started. The assistant has your question.", {
+            description: "It adds the question to the study as soon as this stage can take it.",
           });
         else if (isQuestion)
           toast.success("Run setup completed.", { description: "Open Activity to review the agent's current status." });

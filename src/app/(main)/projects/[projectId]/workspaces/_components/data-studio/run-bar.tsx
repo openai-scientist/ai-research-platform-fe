@@ -21,6 +21,7 @@ export function RunBar({
   galleryHref,
   backLabel = "Workspaces",
   starter,
+  action,
 }: {
   runLabel: string;
   title: string;
@@ -32,6 +33,8 @@ export function RunBar({
   backLabel?: string;
   /** Who opened the run; shown only where the bar has room. */
   starter?: ReactNode;
+  /** What can be done with the run itself; a phone finds it in the list of runs. */
+  action?: ReactNode;
 }) {
   const { waitingLabel } = useRunAnswerGate();
   // An agent that asked and one that stopped are the same news: the run waits for who started it.
@@ -65,6 +68,7 @@ export function RunBar({
           label={statusLabel ?? (waits ? waitingLabel : undefined)}
           className="shrink-0"
         />
+        {action && <div className="hidden sm:flex">{action}</div>}
       </div>
     </div>
   );

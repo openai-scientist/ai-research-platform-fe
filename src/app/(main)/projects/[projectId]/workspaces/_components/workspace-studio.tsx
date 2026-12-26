@@ -182,6 +182,7 @@ export function WorkspaceStudio({
       runId={run.id}
       starterId={run.started_by}
       canAct={canAct}
+      ended={run.status !== "running" && run.status !== "completed"}
     >
       {studio}
     </RunAnswerGateProvider>

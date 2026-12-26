@@ -753,7 +753,7 @@ function HypothesisCard({
                 {(!onDetail || !h.test) && h.sesoi && typeof h.sesoi.value === "number" && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-teal-600/30 bg-teal-500/10 px-2 py-px font-mono text-[11px] text-teal-900 tabular-nums dark:border-teal-400/30 dark:text-teal-200">
                     <span className="text-[10px] text-teal-800/80 uppercase dark:text-teal-300">
-                      <GlossaryTerm term="sesoi">SESOI</GlossaryTerm>
+                      <GlossaryTerm term="sesoi">Smallest effect that matters</GlossaryTerm>
                     </span>
                     <strong className="font-bold">{h.sesoi.value}</strong>
                     {h.sesoi.metric && (

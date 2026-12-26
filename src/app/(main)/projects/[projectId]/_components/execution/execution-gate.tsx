@@ -219,7 +219,8 @@ function ConclusionBody({
   const value = gate.typed[decision.key] ?? saved ?? "";
   const { confirm } = useRunAnswerGate();
   const save = useMutation({
-    mutationFn: () => fetchExecution.conclude(projectId, workspaceId, runId, id, value.trim()),
+    mutationFn: () =>
+      fetchExecution.conclude(projectId, workspaceId, runId, id, value.trim(), value.trim() === draft?.trim()),
     onSuccess: async () => {
       toast.success(early ? "First conclusion saved." : "Conclusion saved.", { description: name });
       const waiting = early ? missingInitial(state) : missingConclusions(state);
@@ -286,7 +287,10 @@ function ConclusionBody({
               : "What do these results mean for this hypothesis, and what do they not show?"
           }
         />
-        <FieldDescription>In your words. It goes into the package under your name.</FieldDescription>
+        <FieldDescription>
+          It goes into the package under your name.
+          {draft && " A draft you keep unchanged is marked as the assistant's."}
+        </FieldDescription>
       </Field>
     </GateForm>
   );

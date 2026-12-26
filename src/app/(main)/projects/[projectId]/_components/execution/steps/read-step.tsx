@@ -20,7 +20,9 @@ import {
   hypothesisTag,
   inSentence,
   intervalName,
+  isDraft,
   itemText,
+  KEPT_DRAFT,
   memberTitle,
   metricOf,
   plain,
@@ -325,6 +327,7 @@ function ConclusionRow({
           {saved.text}
         </p>
       )}
+      {isDraft(state, member, saved) && <p className="text-muted-foreground text-xs">{KEPT_DRAFT}</p>}
       {!saved && !canWrite && <p className="text-muted-foreground text-sm">No conclusion was written.</p>}
       {draft && (
         <div className="flex flex-col gap-1.5">

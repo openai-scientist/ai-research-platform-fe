@@ -195,9 +195,10 @@ export interface ExecutionState {
   answers: HypothesisAnswer[];
   /** The second rounds approved, by hypothesis. */
   rounds: Record<string, { note?: string }>;
-  conclusions: Record<string, { member: string; text: string; by: string }>;
+  /** `from_draft`: the assistant's draft, saved as it was shown. */
+  conclusions: Record<string, { member: string; text: string; by: string; from_draft?: boolean }>;
   /** Written while the rows kept aside stay closed: a lead, with what the development rows say. */
-  initial: Record<string, { member: string; text: string; by: string; readings: Reading[] }>;
+  initial: Record<string, { member: string; text: string; by: string; from_draft?: boolean; readings: Reading[] }>;
   drafts: Record<string, { member: string; text: string }>;
   analyses: Analysis[];
   requests: { what: string; why: string; to: string; at: string }[];
@@ -416,11 +417,12 @@ export const fetchExecution = {
     data<unknown>(
       apiService.post<ApiResult<unknown>>(scoped(projectId, workspaceId, "/execution/seal", runId), { reason }),
     ),
-  conclude: (projectId: string, workspaceId: string, runId: string, member: string, text: string) =>
+  conclude: (projectId: string, workspaceId: string, runId: string, member: string, text: string, fromDraft = false) =>
     data<unknown>(
       apiService.post<ApiResult<unknown>>(scoped(projectId, workspaceId, "/execution/conclusions", runId), {
         member,
         text,
+        from_draft: fromDraft,
       }),
     ),
   /** Kept with whether a result had been seen, which the server reads from the record. */

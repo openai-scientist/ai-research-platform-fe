@@ -1021,7 +1021,7 @@ export function WorkspaceTimeline({
     if (studioPhase === "checking") return "Checking the dataset…";
     if (studioPhase === "empty") return "Choose a dataset to begin.";
     if (!canStart) return "Ready for the next task.";
-    if (!canWrite) return "Only who started this run and the Project Managers can start the agent.";
+    if (!canWrite) return "Only the person who started this run or a Project Manager can start the agent.";
     return readyCopy?.description ?? "Start the agent to work through this workspace.";
   }
   const shownResult = allPhasesDone && !runTerminalStatus && !hasOpenDockDecision && !isWorking ? runResult : null;
@@ -1588,7 +1588,7 @@ export function WorkspaceTimeline({
                         </Button>
                       ) : (
                         <p className="text-[11.5px] text-muted-foreground">
-                          Only who started this run and the Project Managers can start the agent.
+                          Only the person who started this run or a Project Manager can start the agent.
                         </p>
                       )}
                       {exploreHref && (

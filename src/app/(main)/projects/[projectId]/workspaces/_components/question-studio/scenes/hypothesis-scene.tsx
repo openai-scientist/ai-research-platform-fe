@@ -332,7 +332,7 @@ function HypothesisDetailBody({
       <div className={cn("grid grid-cols-1 gap-2.5", (zone || lookedLabel) && "sm:grid-cols-2")}>
         <div className="rounded-lg border border-border/75 bg-muted/20 p-3">
           <div className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
-            Practical threshold (SESOI)
+            Smallest effect that matters
           </div>
           <p className="mt-1 font-mono font-medium text-foreground">{sesoiText ?? "Threshold pending design"}</p>
           {hyp.sesoi?.source && (

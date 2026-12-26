@@ -140,9 +140,11 @@ export function changes(rows: readonly HandoverRow[]): { kept: number; changed: 
 
 /* ---- the limits ---- */
 
+const SEALED_THEME = "the sealed rows: exploration, not confirmation";
+
 const THEMES: Record<string, string> = {
   "read it as written: no theme fits": "Other limits",
-  "the sealed rows: exploration, not confirmation": "Why this is a lead, not proof",
+  [SEALED_THEME]: "Why this is a lead, not proof",
   "the unit of observation and repeated rows": "Repeated rows",
   "what is known: the literature read": "The papers read",
   "what the data checks found in the columns": "Problems found in the data",
@@ -150,7 +152,14 @@ const THEMES: Record<string, string> = {
   "leads and other questions not followed": "Leads not followed",
 };
 
+/** Every answer of the study came from the rows kept aside. */
+export function isConfirmed(report: ResearchReport): boolean {
+  const { answer } = report.first_screen;
+  return answer.length > 0 && answer.every((a) => a.level === "confirmation");
+}
+
 export function limitsByTheme(report: ResearchReport): { title: string; items: string[] }[] {
+  const confirmed = isConfirmed(report);
   const rows = report.limitations.rows;
   const checks = rows.flatMap((r) => (r.source === "dry_run" && r.text ? [r.text] : []));
   const themes = new Map<string, string[]>();
@@ -163,7 +172,10 @@ export function limitsByTheme(report: ResearchReport): { title: string; items: s
     const said = text && say(text);
     if (!said || seen.has(said)) continue;
     seen.add(said);
-    const title = THEMES[row.theme] ?? row.theme.charAt(0).toUpperCase() + row.theme.slice(1);
+    const title =
+      confirmed && row.theme === SEALED_THEME
+        ? "About the rows kept aside"
+        : (THEMES[row.theme] ?? row.theme.charAt(0).toUpperCase() + row.theme.slice(1));
     themes.set(title, [...(themes.get(title) ?? []), said]);
   }
   return [...themes]
@@ -188,6 +200,14 @@ const USES: Record<string, { label: string; tone: ChipTone }> = {
   exploration: { label: "Lead, not proof", tone: "amber" },
   confirmation: { label: "Confirmed test", tone: "emerald" },
 };
+
+/** What Execution's result may be used for: its answers say it. The stage itself reads the weakest of all its
+ * results, and those of the development rows are always a lead. */
+export function executionUse(report: ResearchReport): string | null {
+  const levels = report.first_screen.answer.filter((a) => a.answer !== "not_answerable").map((a) => a.level);
+  if (!levels.length) return report.first_screen.stages.find((s) => s.kind === "execution")?.usable_for ?? null;
+  return levels.every((level) => level === "confirmation") ? "confirmation" : "exploration";
+}
 
 export function stageUse(
   kind: WorkspaceKind,

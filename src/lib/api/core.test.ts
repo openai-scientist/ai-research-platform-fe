@@ -72,6 +72,27 @@ describe("session API client", () => {
     expect(adapter.mock.calls.at(-1)?.[0].headers.get("X-CSRF-Token")).toBe("new");
   });
 
+  it("reads once more when the way to the server broke off, and says an error of the API at once", async () => {
+    vi.useFakeTimers();
+    adapter.mockImplementationOnce(async (config) => respond(config, "Internal Server Error", 500));
+    const read = api.get("/projects");
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(read).resolves.toMatchObject({ status: 200 });
+    expect(adapter).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+
+    adapter.mockClear();
+    adapter.mockImplementation(async (config) => respond(config, failure("INTERNAL_ERROR"), 500));
+    await expect(api.get("/projects")).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    expect(adapter).toHaveBeenCalledTimes(1);
+
+    adapter.mockClear();
+    api.setCsrfToken("csrf");
+    adapter.mockImplementation(async (config) => respond(config, "Internal Server Error", 500));
+    await expect(api.post("/projects")).rejects.toMatchObject({ status: 500 });
+    expect(adapter).toHaveBeenCalledTimes(1);
+  });
+
   it.each([200, 403])("refreshes invalid CSRF once for an error response with HTTP %s", async (status) => {
     api.setCsrfToken("old");
     let writes = 0;

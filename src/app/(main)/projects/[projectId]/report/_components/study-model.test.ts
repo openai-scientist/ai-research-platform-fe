@@ -168,5 +168,7 @@ describe("what a test compared", () => {
       { text: "It does not hold.", tags: ["H3"] },
     ]);
     expect(conclusionsOf(state({ initial: { a: { text: "A lead." } } }))).toEqual([{ text: "A lead.", tags: [] }]);
+    const kept = state({ conclusions: { a: { text: "A lead." } }, drafts: { a: { text: "A lead. " } } });
+    expect(conclusionsOf(kept)).toEqual([{ text: "A lead.", tags: [], draft: true }]);
   });
 });

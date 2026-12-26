@@ -974,7 +974,7 @@ export function HswHandoffTab({
                         </div>
                         {h.sesoi && typeof h.sesoi.value === "number" && (
                           <span className="rounded-full bg-muted px-2 py-px font-mono text-[11px] text-muted-foreground tabular-nums">
-                            SESOI {h.sesoi.value}
+                            Smallest effect that matters: {h.sesoi.value}
                             {h.sesoi.metric ? ` · ${h.sesoi.metric.split("(")[0]?.trim()}` : ""}
                           </span>
                         )}

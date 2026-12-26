@@ -190,7 +190,7 @@ export function AskResearcherCard({
             </>
           ) : (
             <p className="text-[11.5px] text-muted-foreground">
-              Only who started this run and the Project Managers can answer this question.
+              Only the person who started this run or a Project Manager can answer this question.
             </p>
           )}
         </div>

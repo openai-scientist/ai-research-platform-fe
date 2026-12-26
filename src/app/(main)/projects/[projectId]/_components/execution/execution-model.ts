@@ -331,6 +331,19 @@ export type Now = {
   ready?: true;
 };
 
+/** Said under a conclusion nobody rewrote. */
+export const KEPT_DRAFT = "The assistant's draft, accepted without changes.";
+
+export function isDraft(
+  state: ExecutionState,
+  member: string,
+  saved: { text: string; from_draft?: boolean } | undefined,
+): boolean {
+  if (!saved) return false;
+  // before it was recorded, the same words tell
+  return saved.from_draft ?? state.drafts?.[member]?.text?.trim() === saved.text.trim();
+}
+
 /** One name for where an open run stands, the same on every screen that lists it. `mine`: the reader started it. */
 export function openRunState(
   now: Now,
@@ -395,6 +408,23 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
     );
   if (sessions.includes("waiting_approval"))
     return say("yours", "The assistant waits for you", "Open Ask the assistant to approve or reject its proposal.");
+  // the decision is on screen already, whatever the assistant still writes about the development rows
+  const opening =
+    !stoppedEarly(state) &&
+    !state.reading &&
+    !state.seal &&
+    state.family.confirms.length > 0 &&
+    developmentDone(state) &&
+    !needsRetry(state, "development");
+  if (opening)
+    return say(
+      "yours",
+      "Your turn: confirm",
+      keptAside(state).openedBefore
+        ? "Open the rows kept aside and say why. They were opened before: this is not new confirmation."
+        : "Open the rows kept aside, once, and say why. Or conclude without them.",
+      "confirm",
+    );
   if (sessions.includes("running"))
     return say("working", "The assistant is working", "It reads the results and writes to you when it is done.");
   if (needsRetry(state, "development")) return say("yours", "A run did not finish", "See why, then retry it.", "run");
@@ -420,18 +450,7 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
       ready: true,
     };
   }
-  if (!state.reading) {
-    if (!state.seal && state.family.confirms.length && developmentDone(state))
-      return say(
-        "yours",
-        "Your turn: confirm",
-        keptAside(state).openedBefore
-          ? "Open the rows kept aside and say why. They were opened before: this is not new confirmation."
-          : "Open the rows kept aside, once, and say why. Or conclude without them.",
-        "confirm",
-      );
-    return say("waiting", "Waiting for the results", "The platform reads them once every run is in.");
-  }
+  if (!state.reading) return say("waiting", "Waiting for the results", "The platform reads them once every run is in.");
   if (missingConclusions(state).length)
     return say("yours", "Your turn: conclude", "Write what the results mean for each hypothesis.", "read");
   // a second round is a choice, never a step to pass: it is only pointed to

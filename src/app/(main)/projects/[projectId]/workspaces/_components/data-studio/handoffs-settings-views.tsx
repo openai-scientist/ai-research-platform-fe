@@ -62,9 +62,11 @@ import { LoadingHandoffDialog } from "./loading-handoff-dialog";
 import { currentHandoffForVersion, deriveReadinessView } from "./readiness-model";
 import { setupFor } from "./run-adapter";
 import { deriveHoldoutSplit, outputOf } from "./run-history-view";
+import { SplitBasis } from "./split-basis";
 import { dswTone } from "./studio-tone";
 import { useHandoffTargets, useProjectLinks } from "./use-handoffs";
 import type { useWorkspaceDataset } from "./use-workspace-dataset";
+import { viewLimitations } from "./workflow/phase-7-verify/verify-model";
 import { partitionConstraints } from "./workflow/phase-8-handoff/handoff-helpers";
 import { useSealCounts, useSetupNotes } from "./workspace-adapter";
 import { formatCount, runUrl, type WorkspaceSummary } from "./workspace-model";
@@ -111,6 +113,7 @@ function hasDataHandoffProduct(run: StageRun): boolean {
 }
 
 const tagOf = (number: number) => `#${String(number).padStart(3, "0")}`;
+const sentenceStart = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** The readiness as a sentence: "Ready for exploration" rather than "READY — EXPLORATION". */
 function readinessSentence(status: string, label: string): string {
@@ -575,7 +578,8 @@ export function HandoffDetailDialog({
   );
 
   const counts = useSealCounts(projectId, runWorkspaceId, targetVersionId);
-  const split = deriveHoldoutSplit(selectedEntry?.rows ?? summary.rows, counts, summary.runs);
+  // the split was drawn on the rows as they came in, not on the cleaned ones
+  const split = deriveHoldoutSplit(summary.rows ?? selectedEntry?.rows ?? null, counts, summary.runs);
 
   const liveProgress = progressQuery.data ?? selectedEntry?.legacyRun?.progress;
   const handoffDoc = currentHandoffForVersion(handoffQuery.data, liveProgress?.clean_version);
@@ -673,13 +677,18 @@ export function HandoffDetailDialog({
       const text = (lim.text || lim.code).trim();
       if (!text || seen.has(text)) continue;
       seen.add(text);
-      out.push({ key: `pub:${lim.code}:${text}`, title: text, tag: "Publish" });
+      out.push({ key: `pub:${lim.code}:${text}`, title: sentenceStart(text), tag: "Publish" });
     }
-    for (const lim of handoffDoc?.verification?.limitations ?? []) {
-      const text = (lim.text || lim.kind).trim();
+    for (const lim of viewLimitations((handoffDoc?.verification?.limitations ?? []) as Record<string, unknown>[])) {
+      // a recorded limit is told in its own words; a finding or a check not made by what it is about
+      const where = lim.kind === "finding" ? /columns (.+?)(?: ·|$)/.exec(lim.detail ?? "")?.[1] : null;
+      const text = (
+        (lim.kind === "limitation" ? lim.detail : null) ??
+        `${lim.title.replaceAll("_", " ")}${where ? ` in ${where}` : ""}`
+      ).trim();
       if (!text || seen.has(text)) continue;
       seen.add(text);
-      out.push({ key: `ver:${lim.kind}:${text}`, title: text, tag: "Limitation" });
+      out.push({ key: `ver:${lim.key}`, title: sentenceStart(text), tag: "Limitation" });
     }
     return out;
   }, [handoffDoc?.verification?.limitations, previewQuery.data?.limitations]);
@@ -918,6 +927,7 @@ export function HandoffDetailDialog({
                     <>
                       {formatCount(split.exploration)} <GlossaryTerm term="exploration">exploration</GlossaryTerm> ·{" "}
                       {formatCount(split.confirmation)} <GlossaryTerm term="sealed">sealed</GlossaryTerm>
+                      <SplitBasis split={split} rows={totalRows} />
                     </>
                   ) : (
                     "Platform holdout split"

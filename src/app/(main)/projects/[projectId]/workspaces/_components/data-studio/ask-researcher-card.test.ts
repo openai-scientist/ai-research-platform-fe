@@ -88,7 +88,7 @@ describe("AskResearcherCard", () => {
       }),
     );
 
-    expect(html).toContain("Only who started this run and the Project Managers");
+    expect(html).toContain("Only the person who started this run or a Project Manager");
     expect(html).not.toContain("Write your own answer…");
   });
 

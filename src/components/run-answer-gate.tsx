@@ -35,6 +35,8 @@ interface RunAnswerGate {
   own: boolean;
   /** Who started it; null when it is the viewer or not known. */
   starter: string | null;
+  /** The run was ended early: a step it left open is not worked on any more. */
+  ended?: boolean;
   /** What this run is called while nothing works in it. */
   waitingLabel: string;
   /** Says whose run this is; null on one's own run and for people who cannot answer. */
@@ -66,6 +68,7 @@ export function RunAnswerGateProvider({
   runId,
   starterId,
   canAct,
+  ended = false,
   children,
 }: {
   projectId: string;
@@ -73,6 +76,8 @@ export function RunAnswerGateProvider({
   starterId: string | null | undefined;
   /** The viewer may answer this run's gates. */
   canAct: boolean;
+  /** The run was ended before its last step. */
+  ended?: boolean;
   children: ReactNode;
 }) {
   const viewerId = useAppSelector(selectAuth).user?.id;
@@ -98,8 +103,9 @@ export function RunAnswerGateProvider({
       foreign
         ? {
             own: false,
+            ended,
             starter: known ?? null,
-            waitingLabel: waitingLabel(false, known),
+            waitingLabel: waitingLabel(false, known, canAct),
             notice: canAct ? `Started by ${name}. Your answer goes on their run.` : null,
             confirm: (what, options) =>
               gate.ask(
@@ -107,8 +113,8 @@ export function RunAnswerGateProvider({
                 { what, sealed: Boolean(options?.sealed) },
               ),
           }
-        : OWN_RUN,
-    [canAct, foreign, gate, known, name, runId, starterId, viewerId],
+        : { ...OWN_RUN, ended },
+    [canAct, ended, foreign, gate, known, name, runId, starterId, viewerId],
   );
 
   return (

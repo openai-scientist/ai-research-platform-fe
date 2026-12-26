@@ -121,7 +121,7 @@ describe("the report", () => {
     const text =
       "## 1. Handed on\n\n| Stage | Kind | sha256 |\n|---|---|---|\n| data | data.version | `872a` |\n\n## 8. How to check it\n\nx";
     expect(reportSections(readableReport(text, [], []))).toEqual([
-      { id: "report-1", title: "Handed on", body: "| Stage |\n|---|\n| data |" },
+      { id: "report-1", title: "Handed on", body: "| Stage |\n|---|\n| Data |" },
     ]);
   });
 
@@ -130,5 +130,15 @@ describe("the report", () => {
     expect(text).toContain("### H1: Sleep helps");
     expect(text).toContain("| H1 | x |");
     expect(text).not.toContain("aa11");
+  });
+
+  it("shows no id, no model name, and the hypothesis in front of its answer", () => {
+    const answer = `**Sleep helps**\n\n**Yes.** Level: confirmation.\n\nEvidence (${DESIGN}/sealed/C3-C2): 1.2.\n\n_hypothesis-aa11_\n`;
+    const note =
+      "- An independent reviewer (cx/some-model) noted, on hypothesis-aa11 / development / C3-C2: Too strong.";
+    const text = readableReport(`${answer}\n${note}`, [{ id: "hypothesis-aa11", design: DESIGN, tag: "H1" }], []);
+    expect(text).toBe(
+      "**H1: Sleep helps**\n\n**Yes.** Level: confirmation.\n\nEvidence: 1.2.\n\n\n- An independent reviewer noted, on H1, development rows, C3-C2: Too strong.",
+    );
   });
 });

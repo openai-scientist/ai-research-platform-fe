@@ -177,7 +177,7 @@ describe("SheetDecisionPanel and SheetGateBody cleaning review rendering", () =>
       }),
     );
 
-    expect(gateHtml).toContain("Only who started this run and the Project Managers can confirm this decision.");
+    expect(gateHtml).toContain("Only the person who started this run or a Project Manager can confirm this decision.");
     expect(gateHtml).toContain("Drops 5 rows from the working revision.");
     expect(gateHtml).not.toContain("Evidence");
 
@@ -189,7 +189,7 @@ describe("SheetDecisionPanel and SheetGateBody cleaning review rendering", () =>
       }),
     );
 
-    expect(panelHtml).toContain("Only who started this run and the Project Managers can make this decision.");
+    expect(panelHtml).toContain("Only the person who started this run or a Project Manager can make this decision.");
     expect(panelHtml).toContain("Drop 5 duplicate rows?");
   });
 });

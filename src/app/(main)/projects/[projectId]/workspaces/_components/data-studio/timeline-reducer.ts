@@ -715,9 +715,32 @@ const PREVIEW_LABELS: Record<string, string> = {
   clean_versions: "Clean versions",
   reason: "Reason",
   summary: "Summary",
+  readiness: "The data can support",
+  package_kind: "What is handed on",
+  stopped: "Stopped because",
 };
 
-const HIDDEN_PREVIEW_KEYS = new Set(["from", "to", "direction", "open", "basis", "hash", "digest", "checksum", "id"]);
+/** Values the platform names by a code, in words. */
+const PREVIEW_VALUES: Record<string, Record<string, string>> = {
+  package_kind: {
+    hypothesis_package: "The question with its hypotheses",
+    research_brief: "The question only, without hypotheses",
+  },
+  readiness: { exploration: "Exploration", analysis: "An analysis", confirmation: "A confirmed test" },
+};
+
+const HIDDEN_PREVIEW_KEYS = new Set([
+  "from",
+  "to",
+  "direction",
+  "open",
+  "basis",
+  "hash",
+  "digest",
+  "checksum",
+  "id",
+  "hand_on_needs",
+]);
 
 function isHiddenPreviewKey(key: string): boolean {
   const lower = key.toLowerCase();
@@ -972,7 +995,7 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
           : "No (row-local)"
         : typeof cell === "number"
           ? new Intl.NumberFormat("en-US").format(cell)
-          : stripInternalIdsFromCopy(cell);
+          : (PREVIEW_VALUES[key]?.[cell] ?? stripInternalIdsFromCopy(cell));
     if (!formatted) continue;
     metrics.push({ label, value: formatted });
   }
@@ -1050,6 +1073,8 @@ function formatDurationMs(value: unknown): string {
 }
 
 const MAX_LIVE_STEPS = 40;
+
+const TURN_STOPPED = "Turn stopped";
 
 function parseTimestampMs(iso: string | null | undefined): number {
   if (iso) {
@@ -2577,7 +2602,7 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
           actor: "steward",
           kind: "decision_note",
           tone: "muted",
-          title: "Turn stopped",
+          title: TURN_STOPPED,
           detail: "The agent stopped; send a message whenever you want to continue.",
         });
       } else if (criticFailed) {
@@ -2724,6 +2749,46 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
     case "object.stale":
     case "input.stale":
       return next;
+
+    case "run.finished": {
+      // nobody can answer a question of a run that ended: it stays in the record as left open
+      const items = next.items
+        .filter(
+          (item, at, all) => !(at === all.length - 1 && item.kind === "decision_note" && item.title === TURN_STOPPED),
+        )
+        .map((item): TimelineItem => {
+          if ((item.kind !== "ask_question" && item.kind !== "approval_request") || item.state !== "open") return item;
+          return {
+            id: item.id,
+            seq: item.seq,
+            createdAt: item.createdAt,
+            actor: item.actor,
+            phase: item.phase,
+            kind: "decision_note",
+            tone: "muted",
+            title: "Closed without an answer when the run ended",
+            detail: item.kind === "ask_question" ? item.question : item.title,
+          };
+        });
+      next = {
+        ...next,
+        items,
+        pendingCallIds: [],
+        turnStatus: next.turnStatus === "waiting_approval" ? "idle" : next.turnStatus,
+      };
+      pushItem({
+        id: record.id,
+        seq: record.seq,
+        createdAt: record.created_at,
+        actor: "steward",
+        phase: next.currentPhase ?? undefined,
+        kind: "decision_note",
+        tone: "muted",
+        title: asString(p.summary) ?? "The run ended.",
+        detail: asString(asRecord(p.data)?.reason),
+      });
+      return next;
+    }
 
     default: {
       // Unknown future record kinds stay resilient, and NEVER masquerade as a `'You'` chat bubble.
@@ -2971,7 +3036,7 @@ export function deriveUnifiedComposerReason(input: {
     return { text: "The dataset file is missing. Upload it again to continue.", tone: "error" };
   }
   if (!input.canWrite) {
-    return { text: "Only who started this run and the Project Managers can continue it.", tone: "muted" };
+    return { text: "Only the person who started this run or a Project Manager can continue it.", tone: "muted" };
   }
   if (input.hasPendingApproval && !input.hasOpenAskQuestion) {
     return { text: "The data agent is waiting for your answer above.", tone: "muted" };

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { HandoverRow, ResearchReport } from "@/lib/api/services/fetch-research";
 
-import { changes, limitsByTheme, once, say, stageUse } from "./report-model";
+import { changes, executionUse, limitsByTheme, once, say, stageUse } from "./report-model";
 
 describe("the words of the report", () => {
   it("leaves out codes and names of fields", () => {
@@ -92,10 +92,16 @@ describe("the limits", () => {
           },
         ],
       },
+      first_screen: { answer: [], stages: [{ kind: "execution", made: true, usable_for: "exploration" }] },
     } as unknown as ResearchReport;
+    expect(executionUse(report)).toBe("exploration");
     expect(limitsByTheme(report)).toEqual([
       { title: "Why this is a lead, not proof", items: ["The rows kept aside were opened."] },
       { title: "Other limits", items: ["4 rows look the same."] },
     ]);
+    // a confirmed answer is no lead, whatever the development rows are worth
+    report.first_screen.answer = [{ answer: "holds", level: "confirmation" }] as never;
+    expect(executionUse(report)).toBe("confirmation");
+    expect(limitsByTheme(report)[0].title).toBe("About the rows kept aside");
   });
 });

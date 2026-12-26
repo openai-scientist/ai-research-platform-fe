@@ -166,7 +166,7 @@ describe("manager dashboard with stage runs", () => {
     const result = toManagerDashboard(project, { runs: [], waiting: nobody });
     expect(result.sampleInsights).toBeUndefined();
     expect(result.experimentStats.total).toBe(0);
-    expect(result.researchQuestion).toBe("No research problem yet.");
+    expect(result.researchQuestion).toBe("No question chosen yet.");
     expect(result.datasetVersion).toBe("No dataset selected");
     expect(result.nextMove).toBe("Start a research run");
     expect(result.runsHref).toBe("/projects/demo/hypothesis");

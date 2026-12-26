@@ -36,6 +36,7 @@ import {
 
 import { WorkspaceAskButton } from "../../../workspace-ask";
 import { currentHandoffForVersion, deriveReadinessView } from "../../readiness-model";
+import { SplitBasis } from "../../split-basis";
 import { stripInternalIdsFromCopy } from "../../timeline-reducer";
 import { versionLabel } from "../../workflow/phase-5-treat/treat-model";
 import { UNIT_UNKNOWN_TITLE, viewLimitations } from "../../workflow/phase-7-verify/verify-model";
@@ -480,6 +481,8 @@ export function HandoffScene({
     studioSummary?.treat.steps.filter((s) => s.state === "approved").length ??
     sortedSteps.filter((s) => s.state === "approved").length;
 
+  // the card is about the cleaned table, not the file it came from
+  const cleanRows = handoff?.clean_version?.rows ?? totalRows;
   const cleanVersionText = handoff?.clean_version
     ? `Clean v${handoff.clean_version.number}`
     : reviewSummary?.provenance.clean_version
@@ -854,7 +857,7 @@ export function HandoffScene({
               <div className="flex items-baseline gap-2">
                 <span className="font-heading font-semibold text-foreground text-xs">Dataset overview</span>
                 <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                  {formatMaybeInt(totalRows)} rows × {columnRoles.length} columns
+                  {formatMaybeInt(cleanRows)} rows × {columnRoles.length} columns
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -915,9 +918,10 @@ export function HandoffScene({
                   <span className="font-semibold text-sm tabular-nums">
                     {holdoutSplit
                       ? `${formatMaybeInt(holdoutSplit.exploration)} rows (${holdoutSplit.explorePct}%)`
-                      : `${formatMaybeInt(totalRows)} rows in total`}
+                      : `${formatMaybeInt(cleanRows)} rows in total`}
                   </span>
                   <span className="text-xs">{holdoutSplit ? "Available for exploration" : "View dataset columns"}</span>
+                  <SplitBasis split={holdoutSplit} rows={cleanRows} />
                 </button>
                 {showHoldoutBand && (
                   <div

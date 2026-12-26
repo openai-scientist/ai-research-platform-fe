@@ -14,9 +14,22 @@ import type { ResearchReport, Study, StudyLine } from "@/lib/api/services/fetch-
 import { stageRunUrl } from "@/lib/projects/project-url";
 
 import { answerMeta, worthOf } from "../../_components/execution/evidence";
+import { KEPT_DRAFT } from "../../_components/execution/execution-model";
 import { RunStarter } from "../../_components/run-starter";
 import { Chapter, focusRing, Heading, INK, Lines, Shortened, Tag } from "./paper-parts";
-import { changes, draftLines, limitsByTheme, once, roleOf, STAGE_NAME, say, stageUse, warnings } from "./report-model";
+import {
+  changes,
+  draftLines,
+  executionUse,
+  isConfirmed,
+  limitsByTheme,
+  once,
+  roleOf,
+  STAGE_NAME,
+  say,
+  stageUse,
+  warnings,
+} from "./report-model";
 import { conclusionsOf, openStages, rootOf, runNumber, STAGES, stageRunsOf, titleOf } from "./study-model";
 import { Tests } from "./study-tests";
 import type { TestRead } from "./use-tests";
@@ -35,7 +48,7 @@ type Said = { member: string; tag: string; text: string };
 
 function Summary({ report, line, tests }: Pick<PaperProps, "report" | "line" | "tests">) {
   const { answer, decides, not_usable_for } = report.first_screen;
-  const confirmed = answer.length > 0 && answer.every((a) => a.level === "confirmation");
+  const confirmed = isConfirmed(report);
   const reasons = once(not_usable_for.map((text) => ({ text })))
     .map((r) => r.text.replace(/^A confirmed claim: (\w)/, (_, c: string) => c.toUpperCase()))
     // said before the confirmation ran: once it has, it is no caveat
@@ -77,6 +90,7 @@ function Summary({ report, line, tests }: Pick<PaperProps, "report" | "line" | "
             <blockquote key={c.text} className="border-foreground/20 border-l-2 pl-4 [overflow-wrap:anywhere]">
               {c.tags.length > 0 && <strong className="font-semibold">{c.tags.join(", ")}: </strong>}
               {c.text}
+              {c.draft && <p className="mt-1 text-muted-foreground text-sm">{KEPT_DRAFT}</p>}
             </blockquote>
           ))}
         </>
@@ -376,7 +390,8 @@ export function StudyMargin({ project, study, line, report }: Omit<PaperProps, "
         <ol className="flex flex-col">
           {STAGES.map((kind, i) => {
             const run = runs[kind];
-            const use = run && stageUse(kind, uses.get(kind) ?? null, open.has(kind));
+            const worth = kind === "execution" ? executionUse(report) : uses.get(kind);
+            const use = run && stageUse(kind, worth ?? null, open.has(kind));
             const missing = kind === "data" ? "Not used" : "Not started";
             const name = `${STAGE_NAME[kind]}${run ? ` ${runNumber(run)}` : ""}`;
             return (

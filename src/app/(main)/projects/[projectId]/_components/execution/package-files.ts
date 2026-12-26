@@ -286,16 +286,33 @@ export function reportSections(markdown: string): ReportSection[] {
   return intro ? [{ id: "report-0", title: "", body: intro }, ...shown] : shown;
 }
 
+const STAGES = { data: "Data", question: "Hypothesis", design: "Design", execution: "Execution" };
+
+const PARTS: Record<string, string> = { development: "development rows", sealed: "rows kept aside" };
+
 /** The report with "H1" for a hypothesis' id, and the names of the screen for the models in its tables. */
 export function readableReport(
   markdown: string,
   members: readonly { id: string; design: string; tag: string | null }[],
   designs: Parameters<typeof itemText>[1],
 ): string {
-  let text = withoutColumns(markdown, ["Kind", "sha256", "In the package"]).replace(
-    new RegExp(`Data version ${UUID}`, "g"),
-    "The data version of the Data stage",
-  );
+  const planOf = (design: string | undefined) => designs.find((d) => d?.design === design);
+  let text = withoutColumns(markdown, ["Kind", "sha256", "In the package"])
+    .replace(new RegExp(`Data version ${UUID}`, "g"), "The published version of the data")
+    .replace(/^\| (data|question|design|execution) (?=\|)/gm, (_, stage: keyof typeof STAGES) => `| ${STAGES[stage]} `)
+    // "Evidence (<design>/sealed/C3-C2)": which comparison the numbers are of
+    .replace(new RegExp(` \\((${UUID})/(?:sealed|development)/([^)\\s]+)\\)`, "g"), (_, id: string, key: string) => {
+      const plan = planOf(id);
+      return plan ? ` (${cellOf("result", key, plan)})` : "";
+    })
+    // the reviewer's model is a setting of the platform; what it read is said in words
+    .replace(/^(- An independent reviewer)(?: \([^)]*\))? noted, on ([^:,]+)/gm, (_, reviewer: string, on: string) => {
+      const plan = planOf(members.find((m) => on.includes(m.id))?.design);
+      const parts = on
+        .split(" / ")
+        .map((part) => PARTS[part.trim()] ?? (plan ? cellOf("result", part.trim(), plan) : part.trim()));
+      return `${reviewer} noted, on ${parts.join(", ")}`;
+    });
   for (const { id, design, tag } of members) {
     text = text.replaceAll(`${id}: `, tag ? `${tag}: ` : "").replaceAll(id, tag ?? "the hypothesis");
     // a design whose title already starts with the tag
@@ -304,6 +321,12 @@ export function readableReport(
     text = text.replaceAll(`- Design: \`${design}\`\n`, "");
   }
   text = text
+    // the name under an answer goes in front of its claim
+    .replace(
+      /^\*\*(.+)\*\*$([\s\S]*?)\n_(H\d+)_$/gm,
+      (_, claim: string, answer: string, tag: string) =>
+        `**${claim.startsWith(`${tag}:`) ? "" : `${tag}: `}${claim}**${answer}`,
+    )
     .replace(/^- Validation:.*$/gm, (line) => line.replace(/_t\b/g, "_t-test").replaceAll("_", " "))
     .replace(/benjamini[_ ]hochberg/g, "Benjamini–Hochberg")
     .replace(

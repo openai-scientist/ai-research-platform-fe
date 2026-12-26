@@ -89,7 +89,7 @@ export function Lines({ items, first = 5 }: { items: readonly Said[]; first?: nu
               {s.text}
               {s.unsourced && (
                 <span className="ml-1.5 whitespace-nowrap font-sans text-amber-800 text-xs dark:text-amber-300">
-                  no source
+                  source not recorded
                 </span>
               )}
             </li>

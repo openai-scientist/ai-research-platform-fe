@@ -69,6 +69,7 @@ import { useOpenExecutions } from "../../_components/execution/use-open-executio
 import { RunStarter } from "../../_components/run-starter";
 import { CompletedProjectNote } from "./completed-project-note";
 import { deriveAllPhaseStatuses, WORKFLOW_PHASES } from "./data-studio/workflow/phase-status";
+import { EndRunButton } from "./end-run-dialog";
 import { StageManagement } from "./stage-management";
 import { StartRunDialog } from "./start-run-dialog";
 import { useRunRights } from "./use-can-write";
@@ -457,6 +458,7 @@ function RunCard({
   waitsAs,
   progressLoading,
   handed,
+  canEnd,
 }: {
   projectId: string;
   run: StageRun;
@@ -465,6 +467,8 @@ function RunCard({
   waitsAs: string;
   progressLoading?: boolean;
   handed?: HandedDesign;
+  /** The reader may end this open run. */
+  canEnd: boolean;
 }) {
   const current = run.status === "running";
   const hasStudio = ["data", "question", "execution"].includes(run.workspace.kind ?? "");
@@ -598,6 +602,7 @@ function RunCard({
 
       {/* Compact footer */}
       <div className="flex items-center justify-end gap-2 border-border/60 border-t pt-2.5">
+        {canEnd && <EndRunButton projectId={projectId} workspaceId={run.workspace_id} run={run} />}
         {hasStudio ? (
           <Button asChild variant={current ? "default" : "outline"} size="xs" className="h-6.5">
             <Link href={href}>
@@ -618,7 +623,7 @@ function RunCard({
   );
 }
 
-const runListColumns = "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(10rem,0.65fr)_7.5rem_7rem] lg:gap-4";
+const runListColumns = "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)_minmax(9rem,0.6fr)_8.5rem_12rem] lg:gap-4";
 
 function RunListRow({
   projectId,
@@ -627,6 +632,7 @@ function RunListRow({
   waitsAs,
   progressLoading,
   handed,
+  canEnd,
 }: {
   projectId: string;
   run: StageRun;
@@ -635,6 +641,8 @@ function RunListRow({
   waitsAs: string;
   progressLoading?: boolean;
   handed?: HandedDesign;
+  /** The reader may end this open run. */
+  canEnd: boolean;
 }) {
   const current = run.status === "running";
   const hasStudio = ["data", "question", "execution"].includes(run.workspace.kind ?? "");
@@ -757,6 +765,7 @@ function RunListRow({
 
       {/* Column 5: Actions */}
       <div className="flex items-center justify-end gap-1.5">
+        {canEnd && <EndRunButton projectId={projectId} workspaceId={run.workspace_id} run={run} />}
         {hasStudio ? (
           <Button asChild variant={current ? "default" : "outline"} size="xs" className="h-6.5 whitespace-nowrap">
             <Link href={href}>
@@ -905,6 +914,7 @@ function LatestStageRunCard({
   progressInfo,
   waitsAs,
   canAnswer,
+  canEnd,
 }: {
   projectId: string;
   kind: WorkspaceKind;
@@ -913,6 +923,7 @@ function LatestStageRunCard({
   waitsAs: string;
   /** The reader may decide in this run. */
   canAnswer: boolean;
+  canEnd: boolean;
 }) {
   const status = statusMeta(run.status, progressInfo.waiting && waitsAs);
   const datasets: RunDataset[] = run.datasets ?? [];
@@ -923,6 +934,7 @@ function LatestStageRunCard({
   const href = answers ? withStageQuery(baseHref, { decision: "1" }) : baseHref;
   const hasStudio = run.workspace.kind === "data" || run.workspace.kind === "question";
   const steps = deriveLatestSteps(kind, progressInfo);
+  const endedEarly = run.status === "stopped" || run.status === "abandoned";
   const currentIdx = steps.findIndex((s) => s.state !== "done");
   const at = currentIdx === -1 ? steps.length - 1 : currentIdx;
 
@@ -1007,17 +1019,22 @@ function LatestStageRunCard({
         </Badge>
         {topMetaParts.length > 0 && <span className="text-muted-foreground text-xs">{topMetaParts.join(" · ")}</span>}
         <RunStarter projectId={projectId} starterId={run.started_by} className="text-muted-foreground text-xs" />
-        <Button
-          asChild
-          size="sm"
-          variant={answers ? "default" : "outline"}
-          className={cn("ml-auto shrink-0", !answers && "bg-background/80")}
-        >
-          <Link href={href}>
-            {hasStudio ? (answers ? "Continue run" : "Open studio") : "View activity"}
-            <ArrowRight data-icon="inline-end" />
-          </Link>
-        </Button>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          {canEnd && (
+            <EndRunButton projectId={projectId} workspaceId={run.workspace_id} run={run} className="h-8 text-xs" />
+          )}
+          <Button
+            asChild
+            size="sm"
+            variant={answers ? "default" : "outline"}
+            className={cn("shrink-0", !answers && "bg-background/80")}
+          >
+            <Link href={href}>
+              {hasStudio ? (answers ? "Continue run" : "Open studio") : "View activity"}
+              <ArrowRight data-icon="inline-end" />
+            </Link>
+          </Button>
+        </div>
       </div>
 
       <div className="flex flex-col gap-1">
@@ -1032,7 +1049,8 @@ function LatestStageRunCard({
         {subheadline && <p className="line-clamp-2 text-muted-foreground text-sm leading-relaxed">{subheadline}</p>}
       </div>
 
-      <div className="flex flex-col gap-2">
+      {/* a run ended early keeps no record of its steps here: an empty track would read as work to come */}
+      <div className={cn("flex flex-col gap-2", endedEarly && "hidden")}>
         <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground text-xs">
           <span className="font-medium text-foreground/80">{isQuestion ? "Hypothesis steps" : "Data steps"}</span>
           <span
@@ -1277,7 +1295,9 @@ export function StageHub({
     const state = executionStates.get(run.id);
     return {
       progressInfo: deriveRunProgress(run, dsw?.data, hsw?.data, sessionsByRun.get(run.id), own.phases, state),
-      waitsAs: state?.label ?? waitingLabel(!isAnothersRun(run.started_by, userId)),
+      waitsAs: state?.label ?? waitingLabel(!isAnothersRun(run.started_by, userId), null, canDecide(run.started_by)),
+      // Execution ends with its package, in the studio
+      canEnd: run.status === "running" && (kind === "data" || kind === "question") && canDecide(run.started_by),
       progressLoading: own.loading || (run.status === "running" && (Boolean(dsw?.loading) || Boolean(hsw?.loading))),
       handed: own.handed,
     };
@@ -1656,6 +1676,7 @@ export function StageHub({
                   progressInfo={rowOf(featuredRun).progressInfo}
                   waitsAs={rowOf(featuredRun).waitsAs}
                   canAnswer={canDecide(featuredRun.started_by)}
+                  canEnd={rowOf(featuredRun).canEnd}
                 />
               )}
               {pageRuns.length > 0 &&

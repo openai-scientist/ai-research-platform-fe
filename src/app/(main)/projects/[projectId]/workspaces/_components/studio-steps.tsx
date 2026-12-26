@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 
 import { cn } from "cn";
-import { ArrowLeft, ArrowRight, Check, ChevronDown, Circle, Lock, Minus } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, Circle, CircleStop, Lock, Minus } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
 import { useRunAnswerGate } from "@/components/run-answer-gate";
@@ -21,7 +21,17 @@ const statuses = {
   blocked_by_seal: "Blocked by seal",
   not_applicable: "Not applicable",
   unknown: "Status unavailable",
+  left_open: "Stopped here",
 };
+
+/** In a run ended early, a step left open is where it stopped, not work to come back to. */
+function useSteps<K extends string>(steps: StudioStep<K>[]): StudioStep<K>[] {
+  const { ended } = useRunAnswerGate();
+  if (!ended) return steps;
+  return steps.map((step) =>
+    ["in_progress", "needs_you", "paused"].includes(step.status) ? { ...step, status: "left_open" } : step,
+  );
+}
 
 export type StudioStep<K extends string = string> = {
   key: K;
@@ -88,9 +98,14 @@ function StepMark({ status }: { status: StudioStep["status"] }) {
         )}
       />
     );
-  const Icon = { done: Check, blocked_by_seal: Lock, not_applicable: Minus, unknown: Circle, not_started: Circle }[
-    status
-  ];
+  const Icon = {
+    done: Check,
+    blocked_by_seal: Lock,
+    not_applicable: Minus,
+    unknown: Circle,
+    not_started: Circle,
+    left_open: CircleStop,
+  }[status];
   return (
     <Icon aria-hidden className={cn("size-3.5", status === "done" ? "text-emerald-600" : "text-muted-foreground")} />
   );
@@ -152,7 +167,7 @@ function StageGroup({
 export function StudioSteps<K extends string>({
   foldable = false,
   compact = false,
-  steps,
+  steps: given,
   active,
   onSelect,
 }: {
@@ -164,6 +179,7 @@ export function StudioSteps<K extends string>({
 }) {
   const still = useReducedMotion();
   const { own } = useRunAnswerGate();
+  const steps = useSteps(given);
   const done = steps.filter((step) => step.status === "done").length;
   const lastDone = steps.findLastIndex((step) => step.status === "done");
   const applicable = steps.filter((step) => step.status !== "not_applicable").length;
@@ -212,6 +228,10 @@ export function StudioSteps<K extends string>({
                 case "needs_you":
                   node = "bg-amber-500 text-white ring-amber-500";
                   note = own ? "Your turn" : "Waiting";
+                  break;
+                case "left_open":
+                  mark = <CircleStop className="size-3" aria-hidden />;
+                  note = statuses[step.status];
                   break;
                 case "blocked_by_seal":
                   mark = <Lock className="size-3" aria-hidden />;
@@ -339,7 +359,7 @@ const stepLink =
   "flex min-w-0 flex-col gap-0.5 rounded-2xl bg-muted/50 px-4 py-3 text-left outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring";
 
 export function StudioStepPage<K extends string>({
-  steps,
+  steps: given,
   active,
   title,
   purpose,
@@ -357,6 +377,7 @@ export function StudioStepPage<K extends string>({
   children: ReactNode;
   actions?: ReactNode;
 }) {
+  const steps = useSteps(given);
   const index = steps.findIndex((step) => step.key === active);
   const [transition, setTransition] = useState({ index, direction: 1 });
   if (transition.index !== index) setTransition({ index, direction: index > transition.index ? 1 : -1 });

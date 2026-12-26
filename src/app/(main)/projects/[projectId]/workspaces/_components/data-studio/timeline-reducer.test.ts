@@ -835,3 +835,30 @@ describe("the platform's own turns", () => {
     ]);
   });
 });
+
+describe("a run ended while a question was open", () => {
+  it("closes the question and says so instead of still asking", () => {
+    const state = [
+      makeRecord(1, "turn.started", { turn_id: "t1", role: "assistant", text: "Start" }),
+      makeRecord(2, "approval.requested", {
+        turn_id: "t1",
+        call_id: "c1",
+        tool: "ask_researcher",
+        question: "What is one row?",
+        responses: ["answer"],
+      }),
+      makeRecord(3, "turn.finished", { turn_id: "t1", role: "assistant", status: "waiting_approval" }),
+      makeRecord(4, "turn.finished", { turn_id: "t1", role: "assistant", status: "cancelled" }),
+      makeRecord(5, "run.finished", {
+        summary: "Run #002 stopped.",
+        data: { status: "stopped", reason: "Wrong file" },
+      }),
+    ].reduce(reduceStudyRecord, INITIAL_TIMELINE_STATE);
+    expect(state.pendingCallIds).toEqual([]);
+    expect(state.items.some((item) => "state" in item && item.state === "open")).toBe(false);
+    expect(state.items.slice(-2)).toMatchObject([
+      { title: "Closed without an answer when the run ended", detail: "What is one row?" },
+      { title: "Run #002 stopped.", detail: "Wrong file" },
+    ]);
+  });
+});

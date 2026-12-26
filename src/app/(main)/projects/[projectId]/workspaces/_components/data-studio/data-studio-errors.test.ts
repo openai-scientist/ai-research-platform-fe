@@ -377,7 +377,7 @@ describe("Data studio UI rendering", () => {
         mode: "guide",
         setMode: () => undefined,
         running: false,
-        reason: { text: "Only who started this run and the Project Managers can continue it.", tone: "muted" },
+        reason: { text: "Only the person who started this run or a Project Manager can continue it.", tone: "muted" },
         error: null,
         onErrorAction: () => undefined,
         onSubmit: () => undefined,
@@ -385,7 +385,9 @@ describe("Data studio UI rendering", () => {
       }),
     );
     expect(blockedHtml).not.toContain("Who to ask");
-    expect(blockedHtml.match(/Only who started this run and the Project Managers can continue it\./g)).toHaveLength(1);
+    expect(
+      blockedHtml.match(/Only the person who started this run or a Project Manager can continue it\./g),
+    ).toHaveLength(1);
 
     const err = describeStudioError(
       new ApiError(503, "AGENT_UNAVAILABLE", "No agent model configured on this server."),

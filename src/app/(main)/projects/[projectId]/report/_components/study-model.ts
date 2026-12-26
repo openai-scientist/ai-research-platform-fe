@@ -4,7 +4,7 @@ import type { WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import { type ProjectRef, projectUrl } from "@/lib/projects/project-url";
 
 import { answerMeta, worthOf } from "../../_components/execution/evidence";
-import { type Comparison, comparisons } from "../../_components/execution/execution-model";
+import { type Comparison, comparisons, isDraft } from "../../_components/execution/execution-model";
 import type { ChipTone } from "../../_components/execution/step-parts";
 import { STAGE_NAME } from "./report-model";
 
@@ -134,8 +134,8 @@ export function findingsOf(state: ExecutionState, contents: ExecutionContents | 
   }));
 }
 
-/** What the researcher concluded, each text once, with the hypotheses it is about. */
-export function conclusionsOf(state: ExecutionState): { text: string; tags: string[] }[] {
+/** What the researcher concluded, each text once (`draft`: the assistant's words, accepted as they were), with the hypotheses it is about. */
+export function conclusionsOf(state: ExecutionState): { text: string; tags: string[]; draft?: true }[] {
   const written = { ...state.initial, ...state.conclusions };
   const order = state.answers.map((answer) => answer.member);
   const names = tagsOf(state);
@@ -146,7 +146,13 @@ export function conclusionsOf(state: ExecutionState): { text: string; tags: stri
   }
   const several = Object.keys(written).length > 1;
   return [...found]
-    .map(([text, tags]) => ({ text, tags: several ? tags.sort() : [] }))
+    .map(([text, tags]) => ({
+      text,
+      tags: several ? tags.sort() : [],
+      ...(Object.entries(written).some(([member, own]) => own.text === text && isDraft(state, member, own))
+        ? { draft: true as const }
+        : {}),
+    }))
     .sort((a, b) => (a.tags[0] ?? "").localeCompare(b.tags[0] ?? ""));
 }
 

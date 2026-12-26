@@ -65,7 +65,9 @@ describe("what happens now", () => {
 
   it("puts an approval before the next step", () => {
     expect(whatNow(situation("04", { sessions: ["waiting_approval"] })).title).toBe("The assistant waits for you");
-    expect(whatNow(situation("04", { sessions: ["running"] })).tone).toBe("working");
+    expect(whatNow(situation("07", { sessions: ["running"] })).tone).toBe("working");
+    // the rows kept aside wait for a person also while the assistant writes
+    expect(whatNow(situation("04", { sessions: ["running"] })).title).toBe("Your turn: confirm");
   });
 
   it("says a finished run can only be read", () => {
@@ -76,7 +78,7 @@ describe("what happens now", () => {
     expect(openRunState(whatNow(situation("08")))).toEqual({ label: "Ready to finish", yours: true, ready: true });
     expect(openRunState(whatNow(situation("07"))).label).toBe("Waiting for you");
     expect(openRunState(whatNow(situation("07")), false).label).toBe("Waiting");
-    expect(openRunState(whatNow(situation("04", { sessions: ["running"] })))).toMatchObject({
+    expect(openRunState(whatNow(situation("07", { sessions: ["running"] })))).toMatchObject({
       label: "Running",
       yours: false,
     });

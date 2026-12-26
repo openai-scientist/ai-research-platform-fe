@@ -24,6 +24,7 @@ import { dswRootKey, useDswWorkingRevisionQuery } from "@/hooks/use-dsw-workflow
 import { dswHandoff, formatReadinessLevelLabel } from "@/lib/api/services/dsw";
 
 import { currentHandoffForVersion, deriveReadinessView } from "../readiness-model";
+import { SplitBasis } from "../split-basis";
 import { versionLabel } from "../workflow/phase-5-treat/treat-model";
 import { viewLimitations } from "../workflow/phase-7-verify/verify-model";
 import { formatConstraintValue, partitionConstraints } from "../workflow/phase-8-handoff/handoff-helpers";
@@ -605,6 +606,8 @@ export function DataCardDocument({
   const questionsCount = handoff?.candidate_questions?.length ?? 0;
   const integrityErrors = previewQuery.data?.integrity_errors ?? [];
 
+  // the card is about the cleaned table, not the file it came from
+  const cleanRows = handoff?.clean_version?.rows ?? totalRows;
   const cleanVersionText = handoff?.clean_version
     ? `Clean v${handoff.clean_version.number}`
     : controller.headVersion
@@ -649,7 +652,7 @@ export function DataCardDocument({
 
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
             <span>
-              {numFmt.format(totalRows)} × {numFmt.format(totalCols)}
+              {numFmt.format(cleanRows)} × {numFmt.format(totalCols)}
             </span>
             {declaredOutcome && (
               <>
@@ -867,10 +870,11 @@ export function DataCardDocument({
               {holdoutSplit
                 ? `${numFmt.format(holdoutSplit.exploration)} exploration rows · ${numFmt.format(holdoutSplit.confirmation)} sealed confirmatory rows`
                 : controller.exploratoryOnly
-                  ? `All ${numFmt.format(totalRows)} rows available for exploration (no holdout)`
+                  ? `All ${numFmt.format(cleanRows)} rows available for exploration (no holdout)`
                   : controller.sealed
                     ? "Holdout rows sealed by the platform"
                     : "Holdout not sealed yet"}
+              <SplitBasis split={holdoutSplit} rows={cleanRows} />
             </p>
           </div>
 

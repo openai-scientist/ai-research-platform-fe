@@ -207,7 +207,7 @@ export function ApprovalRequestCard({
           </div>
         ) : (
           <p className="text-[11.5px] text-muted-foreground">
-            Only who started this run and the Project Managers can approve or reject this change.
+            Only the person who started this run or a Project Manager can approve or reject this change.
           </p>
         )
       ) : (

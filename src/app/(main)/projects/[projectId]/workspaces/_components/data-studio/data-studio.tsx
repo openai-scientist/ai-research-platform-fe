@@ -40,6 +40,7 @@ import { RunStarter } from "../../../_components/run-starter";
 import { RunTrail } from "../../../_components/run-trail/run-trail";
 import { useNextStage } from "../../../_components/run-trail/use-trail";
 import { exploreUrl } from "../../../explore/_components/explore-url";
+import { EndRunButton } from "../end-run-dialog";
 import { StudioLayout } from "../studio-layout";
 import { useStudioLoading } from "../use-studio-loading";
 import { askScreen, questionForWorkspaceFocus, WorkspaceAskContext, type WorkspaceAskFocus } from "../workspace-ask";
@@ -1259,6 +1260,16 @@ export function DataStudio({
             galleryHref={galleryHref}
             backLabel="Data preparation"
             starter={runStartedBy && <RunStarter projectId={projectId} starterId={runStartedBy} />}
+            action={
+              canWrite &&
+              serverRunStatus === "running" && (
+                <EndRunButton
+                  projectId={projectId}
+                  workspaceId={workspace.id}
+                  run={{ id: runId, number: Number(runLabel.replace(/\D/g, "")), title: runTitle }}
+                />
+              )
+            }
           />
         }
         trail={<RunTrail project={project} kind="data" runId={runId} />}

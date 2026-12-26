@@ -48,6 +48,7 @@ import { FollowAgentBanner, LiveWorkstreamBanner, PausedRunBanner } from "../dat
 import { StudioComposer, useNowComposerMode } from "../data-studio/studio-composer";
 import { derivePauseExplanation, type TimelineItem } from "../data-studio/timeline-reducer";
 import { useOpenDecisions, WorkspaceTimeline } from "../data-studio/workspace-timeline";
+import { EndRunButton } from "../end-run-dialog";
 import { StudioLayout } from "../studio-layout";
 import { type StudioStep, StudioStepPage, StudioSteps } from "../studio-steps";
 import { useRunRights } from "../use-can-write";
@@ -650,7 +651,7 @@ export function QuestionStudio({
       return (
         <p className="border-t p-3 text-muted-foreground text-xs">
           {currentRun.status === "running"
-            ? "Only who started this run and the Project Managers can continue it."
+            ? "Only the person who started this run or a Project Manager can continue it."
             : "Read-only run history"}
         </p>
       );
@@ -828,6 +829,9 @@ export function QuestionStudio({
                 backLabel="Hypothesis"
                 starter={
                   currentRun?.started_by && <RunStarter projectId={project.id} starterId={currentRun.started_by} />
+                }
+                action={
+                  isRunWritable && <EndRunButton projectId={project.id} workspaceId={workspace.id} run={currentRun} />
                 }
               />
             ) : (

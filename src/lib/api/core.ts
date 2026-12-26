@@ -100,6 +100,13 @@ function extractResponseErrorFields(
   };
 }
 
+/** A read that a proxy answered with its own error page: the connection to the API broke, the API refused nothing. */
+function isDroppedRead(method: string | undefined, response: AxiosResponse<unknown> | undefined): boolean {
+  if (!response || response.status < 500 || (method ?? "get").toUpperCase() !== "GET") return false;
+  const body = response.data as Partial<ApiFailure> | null | undefined;
+  return !response.headers["x-request-id"] && !(body && typeof body === "object" && body.error);
+}
+
 const WORKSPACE_WIDE_SEGMENTS = new Set(["runs", "inputs", "skills", "exposures", "events", "configuration"]);
 
 /** Which workspace calls the page in the address bar binds to its `?runId=`, or null. */
@@ -149,6 +156,7 @@ function injectStudioRunScope(config: AxiosRequestConfig): void {
 }
 
 const CLOSING_RUN_RETRY_MS = 800;
+const DROPPED_READ_RETRY_MS = 600;
 
 /** Fired on the window when the project's monthly token limit refused an action. */
 export const TOKEN_LIMIT_EVENT = "project-token-limit";
@@ -164,6 +172,8 @@ export class ApiService {
   private reauthHandler: (() => Promise<boolean>) | null = null;
   /** Reads refused because their run had just closed: retried once before anyone is told. */
   private readonly closingRunReads = new WeakSet<ApiError>();
+  /** Reads the way to the server broke off: the answer is not one of the API's own. Read once more too. */
+  private readonly droppedReads = new WeakSet<ApiError>();
 
   constructor(baseURL: string, timeout = 30000) {
     this.baseURL = baseURL.replace(/\/+$/, "");
@@ -222,6 +232,7 @@ export class ApiService {
               isMultipartUpload,
               uploadBytes: isMultipartUpload ? measureFormDataFileBytes(error.config?.data) : 0,
             });
+        if (isDroppedRead(error.config?.method, error.response)) this.droppedReads.add(apiError);
         this.handleApiError(apiError, error.config?.url, error.config?.params, error.config?.method);
         return Promise.reject(apiError);
       },
@@ -370,6 +381,11 @@ export class ApiService {
       return await this.client.request<T>(config);
     } catch (error) {
       if (error instanceof ApiError && this.closingRunReads.has(error)) return this.readAgain<T>(config, error);
+      if (error instanceof ApiError && this.droppedReads.has(error)) {
+        await new Promise((resolve) => setTimeout(resolve, DROPPED_READ_RETRY_MS));
+        if (config.signal?.aborted) throw error;
+        return this.client.request<T>(config);
+      }
       if (!(error instanceof ApiError) || error.code !== "CSRF_INVALID" || config.signal?.aborted) throw error;
       // Only retry an explicitly rejected CSRF request, once. Never replay other mutations.
       return this.client.request<T>(config);
