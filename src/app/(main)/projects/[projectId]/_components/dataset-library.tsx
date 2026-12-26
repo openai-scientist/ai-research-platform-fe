@@ -508,7 +508,7 @@ export function DatasetLibrary({
                             displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
                         </Link>
                         {!dataset.name_edited && dataset.display_name && dataset.display_name !== dataset.name && (
-                          <span className="text-muted-foreground text-xs">Suggested</span>
+                          <span className="text-muted-foreground text-xs">{dataset.name} in runs</span>
                         )}
                         {version && isPackageVersion(version) && <PackageBadge count={getPackageFileCount(version)} />}
                       </div>

@@ -34,6 +34,7 @@ import { HandoffDetailDialog, HandoffsView, SettingsView } from "./data-studio/h
 import { useDataWorkspaces } from "./data-studio/use-data-workspaces";
 import { useWorkspaceDataset } from "./data-studio/use-workspace-dataset";
 import { type VersionAsideTab, VersionDetailAside, VersionsView } from "./data-studio/versions-view";
+import { dataStory } from "./data-studio/workspace-lineage";
 import type { WorkspaceSummary } from "./data-studio/workspace-model";
 import { HswHandoffDetailDialog, HswHandoffsView, HswSettingsView } from "./question-studio/hsw-workspace-views";
 
@@ -123,6 +124,30 @@ function DataOwner({
   );
 }
 
+/**
+ * The workspace as the chosen run left it: its record is read for that run, so it carries the run's own number and
+ * name, and a run that is over is not in progress however far it got.
+ */
+function ofStageRun(summary: WorkspaceSummary, runs: readonly StageRun[], runId: string | null): WorkspaceSummary {
+  const run = runs.find((item) => item.id === runId);
+  if (!run) return summary;
+  const over = run.status !== "running";
+  return {
+    ...summary,
+    story: dataStory(runs.filter((item) => item.workspace_id === run.workspace_id)),
+    runs: summary.runs.map((item) =>
+      item.run.id === summary.home.id
+        ? {
+            ...item,
+            tag: `#${String(run.number).padStart(3, "0")}`,
+            title: run.title,
+            state: over ? "done" : item.state,
+          }
+        : item,
+    ),
+  };
+}
+
 function DataManagement({
   projectId,
   workspace,
@@ -150,7 +175,7 @@ function DataManagement({
     <DataOwner
       key={`${workspace.id}:${runId ?? "default"}:${tab}`}
       projectId={projectId}
-      summary={summary}
+      summary={tab === "versions" ? ofStageRun(summary, stageRunsList ?? [], runId) : summary}
       stageRunsList={stageRunsList}
       tab={tab}
       canWrite={canWrite}

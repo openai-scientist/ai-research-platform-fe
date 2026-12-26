@@ -1,6 +1,7 @@
 import type { DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
+import type { StageRun } from "@/lib/api/services/stage-runs";
 
-import type { WorkspaceSummary } from "./workspace-model";
+import type { DataStory, WorkspaceSummary } from "./workspace-model";
 
 export type LineageKind = "raw" | "intake" | "published" | "pending";
 
@@ -23,6 +24,32 @@ export interface LineageNode {
 
 const count = new Intl.NumberFormat("en-US");
 
+type ReadingRun = Pick<StageRun, "number" | "title" | "datasets" | "outputs">;
+
+/** What the runs of a data stage read and published, from their own records. */
+export function dataStory(runs: readonly ReadingRun[]): DataStory {
+  const tag = (run: ReadingRun) => `#${String(run.number).padStart(3, "0")}`;
+  const oldestFirst = [...runs].sort((a, b) => a.number - b.number);
+  const readers = (test: (read: { version_id: string; kind: string }) => boolean) =>
+    oldestFirst.filter((run) => run.datasets?.some(test)).map((run) => `Run ${tag(run)}`);
+  return {
+    published: oldestFirst.flatMap((run) => {
+      const made = run.outputs?.published_datasets as
+        | { version_id: string; number: number; rows?: number | null }[]
+        | undefined;
+      return (made ?? []).map((version) => ({
+        versionId: version.version_id,
+        number: version.number,
+        rows: version.rows ?? null,
+        tag: tag(run),
+        title: run.title,
+        usedBy: readers((read) => read.version_id === version.version_id),
+      }));
+    }),
+    readRaw: readers((read) => read.kind !== "published"),
+  };
+}
+
 /**
  * The dataset lineage of a workspace: raw → intake → published versions.
  *
@@ -32,6 +59,7 @@ const count = new Intl.NumberFormat("en-US");
  */
 export function buildLineage(summary: WorkspaceSummary, versions: readonly DatasetVersionItem[]): LineageNode[] {
   const nodes: LineageNode[] = [];
+  const rawReaders = summary.story?.readRaw ?? summary.runs.map((run) => `Run ${run.tag}`);
   const oldestFirst = [...versions].sort((a, b) => a.version_number - b.version_number);
   const usedIn = summary.versionId ? oldestFirst.filter((v) => v.id === summary.versionId) : [];
   const raws = usedIn.length ? usedIn : oldestFirst.slice(-1);
@@ -51,7 +79,7 @@ export function buildLineage(summary: WorkspaceSummary, versions: readonly Datas
       change: previous
         ? `${count.format(version.row_count - previous.row_count)} rows vs v${previous.version_number}`
         : "First version",
-      usedBy: version.id === summary.versionId ? summary.runs.map((run) => `Run ${run.tag}`) : [],
+      usedBy: version.id === summary.versionId ? rawReaders : [],
     });
     void index;
   });
@@ -69,10 +97,26 @@ export function buildLineage(summary: WorkspaceSummary, versions: readonly Datas
       rows: summary.rows ?? base?.rows ?? null,
       columns: base?.columns ?? [],
       change: "Same rows as the raw version; types read",
-      usedBy: [],
+      usedBy: rawReaders,
     });
   }
-  const finished = summary.runs.filter((run) => run.handedOff).reverse();
+  for (const [index, version] of (summary.story?.published ?? []).entries()) {
+    nodes.push({
+      id: version.versionId,
+      kind: "published",
+      label: `published v${version.number}`,
+      detail: `${version.title} · Run ${version.tag}`,
+      madeBy: `Run ${version.tag}`,
+      latest: false,
+      sha: null,
+      sizeBytes: null,
+      rows: version.rows,
+      columns: base?.columns ?? [],
+      change: index === 0 ? "Cleaned from intake v1" : `Published after v${version.number - 1}`,
+      usedBy: version.usedBy,
+    });
+  }
+  const finished = summary.story ? [] : summary.runs.filter((run) => run.handedOff).reverse();
   finished.forEach((run, index) => {
     nodes.push({
       id: run.run.id,

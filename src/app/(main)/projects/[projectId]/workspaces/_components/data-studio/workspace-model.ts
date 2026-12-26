@@ -55,6 +55,26 @@ export interface WorkspaceSummary {
   /** Column profile used to draw the cover; null when no profile is available yet. */
   profile: readonly ColumnProfile[] | null;
   loading: boolean;
+  /** What the runs of the stage say of the data they read and published; missing where no run list was read. */
+  story?: DataStory;
+}
+
+/** One dataset version a run of the stage published. */
+export interface PublishedVersion {
+  versionId: string;
+  number: number;
+  rows: number | null;
+  /** "#001". */
+  tag: string;
+  title: string;
+  usedBy: readonly string[];
+}
+
+export interface DataStory {
+  /** Oldest first. */
+  published: readonly PublishedVersion[];
+  /** The runs that read the uploaded data itself, not a cleaned version. */
+  readRaw: readonly string[];
 }
 
 /** Real work happened in a record (not only Choose and Intake). */

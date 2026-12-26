@@ -348,11 +348,8 @@ export function DatasetDetails({
                   {dataset.display_name?.trim() ||
                     displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
                   {!dataset.name_edited && dataset.display_name && dataset.display_name !== dataset.name && (
-                    <span
-                      className="ml-2 whitespace-nowrap font-normal text-muted-foreground text-xs"
-                      title={`Suggested name for ${dataset.name}`}
-                    >
-                      Suggested
+                    <span className="mt-0.5 block font-normal font-sans text-muted-foreground text-xs">
+                      Suggested name. Runs call it {dataset.name}.
                     </span>
                   )}
                 </h1>

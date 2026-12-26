@@ -479,9 +479,7 @@ export function NeedsYouView({
                           <p className="text-muted-foreground text-xs">
                             {item.detail}
                             {item.version != null ? ` · v${item.version}` : ""}
-                            {item.itemsCount != null && item.itemsCount > 0
-                              ? ` · ${item.itemsCount} ${item.itemsCount === 1 ? "artifact" : "artifacts"}`
-                              : ""}
+                            {item.itemsCount != null && item.itemsCount > 1 ? ` · ${item.itemsCount} items` : ""}
                           </p>
                           {!item.mine && item.startedBy && (
                             <RunStarter

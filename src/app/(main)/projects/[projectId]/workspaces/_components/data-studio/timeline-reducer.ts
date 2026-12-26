@@ -1838,7 +1838,11 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
         const responses = Array.isArray(p.responses)
           ? p.responses.filter((r): r is string => typeof r === "string" && r !== "delegate")
           : ["choose", "answer", "clarify", "defer"];
-        const options = parseAskOptions(p.options);
+        const questionKind = asString(p.kind) ?? asString(args?.kind);
+        // what is true of the data cannot be recommended: only the researcher knows it
+        const options = parseAskOptions(p.options).map((o) =>
+          questionKind === "fact" ? { ...o, recommended: false } : o,
+        );
         const askPhase = options.some((o) => /^(openml|uci):/i.test(o.label))
           ? "choose"
           : (next.currentPhase ?? undefined);
@@ -1851,7 +1855,7 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
           kind: "ask_question",
           callId,
           question: asString(p.question) ?? "The data agent needs your input.",
-          questionKind: asString(p.kind),
+          questionKind,
           contextSeen,
           contextRefs,
           explanation: asString(p.explanation),
