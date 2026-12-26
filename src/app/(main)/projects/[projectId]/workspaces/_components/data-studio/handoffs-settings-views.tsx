@@ -57,7 +57,7 @@ import { SettingsGroup, SettingsHeading, SettingsRow, useUnsavedWarning } from "
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
 import { publishedVersionOf } from "./card-schema";
 import { HANDOFF_STATE, HANDOFF_TONE_CLASS, runHandoffState } from "./handoff-link";
-import { HandoffPanel } from "./handoff-panel";
+import { HandoffActionBar, HandoffPanel } from "./handoff-panel";
 import { LoadingHandoffDialog } from "./loading-handoff-dialog";
 import { currentHandoffForVersion, deriveReadinessView } from "./readiness-model";
 import { setupFor } from "./run-adapter";
@@ -722,6 +722,14 @@ export function HandoffDetailDialog({
     null;
   const visibleLimitations = showAllLimitations ? combinedLimitations : combinedLimitations.slice(0, 4);
   const candidateQuestions = handoffDoc?.candidate_questions ?? [];
+  const datasheetLink = (
+    <Button asChild size="sm" variant="ghost" className="-ml-2.5 gap-1.5 text-muted-foreground hover:text-foreground">
+      <Link href={packageHref} onClick={() => onOpenChange(false)}>
+        <span>Open full Step 9 datasheet</span>
+        <ExternalLink data-icon="inline-end" className="size-3.5" />
+      </Link>
+    </Button>
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -1144,19 +1152,7 @@ export function HandoffDetailDialog({
 
         {/* 3. Sticky Footer with Step 9 link & Approval Actions */}
         <footer className="flex shrink-0 flex-col gap-3 border-t bg-muted/40 px-6 py-3.5">
-          <Button
-            asChild
-            size="sm"
-            variant="ghost"
-            className="self-start gap-1.5 text-muted-foreground hover:text-foreground"
-          >
-            <Link href={packageHref} onClick={() => onOpenChange(false)}>
-              <span>Open full Step 9 datasheet</span>
-              <ExternalLink data-icon="inline-end" className="size-3.5" />
-            </Link>
-          </Button>
-
-          {selectedEntry.runId && (
+          {selectedEntry.runId ? (
             <HandoffPanel
               key={`${selectedEntry.id}:${linkId ?? ""}`}
               projectId={projectId}
@@ -1169,14 +1165,12 @@ export function HandoffDetailDialog({
               label={pubLabel}
               canWrite={canWrite}
               linkId={linkId}
+              start={datasheetLink}
+              onClose={() => onOpenChange(false)}
             />
+          ) : (
+            <HandoffActionBar start={datasheetLink} onClose={() => onOpenChange(false)} />
           )}
-
-          <div className="flex w-full flex-wrap items-center justify-end gap-2">
-            <Button type="button" size="sm" variant="outline" className="mr-auto" onClick={() => onOpenChange(false)}>
-              Close
-            </Button>
-          </div>
         </footer>
       </DialogContent>
     </Dialog>

@@ -32,7 +32,14 @@ import { SegmentedControl } from "@/components/affectui/segmented-control-clean"
 import { ThinkingLoader } from "@/components/affectui/thinking-loader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -1121,11 +1128,11 @@ export function SetupWizard({
           <div className="flex min-h-0 flex-1 flex-col">
             <SetupLocksStep flow={flow} slot={null} columnNames={columnNames} hideHeader />
           </div>
-          <div className="flex shrink-0 justify-end">
-            <Button type="button" size="sm" onClick={() => setExclusionsOpen(false)}>
+          <DialogFooter className="shrink-0">
+            <Button type="button" onClick={() => setExclusionsOpen(false)}>
               Done
             </Button>
-          </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -1146,11 +1153,11 @@ export function SetupWizard({
           <div className="flex min-h-0 flex-1 flex-col">
             <SetupColumnsStep flow={flow} checked slot={null} hideHeader />
           </div>
-          <div className="flex shrink-0 justify-end">
-            <Button type="button" size="sm" onClick={() => setProfileOpen(false)}>
+          <DialogFooter className="shrink-0">
+            <Button type="button" onClick={() => setProfileOpen(false)}>
               Done
             </Button>
-          </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

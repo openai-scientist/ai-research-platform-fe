@@ -68,7 +68,7 @@ import { ApiError } from "@/types/api";
 import { RunStarter } from "../../../_components/run-starter";
 import { SettingsGroup, SettingsHeading, SettingsRow } from "../../../_components/settings-panel";
 import { HANDOFF_STATE, HANDOFF_TONE_CLASS, runHandoffState } from "../data-studio/handoff-link";
-import { HandoffPanel } from "../data-studio/handoff-panel";
+import { HandoffActionBar, HandoffPanel } from "../data-studio/handoff-panel";
 import { LoadingHandoffDialog } from "../data-studio/loading-handoff-dialog";
 import { stripInternalIdsFromCopy, summarizeQuestionRefs } from "../data-studio/timeline-reducer";
 import { useHandoffTargets, useProjectLinks } from "../data-studio/use-handoffs";
@@ -1128,6 +1128,29 @@ function HswHandoffDetailDialogBody({
     );
   }
 
+  const briefLink = onSelectPhase ? (
+    <Button
+      type="button"
+      size="sm"
+      variant="ghost"
+      className="-ml-2.5 gap-1.5 text-muted-foreground hover:text-foreground"
+      onClick={() => {
+        onOpenChange(false);
+        onSelectPhase("handoff");
+      }}
+    >
+      <span>Open Step 7 brief</span>
+      <ExternalLink data-icon="inline-end" className="size-3.5" />
+    </Button>
+  ) : (
+    <Button asChild size="sm" variant="ghost" className="-ml-2.5 gap-1.5 text-muted-foreground hover:text-foreground">
+      <Link href={step7Href} onClick={() => onOpenChange(false)}>
+        <span>Open Step 7 brief</span>
+        <ExternalLink data-icon="inline-end" className="size-3.5" />
+      </Link>
+    </Button>
+  );
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
@@ -1501,7 +1524,7 @@ function HswHandoffDetailDialogBody({
 
         {/* 3. Sticky Footer with Step 7 link & Approval Actions */}
         <footer className="flex shrink-0 flex-col gap-3 border-t bg-muted/40 px-6 py-3.5">
-          {selectedEntry.runId && (
+          {selectedEntry.runId ? (
             <HandoffPanel
               key={`${selectedEntry.id}:${linkId ?? ""}`}
               projectId={projectId}
@@ -1512,38 +1535,12 @@ function HswHandoffDetailDialogBody({
               label={`${workspace.name} ${selectedEntry.runTag}`}
               canWrite={canWrite}
               linkId={linkId}
+              start={briefLink}
+              onClose={() => onOpenChange(false)}
             />
+          ) : (
+            <HandoffActionBar start={briefLink} onClose={() => onOpenChange(false)} />
           )}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {onSelectPhase ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="gap-1.5 text-muted-foreground hover:text-foreground"
-                onClick={() => {
-                  onOpenChange(false);
-                  onSelectPhase("handoff");
-                }}
-              >
-                <span>Open Step 7 brief</span>
-                <ExternalLink data-icon="inline-end" className="size-3.5" />
-              </Button>
-            ) : (
-              <Button asChild size="sm" variant="ghost" className="gap-1.5 text-muted-foreground hover:text-foreground">
-                <Link href={step7Href} onClick={() => onOpenChange(false)}>
-                  <span>Open Step 7 brief</span>
-                  <ExternalLink data-icon="inline-end" className="size-3.5" />
-                </Link>
-              </Button>
-            )}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" size="sm" variant="outline" onClick={() => onOpenChange(false)}>
-                Close
-              </Button>
-            </div>
-          </div>
         </footer>
       </DialogContent>
     </Dialog>

@@ -7,7 +7,14 @@ import { Network } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { adminKeys } from "@/lib/api/query-keys";
@@ -442,7 +449,7 @@ export function EmbeddingConnection({
               <div role="status" className="text-muted-foreground text-sm">
                 {statusText(busy)}
               </div>
-              <div className="flex justify-end gap-2">
+              <DialogFooter>
                 <Button
                   type="button"
                   variant="outline"
@@ -454,7 +461,7 @@ export function EmbeddingConnection({
                 <Button type="submit" disabled={busy || !canSaveEmbedding(settings, draft)}>
                   Test and save
                 </Button>
-              </div>
+              </DialogFooter>
             </form>
           ) : (
             <>

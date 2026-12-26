@@ -11,6 +11,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -136,8 +137,8 @@ export function WorkspaceFormDialog({
               {children}
             </fieldset>
           </DialogScrollArea>
-          <div className="flex shrink-0 flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-            <Button type="button" variant="secondary" disabled={pending} onClick={() => changeOpen(false)}>
+          <DialogFooter className="shrink-0">
+            <Button type="button" variant="outline" disabled={pending} onClick={() => changeOpen(false)}>
               {hideSubmit ? "Close" : "Cancel"}
             </Button>
             {!hideSubmit && (
@@ -146,7 +147,7 @@ export function WorkspaceFormDialog({
                 {pending && <Spinner className="absolute" />}
               </Button>
             )}
-          </div>
+          </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

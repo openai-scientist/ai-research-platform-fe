@@ -43,6 +43,7 @@ export function LinkHandoffDialog({
           label={label}
           canWrite={canWrite}
           linkId={link.id}
+          onClose={onClose}
         />
       </DialogContent>
     </Dialog>

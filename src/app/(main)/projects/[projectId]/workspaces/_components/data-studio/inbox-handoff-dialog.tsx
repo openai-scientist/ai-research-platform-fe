@@ -3,7 +3,14 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { WorkspaceRunScopeProvider } from "@/hooks/use-data-run-scope";
 import { useHswRuns } from "@/hooks/use-hsw-workflow";
 import { useWorkspacesQuery } from "@/hooks/use-workspaces-query";
@@ -30,14 +37,14 @@ function UnavailableHandoffDialog({ title, href, onClose }: { title: string; hre
             Could not load this handoff inline. Open the workspace Handoffs tab to inspect it directly.
           </DialogDescription>
         </DialogHeader>
-        <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="outline" size="sm" onClick={onClose}>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
             Close
           </Button>
-          <Button asChild size="sm">
+          <Button asChild>
             <a href={href}>Open Handoffs tab</a>
           </Button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

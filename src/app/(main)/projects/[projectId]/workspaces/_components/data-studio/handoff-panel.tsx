@@ -30,6 +30,36 @@ const REASON_FORM = {
   close: { question: "Why are you closing this request?", submit: "Close request" },
 } as const;
 
+/**
+ * The one row of buttons under a handoff: what leads elsewhere on the left, then closing the dialog and what the
+ * person may decide, so a dialog never adds a second row of its own.
+ */
+export function HandoffActionBar({
+  start,
+  onClose,
+  children,
+}: {
+  start?: React.ReactNode;
+  /** Closes the dialog the panel is in; without it the panel is part of a page. */
+  onClose?: () => void;
+  children?: React.ReactNode;
+}) {
+  if (!start && !onClose && !children) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2">
+      {start && <div className="mr-auto min-w-0">{start}</div>}
+      <div className="flex flex-wrap justify-end gap-2">
+        {onClose && (
+          <Button type="button" size="sm" variant="outline" onClick={onClose}>
+            Close
+          </Button>
+        )}
+        {children}
+      </div>
+    </div>
+  );
+}
+
 /** Where one finished run stands with one target workspace, and what the person may do about it. */
 export function HandoffPanel({
   projectId,
@@ -41,6 +71,8 @@ export function HandoffPanel({
   canWrite,
   linkId,
   items,
+  start,
+  onClose,
 }: {
   projectId: string;
   sourceWorkspaceId: string;
@@ -53,6 +85,10 @@ export function HandoffPanel({
   linkId?: string;
   /** What a new request names; empty: what the run handed on last. */
   items?: Array<{ object_id: string; version: number }>;
+  /** Shown at the left of the buttons. */
+  start?: React.ReactNode;
+  /** Closes the dialog the panel is in. */
+  onClose?: () => void;
 }) {
   const fieldId = useId();
   const person = useHandoffViewer(projectId);
@@ -93,10 +129,20 @@ export function HandoffPanel({
   }, [links.isError]);
 
   if (!links.data || !isSuccess || person.isPending) {
-    return <p className="text-muted-foreground text-xs">{links.isError ? null : "Loading handoff status…"}</p>;
+    return (
+      <div className="flex w-full min-w-0 flex-col gap-2.5">
+        <p className="text-muted-foreground text-xs">{links.isError ? null : "Loading handoff status…"}</p>
+        <HandoffActionBar start={start} onClose={onClose} />
+      </div>
+    );
   }
   if (!runCompleted) {
-    return <p className="text-muted-foreground text-xs">Finish this run before you hand it off.</p>;
+    return (
+      <div className="flex w-full min-w-0 flex-col gap-2.5">
+        <p className="text-muted-foreground text-xs">Finish this run before you hand it off.</p>
+        <HandoffActionBar start={start} onClose={onClose} />
+      </div>
+    );
   }
 
   const view = handoffView(link, viewer, replaced);
@@ -233,8 +279,8 @@ export function HandoffPanel({
               onChange={(event) => setReason(event.target.value)}
             />
           </Field>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button type="button" size="sm" variant="ghost" disabled={actions.saving} onClick={() => setForm(null)}>
+          <HandoffActionBar start={start}>
+            <Button type="button" size="sm" variant="outline" disabled={actions.saving} onClick={() => setForm(null)}>
               Cancel
             </Button>
             <Button
@@ -246,120 +292,115 @@ export function HandoffPanel({
             >
               {REASON_FORM[form.decision].submit}
             </Button>
-          </div>
+          </HandoffActionBar>
         </>
+      ) : past || view.actions.length === 0 ? (
+        <HandoffActionBar start={start} onClose={onClose} />
       ) : (
-        !past &&
-        view.actions.length > 0 && (
-          <div className="flex flex-wrap justify-end gap-2">
-            {link && can("withdraw") && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={actions.saving}
-                onClick={() => void actions.withdraw(link)}
-              >
-                Withdraw
-              </Button>
-            )}
-            {link && can("close") && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={actions.saving}
-                onClick={() => startForm("close")}
-              >
-                Close request
-              </Button>
-            )}
-            {link && can("reject") && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={actions.saving}
-                onClick={() => startForm("reject")}
-              >
-                Reject
-              </Button>
-            )}
-            {link && can("request_changes") && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={actions.saving}
-                onClick={() => startForm("request_changes")}
-              >
-                Request changes
-              </Button>
-            )}
-            {link && can("approve") && (
-              <Button type="button" size="sm" disabled={actions.saving} onClick={() => void actions.approve(link)}>
-                Approve
-              </Button>
-            )}
-            {link && can("decline") && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={actions.saving}
-                onClick={() => void actions.respond(link, false)}
-              >
-                Decline
-              </Button>
-            )}
-            {link && can("accept") && (
-              <Button
-                type="button"
-                size="sm"
-                disabled={actions.saving}
-                onClick={() => void actions.respond(link, true)}
-              >
-                Accept
-              </Button>
-            )}
-            {link && can("revise") && (
-              <Button
-                type="button"
-                size="sm"
-                disabled={actions.saving}
-                onClick={() => void actions.revise(link, message.trim()).then((done) => done && setMessage(""))}
-              >
-                Send again
-              </Button>
-            )}
-            {can("request") && (
-              <Button
-                type="button"
-                size="sm"
-                disabled={actions.saving}
-                onClick={() => {
-                  if (!message.trim()) {
-                    toast.error("Write a message for the Project Manager first.");
-                    return;
-                  }
-                  void actions.request(targetId, message.trim()).then((done) => done && setMessage(""));
-                }}
-              >
-                Request handoff
-              </Button>
-            )}
-            {can("self_approve") && (
-              <Button
-                type="button"
-                size="sm"
-                disabled={actions.saving}
-                onClick={() => void actions.selfApprove(targetId)}
-              >
-                Approve handoff
-              </Button>
-            )}
-          </div>
-        )
+        // beside "Close request" a plain "Close" would read as the same thing: the dialog keeps its X
+        <HandoffActionBar start={start} onClose={can("close") ? undefined : onClose}>
+          {link && can("withdraw") && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={actions.saving}
+              onClick={() => void actions.withdraw(link)}
+            >
+              Withdraw
+            </Button>
+          )}
+          {link && can("close") && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={actions.saving}
+              onClick={() => startForm("close")}
+            >
+              Close request
+            </Button>
+          )}
+          {link && can("reject") && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={actions.saving}
+              onClick={() => startForm("reject")}
+            >
+              Reject
+            </Button>
+          )}
+          {link && can("request_changes") && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={actions.saving}
+              onClick={() => startForm("request_changes")}
+            >
+              Request changes
+            </Button>
+          )}
+          {link && can("approve") && (
+            <Button type="button" size="sm" disabled={actions.saving} onClick={() => void actions.approve(link)}>
+              Approve
+            </Button>
+          )}
+          {link && can("decline") && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={actions.saving}
+              onClick={() => void actions.respond(link, false)}
+            >
+              Decline
+            </Button>
+          )}
+          {link && can("accept") && (
+            <Button type="button" size="sm" disabled={actions.saving} onClick={() => void actions.respond(link, true)}>
+              Accept
+            </Button>
+          )}
+          {link && can("revise") && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={actions.saving}
+              onClick={() => void actions.revise(link, message.trim()).then((done) => done && setMessage(""))}
+            >
+              Send again
+            </Button>
+          )}
+          {can("request") && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={actions.saving}
+              onClick={() => {
+                if (!message.trim()) {
+                  toast.error("Write a message for the Project Manager first.");
+                  return;
+                }
+                void actions.request(targetId, message.trim()).then((done) => done && setMessage(""));
+              }}
+            >
+              Request handoff
+            </Button>
+          )}
+          {can("self_approve") && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={actions.saving}
+              onClick={() => void actions.selfApprove(targetId)}
+            >
+              Approve handoff
+            </Button>
+          )}
+        </HandoffActionBar>
       )}
     </section>
   );
