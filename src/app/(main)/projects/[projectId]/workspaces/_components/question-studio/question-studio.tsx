@@ -138,7 +138,7 @@ const PHASE_ORDER: Array<{
     key: "handoff",
     label: "Handoff",
     group: "handoff",
-    headline: "Review the Experiment Design brief",
+    headline: "Review the Design brief",
     subtitle: "Review the assembled research question, hypotheses, and constraints before handing off.",
   },
 ];
@@ -911,7 +911,7 @@ export function QuestionStudio({
                   pending: Number(Boolean(openAsk)) + openApprovals.length,
                 }}
                 runResult={hypothesisRunResult(studioSummaryQuery.data, nextStage.next)}
-                completedCopy="All seven hypothesis phases are complete. Review the handoff brief for Experiment Design."
+                completedCopy="All seven hypothesis phases are complete. Review the handoff brief for Design."
                 readyCopy={{
                   title: "Workspace ready for the Hypothesis agent",
                   description: "The agent works through all 7 phases and stops whenever a decision is yours.",

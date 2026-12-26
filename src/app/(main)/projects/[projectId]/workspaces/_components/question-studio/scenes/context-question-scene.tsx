@@ -244,7 +244,7 @@ export function ContextScene({
                 </strong>
                 :{" "}
                 {sealedRows !== null && sealedRows > 0 ? (
-                  `${formatMaybeInt(sealedRows)} kept aside${sealedPct !== null ? ` (${sealedPct}%)` : ""}`
+                  `${formatMaybeInt(sealedRows)} kept aside${sealedPct !== null ? ` (${sealedPct}%)` : ""}${data?.holdout.opened ? ", already read by a test" : ""}`
                 ) : (
                   <GlossaryTerm term="explorationOnly">Exploration only</GlossaryTerm>
                 )}
@@ -324,7 +324,7 @@ export function ContextScene({
           <span className="font-heading font-semibold text-base text-foreground tabular-nums">
             {b1.settled ? (
               sealedRows !== null && sealedRows > 0 ? (
-                `${formatMaybeInt(sealedRows)} kept aside${sealedPct !== null ? ` · ${sealedPct}%` : ""}`
+                `${formatMaybeInt(sealedRows)} kept aside${sealedPct !== null ? ` · ${sealedPct}%` : ""}${data?.holdout.opened ? " · already read" : ""}`
               ) : data?.readiness?.toLowerCase().includes("explor") ? (
                 <GlossaryTerm term="explorationOnly">Exploration only</GlossaryTerm>
               ) : (

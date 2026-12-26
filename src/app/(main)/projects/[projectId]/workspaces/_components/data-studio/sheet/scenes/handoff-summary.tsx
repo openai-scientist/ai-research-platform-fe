@@ -4,8 +4,8 @@ import { SceneSectionBox } from "./scene-shared";
 
 export interface HandoffSummaryInput {
   level: string | null;
-  /** Rows open for exploration and rows kept aside, when the table was split. */
-  split: { exploration: number; confirmation: number } | null;
+  /** Rows open for exploration and rows kept aside, when the table was split; `opened`: a test read them already. */
+  split: { exploration: number; confirmation: number; opened?: boolean } | null;
   totalRows: number;
   outcome: string | null;
   inputs: readonly string[];
@@ -37,7 +37,12 @@ export function handoffSummary(input: HandoffSummaryInput): { can: string[]; car
 
   const open = split ? split.exploration : totalRows;
   if (open > 0) {
-    if (level === "confirmation" && split) {
+    if (level === "confirmation" && split?.opened) {
+      can.push(`Look for patterns in ${rowsText(open)}. What you find is an idea to test, not a conclusion.`);
+      careful.push(
+        `The ${rowsText(split.confirmation)} kept aside were already read by a test, and they count only once. To confirm something new, bring new rows.`,
+      );
+    } else if (level === "confirmation" && split) {
       can.push(
         `Look for patterns in ${rowsText(open)}, then test a hypothesis once on the ${rowsText(split.confirmation)} kept aside.`,
       );

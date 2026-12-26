@@ -2510,7 +2510,7 @@ export function useDataSheetWorkspace({
     const { assessed, level } = studioSummary?.review.readiness ?? {};
     title = !assessed
       ? "Review the research package and its limitations"
-      : level === "confirmation"
+      : level === "confirmation" && !publishedSchema?.split?.opened
         ? "This data can test a hypothesis"
         : level === "analysis"
           ? "This data is ready for analysis"

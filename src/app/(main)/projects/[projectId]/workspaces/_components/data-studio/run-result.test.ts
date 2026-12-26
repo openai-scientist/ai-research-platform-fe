@@ -20,6 +20,10 @@ const data = (open: number, blocked: string[]) =>
 const go = { href: "/h", label: "Go to Hypothesis", text: "Go on." };
 
 describe("dataRunResult", () => {
+  it("does not say the data can test a hypothesis once a test read the rows kept aside", () => {
+    expect(dataRunResult(data(0, []), null, go, true)?.title).toBe("This data is ready to explore");
+  });
+
   it("marks what is still open as something to be careful with", () => {
     const got = dataRunResult(data(3, ["unit_known"]), null, go);
     expect(got?.title).toBe("This data can test a hypothesis");

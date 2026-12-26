@@ -656,7 +656,7 @@ function buildHswHandoffEntries({
       workspaceId: run.workspace_id,
       runId: run.id,
       runTag: formatRunTag(run.number),
-      label: run.title || "Experiment Design brief",
+      label: run.title || "Design brief",
       published: true,
       readyForDesign: true,
       hypothesesCount: run.workspace_id === workspaceId && openRun?.id === run.id ? hypotheses.length : null,
@@ -673,7 +673,7 @@ function buildHswHandoffEntries({
       workspaceId,
       runId: run.id,
       runTag: formatRunTag(run.number),
-      label: run.title || "Experiment Design brief",
+      label: run.title || "Design brief",
       published: true,
       readyForDesign: true,
       hypothesesCount: openRun?.id === run.id ? hypotheses.length : null,
@@ -692,7 +692,7 @@ function buildHswHandoffEntries({
       workspaceId,
       runId: targetRun?.id ?? null,
       runTag: targetRun ? formatRunTag(targetRun.number) : "#001",
-      label: handed ? "Published brief" : "Experiment Design brief",
+      label: handed ? "Published brief" : "Design brief",
       published: handed,
       readyForDesign: handoff?.ready_for_design !== false,
       hypothesesCount: hypotheses.length,
@@ -785,8 +785,8 @@ export function HswHandoffsView({
             </div>
             <h2 className="font-heading font-semibold text-2xl text-foreground tracking-tight">Handoffs</h2>
             <p className="text-muted-foreground text-[13px] leading-relaxed">
-              Click any Experiment Design brief to inspect its research question, hypotheses, data locks, and
-              limitations, then hand it on to Experiment Design.
+              Click any Design brief to inspect its research question, hypotheses, data locks, and limitations, then
+              hand it on to Design.
             </p>
           </div>
           {onNewRun && (
@@ -807,7 +807,7 @@ export function HswHandoffsView({
             <Send aria-hidden className="size-4.5" />
           </span>
           <div className="flex max-w-md flex-col gap-1">
-            <h3 className="font-semibold text-foreground text-sm">No Experiment Design brief published yet</h3>
+            <h3 className="font-semibold text-foreground text-sm">No Design brief published yet</h3>
             <p className="text-muted-foreground text-xs leading-relaxed">
               When a hypothesis run finishes Step 7 (Handoff), its verified question and falsifiable hypotheses appear
               here for review and downstream transfer.
@@ -883,7 +883,7 @@ export function HswHandoffsView({
                     <TableCell className="px-4 py-3 text-xs text-foreground">
                       <span className="inline-flex items-center gap-1.5 font-medium">
                         <Send className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-                        Experiment Design
+                        Design
                       </span>
                     </TableCell>
 
@@ -1249,7 +1249,7 @@ function HswHandoffDetailDialogBody({
                       : "text-amber-800 dark:text-amber-300",
                   )}
                 >
-                  {selectedEntry.readyForDesign ? "Ready for Experiment Design" : "Review open gates"}
+                  {selectedEntry.readyForDesign ? "Ready for Design" : "Review open gates"}
                 </span>
                 <span className="truncate text-muted-foreground">
                   {doneCount}/{stepCount} phases completed
@@ -2156,7 +2156,7 @@ export function NewHswRunDialog({
                       Mode: <strong className="font-medium text-foreground">{modeLabel}</strong>
                     </span>
                     <span className="text-muted-foreground">
-                      Output: <strong className="font-medium text-foreground">Experiment Design Brief</strong>
+                      Output: <strong className="font-medium text-foreground">Design brief</strong>
                     </span>
                     <p className="w-full pt-0.5 font-medium text-foreground text-sm leading-snug">{derivedTitle}</p>
                     {goal.trim() && goal.trim() !== derivedTitle && (

@@ -115,6 +115,20 @@ export function plainActivity(text: string): string {
     .trim();
 }
 
+/** What the researcher did with a question of the assistant: putting it off or handing it back is no answer. */
+function answered(item: Extract<TimelineItem, { kind: "ask_question" }>): string {
+  switch (item.responseKind) {
+    case "defer":
+      return `Put off for later: ${item.question}`;
+    case "delegate":
+      return `Left to the assistant: ${item.question}`;
+    case "clarify":
+      return `Asked back: ${item.answerText || item.question}`;
+    default:
+      return `Answered: ${item.answerText || item.question}`;
+  }
+}
+
 const capital = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : text);
 /** The studio calls this step Verify; the record says validate. */
 const stepName = (key: string) => (/^validate$/i.test(key) ? "Verify" : capital(key.replaceAll("_", " ")));
@@ -247,7 +261,7 @@ export function activityRows(items: readonly TimelineItem[], labelOf: (tool: Too
     }
 
     if (item.kind === "ask_question" && item.state === "answered") {
-      push(item.id, "you", `Answered: ${item.answerText || item.question}`, item.phase);
+      push(item.id, "you", answered(item), item.phase);
       continue;
     }
 

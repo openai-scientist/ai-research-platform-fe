@@ -25,6 +25,8 @@ export function dataRunResult(
   summary: StudioSummary | null | undefined,
   links: OutcomeEvidence | null | undefined,
   next: Next,
+  /** A test read the rows kept aside already: they can confirm nothing new. */
+  keptWasRead = false,
 ): RunResult | null {
   if (!summary) return null;
   const { readiness } = summary.review;
@@ -47,7 +49,7 @@ export function dataRunResult(
   const level = readiness.assessed ? readiness.level?.toLowerCase() : null;
   return {
     title:
-      level === "confirmation"
+      level === "confirmation" && !keptWasRead
         ? "This data can test a hypothesis"
         : level === "analysis"
           ? "This data is ready for analysis"

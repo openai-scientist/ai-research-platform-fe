@@ -907,7 +907,7 @@ function LatestStageRunSkeleton({ kind }: { kind: WorkspaceKind }) {
   );
 }
 
-/** Featured latest run card at the top of the Stage Hub (mirrors Experiment Design's LatestDesign). */
+/** Featured latest run card at the top of the Stage Hub (mirrors Design's LatestDesign). */
 function LatestStageRunCard({
   project,
   kind,

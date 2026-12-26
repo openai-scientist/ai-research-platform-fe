@@ -60,8 +60,8 @@ const CRITIQUE_GATE_COPY: Record<string, { title: string; detail: string }> = {
     detail: "Question, hypotheses, constraints, and ethics sign-off are packaged.",
   },
   ready: {
-    title: "Ready for Experiment Design",
-    detail: "Pinned Data Card and downstream prerequisites satisfy Experiment Design.",
+    title: "Ready for Design",
+    detail: "Pinned Data Card and downstream prerequisites satisfy Design.",
   },
 };
 
@@ -253,7 +253,7 @@ function formatGateInfo(key: string, description?: string | null): { title: stri
     description && description.trim().toLowerCase() !== key.trim().toLowerCase()
       ? description.trim()
       : key.replaceAll("_", " ").replace(/^\w/, (c) => c.toUpperCase());
-  return { title: readableTitle, detail: "Required before handing off to Experiment Design." };
+  return { title: readableTitle, detail: "Required before handing off to Design." };
 }
 
 export function HswHandoffTab({
@@ -706,7 +706,7 @@ export function HswHandoffTab({
                   {
                     id: "verdict",
                     label: "Pre-flight gates",
-                    hint: "Evaluating exit readiness for Experiment Design",
+                    hint: "Evaluating exit readiness for Design",
                     stages: ["verdict"],
                     value: checks.length > 0 ? `${metChecks.length}/${checks.length} gates passed` : null,
                   },
@@ -870,7 +870,7 @@ export function HswHandoffTab({
                 <AgentSpotlightBadge actor={choreography.actor} code={choreography.actorCode} compact />
               )}
               <span className="font-mono text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
-                Experiment Design Brief
+                Design brief
               </span>
               <span
                 className={cn(
@@ -894,7 +894,7 @@ export function HswHandoffTab({
           <h2 className="font-heading text-[17px] font-semibold text-foreground leading-snug tracking-tight">
             {primaryQuestion
               ? stripInternalIdsFromCopy(primaryQuestion.text)
-              : "Select a primary research question to assemble the Experiment Design handoff brief."}
+              : "Select a primary research question to assemble the Design handoff brief."}
           </h2>
 
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1 font-mono text-xs text-muted-foreground tabular-nums">
@@ -1041,11 +1041,9 @@ export function HswHandoffTab({
 
           {/* 2B. Limitations carried forward (clean editorial list with restrained inline highlights) */}
           {carriedLimits.length > 0 && (
-            <section aria-label="Limitations carried to Experiment Design" className="flex flex-col gap-2.5">
+            <section aria-label="Limitations carried to Design" className="flex flex-col gap-2.5">
               <div className="flex items-baseline justify-between gap-2">
-                <h3 className="font-heading text-sm font-semibold text-foreground">
-                  Limitations carried to Experiment Design
-                </h3>
+                <h3 className="font-heading text-sm font-semibold text-foreground">Limitations carried to Design</h3>
                 <span className="font-mono text-xs text-muted-foreground tabular-nums">{carriedLimits.length}</span>
               </div>
 

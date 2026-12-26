@@ -4,8 +4,13 @@ import type { StepItem, VersionSchema } from "@/lib/api/services/dsw";
 export function publishedSplitOf(schema: { split?: VersionSchema["split"] } | null | undefined) {
   const split = schema?.split;
   if (!split) return null;
-  const { exploration, confirmation } = split;
-  return { exploration, confirmation, explorePct: Math.round((exploration / (exploration + confirmation)) * 100) };
+  const { exploration, confirmation, opened = false } = split;
+  return {
+    exploration,
+    confirmation,
+    opened,
+    explorePct: Math.round((exploration / (exploration + confirmation)) * 100),
+  };
 }
 
 import type { StageRun } from "@/lib/api/services/stage-runs";

@@ -19,6 +19,12 @@ import { assignedInboxItem, designInboxItem } from "./design-inbox";
 import { HANDOFF_STATE, isMyLink, isOpenLink, isOwnOrUnknown } from "./handoff-link";
 import { useHandoffViewer, useProjectLinks } from "./use-handoffs";
 
+/** What a handoff waits for, said to the person it waits for. */
+const YOUR_TURN: Partial<Record<keyof typeof HANDOFF_STATE, string>> = {
+  submitted: "Waiting for you",
+  approved: "Waiting for you to accept",
+};
+
 const SILENT_INBOX_CODES = [
   "NO_PHASES",
   "WORKSPACE_NOT_OPENED",
@@ -224,6 +230,7 @@ export function useProjectInbox(projectId: string) {
       withdrawn: "Handoff withdrawn",
     }[link.status];
 
+    const mine = isMyLink(link, viewer);
     items.push({
       id: `approval:${link.id}`,
       kind: "approval",
@@ -236,12 +243,12 @@ export function useProjectInbox(projectId: string) {
       runTag,
       title,
       detail: `${sourceName} → ${targetName}`,
-      statusLabel: HANDOFF_STATE[link.status].label,
+      statusLabel: (mine && YOUR_TURN[link.status]) || HANDOFF_STATE[link.status].label,
       itemsCount: Array.isArray(link.items) ? link.items.length : null,
       updatedAt: asIsoString(link.decision?.at) ?? asIsoString(link.requested_at),
       href: handoffReviewHref(projectId, sourceKind, source.workspace_id, source.run_id),
       state,
-      mine: isMyLink(link, viewer),
+      mine,
     });
   }
 
@@ -259,7 +266,7 @@ export function useProjectInbox(projectId: string) {
         ? primary?.dataset_name
           ? `${primary.dataset_name}${primary.number != null ? ` v${primary.number}` : ""}`
           : run.title || `Published handoff ${runTag}`
-        : run.title || `Experiment Design brief ${runTag}`;
+        : run.title || `Design brief ${runTag}`;
     const targetWorkspaceName = workspaceKind === "data" ? "Hypothesis" : "Design";
 
     items.push({

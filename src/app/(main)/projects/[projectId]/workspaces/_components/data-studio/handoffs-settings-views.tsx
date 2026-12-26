@@ -757,6 +757,7 @@ export function HandoffDetailDialog({
     noFinalCheck: noHoldout || !summary.sealed,
     keptAside: split && !noHoldout ? split.confirmation : null,
     keptIsClean: publishedSplit !== null,
+    keptWasRead: publishedSplit?.opened,
     missing: (schemaQuery.data?.columns ?? []).flatMap((c) => (c.missing ? [{ name: c.name, cells: c.missing }] : [])),
     blocked: forbiddenColumns,
     gaps: allConditions.filter((c) => !c.holds).map((c) => readinessGap(c.name)),

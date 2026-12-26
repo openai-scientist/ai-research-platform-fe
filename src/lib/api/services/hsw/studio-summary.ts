@@ -25,6 +25,8 @@ export interface HswStudioHoldout {
   rows: number | null;
   late_seal: boolean | null;
   rows_seen: number | null;
+  /** A test of the project read these rows already: they open once. */
+  opened?: boolean;
   seal: Record<string, unknown> | null;
 }
 

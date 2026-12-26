@@ -5,8 +5,8 @@ export function handoffReadiness(readiness: HswStudioReview["readiness"] | null 
   return {
     label:
       readiness?.level === "handoff" || handoff?.reached === true
-        ? "Ready for Experiment Design"
-        : "Not confirmed ready for Experiment Design",
+        ? "Ready for Design"
+        : "Not confirmed ready for Design",
     pending: handoff?.conditions.filter((condition) => !condition.holds) ?? [],
   };
 }

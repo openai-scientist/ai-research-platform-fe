@@ -50,7 +50,7 @@ const OPEN_CHECKS: Record<string, string> = {
   look: "It is not clear whether a hypothesis was written before or after looking at the data.",
   prediction: "A result may be hard to call for or against the hypothesis.",
   falsifiable: "No result was agreed on that would count against the hypothesis.",
-  tested: "Experiment Design has to choose the test itself.",
+  tested: "Design has to choose the test itself.",
   magnitude: "A result can show a direction, but not whether the effect is large enough to matter.",
   challenged: "A doubt of the reviewer has no answer yet. Read it before you design the test.",
   critique: "The reviewer has not read the version that is handed on.",

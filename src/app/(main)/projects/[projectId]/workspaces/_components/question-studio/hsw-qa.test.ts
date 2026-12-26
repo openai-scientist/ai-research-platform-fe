@@ -100,9 +100,9 @@ describe("HSW QA regressions", () => {
   });
 
   it("maps readiness from Daniel level and reached fields independently of workflow check counts", () => {
-    expect(handoffReadiness({ level: "handoff", levels: [] }).label).toBe("Ready for Experiment Design");
+    expect(handoffReadiness({ level: "handoff", levels: [] }).label).toBe("Ready for Design");
     expect(handoffReadiness({ level: null, levels: [{ level: "handoff", reached: true, conditions: [] }] }).label).toBe(
-      "Ready for Experiment Design",
+      "Ready for Design",
     );
     const blocked = handoffReadiness({
       level: null,

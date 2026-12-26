@@ -26,6 +26,26 @@ const rows = (items: TimelineItem[]) => activityRows(items, (t: ToolCardItem) =>
 const lines = (items: TimelineItem[]) => rows(items).map((r) => `${r.role}: ${r.text}`);
 
 describe("activityRows", () => {
+  it("does not call a question put off or handed back answered", () => {
+    const asked = (responseKind: string, answerText: string | null = null) =>
+      ({
+        ...base(),
+        kind: "ask_question",
+        state: "answered",
+        question: "Which unit?",
+        responseKind,
+        answerText,
+      }) as TimelineItem;
+    expect(
+      lines([asked("defer"), asked("delegate"), asked("clarify", "What is a unit?"), asked("answer", "Hours")]),
+    ).toEqual([
+      "you: Put off for later: Which unit?",
+      "you: Left to the assistant: Which unit?",
+      "you: Asked back: What is a unit?",
+      "you: Answered: Hours",
+    ]);
+  });
+
   it("never gives the researcher words the platform wrote for the agent", () => {
     expect(
       lines([

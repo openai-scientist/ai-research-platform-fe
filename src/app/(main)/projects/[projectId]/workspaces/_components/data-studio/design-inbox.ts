@@ -60,7 +60,7 @@ export function designInboxItem(
       return {
         ...row,
         title: "Review a design",
-        statusLabel: "Waiting for Project Manager",
+        statusLabel: review.can_approve ? "Waiting for you" : "Waiting for Project Manager",
         state: "pending",
         mine: review.can_approve,
       };

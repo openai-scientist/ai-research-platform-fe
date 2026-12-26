@@ -26,6 +26,7 @@ export function dataBrief({
   noFinalCheck,
   keptAside,
   keptIsClean = false,
+  keptWasRead = false,
   missing = [],
   blocked,
   gaps,
@@ -43,6 +44,8 @@ export function dataBrief({
   keptAside: number | null;
   /** They are counted on the cleaned table rather than before it. */
   keptIsClean?: boolean;
+  /** A test of the project read them already: they serve only once. */
+  keptWasRead?: boolean;
   /** Columns with empty cells left in the table. */
   missing?: readonly { name: string; cells: number }[];
   /** Columns that may not be used as inputs. */
@@ -60,7 +63,7 @@ export function dataBrief({
   }
   if (keptAside && !noFinalCheck) {
     const before = !keptIsClean && rowsBefore !== null && rowsBefore > rows ? ", counted before cleaning" : "";
-    facts.push(`${many(keptAside, "row")} kept aside for the final check${before}.`);
+    facts.push(`${many(keptAside, "row")} kept aside${keptWasRead ? "" : " for the final check"}${before}.`);
   } else if (!noFinalCheck) facts.push("Some rows are kept aside for the final check.");
   if (blocked.length > 0) facts.push(`Not to be used as inputs: ${list(blocked)}.`);
   const weak = [...gaps, ...limitations].map(stop);
@@ -70,6 +73,10 @@ export function dataBrief({
     if (most.length > 3) named.push(`${many(most.length - 3, "more column")}`);
     weak.unshift(`Values are missing: ${list(named)}.`);
   }
+  if (keptAside && keptWasRead && !noFinalCheck)
+    weak.unshift(
+      "A test already read the rows kept aside, so a new result from this data cannot be confirmed on them.",
+    );
   if (noFinalCheck) weak.unshift("No rows are kept aside, so a result from this data cannot be confirmed on it.");
   return {
     approves: `${name}: ${many(rows, "row")}, ${many(columns, "column")}${outcome ? `. The outcome is ${outcome}` : ""}.`,

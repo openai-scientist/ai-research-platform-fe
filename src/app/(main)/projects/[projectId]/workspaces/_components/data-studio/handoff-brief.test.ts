@@ -16,6 +16,12 @@ const base = {
 };
 
 describe("dataBrief", () => {
+  it("does not promise a final check on rows a test read already", () => {
+    const got = dataBrief({ ...base, keptAside: 96, keptIsClean: true, keptWasRead: true });
+    expect(got.facts).toContain("96 rows kept aside.");
+    expect(got.weak[0]).toContain("cannot be confirmed on them");
+  });
+
   it("says what was changed and what is kept aside", () => {
     const got = dataBrief(base);
     expect(got.approves).toBe("sleep, clean version 2: 480 rows, 7 columns. The outcome is reaction_ms.");

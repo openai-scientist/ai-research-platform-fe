@@ -1305,7 +1305,12 @@ export function DataStudio({
             busyAgentAction={agent.busyAction}
             submittingCallId={agent.submittingCallId}
             allPhasesDone={allPhasesDone}
-            runResult={dataRunResult(sheetController.studioSummary, sheetController.recordedLinks, nextStage.next)}
+            runResult={dataRunResult(
+              sheetController.studioSummary,
+              sheetController.recordedLinks,
+              nextStage.next,
+              sheetController.publishedSplit?.opened,
+            )}
             hasAgentActivity={agent.timeline.hasAgentActivity}
             actionHost={actionHost}
             activeDecision={railDecision}

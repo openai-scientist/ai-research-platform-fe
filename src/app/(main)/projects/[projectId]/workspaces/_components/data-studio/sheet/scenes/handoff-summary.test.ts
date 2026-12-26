@@ -20,6 +20,12 @@ const base: HandoffSummaryInput = {
 };
 
 describe("handoffSummary", () => {
+  it("promises no test on rows kept aside that a test read already", () => {
+    const { can, careful } = handoffSummary({ ...base, split: { exploration: 256, confirmation: 64, opened: true } });
+    expect(can[0]).toBe("Look for patterns in 256 rows. What you find is an idea to test, not a conclusion.");
+    expect(careful[0]).toContain("The 64 rows kept aside were already read by a test");
+  });
+
   it("says what the data is good for and what to be careful with", () => {
     expect(handoffSummary(base)).toEqual({
       can: [

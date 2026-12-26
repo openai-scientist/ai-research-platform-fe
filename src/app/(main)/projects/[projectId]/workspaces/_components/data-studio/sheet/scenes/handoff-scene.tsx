@@ -48,7 +48,7 @@ import type { LiveAgentChoreography } from "../live-agent-choreography";
 import { readinessCheckName, readinessGap } from "../readiness-names";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../result-story";
 import type { DataSheetWorkspaceController } from "../use-data-sheet-workspace";
-import { HandoffSummary, handoffSummary } from "./handoff-summary";
+import { HandoffSummary, type HandoffSummaryInput, handoffSummary } from "./handoff-summary";
 import { formatMaybeInt, SceneDetailDialog } from "./scene-shared";
 
 type HandoffTab = "guardrails" | "limitations" | "columns" | "questions";
@@ -381,7 +381,7 @@ export function HandoffScene({
     : readinessView.label;
 
   const sealCountsFromApi = useSealCounts(projectId, workspaceId, controller.sealed ? datasetInfo?.versionId : null);
-  const holdoutSplit = useMemo(() => {
+  const holdoutSplit = useMemo((): (NonNullable<HandoffSummaryInput["split"]> & { explorePct: number }) | null => {
     if (controller.publishedSplit) return controller.publishedSplit;
     if (sealCountsFromApi && sealCountsFromApi.exploration + sealCountsFromApi.confirmation > 0) {
       const sum = sealCountsFromApi.exploration + sealCountsFromApi.confirmation;
@@ -569,6 +569,12 @@ export function HandoffScene({
       .filter((item) => !(unitOpen && item.title === UNIT_UNKNOWN_TITLE))
       .map((item) => stripInternalIdsFromCopy(item.title)),
   });
+
+  // the rule is about rows still unread: once a test read them, it says what is left of them
+  const ruleText = (c: { kind: string; rule: string }) =>
+    c.kind === "sealed_part" && holdoutSplit?.opened
+      ? "A test already read these rows. They cannot confirm anything new."
+      : c.rule;
 
   const effectiveTab: HandoffTab = tabs.some((t) => t.id === activeTab) ? activeTab : "guardrails";
   const showHandoffBlueprint = Boolean(liveAgent?.working && !published && groupedConstraints.length === 0);
@@ -779,7 +785,7 @@ export function HandoffScene({
                     : "border-border bg-muted/40 text-muted-foreground",
               )}
             >
-              {explorationOnly ? "Ready for exploration" : readinessLabel}
+              {explorationOnly || holdoutSplit?.opened ? "Ready for exploration" : readinessLabel}
             </Badge>
             {explorationOnly && (
               <p className="text-center text-xs leading-relaxed text-muted-foreground">
@@ -941,7 +947,7 @@ export function HandoffScene({
                           {formatMaybeInt(holdoutSplit.confirmation)} rows ({100 - holdoutSplit.explorePct}%) ·{" "}
                         </strong>
                       )}
-                      Reserved for final testing
+                      {holdoutSplit?.opened ? "Already read by a test" : "Reserved for final testing"}
                     </span>
                   </div>
                 )}
@@ -1151,7 +1157,7 @@ export function HandoffScene({
                             {c.notes.size > 0 ? (
                               <Collapsible>
                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                  <span>{c.rule}</span>
+                                  <span>{ruleText(c)}</span>
                                   <WorkspaceAskButton
                                     focus={{
                                       kind: "constraint",
@@ -1179,7 +1185,7 @@ export function HandoffScene({
                               </Collapsible>
                             ) : (
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                <span>{c.rule}</span>
+                                <span>{ruleText(c)}</span>
                                 <WorkspaceAskButton
                                   focus={{
                                     kind: "constraint",

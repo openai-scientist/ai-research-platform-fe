@@ -155,7 +155,7 @@ const REVIEW_LABELS: Record<string, string> = {
   feasible: "Test feasibility",
   chosen: "Question and hypothesis selection",
   package: "Handoff brief",
-  ready: "Experiment Design readiness",
+  ready: "Design readiness",
   ethics: "Ethics review",
 };
 
@@ -1197,7 +1197,9 @@ export function HandoffScene({
       : null,
     `${questions.length} ${questions.length === 1 ? "question" : "questions"}`,
     `${hypotheses.length} ${hypotheses.length === 1 ? "hypothesis" : "hypotheses"}`,
-    sealedRows !== null ? `${formatMaybeInt(sealedRows)} rows kept aside` : null,
+    sealedRows !== null
+      ? `${formatMaybeInt(sealedRows)} rows kept aside${ctx?.data.holdout.opened ? ", already read by a test" : ""}`
+      : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1220,7 +1222,7 @@ export function HandoffScene({
     main.length > 0
       ? `${main.join(" and ")} can be tested${rivals.length > 0 ? `, against ${rivals.join(" and ")} as the other explanation` : ""}.`
       : null,
-    sealedRows !== null
+    sealedRows !== null && !ctx?.data.holdout.opened
       ? `The test reads the ${formatMaybeInt(sealedRows)} rows kept aside${exploredRows !== null && exploredRows > 0 ? `. The other ${formatMaybeInt(exploredRows)} were used to form the hypotheses` : ""}.`
       : null,
     ceiling === "Shows links, not causes"
@@ -1233,6 +1235,9 @@ export function HandoffScene({
       : null,
   ].filter((line): line is string => line !== null);
   const careful = [
+    sealedRows !== null && ctx?.data.holdout.opened
+      ? `A test already read the ${formatMaybeInt(sealedRows)} rows kept aside, and they count only once. To confirm something new, bring new rows.`
+      : null,
     critiqueStale && !publishedWithRepairs
       ? "The hypotheses changed after the last review, and the reviewer has not read those changes."
       : null,
@@ -1378,11 +1383,7 @@ export function HandoffScene({
       ) : (
         <>
           {finished && (
-            <HandoffSummary
-              can={ready}
-              careful={careful}
-              titles={["What Experiment Design gets", "What to keep in mind"]}
-            />
+            <HandoffSummary can={ready} careful={careful} titles={["What Design gets", "What to keep in mind"]} />
           )}
 
           {/* 1. Overall Handoff Readiness Ring */}
@@ -1443,7 +1444,7 @@ export function HandoffScene({
                   <strong className="font-semibold">Review out of date.</strong>{" "}
                   {review?.critique.rounds && review.critique.rounds.used >= review.critique.rounds.max
                     ? "No review round is left: complete the run with a summary of fixes from the banner above, or start a new run."
-                    : "Re-run Critique before handing off to Experiment Design."}
+                    : "Re-run Critique before handing off to Design."}
                 </>
               )}
               {!finished && review?.critique.reason && (
@@ -1460,9 +1461,9 @@ export function HandoffScene({
           )}
           {!finished && !review?.provenance.data_handoff && (
             <p className="text-sm text-muted-foreground">
-              Literature research can proceed without data. Experiment Design handoff requires a pinned Data Card. Open
-              checks may be carried forward as limitations. Use Pin Data Card above, or open Context to select an
-              accepted Data handoff.
+              Literature research can proceed without data. Design handoff requires a pinned Data Card. Open checks may
+              be carried forward as limitations. Use Pin Data Card above, or open Context to select an accepted Data
+              handoff.
               <Button variant="link" size="xs" onClick={() => onNavigate("context")}>
                 Open Context
               </Button>
@@ -1483,7 +1484,7 @@ export function HandoffScene({
                     <WorkspaceAskButton
                       focus={{
                         kind: "brief",
-                        label: primaryQuestion?.question || "Experiment Design brief",
+                        label: primaryQuestion?.question || "Design brief",
                         detail: `${hypotheses.length} ${hypotheses.length === 1 ? "hypothesis" : "hypotheses"}`,
                       }}
                     />
@@ -1750,7 +1751,7 @@ export function HandoffScene({
             open={limitationsDialogOpen}
             onOpenChange={setLimitationsDialogOpen}
             title="Limitations carried forward"
-            description="What stays open when this study goes on to Experiment Design."
+            description="What stays open when this study goes on to Design."
             footer={
               <Button type="button" size="sm" variant="outline" onClick={() => setLimitationsDialogOpen(false)}>
                 Close
