@@ -37,7 +37,8 @@ import { NewRunDialog } from "./new-run-dialog";
 const TABS = ["designs", "runs", "handoffs"] as const;
 type Tab = (typeof TABS)[number];
 
-const TRIGGER = "flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0";
+const TRIGGER =
+  "flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0 max-sm:px-2 max-sm:[&_svg]:hidden";
 
 function Count({ value }: { value: number }) {
   if (value === 0) return null;

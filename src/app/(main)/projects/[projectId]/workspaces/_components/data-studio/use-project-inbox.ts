@@ -289,7 +289,7 @@ export function useProjectInbox(projectId: string) {
       if (item) items.push(item);
     }
     for (const review of reviews[index]?.data ?? []) {
-      const item = designInboxItem(projectId, workspaceId, review, viewer.userId);
+      const item = designInboxItem(projectId, workspaceId, review, viewer.userId, reviews[index]?.data);
       if (item) items.push(item);
     }
   });

@@ -67,13 +67,30 @@ describe("designs in Needs you", () => {
     expect(item(returned, "pm")).toMatchObject({ mine: false });
   });
 
+  it("asks for a locked plan to be handed on, once for its run and when all of it is locked", () => {
+    const first = review({ status: "committed", decided_by: "pm" });
+    const second = review({ id: "d2", status: "committed", decided_by: "pm" });
+    const due = (one: DesignReview, all: DesignReview[], who = "ana") => designInboxItem("p", "w", one, who, all);
+    expect(due(first, [first, second])).toMatchObject({
+      statusLabel: "Ready to hand on",
+      state: "pending",
+      mine: true,
+    });
+    expect(due(first, [first, second], "pm")).toMatchObject({ state: "pending", mine: false });
+    expect(due(second, [first, second])).toMatchObject({ statusLabel: "Locked", state: "approved" });
+    const waits = review({ id: "d2", status: "proposed" });
+    expect(due(first, [first, waits])).toMatchObject({ statusLabel: "Locked", state: "approved" });
+    const over = review({ status: "committed", open: false });
+    expect(due(over, [over])).toMatchObject({ statusLabel: "Locked", state: "approved" });
+  });
+
   it("asks nothing of a design whose run ended", () => {
     expect(item({ open: false, can_approve: false }, "pm")).toBeNull();
     expect(item({ status: "rejected", open: false }, "ana")).toMatchObject({ state: "rejected" });
   });
 
   it("keeps a locked design as resolved for who took part", () => {
-    const locked = { status: "committed", decided_by: "pm" } as const;
+    const locked = { status: "committed", open: false, decided_by: "pm" } as const;
     expect(item(locked, "pm")).toMatchObject({ state: "approved", mine: true });
     expect(item(locked, "ana")).toMatchObject({ mine: true });
     expect(item(locked, "bo")).toMatchObject({ mine: false });

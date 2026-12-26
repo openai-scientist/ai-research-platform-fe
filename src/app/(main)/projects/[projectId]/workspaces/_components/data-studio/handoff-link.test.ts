@@ -68,6 +68,13 @@ describe("handoffView", () => {
     expect(handoffView(current, viewer)).toEqual({ state, actions });
   });
 
+  it("does not ask who turned a request down to approve it, but still lets another ask", () => {
+    const refused = { ...link("rejected"), decision: { decision: "reject" as const, by: "pm" } };
+    expect(handoffView(refused, manager)).toEqual({ state: "rejected", actions: [] });
+    expect(handoffView(refused, researcher)).toEqual({ state: "rejected", actions: ["request"] });
+    expect(handoffView({ ...refused, requested_by: "pm" }, manager).actions).toEqual(["self_approve"]);
+  });
+
   it("offers a reader nothing", () => {
     expect(handoffView(undefined, { ...researcher, canWrite: false }).actions).toEqual([]);
     expect(handoffView(link("approved"), { ...researcher, canWrite: false }).actions).toEqual([]);

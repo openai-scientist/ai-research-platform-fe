@@ -1431,7 +1431,7 @@ export function StageHub({
           <TabsList variant="line" className="h-8 justify-start gap-1 rounded-none bg-transparent p-0">
             <TabsTrigger
               value="runs"
-              className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0"
+              className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0 max-sm:px-2 max-sm:[&_svg]:hidden"
             >
               <Play className="size-3.5" aria-hidden />
               <span>Runs</span>
@@ -1451,7 +1451,7 @@ export function StageHub({
             {kind === "data" && (
               <TabsTrigger
                 value="versions"
-                className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0"
+                className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0 max-sm:px-2 max-sm:[&_svg]:hidden"
               >
                 <GitBranch className="size-3.5" aria-hidden />
                 <span>Versions</span>
@@ -1461,7 +1461,7 @@ export function StageHub({
             {(kind === "data" || kind === "question") && (
               <TabsTrigger
                 value="handoffs"
-                className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0"
+                className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0 max-sm:px-2 max-sm:[&_svg]:hidden"
               >
                 <Send className="size-3.5" aria-hidden />
                 <span>Handoffs</span>
@@ -1477,7 +1477,7 @@ export function StageHub({
 
             <TabsTrigger
               value="settings"
-              className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0"
+              className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0 max-sm:px-2 max-sm:[&_svg]:hidden"
             >
               <Settings className="size-3.5" aria-hidden />
               <span>Settings</span>

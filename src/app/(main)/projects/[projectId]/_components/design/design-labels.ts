@@ -46,7 +46,7 @@ export const STATUS: Record<
   DesignStatus,
   { label: string; variant: "default" | "secondary" | "outline" | "destructive" }
 > = {
-  draft: { label: "Draft", variant: "outline" },
+  draft: { label: "Not submitted", variant: "outline" },
   proposed: { label: "Waiting for approval", variant: "secondary" },
   approved: { label: "Approved", variant: "default" },
   rejected: { label: "Returned", variant: "destructive" },

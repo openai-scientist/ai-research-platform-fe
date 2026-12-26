@@ -11,15 +11,14 @@ import { fetchDesign } from "@/lib/api/services/fetch-design";
 import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { designUrl } from "@/lib/projects/project-url";
-import { useAppSelector } from "@/lib/redux/hooks";
-import { selectAuth } from "@/lib/redux/slices/auth-slice";
 
+import { useHandoffViewer } from "../../workspaces/_components/data-studio/use-handoffs";
 import { DecisionSummary } from "../../workspaces/_components/decision-summary";
 import { handedBrief } from "./design-brief";
 
 /** The locked designs a request hands to Execution, and what is weak in them. */
 export function HandedDesigns({ projectId, link }: { projectId: string; link: WorkspaceLinkRecord }) {
-  const userId = useAppSelector(selectAuth).user?.id;
+  const viewer = useHandoffViewer(projectId);
   const workspaceId = link.source?.workspace_id ?? "";
   const runId = link.source?.run_id ?? "";
   const list = useQuery({
@@ -34,7 +33,8 @@ export function HandedDesigns({ projectId, link }: { projectId: string; link: Wo
       queryFn: ({ signal }: { signal: AbortSignal }) => fetchDesign.get(projectId, workspaceId, d.id, signal, runId),
     })),
   });
-  if (list.isPending || details.some((d) => d.isPending)) return <Skeleton className="h-40 w-full rounded-xl" />;
+  if (list.isPending || viewer.isPending || details.some((d) => d.isPending))
+    return <Skeleton className="h-40 w-full rounded-xl" />;
 
   const families = new Set((link.items ?? []).map((item) => item.preview?.family_key).filter(Boolean));
   const read = details.flatMap((d) => (d.data ? [d.data] : []));
@@ -42,9 +42,13 @@ export function HandedDesigns({ projectId, link }: { projectId: string; link: Wo
   // an older request does not name its designs in a way this page can match: then every locked one is shown
   const designs = named.length > 0 ? named : read;
   if (designs.length === 0) return null;
+  const own = Boolean(viewer.userId) && link.requested_by === viewer.userId;
+  // only a Project Manager with no other beside them approves what they asked for
+  const alone = viewer.canManage && !viewer.otherManagers;
+  const requester = own ? "you" : "requester";
   return (
     <DecisionSummary
-      brief={handedBrief(designs, Boolean(userId) && link.requested_by === userId)}
+      brief={handedBrief(designs, own && alone ? "at_once" : requester)}
       decided={link.status === "accepted"}
     >
       <ul className="flex flex-col gap-1.5">

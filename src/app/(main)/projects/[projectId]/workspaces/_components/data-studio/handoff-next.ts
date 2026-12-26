@@ -1,3 +1,5 @@
+import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
+
 import { type HandoffAction, type HandoffViewer, handoffView } from "./handoff-link";
 
 type Link = Parameters<typeof handoffView>[0];
@@ -44,6 +46,8 @@ export function handoffNext(link: Link, viewer: HandoffViewer, stage: string): H
   if (state === "approved") return wait("Approved. The person who asked for it still has to accept it.");
   if (state === "changes_requested")
     return wait("The Project Manager asked for changes. The person who sent it works on them.");
+  if (state === "rejected" && viewer.canWrite)
+    return wait("You rejected the last request. The person who sent it can ask again.");
   return null;
 }
 
@@ -61,9 +65,50 @@ export function handoffVerb(link: Link, viewer: HandoffViewer): { label: string;
   return found ? { label: found[1], acts: true } : { label: "View", acts: false };
 }
 
-/** The three turns of a handoff and how far it is; null when it was turned down or never asked for. */
-export function handoffTurns(state: string): { label: string; done: boolean; now: boolean }[] | null {
+export interface HandoffTurn {
+  label: string;
+  done: boolean;
+  now: boolean;
+  /** Who took the turn and when, or whom it waits for. */
+  detail: string;
+}
+
+/**
+ * The three turns of a handoff, who took each and whom the next one waits for; null when it was turned down or
+ * never asked for.
+ */
+export function handoffTurns(
+  state: string,
+  link: Pick<WorkspaceLinkRecord, "requested_by" | "requested_at" | "decision" | "response">,
+  nameOf: (userId: string | null | undefined) => string,
+): HandoffTurn[] | null {
   const reached = { submitted: 1, approved: 2, accepted: 3 }[state];
   if (reached === undefined) return null;
-  return ["Requested", "Approved", "Accepted"].map((label, i) => ({ label, done: i < reached, now: i === reached }));
+  const { decision, response } = link;
+  const by = (userId: string | null | undefined, at: string | null | undefined, extra = "") => {
+    const date = at ? new Date(at) : null;
+    const day =
+      date && !Number.isNaN(date.getTime())
+        ? date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })
+        : "";
+    return [`${nameOf(userId)}${extra}`, day].filter(Boolean).join(" · ");
+  };
+  const named = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+  const turns = [
+    { label: "Requested", taken: by(link.requested_by, link.requested_at), waits: "" },
+    {
+      label: "Approved",
+      taken: by(decision?.by, decision?.at, decision?.self_approved ? " (own request)" : ""),
+      waits: "waiting for the Project Manager",
+    },
+    {
+      label: "Accepted",
+      taken: by(response?.by ?? link.requested_by, response?.at),
+      waits: `waiting for ${nameOf(link.requested_by)}`,
+    },
+  ];
+  return turns.map(({ label, taken, waits }, i) => {
+    const now = i === reached;
+    return { label, done: i < reached, now, detail: named(i < reached ? taken : now ? waits : "") };
+  });
 }

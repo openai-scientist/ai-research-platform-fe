@@ -154,7 +154,11 @@ export function NeedsYouView({
   const questionHref = stageUrl(projectRefOf(projectId), "question");
   const columns = 6;
 
+  // nothing for this person is not nothing at all: the rest of the team may be holding the project up
+  const others = scope === "mine" ? pick(allItems, "all").length - counts.all : 0;
+  const othersWait = `${others} ${others === 1 ? "item waits" : "items wait"} on others`;
   let waitingCaption = counts.all > 0 ? "Action required to continue" : "No answers or approvals waiting";
+  if (others > 0) waitingCaption = othersWait;
   if (loading) waitingCaption = "Checking your runs…";
   const summaryCards: Array<{
     key: Filter;
@@ -187,7 +191,7 @@ export function NeedsYouView({
       key: "approvals",
       label: "Approvals",
       value: counts.approvals,
-      caption: "Handoffs and designs to review",
+      caption: "Handoffs and designs to act on",
       icon: GitMerge,
       accent: counts.approvals > 0 ? "sky" : "muted",
     },
@@ -214,24 +218,6 @@ export function NeedsYouView({
                 Read-only
               </Badge>
             )}
-            {!loading &&
-              (counts.all > 0 ? (
-                <Badge
-                  variant="outline"
-                  className="h-5 gap-1.5 border-amber-500/35 bg-amber-500/10 px-2 font-medium text-[11px] text-amber-900 dark:border-amber-400/35 dark:text-amber-200"
-                >
-                  <span className="size-1.5 animate-pulse rounded-full bg-amber-500" aria-hidden />
-                  <span className="tabular-nums">{counts.all}</span> waiting
-                </Badge>
-              ) : (
-                <Badge
-                  variant="outline"
-                  className="h-5 gap-1 border-emerald-600/25 bg-emerald-500/10 px-2 font-medium text-[11px] text-emerald-800 dark:border-emerald-400/30 dark:text-emerald-300"
-                >
-                  <CheckCircle2 className="size-3" aria-hidden />
-                  All caught up
-                </Badge>
-              ))}
           </div>
           <p className="max-w-3xl text-muted-foreground text-sm">
             Runs that wait for you, handoffs and designs to approve, questions given to you, and what was decided.
@@ -316,37 +302,7 @@ export function NeedsYouView({
         className="flex min-w-0 flex-col overflow-hidden rounded-xl border bg-card"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-4 py-3">
-          <div role="tablist" aria-label="Filter items" className="flex flex-wrap items-center gap-1.5">
-            {FILTERS.map((entry) => {
-              const active = filter === entry.value;
-              const count = counts[entry.value];
-              return (
-                <button
-                  key={entry.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setFilter(entry.value)}
-                  className={cn(
-                    "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1 font-medium text-xs whitespace-nowrap transition-colors",
-                    active
-                      ? "border-foreground bg-foreground text-background"
-                      : "border-border/80 bg-background text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-                  )}
-                >
-                  <span>{entry.label}</span>
-                  <span
-                    className={cn(
-                      "rounded-full px-1.5 py-px font-mono text-[10px] tabular-nums",
-                      active ? "bg-background/20 text-background" : "bg-muted text-muted-foreground",
-                    )}
-                  >
-                    {count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <h2 className="font-medium text-sm">{FILTERS.find((entry) => entry.value === filter)?.label}</h2>
 
           <InputGroup className="w-full sm:w-72">
             <InputGroupAddon align="inline-start">
@@ -415,16 +371,20 @@ export function NeedsYouView({
                             ? "No runs waiting"
                             : filter === "approvals"
                               ? "No approvals waiting"
-                              : "You are all caught up"}
+                              : others > 0
+                                ? "Nothing waits on you"
+                                : "You are all caught up"}
                     </h2>
                     <p className="mt-1 max-w-md text-muted-foreground text-xs leading-relaxed">
                       {term
                         ? `No items match “${term}”. Try another keyword or clear your search.`
                         : filter === "resolved"
                           ? "Decided handoffs and locked designs appear here. Answered run decisions remain in each run's timeline."
-                          : activeRunsCount > 0
-                            ? `${activeRunsCount} active ${activeRunsCount === 1 ? "run is" : "runs are"} working and will show here when they need you.`
-                            : "Nothing across this project is waiting for your decision or approval right now."}
+                          : others > 0
+                            ? `${othersWait}.`
+                            : activeRunsCount > 0
+                              ? `${activeRunsCount} active ${activeRunsCount === 1 ? "run is" : "runs are"} working and will show here when they need you.`
+                              : "Nothing across this project is waiting for your decision or approval right now."}
                     </p>
 
                     <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
@@ -434,6 +394,11 @@ export function NeedsYouView({
                         </Button>
                       ) : (
                         <>
+                          {others > 0 && (
+                            <Button type="button" size="sm" onClick={() => setScope("everyone")}>
+                              Show the whole team
+                            </Button>
+                          )}
                           {filter !== "resolved" && counts.resolved > 0 && (
                             <Button
                               type="button"

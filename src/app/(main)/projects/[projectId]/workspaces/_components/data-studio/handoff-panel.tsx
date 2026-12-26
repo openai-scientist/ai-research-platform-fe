@@ -16,7 +16,7 @@ import { useMembersQuery } from "@/hooks/use-members-query";
 import { workspaceLinksApi } from "@/lib/api/services/hsw";
 
 import { focusTargetId, HANDOFF_STATE, HANDOFF_TONE_CLASS, handoffView, shownLink } from "./handoff-link";
-import { handoffTurns } from "./handoff-next";
+import { type HandoffTurn, handoffTurns } from "./handoff-next";
 import {
   HANDOFF_TARGETS,
   type HandoffSourceKind,
@@ -62,31 +62,31 @@ export function HandoffActionBar({
   );
 }
 
-/** The three turns of a request, so each side sees what comes after its own. */
-function Turns({ state }: { state: string }) {
-  const turns = handoffTurns(state);
-  if (!turns) return null;
+/** The three turns of a request: who took each, and whom the next one waits for. */
+function Turns({ turns }: { turns: readonly HandoffTurn[] }) {
   return (
-    <ol aria-label="How far this handoff is" className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+    <ol aria-label="How far this handoff is" className="mb-1 flex flex-col gap-1.5 text-xs">
       {turns.map((turn, i) => (
         <li
           key={turn.label}
           aria-current={turn.now ? "step" : undefined}
           className={cn(
-            "flex items-center gap-1.5",
+            "flex items-start gap-2 leading-4",
             turn.done ? "text-foreground" : "text-muted-foreground",
-            turn.now && "font-medium text-amber-800 dark:text-amber-300",
+            turn.now && "text-amber-800 dark:text-amber-300",
           )}
         >
-          {i > 0 && <span aria-hidden className="h-px w-4 bg-border" />}
           {turn.done ? (
-            <Check className="size-3.5 text-emerald-700 dark:text-emerald-400" aria-label="Done" />
+            <Check className="mt-px size-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label="Done" />
           ) : (
-            <span aria-hidden className="tabular-nums">
-              {i + 1}.
+            <span aria-hidden className="w-3.5 shrink-0 text-center tabular-nums">
+              {i + 1}
             </span>
           )}
-          {turn.label}
+          <span className="w-16 shrink-0 font-medium">{turn.label}</span>
+          <span className={cn("min-w-0 [overflow-wrap:anywhere]", turn.done && "text-muted-foreground")}>
+            {turn.detail}
+          </span>
         </li>
       ))}
     </ol>
@@ -104,6 +104,7 @@ export function HandoffPanel({
   canWrite,
   linkId,
   items,
+  messageShown = false,
   start,
   onClose,
 }: {
@@ -118,6 +119,8 @@ export function HandoffPanel({
   linkId?: string;
   /** What a new request names; empty: what the run handed on last. */
   items?: Array<{ object_id: string; version: number }>;
+  /** The dialog around the panel already shows what the sender wrote. */
+  messageShown?: boolean;
   /** Shown at the left of the buttons. */
   start?: React.ReactNode;
   /** Closes the dialog the panel is in. */
@@ -201,7 +204,9 @@ export function HandoffPanel({
   const notes: string[] = [];
   if (link && view.state !== "replaced") {
     if (view.state === "submitted") {
-      notes.push(`Requested by ${nameOf(link.requested_by)}: ${link.message ?? ""}`);
+      if (!messageShown && link.message?.trim()) notes.push(`Message: ${link.message}`);
+      const before = link.previous_decision;
+      if (before?.reason) notes.push(`Changes ${nameOf(before.by)} asked for before: ${before.reason}`);
     }
     if (view.state === "changes_requested" || view.state === "rejected") {
       if (decision?.reason) notes.push(`Reason: ${decision.reason}`);
@@ -215,12 +220,6 @@ export function HandoffPanel({
       if (link.withdrawn.reason) notes.push(`Reason: ${link.withdrawn.reason}`);
     }
     if (view.state === "approved" || view.state === "accepted") {
-      if (view.state === "approved" && !can("accept")) {
-        notes.push(`Waiting for ${nameOf(link.requested_by)} to accept.`);
-      }
-      if (view.state === "accepted") {
-        notes.push(`Approved by ${nameOf(decision?.by)}${decision?.self_approved ? " (self-approved)" : ""}.`);
-      }
       for (const condition of decision?.conditions ?? []) notes.push(`Condition: ${condition}`);
     }
   }
@@ -246,6 +245,7 @@ export function HandoffPanel({
     }
   };
 
+  const turns = link ? handoffTurns(view.state, link, nameOf) : null;
   const messageField = can("request") || can("revise");
 
   return (
@@ -278,10 +278,16 @@ export function HandoffPanel({
       )}
 
       <div className="flex flex-col gap-1">
-        <Turns state={view.state} />
-        <Badge variant="outline" className={cn("h-5 self-start px-1.5 text-[10.5px]", HANDOFF_TONE_CLASS[state.tone])}>
-          {state.label}
-        </Badge>
+        {turns ? (
+          <Turns turns={turns} />
+        ) : (
+          <Badge
+            variant="outline"
+            className={cn("h-5 self-start px-1.5 text-[10.5px]", HANDOFF_TONE_CLASS[state.tone])}
+          >
+            {state.label}
+          </Badge>
+        )}
         {notes.map((note) => (
           <p key={note} className="wrap-break-word text-muted-foreground text-xs">
             {note}

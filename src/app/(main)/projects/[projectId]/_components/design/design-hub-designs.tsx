@@ -32,7 +32,7 @@ export type DesignFilter = "all" | DesignGroup;
 
 const FILTERS: { value: DesignFilter; label: string }[] = [
   { value: "all", label: "All" },
-  { value: "draft", label: "Draft" },
+  { value: "draft", label: "Not submitted" },
   { value: "waiting", label: "Waiting for approval" },
   { value: "returned", label: "Returned" },
   { value: "locked", label: "Locked" },

@@ -90,7 +90,7 @@ export function runHandoffState(
  * has a newer version, so the link no longer stands for this handoff.
  */
 export function handoffView(
-  link: Pick<WorkspaceLinkRecord, "status" | "requested_by"> | undefined,
+  link: Pick<WorkspaceLinkRecord, "status" | "requested_by" | "decision"> | undefined,
   viewer: HandoffViewer,
   replaced = false,
 ): { state: HandoffState; actions: HandoffAction[] } {
@@ -117,6 +117,9 @@ export function handoffView(
     case "accepted":
       return allow("accepted", []);
     default:
+      // who turned it down is not asked to approve it in the next breath: its sender may ask again
+      if (link?.status === "rejected" && !mine && viewer.userId && link.decision?.by === viewer.userId)
+        return allow("rejected", []);
       return allow(link?.status ?? "none", [viewer.canManage && !viewer.otherManagers ? "self_approve" : "request"]);
   }
 }

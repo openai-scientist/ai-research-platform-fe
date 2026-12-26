@@ -89,8 +89,17 @@ export function designBrief(design: Design): DecisionBrief & {
   };
 }
 
-/** What the Project Manager reads before locked designs go to Execution; `own`: they asked for it themselves. */
-export function handedBrief(designs: readonly Design[], own = false): DecisionBrief {
+const ACCEPTS = {
+  at_once: "it is accepted at once, because you asked for it yourself",
+  you: "you accept it",
+  requester: "the person who asked accepts it",
+} as const;
+
+/**
+ * What is read before locked designs go to Execution. `accepts`: who does once it is approved, as the reader is
+ * told; at once when the reader approves their own request.
+ */
+export function handedBrief(designs: readonly Design[], accepts: keyof typeof ACCEPTS = "requester"): DecisionBrief {
   const several = designs.length > 1;
   return {
     approves: several
@@ -98,8 +107,6 @@ export function handedBrief(designs: readonly Design[], own = false): DecisionBr
       : "One locked design, to be run exactly as planned.",
     facts: [],
     weak: designs.flatMap((d) => designWeakness(d).map((w) => (several ? `${d.title}: ${w}` : w))),
-    after: `${
-      own ? "it is accepted at once, because you asked for it yourself" : "the person who asked accepts it"
-    }, and Execution can start. Rows kept aside can be opened only once, and that run asks before it opens them.`,
+    after: `${ACCEPTS[accepts]}, and Execution can start. Rows kept aside can be opened only once, and that run asks before it opens them.`,
   };
 }

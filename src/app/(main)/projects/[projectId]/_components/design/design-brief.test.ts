@@ -69,7 +69,8 @@ describe("designBrief", () => {
   });
 
   it("does not promise an acceptance to whoever asked for it themselves", () => {
-    expect(handedBrief([design({})], true).after).toMatch(/^it is accepted at once/);
+    expect(handedBrief([design({})], "at_once").after).toMatch(/^it is accepted at once/);
+    expect(handedBrief([design({})], "you").after).toMatch(/^you accept it/);
     expect(handedBrief([design({})]).after).toMatch(/^the person who asked accepts it/);
   });
 

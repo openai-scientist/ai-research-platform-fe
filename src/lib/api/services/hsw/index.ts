@@ -668,6 +668,8 @@ export interface WorkspaceLinkRecord {
   requested_by?: string;
   requested_at?: string;
   decision?: WorkspaceLinkDecision | null;
+  /** On a request sent again: the decision that asked for changes. */
+  previous_decision?: WorkspaceLinkDecision | null;
   response?: { note?: string | null; by?: string; at?: string } | null;
   withdrawn?: { reason?: string | null; by?: string; at?: string } | null;
   [key: string]: unknown;

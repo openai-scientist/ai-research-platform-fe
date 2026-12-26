@@ -4,8 +4,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
 
 import { HandedDesigns } from "../../../_components/design/handed-designs";
+import { HandedHypotheses } from "../../../_components/design/handed-hypotheses";
 import { HandoffPanel } from "./handoff-panel";
-import type { HandoffSourceKind } from "./use-handoffs";
+import { HANDOFF_TARGETS, type HandoffSourceKind } from "./use-handoffs";
 
 /** One handoff request and what the person may decide about it, for the stages with no review screen of their own. */
 export function LinkHandoffDialog({
@@ -31,12 +32,15 @@ export function LinkHandoffDialog({
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>Handoff from {label}</DialogTitle>
+          <DialogTitle>
+            {label} to {HANDOFF_TARGETS[sourceKind].name}
+          </DialogTitle>
           <DialogDescription className="wrap-break-word">
             {link.message?.trim() ? link.message : "No message was written."}
           </DialogDescription>
         </DialogHeader>
         {sourceKind === "design" && <HandedDesigns projectId={projectId} link={link} />}
+        {sourceKind === "question" && <HandedHypotheses projectId={projectId} link={link} />}
         {/* a request can only be made from a finished run */}
         <HandoffPanel
           key={link.id}
@@ -49,6 +53,7 @@ export function LinkHandoffDialog({
           canWrite={canWrite}
           linkId={link.id}
           items={items}
+          messageShown
           onClose={onClose}
         />
       </DialogContent>

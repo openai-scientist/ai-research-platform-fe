@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
+
 import { handoffNext, handoffTurns, handoffVerb } from "./handoff-next";
 
 const researcher = { userId: "r", canManage: false, canWrite: true, otherManagers: true };
@@ -42,11 +44,17 @@ describe("handoffVerb", () => {
 
 describe("handoffTurns", () => {
   it("marks whose turn is next", () => {
-    expect(handoffTurns("approved")?.map((t) => [t.done, t.now])).toEqual([
-      [true, false],
-      [true, false],
-      [false, true],
+    const sent = {
+      requested_by: "res",
+      requested_at: "2026-12-26T05:00:00Z",
+      decision: { decision: "approve", by: "pm" },
+    };
+    const turns = handoffTurns("approved", sent as WorkspaceLinkRecord, (id) => (id === "pm" ? "Minh" : "Linh"));
+    expect(turns?.map((t) => [t.done, t.now, t.detail])).toEqual([
+      [true, false, "Linh · Dec 26, 2026"],
+      [true, false, "Minh"],
+      [false, true, "Waiting for Linh"],
     ]);
-    expect(handoffTurns("rejected")).toBeNull();
+    expect(handoffTurns("rejected", {}, () => "")).toBeNull();
   });
 });

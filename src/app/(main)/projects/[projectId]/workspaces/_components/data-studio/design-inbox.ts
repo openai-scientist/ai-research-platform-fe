@@ -36,6 +36,8 @@ export function designInboxItem(
   workspaceId: string,
   review: DesignReview,
   userId: string | null,
+  /** Every submitted design: those of one run are handed on together. */
+  all: readonly DesignReview[] = [review],
 ): InboxItem | null {
   const own = userId !== null && review.submitted_by === userId;
   const row = {
@@ -72,8 +74,20 @@ export function designInboxItem(
           mine: own || decidedByMe,
         };
       return { ...row, title: "Revise a returned design", statusLabel: "Returned", state: "pending", mine: own };
-    case "committed":
+    case "committed": {
+      // handing on finishes the run, so locked plans of an open run are still to be handed on: one row for the run
+      const run = all.filter((other) => review.run_id !== null && other.run_id === review.run_id);
+      const ready = review.open && run.every((other) => other.status === "committed");
+      if (ready && run[0]?.id === review.id)
+        return {
+          ...row,
+          title: "Hand a locked plan on to Execution",
+          statusLabel: "Ready to hand on",
+          state: "pending",
+          mine: own,
+        };
       return { ...row, title: "Design approved", statusLabel: "Locked", state: "approved", mine: own || decidedByMe };
+    }
     default:
       return null;
   }
