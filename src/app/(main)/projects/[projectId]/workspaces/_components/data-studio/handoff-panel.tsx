@@ -62,34 +62,53 @@ export function HandoffActionBar({
   );
 }
 
-/** The three turns of a request: who took each, and whom the next one waits for. */
+/** The three turns of a request, side by side where they fit: who took each, and whom the next one waits for. */
 function Turns({ turns }: { turns: readonly HandoffTurn[] }) {
   return (
-    <ol aria-label="How far this handoff is" className="mb-1 flex flex-col gap-1.5 text-xs">
-      {turns.map((turn, i) => (
-        <li
-          key={turn.label}
-          aria-current={turn.now ? "step" : undefined}
-          className={cn(
-            "flex items-start gap-2 leading-4",
-            turn.done ? "text-foreground" : "text-muted-foreground",
-            turn.now && "text-amber-800 dark:text-amber-300",
-          )}
-        >
-          {turn.done ? (
-            <Check className="mt-px size-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label="Done" />
-          ) : (
-            <span aria-hidden className="w-3.5 shrink-0 text-center tabular-nums">
-              {i + 1}
+    <div className="@container mb-1">
+      <ol
+        aria-label="How far this handoff is"
+        className="flex flex-col gap-1.5 text-xs @md:grid @md:grid-cols-3 @md:gap-2"
+      >
+        {turns.map((turn, i) => (
+          <li
+            key={turn.label}
+            aria-current={turn.now ? "step" : undefined}
+            className={cn(
+              "flex min-w-0 items-start gap-2 leading-4 @md:flex-wrap @md:gap-y-0.5",
+              turn.done ? "text-foreground" : "text-muted-foreground",
+              turn.now && "text-amber-800 dark:text-amber-300",
+            )}
+          >
+            {turn.done ? (
+              <Check className="mt-px size-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-label="Done" />
+            ) : (
+              <span aria-hidden className="w-3.5 shrink-0 text-center tabular-nums">
+                {i + 1}
+              </span>
+            )}
+            <span className="w-16 shrink-0 font-medium @md:w-auto">{turn.label}</span>
+            {i < turns.length - 1 && (
+              <span
+                aria-hidden
+                className={cn(
+                  "mt-2 hidden h-px min-w-2 flex-1 @md:block",
+                  turn.done ? "bg-emerald-700/40 dark:bg-emerald-400/40" : "bg-border",
+                )}
+              />
+            )}
+            <span
+              className={cn(
+                "min-w-0 [overflow-wrap:anywhere] @md:basis-full @md:pl-5.5",
+                turn.done && "text-muted-foreground",
+              )}
+            >
+              {turn.detail}
             </span>
-          )}
-          <span className="w-16 shrink-0 font-medium">{turn.label}</span>
-          <span className={cn("min-w-0 [overflow-wrap:anywhere]", turn.done && "text-muted-foreground")}>
-            {turn.detail}
-          </span>
-        </li>
-      ))}
-    </ol>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
 
