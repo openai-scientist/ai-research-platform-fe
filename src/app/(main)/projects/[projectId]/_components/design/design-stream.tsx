@@ -455,7 +455,12 @@ export function BuildStream({
       <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-muted/40 px-5 py-4 text-sm">
         <span className="text-muted-foreground">This plan has not been built part by part yet.</span>
         {editable && design.decisions && (
-          <Button size="sm" disabled={deciding} onClick={() => onDecide(design.decisions as Decisions)}>
+          <Button
+            size="sm"
+            className="ml-auto"
+            disabled={deciding}
+            onClick={() => onDecide(design.decisions as Decisions)}
+          >
             {deciding ? "Building…" : "Build the plan"}
           </Button>
         )}
@@ -644,6 +649,7 @@ const DRY_STAGES: Record<string, string> = {
   sandbox: "Open the sandbox",
   harness: "Fit each configuration on training folds",
   scorer: "Score in a separate process",
+  rehearsal: "Rehearse the final test",
   program: "Run the program Execution will run",
 };
 

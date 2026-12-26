@@ -68,7 +68,7 @@ export function AssistantProposals({
               {value ? `: ${value}` : ""}
             </span>
             {p.why && <span className="line-clamp-3 text-muted-foreground text-xs">{proposalWhy(p.why)}</span>}
-            <Button size="sm" className="w-fit" disabled={saving} onClick={() => onUse(p.field, p.value)}>
+            <Button size="sm" className="w-fit self-end" disabled={saving} onClick={() => onUse(p.field, p.value)}>
               <Check data-icon="inline-start" />
               Use it and build the plan again
             </Button>

@@ -141,23 +141,7 @@ export function ApprovalRequestCard({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                disabled={approveDisabled}
-                onClick={() =>
-                  onDecide({
-                    callId: item.callId,
-                    approve: true,
-                  })
-                }
-                className="h-8 whitespace-nowrap px-3 text-xs"
-              >
-                {submitting ? <Spinner className="size-3" /> : <Check className="size-3.5" />}
-                {isBudget ? "Continue" : "Approve"}
-              </Button>
-
+            <div className="flex flex-wrap items-center justify-end gap-2">
               {!rejecting ? (
                 <Button
                   type="button"
@@ -203,6 +187,21 @@ export function ApprovalRequestCard({
                   </Button>
                 </>
               )}
+              <Button
+                type="button"
+                size="sm"
+                disabled={approveDisabled}
+                onClick={() =>
+                  onDecide({
+                    callId: item.callId,
+                    approve: true,
+                  })
+                }
+                className="h-8 whitespace-nowrap px-3 text-xs"
+              >
+                {submitting ? <Spinner className="size-3" /> : <Check className="size-3.5" />}
+                {isBudget ? "Continue" : "Approve"}
+              </Button>
             </div>
           </div>
         ) : (

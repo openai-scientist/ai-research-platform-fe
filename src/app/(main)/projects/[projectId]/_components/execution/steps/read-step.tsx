@@ -340,7 +340,12 @@ function ConclusionRow({
         </div>
       )}
       {canWrite && (
-        <Button size="sm" variant="outline" onClick={() => onReview((early ? initialKey : conclusionKey)(member))}>
+        <Button
+          size="sm"
+          variant="outline"
+          className="self-end"
+          onClick={() => onReview((early ? initialKey : conclusionKey)(member))}
+        >
           <Pencil data-icon="inline-start" /> {saved ? "Edit conclusion" : "Write conclusion"}
         </Button>
       )}

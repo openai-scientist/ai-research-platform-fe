@@ -195,19 +195,19 @@ export function DryRunStep({
   const _usage = dry ? Math.min(100, (dry.estimate_seconds / Math.max(dry.budget_seconds, 1)) * 100) : 0;
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <span className="min-w-0 flex-1 basis-56 text-muted-foreground text-sm">
+          Run function: {WRITTEN_BY[design.run_function.by]} ·{" "}
+          {left > 0
+            ? `${left} of ${design.dry_run.budget} tries left on this version`
+            : "no tries left on this version"}
+        </span>
         {editable && (
           <Button onClick={onStart} disabled={starting || running || dry?.status === "passed" || left <= 0}>
             {running ? <Spinner data-icon="inline-start" /> : <Play data-icon="inline-start" />}
             {buttonText(running, dry !== null, dry?.status === "passed")}
           </Button>
         )}
-        <span className="text-muted-foreground text-sm">
-          Run function: {WRITTEN_BY[design.run_function.by]} ·{" "}
-          {left > 0
-            ? `${left} of ${design.dry_run.budget} tries left on this version`
-            : "no tries left on this version"}
-        </span>
       </div>
       <FixLine projectId={projectId} workspaceId={workspaceId} design={design} records={records} editable={editable} />
       {!dry && !running && (

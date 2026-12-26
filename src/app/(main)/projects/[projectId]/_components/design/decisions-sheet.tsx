@@ -116,13 +116,13 @@ export function DecisionsSheet({
         </SheetHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overscroll-contain p-5">{body[shown]()}</div>
         {savedWithPlan(shown) && (
-          <SheetFooter className="flex-row flex-wrap items-center gap-2 border-t px-5 py-3">
+          <SheetFooter className="flex-row flex-wrap items-center justify-end gap-2 border-t px-5 py-3">
+            <Button variant="ghost" disabled={saving} onClick={onClose}>
+              Cancel
+            </Button>
             <Button disabled={saving || !changed} onClick={onSave}>
               {saving ? "Building again…" : "Save and build again"}
               {!saving && <ArrowRight data-icon="inline-end" />}
-            </Button>
-            <Button variant="ghost" disabled={saving} onClick={onClose}>
-              Cancel
             </Button>
           </SheetFooter>
         )}

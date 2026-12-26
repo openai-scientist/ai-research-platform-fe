@@ -429,11 +429,7 @@ export function PurposeViewsCard({
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button type="button" size="sm" disabled={submitting} onClick={() => void handleCreateView()}>
-                    {submitting && <Spinner data-icon="inline-start" />}
-                    Create purpose view
-                  </Button>
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   <Button
                     type="button"
                     size="sm"
@@ -445,6 +441,10 @@ export function PurposeViewsCard({
                     }}
                   >
                     Cancel
+                  </Button>
+                  <Button type="button" size="sm" disabled={submitting} onClick={() => void handleCreateView()}>
+                    {submitting && <Spinner data-icon="inline-start" />}
+                    Create purpose view
                   </Button>
                 </div>
               </FieldGroup>

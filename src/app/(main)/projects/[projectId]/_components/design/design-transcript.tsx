@@ -385,7 +385,11 @@ export function Transcript({
                       </span>
                     )}
                     {e.kind === "propose" && !running && (
-                      <span className="flex flex-wrap items-center gap-2">
+                      <span className="flex flex-wrap items-center justify-end gap-2">
+                        <AskButton
+                          focus={{ kind: "proposal", label: e.head, text: e.body ?? "" }}
+                          label="Ask about it"
+                        />
                         {editable && onUse && !e.refused && check?.valid !== false && e.field && (
                           <Button
                             size="sm"
@@ -396,10 +400,6 @@ export function Transcript({
                             Use it
                           </Button>
                         )}
-                        <AskButton
-                          focus={{ kind: "proposal", label: e.head, text: e.body ?? "" }}
-                          label="Ask about it"
-                        />
                       </span>
                     )}
                     {e.kind === "challenge" && (

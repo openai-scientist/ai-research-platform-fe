@@ -284,16 +284,7 @@ export function Approvals({
                 {code}
               </pre>
             )}
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                className="bg-emerald-600 text-white hover:bg-emerald-700"
-                disabled={disabled || busy === callId}
-                onClick={() => void act(r, true)}
-              >
-                <Check data-icon="inline-start" />
-                Approve
-              </Button>
+            <div className="flex justify-end gap-2">
               <Button
                 size="sm"
                 variant="ghost"
@@ -303,6 +294,15 @@ export function Approvals({
               >
                 <X data-icon="inline-start" />
                 Reject
+              </Button>
+              <Button
+                size="sm"
+                className="bg-emerald-600 text-white hover:bg-emerald-700"
+                disabled={disabled || busy === callId}
+                onClick={() => void act(r, true)}
+              >
+                <Check data-icon="inline-start" />
+                Approve
               </Button>
             </div>
           </section>

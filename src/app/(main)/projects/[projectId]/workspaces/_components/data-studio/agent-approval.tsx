@@ -153,22 +153,20 @@ export function AgentApproval({
         </FieldGroup>
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" size="sm" disabled={approveDisabled} onClick={handleApprove}>
-          {showApproveSpinner ? <Spinner data-icon="inline-start" /> : <Check data-icon="inline-start" />}
-          {isBudget ? "Continue" : "Approve"}
-        </Button>
-
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <Button type="button" size="sm" variant="outline" disabled={inputsDisabled} onClick={handleReject}>
           {showRejectSpinner ? <Spinner data-icon="inline-start" /> : <X data-icon="inline-start" />}
           {rejecting ? "Confirm reject" : "Reject"}
         </Button>
-
         {rejecting && (
           <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={handleCancelReject}>
             Cancel
           </Button>
         )}
+        <Button type="button" size="sm" disabled={approveDisabled} onClick={handleApprove}>
+          {showApproveSpinner ? <Spinner data-icon="inline-start" /> : <Check data-icon="inline-start" />}
+          {isBudget ? "Continue" : "Approve"}
+        </Button>
       </div>
 
       {!canWrite && <p className="text-muted-foreground text-xs">Read-only access.</p>}

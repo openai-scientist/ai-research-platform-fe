@@ -146,7 +146,7 @@ function ItemCard({
       {item.reason && <p className="text-muted-foreground text-sm">“{item.reason}”</p>}
       {item.source === "critic" && item.resolution === "fixed" && <FixCheck check={check} />}
       {open && editable && onRestore && (
-        <Button size="sm" className="w-fit" disabled={saving} onClick={onRestore}>
+        <Button size="sm" className="w-fit self-end" disabled={saving} onClick={onRestore}>
           <Undo2 data-icon="inline-start" />
           Put it back in the plan
         </Button>

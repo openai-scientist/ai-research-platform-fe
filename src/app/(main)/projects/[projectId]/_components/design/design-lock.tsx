@@ -208,7 +208,7 @@ export function LockStream({
                 {b.message}
               </li>
             ))}
-            <li>
+            <li className="flex justify-end">
               <Button size="sm" variant="outline" className="mt-1" onClick={onReview}>
                 Go to the review
               </Button>
@@ -224,7 +224,7 @@ export function LockStream({
       state: decideState,
       body:
         status === "proposed" && canManage ? (
-          <Button size="sm" className="self-start" onClick={onDecide}>
+          <Button size="sm" className="self-end" onClick={onDecide}>
             Review decision
           </Button>
         ) : undefined,

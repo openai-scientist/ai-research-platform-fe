@@ -1590,7 +1590,7 @@ export function WorkspaceTimeline({
                           size="sm"
                           disabled={busyAgentAction}
                           onClick={onStartAgent}
-                          className="w-fit whitespace-nowrap text-xs"
+                          className="w-fit self-end whitespace-nowrap text-xs"
                         >
                           {busyAgentAction ? <Spinner className="size-3.5" /> : <Play className="size-3.5" />}
                           {readyCopy?.cta ?? "Start the data agent"}

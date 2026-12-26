@@ -274,7 +274,7 @@ export function PackageStep({
                 <FieldDescription>It takes about a minute.</FieldDescription>
               </Field>
               <RunAnswerNotice />
-              <Button type="submit" className="self-start" disabled={assemble.isPending}>
+              <Button type="submit" className="self-end" disabled={assemble.isPending}>
                 <PackageCheck data-icon="inline-start" /> Assemble package
               </Button>
             </FieldGroup>
@@ -294,7 +294,7 @@ export function PackageStep({
           <RunAnswerNotice />
           <Button
             variant="outline"
-            className="self-start"
+            className="self-end"
             disabled={running || waiting || finish.isPending}
             onClick={() => setConfirm(true)}
           >

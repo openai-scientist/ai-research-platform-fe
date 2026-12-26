@@ -1243,7 +1243,10 @@ export function StartRunDialog({
                       ID: {candidate.id}. Creator: {candidate.started_by ?? "Unavailable"}.
                     </FieldDescription>
                   ))}
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <Button type="button" variant="outline" size="sm" disabled={busy} onClick={resetForm}>
+                    Start fresh
+                  </Button>
                   <Button
                     type="button"
                     size="sm"
@@ -1264,9 +1267,6 @@ export function StartRunDialog({
                     }}
                   >
                     Use selected saved run
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" disabled={busy} onClick={resetForm}>
-                    Start fresh
                   </Button>
                 </div>
               </Field>

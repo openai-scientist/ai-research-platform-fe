@@ -223,21 +223,16 @@ export function DesignGateBody({
           {!ask && <p className="text-muted-foreground text-sm">This one is settled in its part of the plan.</p>}
         </div>
       </div>
-      <div
-        className={cn(
-          "flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t px-4 py-2.5",
-          !ask && "justify-end",
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t px-4 py-2.5">
+        {onRest && (
+          <Button variant="link" className={cn("h-auto px-0 text-muted-foreground", ask && "mr-auto")} onClick={onRest}>
+            Change the rest of this part
+          </Button>
         )}
-      >
         {ask && (
           <Button disabled={saving || !changed} onClick={() => onSave(draft)}>
             {saving ? "Building again…" : "Save and build again"}
             {!saving && <ArrowRight data-icon="inline-end" />}
-          </Button>
-        )}
-        {onRest && (
-          <Button variant="link" className="ml-auto h-auto px-0 text-muted-foreground" onClick={onRest}>
-            Change the rest of this part
           </Button>
         )}
       </div>

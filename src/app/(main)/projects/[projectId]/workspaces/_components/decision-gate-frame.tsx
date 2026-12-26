@@ -84,7 +84,7 @@ export function DecisionGateFrame({
             animate={still ? { opacity: 1 } : { opacity: 1, scale: 1 }}
             exit={still ? { opacity: 0 } : { opacity: 0, scale: 0.78 }}
             transition={{ type: "spring", stiffness: 380, damping: 28 }}
-            className="absolute inset-x-4 bottom-4 z-40 mx-auto flex w-fit max-w-full origin-bottom items-center gap-3 whitespace-nowrap rounded-full border border-amber-500/50 bg-card py-1.5 pr-1.5 pl-4 text-sm shadow-lg ring-1 ring-amber-500/30 dark:border-amber-400/45 dark:ring-amber-400/25"
+            className="absolute inset-x-4 bottom-4 z-40 mx-auto flex w-fit max-w-[calc(100%-2rem)] origin-bottom items-center gap-3 whitespace-nowrap rounded-full border border-amber-500/50 bg-card py-1.5 pr-1.5 pl-4 text-sm shadow-lg ring-1 ring-amber-500/30 dark:border-amber-400/45 dark:ring-amber-400/25"
           >
             <PulsingDot />
             <span className="truncate">

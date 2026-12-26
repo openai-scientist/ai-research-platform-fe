@@ -139,15 +139,15 @@ export function ConfirmStep({
             <Note>This opens when every development run is done and its code check has passed.</Note>
           )}
           {developmentDone(state) && canWrite && (
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" variant="outline" onClick={() => onReview(SEAL_KEY)}>
-                {stopped ? "Open the rows after all" : "Review decision"}
-              </Button>
+            <div className="flex flex-wrap justify-end gap-2">
               {next && mayStopEarly(state) && (
                 <Button size="sm" variant="ghost" onClick={() => onReview(initialKey(next.member))}>
                   Conclude without opening them
                 </Button>
               )}
+              <Button size="sm" variant="outline" onClick={() => onReview(SEAL_KEY)}>
+                {stopped ? "Open the rows after all" : "Review decision"}
+              </Button>
             </div>
           )}
           {developmentDone(state) && !canWrite && <Note>Waiting for a researcher to open them.</Note>}

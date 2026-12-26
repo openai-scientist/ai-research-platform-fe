@@ -84,6 +84,7 @@ function GateForm({
   title: string;
   note: string;
   children: ReactNode;
+  /** Its buttons, the main one last: it stands at the right. */
   footer: ReactNode;
   onSubmit(): void;
 }) {
@@ -106,7 +107,7 @@ function GateForm({
         {children}
         <RunAnswerNotice />
       </div>
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-2.5">{footer}</div>
+      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t px-4 py-2.5">{footer}</div>
     </form>
   );
 }
@@ -154,9 +155,6 @@ function SealBody({ props, gate, decision }: BodyProps) {
       onSubmit={() => void submit()}
       footer={
         <>
-          <Button type="submit" disabled={open.isPending}>
-            <LockOpen data-icon="inline-start" /> {open.isPending ? "Opening…" : `Open the ${count} rows`}
-          </Button>
           {first && (
             <Button
               type="button"
@@ -167,6 +165,9 @@ function SealBody({ props, gate, decision }: BodyProps) {
               Conclude without them
             </Button>
           )}
+          <Button type="submit" disabled={open.isPending}>
+            <LockOpen data-icon="inline-start" /> {open.isPending ? "Opening…" : `Open the ${count} rows`}
+          </Button>
         </>
       }
     >
@@ -247,14 +248,14 @@ function ConclusionBody({
       onSubmit={() => void submit()}
       footer={
         <>
-          <Button type="submit" disabled={save.isPending || value.trim() === saved}>
-            <Check data-icon="inline-start" /> {save.isPending ? "Saving…" : "Save conclusion"}
-          </Button>
           {draft && value.trim() !== draft.trim() && (
             <Button type="button" variant="outline" onClick={() => gate.type(decision.key, draft)}>
               Use the draft
             </Button>
           )}
+          <Button type="submit" disabled={save.isPending || value.trim() === saved}>
+            <Check data-icon="inline-start" /> {save.isPending ? "Saving…" : "Save conclusion"}
+          </Button>
         </>
       }
     >
@@ -437,11 +438,11 @@ function RoundBody({ props, gate, decision, answer }: BodyProps & { answer: Draf
       onSubmit={() => void submit()}
       footer={
         <>
-          <Button type="submit" disabled={approve.isPending}>
-            <Check data-icon="inline-start" /> {approve.isPending ? "Approving…" : "Approve second round"}
-          </Button>
           <Button type="button" variant="ghost" disabled={approve.isPending} onClick={() => gate.decline(decision.key)}>
             Not now
+          </Button>
+          <Button type="submit" disabled={approve.isPending}>
+            <Check data-icon="inline-start" /> {approve.isPending ? "Approving…" : "Approve second round"}
           </Button>
         </>
       }

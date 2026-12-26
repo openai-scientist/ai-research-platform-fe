@@ -37,7 +37,7 @@ export function FindingActions({ projectId, step }: { projectId: string; step: E
           An answer here is an idea. A research run checks whether it holds.
         </p>
       </div>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
         <Button asChild variant="outline" size="sm">
           <Link href={href("data")}>Prepare the data</Link>
         </Button>

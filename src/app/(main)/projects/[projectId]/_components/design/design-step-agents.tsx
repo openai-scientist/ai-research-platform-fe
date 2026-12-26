@@ -113,7 +113,15 @@ export function StepAgents({
                     )}
                   </div>
                 )}
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <AskButton
+                    focus={{
+                      kind: "proposal",
+                      label: `${words(p.field)}: ${shown(p.value)}`,
+                      text: `${p.why} (source: ${p.source})`,
+                    }}
+                    label="Ask about it"
+                  />
                   {editable && (
                     <Button
                       size="sm"
@@ -124,14 +132,6 @@ export function StepAgents({
                       Use in my draft
                     </Button>
                   )}
-                  <AskButton
-                    focus={{
-                      kind: "proposal",
-                      label: `${words(p.field)}: ${shown(p.value)}`,
-                      text: `${p.why} (source: ${p.source})`,
-                    }}
-                    label="Ask about it"
-                  />
                 </div>
               </article>
             ))}
