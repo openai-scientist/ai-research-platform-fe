@@ -3,7 +3,19 @@ import { describe, expect, it } from "vitest";
 import type { ExecutionDesign, SandboxRun } from "@/lib/api/services/fetch-execution";
 
 import { activityLines } from "./execution-activity";
-import { besideTheHypothesis, outcomes, runLog, sameInputs, splitText, tuningText, weakness } from "./plan-words";
+import {
+  alike,
+  besideTheHypothesis,
+  checkLines,
+  clearly,
+  outcomes,
+  runLog,
+  sameInputs,
+  splitText,
+  testKey,
+  tuningText,
+  weakness,
+} from "./plan-words";
 
 const config = (id: string, model: string, extra = {}) => ({ id, model, role: "compared", arm_label: null, ...extra });
 const design = {
@@ -62,8 +74,39 @@ describe("the locked plan in words", () => {
 
   it("keeps the results that decide, not those that qualify", () => {
     expect(outcomes(design).map((o) => [o.name, o.label, o.say])).toEqual([
-      ["Worse", "Speaks against it", "The model is worse."],
+      ["Worse", "Speaks against it", "The result is clearly worse."],
     ]);
+  });
+
+  it("says when each result applies, with the size the plan names", () => {
+    const readings = ["better_meaningful", "better_size_unclear", "something_new"].map((id) => ({
+      id,
+      when: "",
+      conclusion: id,
+      hypothesis: "fits",
+      say: "as the plan says.",
+    }));
+    const text = "Better if the whole 95% interval is on the better side.";
+    const say = (margin: number | null) =>
+      outcomes({ ...design, readings, rule: { smallest_difference: margin, higher_is_better: false, text } }, "points");
+    expect(say(2).map((r) => r.say)).toEqual([
+      "The gain is clearly more than 2 points.",
+      "There is clearly a gain, but it may be smaller than 2 points.",
+      "As the plan says.",
+    ]);
+    // without a size the plan's own words stand in for the reading that needs one
+    expect(say(null)[0].say).toBe("As the plan says.");
+    expect(clearly({ ...design, rule: { smallest_difference: null, higher_is_better: false, text } })).toContain(
+      "the whole 95% interval of",
+    );
+  });
+
+  it("puts hypotheses with the very same test together, and only those", () => {
+    const other = { ...design, design: "d2", question: "Another hypothesis" };
+    const third = { ...design, design: "d3", features: ["a"] };
+    expect(testKey(other)).toBe(testKey(design));
+    expect(alike([design, other, third], testKey).map((g) => g.map((d) => d.design))).toEqual([["d1", "d2"], ["d3"]]);
+    expect(alike([1, 2], () => undefined)).toEqual([[1], [2]]);
   });
 });
 
@@ -104,6 +147,30 @@ describe("what a run did", () => {
       splits: undefined,
     });
     expect(runLog({ ...run([1]), result: null }, design)).toEqual([]);
+  });
+});
+
+describe("the checks of a run", () => {
+  const check = (code: string, status: string, detail: string | null = null) => ({
+    code,
+    status,
+    text: "Raw.",
+    detail,
+  });
+  it("are in plain words, what is to note first", () => {
+    const leakage = [
+      check("L1.1", "pass"),
+      check("L1.4", "warn", "4 rows look alike."),
+      check("L3.1", "not_applicable"),
+      check("L9", "pass"),
+    ];
+    const lines = checkLines({ check: { status: "passed", leakage } } as unknown as Parameters<typeof checkLines>[0]);
+    expect(lines.map((l) => [l.code, l.passed, l.title, l.text])).toEqual([
+      ["L1.4", false, "Some scored rows look like rows learned from", "4 rows look alike."],
+      ["L1.1", true, "Scored on unseen rows", "Every score comes from rows the model did not learn from."],
+      ["L9", true, "Raw.", ""],
+    ]);
+    expect(checkLines(undefined)).toEqual([]);
   });
 });
 

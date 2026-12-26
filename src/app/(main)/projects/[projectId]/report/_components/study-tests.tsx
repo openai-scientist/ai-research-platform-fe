@@ -13,7 +13,7 @@ import { stageRunUrl } from "@/lib/projects/project-url";
 import { inSentence, metricOf, sharedEdges, verdict } from "../../_components/execution/execution-model";
 import { IntervalPlot, type IntervalRow } from "../../_components/execution/interval-plot";
 import { focusRing, INK } from "./paper-parts";
-import { type Finding, findingsOf, resultOf, runNumber, studyUrl, tagsOf } from "./study-model";
+import { type Finding, findingsOf, resultOf, runNumber, statementsOf, studyUrl, tagsOf } from "./study-model";
 import type { TestRead } from "./use-tests";
 
 const link = cn(
@@ -98,7 +98,11 @@ export function Tests({
         </p>
       );
     }
-    const { answers, worth } = resultOf(test?.state?.answers ?? [], test?.state && tagsOf(test.state));
+    const { answers, worth } = resultOf(
+      test?.state?.answers ?? [],
+      test?.state && tagsOf(test.state),
+      test?.state && statementsOf(test.state),
+    );
     return (
       <div
         key={line.id}

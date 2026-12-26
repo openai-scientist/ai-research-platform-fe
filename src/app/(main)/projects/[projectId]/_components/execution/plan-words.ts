@@ -1,6 +1,6 @@
 import type { ExecutionDesign, ExecutionState, SandboxRun } from "@/lib/api/services/fetch-execution";
 
-import { configName, metricOf, signed } from "./execution-model";
+import { amount, configName, metricOf, signed } from "./execution-model";
 
 /* The locked plan and what the sandbox did with it, in words a newcomer reads. */
 
@@ -75,12 +75,38 @@ const OUTCOMES = {
   not_settled: { label: "Settles nothing", tone: "amber" },
 } as const;
 
+/** When each reading of the plan applies, by its id; "clearly" is explained by `clearly`. */
+function whenRead(id: string, margin: string | null): string | null {
+  switch (id) {
+    case "better_meaningful":
+      return margin && `The gain is clearly more than ${margin}.`;
+    case "better_size_unclear":
+      return margin
+        ? `There is clearly a gain, but it may be smaller than ${margin}.`
+        : "There is clearly a gain. The plan names no size it has to reach.";
+    case "equivalent":
+      return margin && `The difference is clearly smaller than ${margin}, either way.`;
+    case "worse":
+      return "The result is clearly worse.";
+    case "inconclusive":
+      return "The data cannot tell either way.";
+    default:
+      return null;
+  }
+}
+
 /** What each result would mean for the hypothesis, as fixed before any result. */
-export const outcomes = (design: ExecutionDesign) =>
+export const outcomes = (design: ExecutionDesign, unit: string | null = null) =>
   (design.readings ?? []).flatMap((r) => {
     const side = OUTCOMES[r.hypothesis as keyof typeof OUTCOMES];
-    return side ? [{ id: r.id, name: r.conclusion.replace(/:.*$/, ""), say: capital(r.say), ...side }] : [];
+    const margin = design.rule?.smallest_difference;
+    const when = whenRead(r.id, margin ? amount(margin, unit) : null);
+    return side ? [{ id: r.id, name: r.conclusion.replace(/:.*$/, ""), say: when ?? capital(r.say), ...side }] : [];
   });
+
+/** What the plan calls clear. */
+export const clearly = (design: ExecutionDesign) =>
+  `“Clearly” means the whole ${design.rule.text.match(/\d+(\.\d+)?% interval/)?.[0] ?? "interval"} of the difference lies there.`;
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -99,6 +125,41 @@ export interface LogLine {
 /** The checks for the outcome leaking into the models, each with how it went. */
 export const leakChecks = (run: SandboxRun | undefined) =>
   (run?.check?.leakage ?? []).filter((c) => c.status !== "not_applicable");
+
+/** Each check as a title and what it makes sure of. */
+const CHECKS: Record<string, [title: string, means: string]> = {
+  "L1.1": ["Scored on unseen rows", "Every score comes from rows the model did not learn from."],
+  "L1.2": [
+    "Prepared without the scored rows",
+    "Filling gaps, scaling and coding were learned from the other rows only.",
+  ],
+  "L1.3": ["Columns fixed in advance", "No column was picked by looking at the scored rows."],
+  "L1.4": ["No copied rows", "No scored row repeats a row the model learned from."],
+  L2: ["The answer is not among the inputs", "No input is the outcome itself, or was measured after it."],
+  "L3.1": ["Time runs forward", "Models learn from earlier rows than those they are scored on."],
+  "L3.2": ["Rows of one unit stay together", "They are never split between learning and scoring."],
+  "L3.3": ["The right rows are scored", "They come from the table the question is about."],
+};
+/** What is found when a check does not simply pass. */
+const NOTED: Record<string, string> = { "L1.4": "Some scored rows look like rows learned from" };
+
+export interface CheckLine {
+  code: string;
+  title: string;
+  text: string;
+  passed: boolean;
+}
+
+/** The checks in plain words, what is to note first. */
+export function checkLines(run: SandboxRun | undefined): CheckLine[] {
+  const lines = leakChecks(run).map(({ code, text, status, detail }) => {
+    const [title, means] = CHECKS[code] ?? [text, ""];
+    return status === "pass"
+      ? { code, title, text: means, passed: true }
+      : { code, title: NOTED[code] ?? text, text: detail ?? "", passed: false };
+  });
+  return [...lines.filter((l) => !l.passed), ...lines.filter((l) => l.passed)];
+}
 
 /** More splits than this do not fit on a line: only their range is given. */
 const SPLITS_SHOWN = 6;
@@ -155,20 +216,39 @@ export function runLog(run: SandboxRun, design: ExecutionDesign | undefined): Lo
   return lines;
 }
 
+/** Everything that makes two designs one and the same test; the hypothesis they answer is not part of it. */
+export const testKey = (design: ExecutionDesign | undefined) =>
+  design &&
+  JSON.stringify([
+    design.metric,
+    design.rule,
+    design.configs,
+    design.features,
+    design.validation,
+    design.estimand?.outcome,
+    outcomes(design),
+    weakness(design),
+  ]);
+
+/** Items put together when `keyOf` gives them the same key; one without a key stands alone. */
+export function alike<T>(items: readonly T[], keyOf: (item: T) => string | undefined): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const [i, item] of items.entries()) {
+    const key = keyOf(item) ?? `alone:${i}`;
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return [...groups.values()];
+}
+
 /** What a reader must know before relying on an answer, worst first. */
-export function caveats(state: ExecutionState, designs: readonly ExecutionDesign[]): string[] {
+export function caveats(state: Pick<ExecutionState, "seal">, designs: readonly ExecutionDesign[]): string[] {
   const said = designs.flatMap((d) => {
     const same = sameInputs(d);
     return [...(same ? [same] : []), ...weakness(d)];
   });
   if (state.seal?.opened_before)
     said.push("The rows kept aside had been opened before, so this is not new confirmation.");
-  const points = state.reviews.flatMap((r) => r.points).filter((p) => !p.taken_up_by.length).length;
-  if (points)
-    said.push(
-      points === 1
-        ? "1 point from the reviewer is still open: see Look closer below."
-        : `${points} points from the reviewer are still open: see Look closer below.`,
-    );
   return [...new Set(said)];
 }

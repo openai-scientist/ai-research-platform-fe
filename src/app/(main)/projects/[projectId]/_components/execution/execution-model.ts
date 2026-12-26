@@ -14,6 +14,7 @@ import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
 import { waitingLabel } from "@/lib/runs/waiting-label";
 
 import type { StudioStep } from "../../workspaces/_components/studio-steps";
+import { isOpen, raised } from "./reviewer-model";
 import { undecidedRounds } from "./round-two";
 
 /* What the Execution screens derive from the server's answers: nothing here is kept on the client. */
@@ -212,7 +213,9 @@ export function needsRetry(state: ExecutionState, part: Part): boolean {
 
 /** The points of the independent reviewer nobody took up: the person weighs them. */
 export const openPoints = (state: ExecutionState) =>
-  state.reviews.flatMap((r) => r.points).filter((p) => !p.taken_up_by.length);
+  raised(state.reviews)
+    .filter(isOpen)
+    .map((r) => r.point);
 
 /** Said beside the package while the reviewer's points are open; empty when there are none. */
 export function openPointsText(state: ExecutionState): string {
@@ -323,7 +326,7 @@ export const STEP_COPY: Record<PhaseKey, { label: string; stage: string; note: s
     label: "Read the results",
     stage: "Conclude",
     note: "Findings and conclusion",
-    purpose: "What the rules of the locked plan say, what was checked besides, and your conclusion.",
+    purpose: "What was found, how sure it is, and your conclusion.",
   },
   package: {
     label: "Package",
@@ -675,6 +678,59 @@ export function verdict(c: Comparison, reading: Reading): string {
   }
 }
 
+/** The score of the two models a comparison is of, with how often the first did better when the rows were split. */
+export function scoresOf(c: Comparison, reading: Reading, state: Pick<ExecutionState, "runs">) {
+  const [compared, reference] = c.id.split("/").at(-1)?.split("-") ?? [];
+  const run = state.runs.find((r) => r.design === reading.design && r.part === reading.part && !r.fork && r.result);
+  const arm = (config: string | undefined) =>
+    run?.result?.arms.find((a) => a.config === config && a.metric === c.metric);
+  const [a, b] = [arm(compared), arm(reference)];
+  if (!a || !b) return null;
+  const pairs =
+    a.by_fold?.length === b.by_fold?.length ? (a.by_fold ?? []).map((v, i) => [v, b.by_fold?.[i] ?? v]) : [];
+  const won = pairs.filter(([x, y]) => (c.higherIsBetter ? x > y : x < y)).length;
+  return { compared: a.value, reference: b.value, turns: pairs.length, won };
+}
+
+/** What a comparison found: a line to read first, then its numbers. */
+export function finding(
+  c: Comparison,
+  reading: Reading,
+  state: Pick<ExecutionState, "runs">,
+): { head: string; detail: string | null } {
+  const conclusion = reading.decision?.conclusion;
+  const known = MEASURED[c.metric];
+  const scores = scoresOf(c, reading, state);
+  if (conclusion === "inconclusive" || conclusion === "equivalent") {
+    const [head, ...rest] = verdict(c, reading).split(": ");
+    const detail = rest.join(": ");
+    return { head: detail ? `${head}.` : head, detail: detail ? `${detail[0].toUpperCase()}${detail.slice(1)}` : null };
+  }
+  const side = conclusion?.startsWith("better") ? "better" : conclusion === "worse" ? "worse" : null;
+  if (!side || !known || !scores) return { head: verdict(c, reading), detail: null };
+  const round = (value: number) => value.toFixed(Math.abs(value) < 1 ? 3 : 2);
+  const unit = known.inUnit && c.unit ? ` ${c.unit}` : "";
+  const won = scores.won === scores.turns ? `all ${scores.turns}` : `${scores.won || "none"} of the ${scores.turns}`;
+  const turns = scores.turns > 1 ? ` It did better in ${won} turns.` : "";
+  return {
+    head: `${c.compared} predicts ${side} than ${inSentence(c.reference)}.`,
+    detail: `Its ${known.what} is ${round(scores.compared)}${unit}, against ${round(scores.reference)}${unit}.${turns}`,
+  };
+}
+
+/** A difference in words: which way it goes, without a sign to read. */
+export function differenceText(value: number, metric: string): string {
+  const size = Math.abs(value).toFixed(Math.abs(value) < 0.1 ? 3 : 2);
+  return Number(size) === 0 ? "No difference" : `${metricOf(metric).short} ${size} ${value < 0 ? "lower" : "higher"}`;
+}
+
+/** An interval read the same way: a side is named only when it holds both. */
+export function intervalText([low, high]: readonly [number, number]): string {
+  const said = (value: number) => Math.abs(value).toFixed(Math.max(Math.abs(low), Math.abs(high)) < 0.1 ? 3 : 2);
+  if (low < 0 && high > 0) return `${said(low)} lower to ${said(high)} higher`;
+  return high <= 0 ? `${said(high)} to ${said(low)}` : `${said(low)} to ${said(high)}`;
+}
+
 /* ---- titles -------------------------------------------------------------------------------------------------- */
 
 /** Where the backend cuts a design's title, mid-word or not. */
@@ -728,6 +784,12 @@ export function hypothesisTag(
   const question = questionOfDesign(members[at], contents);
   const given = contents?.question?.hypotheses?.findIndex((h) => h.statement === question) ?? -1;
   return `H${(given >= 0 ? given : at) + 1}`;
+}
+
+/** "H1", "H1 and H2", "H1, H2 and H3"; empty when nothing is labelled. */
+export function tagText(tags: readonly (string | null)[]): string {
+  const said = tags.filter((t): t is string => Boolean(t));
+  return said.length < 2 ? (said[0] ?? "") : `${said.slice(0, -1).join(", ")} and ${said.at(-1)}`;
 }
 
 export interface HypothesisGroup<T> {

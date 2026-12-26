@@ -13,6 +13,8 @@ export interface ExecutionMember {
   design_id: string;
   version: number;
   title: string;
+  /** The whole hypothesis; none from a server that does not send it yet. */
+  statement?: string | null;
   member: string;
   kind: string;
   primary: boolean;
@@ -118,7 +120,16 @@ export interface Review {
   stage: string;
   state: string;
   reason: string | null;
-  points: { id: string; on: string; text: string; taken_up_by: { kind: string; ref: string | number }[] }[];
+  points: {
+    id: string;
+    on: string;
+    /** The point in one sentence; none on reviews recorded before it was asked for. */
+    short?: string | null;
+    text: string;
+    /** The point of an earlier review this one says again. */
+    repeats?: string | null;
+    taken_up_by: { kind: string; ref: string | number }[];
+  }[];
   seq: number;
 }
 
@@ -165,7 +176,9 @@ export interface HypothesisAnswer {
   level?: string | null;
   part?: Part | null;
   /** The comparisons the answer was read from. */
-  results?: { key: string; answer: string }[];
+  results?: { key: string; answer: string; estimate?: number | null; low?: number | null; high?: number | null }[];
+  /** The smallest difference the plan tests; null when it only tests which is better. */
+  size_that_matters?: number | string | null;
   reasons?: string[];
   conditions?: string[];
   why_no_result?: string | null;

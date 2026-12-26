@@ -13,7 +13,7 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ResearchReport, Study, StudyLine } from "@/lib/api/services/fetch-research";
 import { stageRunUrl } from "@/lib/projects/project-url";
 
-import { answerMeta, worthOf } from "../../_components/execution/evidence";
+import { answerShown, worthOf } from "../../_components/execution/evidence";
 import { KEPT_DRAFT } from "../../_components/execution/execution-model";
 import { RunStarter } from "../../_components/run-starter";
 import { Chapter, focusRing, Heading, INK, Lines, Shortened, Tag } from "./paper-parts";
@@ -58,7 +58,7 @@ function Summary({ report, line, tests }: Pick<PaperProps, "report" | "line" | "
   // hypotheses that got the same answer are read under it once
   const answers = new Map<string, { label: string; tone: Tone; text: string; worth?: string; said: Said[] }>();
   answer.forEach((a, i) => {
-    const meta = answerMeta(a.answer);
+    const meta = answerShown(a, a.hypothesis);
     const worth = a.answer === "not_answerable" ? undefined : worthOf(a)?.label;
     const key = `${meta.label}|${worth}`;
     const group = answers.get(key) ?? { ...meta, worth, said: [] };

@@ -401,8 +401,7 @@ export function StudioStepPage<K extends string>({
         >
           {step && (
             <StudioStepHeader
-              // a step that does not apply to this run is not counted
-              number={String(steps.slice(0, index + 1).filter((item) => item.status !== "not_applicable").length || 1)}
+              number={String(index + 1)}
               stage={
                 <>
                   {step.stage}

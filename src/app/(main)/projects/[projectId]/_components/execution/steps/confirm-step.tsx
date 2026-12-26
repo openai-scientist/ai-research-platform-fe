@@ -1,6 +1,6 @@
 "use client";
 
-import { Lock, LockOpen } from "lucide-react";
+import { FlaskConical, Lock, LockOpen, PenLine, ShieldCheck, Target, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useMembersQuery } from "@/hooks/use-members-query";
@@ -28,9 +28,11 @@ import { LOG_MS, Reveal, useArrival } from "../live";
 import { scoresOf } from "../scene-model";
 import { Chip, Note, Panel, verdictMeta, when } from "../step-parts";
 import { BeforeOpening } from "./before-opening";
+import { LeakChecks } from "./leak-checks";
 import { RunRows } from "./run-rows";
 import type { StepProps } from "./step-props";
-import { UnseenLines } from "./test-scene";
+import { TurnTable } from "./turn-table";
+import { Zone } from "./zone";
 
 /** Opening the rows kept aside: what it means before, what it found after. */
 export function ConfirmStep({
@@ -80,161 +82,218 @@ export function ConfirmStep({
   });
 
   return (
-    <div className="@container flex min-w-0 flex-col gap-4">
+    <div className="@container flex min-w-0 flex-col gap-9 pt-2">
       {!seal ? (
-        <Panel
-          title={`Open the ${rows} rows kept aside`}
-          note="One-time unsealing of held-out confirmation data."
-          aside={
-            <Chip tone="amber">
-              <Lock className="size-3" aria-hidden />
-              {kept.openedBefore ? "Opened before" : `Sealed · ${rows.toLocaleString("en-US")} rows`}
-            </Chip>
-          }
-        >
-          {testing.map(({ member, design, scores }) => (
-            <HypothesisGroup
-              key={member.design_id}
-              tag={hypothesisTag(member.design_id, state.family?.members ?? [], contents)}
-              title={design.question}
+        <>
+          <Zone
+            icon={FlaskConical}
+            tone="sky"
+            title="The last test"
+            note="The locked models, scored once on rows they have not met."
+          >
+            <Panel
+              title={`The ${rows} rows kept aside`}
+              aside={
+                <Chip tone="amber">
+                  <Lock className="size-3" aria-hidden />
+                  {kept.openedBefore ? "Opened before" : "Still closed"}
+                </Chip>
+              }
             >
-              <UnseenLines design={design} development={scores} sealed={new Map()} kept={rows} locked />
-            </HypothesisGroup>
-          ))}
-          <p className="text-foreground/90 text-sm leading-relaxed">
-            {kept.openedBefore
-              ? `These ${rows} rows were opened before. The locked models are run on them, which is not new confirmation. Opening them here is recorded with your reason.`
-              : `Nobody has looked at these ${rows} rows. Opening them tests the locked models on them, once: after that they never count as unseen again.`}
-          </p>
+              {testing.map(({ member, design, scores }) => (
+                <HypothesisGroup
+                  key={member.design_id}
+                  tag={hypothesisTag(member.design_id, state.family?.members ?? [], contents)}
+                  title={design.question}
+                >
+                  {contents && (
+                    <TurnTable
+                      design={design}
+                      development={Math.max(0, contents.data.rows - rows)}
+                      kept={kept}
+                      scores={scores}
+                      focus="last"
+                      lastNote="Not opened yet"
+                    />
+                  )}
+                </HypothesisGroup>
+              ))}
+              <p className="text-foreground/90 text-sm leading-relaxed">
+                {kept.openedBefore
+                  ? `These ${rows} rows were opened before. The locked models are run on them, which is not new confirmation. Opening them here is recorded with your reason.`
+                  : `Nobody has looked at these ${rows} rows. Opening them tests the locked models on them, once: after that they never count as unseen again.`}
+              </p>
+            </Panel>
+          </Zone>
 
-          <BeforeOpening state={state} contents={contents} />
-          {warnings.map((text) => (
-            <Note key={text} tone="warn">
-              {text}
-            </Note>
-          ))}
+          <Zone
+            icon={TriangleAlert}
+            tone="amber"
+            title="Before you open them"
+            note="What may make this last test hard to read."
+          >
+            <BeforeOpening state={state} contents={contents} />
+            {warnings.map((text) => (
+              <Note key={text} tone="warn">
+                {text}
+              </Note>
+            ))}
+          </Zone>
 
-          {stopped && (
-            <Note>
-              You concluded with these rows closed, so the result is a lead, not confirmed. Your conclusion is in Read
-              the results.
-            </Note>
-          )}
-          {!developmentDone(state) && (
-            <Note>This opens when every development run is done and its code check has passed.</Note>
-          )}
-          {developmentDone(state) && canWrite && (
-            <div className="flex flex-wrap justify-end gap-2">
-              {next && mayStopEarly(state) && (
-                <Button size="sm" variant="ghost" onClick={() => onReview(initialKey(next.member))}>
-                  Conclude without opening them
-                </Button>
+          <Zone
+            icon={PenLine}
+            tone="violet"
+            title="The decision"
+            note="Open the rows and say why, or conclude without them."
+          >
+            <Panel>
+              {stopped && (
+                <Note>
+                  You concluded with these rows closed, so the result is a lead, not confirmed. Your conclusion is in
+                  Read the results.
+                </Note>
               )}
-              <Button size="sm" variant="outline" onClick={() => onReview(SEAL_KEY)}>
-                {stopped ? "Open the rows after all" : "Review decision"}
-              </Button>
-            </div>
-          )}
-          {developmentDone(state) && !canWrite && <Note>Waiting for a researcher to open them.</Note>}
-        </Panel>
+              {!developmentDone(state) && (
+                <Note>This opens when every development run is done and its code check has passed.</Note>
+              )}
+              {developmentDone(state) && canWrite && (
+                <div className="flex flex-wrap justify-end gap-2">
+                  {next && mayStopEarly(state) && (
+                    <Button size="sm" variant="ghost" onClick={() => onReview(initialKey(next.member))}>
+                      Conclude without opening them
+                    </Button>
+                  )}
+                  <Button size="sm" variant="outline" onClick={() => onReview(SEAL_KEY)}>
+                    {stopped ? "Open the rows after all" : "Review decision"}
+                  </Button>
+                </div>
+              )}
+              {developmentDone(state) && !canWrite && <Note>Waiting for a researcher to open them.</Note>}
+            </Panel>
+          </Zone>
+        </>
       ) : (
         <>
-          <Panel
-            title={
-              <span className="inline-flex items-center gap-2">
-                <LockOpen className="size-4 text-teal-700 dark:text-teal-400" aria-hidden />
-                <span>The {rows} rows kept aside were opened</span>
-              </span>
-            }
-            aside={
-              <Chip tone={seal.opened_before ? "amber" : "emerald"}>
-                {seal.opened_before ? "Opened before" : "Confirmed seal"}
-              </Chip>
+          <Zone icon={LockOpen} tone="amber" title="Opening the rows" note="Done once, with a reason on record.">
+            <Panel
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <LockOpen className="size-4 text-teal-700 dark:text-teal-400" aria-hidden />
+                  <span>The {rows} rows kept aside were opened</span>
+                </span>
+              }
+              aside={
+                <Chip tone={seal.opened_before ? "amber" : "emerald"}>
+                  {seal.opened_before ? "Opened before" : "Confirmed seal"}
+                </Chip>
+              }
+            >
+              {seal.opened_before && (
+                <Note tone="warn">
+                  These rows had been opened before, so this result does not count as new confirmation.
+                </Note>
+              )}
+              <p className="text-foreground/90 text-sm leading-relaxed">
+                “{seal.reason}”
+                <span className="block text-muted-foreground text-xs">
+                  {person ? `${person.display_name || person.email} · ` : ""}
+                  {when(seal.at)}
+                </span>
+              </p>
+            </Panel>
+          </Zone>
+
+          <Zone
+            icon={FlaskConical}
+            tone="sky"
+            title="The last test"
+            note="The locked models, scored on the rows kept aside."
+          >
+            <RunRows {...props} part="sealed" arrival={arrival} />
+          </Zone>
+
+          <Zone
+            icon={Target}
+            tone="teal"
+            title="What it found"
+            note={
+              seal.opened_before
+                ? "Not new confirmation: these rows had been opened before."
+                : "These test the comparisons locked in the plan."
             }
           >
-            {seal.opened_before && (
-              <Note tone="warn">
-                These rows had been opened before, so this result does not count as new confirmation.
-              </Note>
-            )}
-            <p className="text-foreground/90 text-sm leading-relaxed">
-              “{seal.reason}”
-              <span className="block text-muted-foreground text-xs">
-                {person ? `${person.display_name || person.email} · ` : ""}
-                {when(seal.at)}
-              </span>
-            </p>
-          </Panel>
-
-          <RunRows {...props} part="sealed" arrival={arrival} />
-
-          {confirmed.length > 0 && (
-            <Reveal play={arrival.play} after={LOG_MS}>
-              <Panel
-                title="Results on the rows kept aside"
-                note={
-                  seal.opened_before
-                    ? "Not new confirmation: see above."
-                    : "These test the comparisons locked in the plan."
-                }
-                aside={
-                  <Chip tone={seal.opened_before ? "amber" : "emerald"}>
-                    {seal.opened_before ? "Not new confirmation" : "Confirmed test"}
-                  </Chip>
-                }
-              >
-                <div className="flex flex-col gap-5">
-                  {byHypothesis(confirmed, (c) => c.id.split("/")[0], state.family?.members ?? [], contents).map(
-                    (group) => (
-                      <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
-                        <div className="flex flex-col gap-4">
-                          {group.items.map((c) => {
-                            const reading = c.confirmation;
-                            const d = reading?.decision;
-                            const meta = verdictMeta(d?.conclusion);
-                            return (
-                              reading && (
-                                <div key={c.id} className="flex flex-col gap-2.5">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <Chip tone={meta.tone}>{meta.label}</Chip>
-                                    <p className="font-medium text-foreground text-sm leading-snug">
-                                      {verdict(c, reading)}
-                                    </p>
-                                  </div>
-                                  {d && d.estimate !== null && (
-                                    <>
-                                      <IntervalPlot
-                                        rows={[
-                                          {
-                                            label: `${c.compared} against ${inSentence(c.reference)}`,
-                                            estimate: d.estimate,
-                                            low: d.interval?.[0] ?? null,
-                                            high: d.interval?.[1] ?? null,
-                                            tone: meta.plotTone,
-                                          },
-                                        ]}
-                                        margin={c.margin}
-                                        edge={edges.get(c.metric)}
-                                        unit={metricOf(c.metric).short}
-                                        higherIsBetter={c.higherIsBetter}
-                                      />
-                                      <p className="text-muted-foreground text-xs">
-                                        Dot: the difference. Bar: its {intervalName(d.alpha)}.
+            {confirmed.length > 0 && (
+              <Reveal play={arrival.play} after={LOG_MS}>
+                <Panel
+                  title="Results on the rows kept aside"
+                  aside={
+                    <Chip tone={seal.opened_before ? "amber" : "emerald"}>
+                      {seal.opened_before ? "Not new confirmation" : "Confirmed test"}
+                    </Chip>
+                  }
+                >
+                  <div className="flex flex-col gap-5">
+                    {byHypothesis(confirmed, (c) => c.id.split("/")[0], state.family?.members ?? [], contents).map(
+                      (group) => (
+                        <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
+                          <div className="flex flex-col gap-4">
+                            {group.items.map((c) => {
+                              const reading = c.confirmation;
+                              const d = reading?.decision;
+                              const meta = verdictMeta(d?.conclusion);
+                              return (
+                                reading && (
+                                  <div key={c.id} className="flex flex-col gap-2.5">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <Chip tone={meta.tone}>{meta.label}</Chip>
+                                      <p className="font-medium text-foreground text-sm leading-snug">
+                                        {verdict(c, reading)}
                                       </p>
-                                    </>
-                                  )}
-                                </div>
-                              )
-                            );
-                          })}
-                        </div>
-                      </HypothesisGroup>
-                    ),
-                  )}
-                </div>
-              </Panel>
-            </Reveal>
-          )}
+                                    </div>
+                                    {d && d.estimate !== null && (
+                                      <>
+                                        <IntervalPlot
+                                          rows={[
+                                            {
+                                              label: `${c.compared} against ${inSentence(c.reference)}`,
+                                              estimate: d.estimate,
+                                              low: d.interval?.[0] ?? null,
+                                              high: d.interval?.[1] ?? null,
+                                              tone: meta.plotTone,
+                                            },
+                                          ]}
+                                          margin={c.margin}
+                                          edge={edges.get(c.metric)}
+                                          unit={metricOf(c.metric).short}
+                                          higherIsBetter={c.higherIsBetter}
+                                        />
+                                        <p className="text-muted-foreground text-xs">
+                                          Dot: the difference. Bar: its {intervalName(d.alpha)}.
+                                        </p>
+                                      </>
+                                    )}
+                                  </div>
+                                )
+                              );
+                            })}
+                          </div>
+                        </HypothesisGroup>
+                      ),
+                    )}
+                  </div>
+                </Panel>
+              </Reveal>
+            )}
+          </Zone>
+
+          <Zone
+            icon={ShieldCheck}
+            tone="violet"
+            title="Is the test fair?"
+            note="Checked by the platform, not by an AI: no answer may leak into the models."
+          >
+            <LeakChecks state={state} contents={contents} part="sealed" />
+          </Zone>
         </>
       )}
     </div>

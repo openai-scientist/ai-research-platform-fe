@@ -5,6 +5,7 @@ import type {
   ExecutionPhases,
   ExecutionRun,
   ExecutionState,
+  Reading,
 } from "@/lib/api/services/fetch-execution";
 import { fullState } from "@/lib/api/services/fetch-execution";
 import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
@@ -15,9 +16,12 @@ import {
   type Comparison,
   comparisons,
   configName,
+  differenceText,
   executionSteps,
+  finding,
   hypothesisTag,
   intervalName,
+  intervalText,
   itemText,
   keptAside,
   keptAsideText,
@@ -424,5 +428,65 @@ describe("the reviewer at work", () => {
     expect(reviewerReading(records("turn.started"), at + 60_000)).toBe(true);
     expect(reviewerReading(records("turn.started", "turn.finished"), at + 60_000)).toBe(false);
     expect(reviewerReading(records("turn.started"), at + 3_600_000)).toBe(false);
+  });
+});
+
+describe("a difference in words", () => {
+  it("names the side instead of a sign", () => {
+    expect(differenceText(-2.884, "rmse")).toBe("RMSE 2.88 lower");
+    expect(differenceText(0.05, "auc")).toMatch(/0\.050 higher$/);
+    expect(differenceText(0, "rmse")).toBe("No difference");
+    expect(intervalText([-4.28, -1.48])).toBe("1.48 to 4.28");
+    expect(intervalText([1.48, 4.28])).toBe("1.48 to 4.28");
+    expect(intervalText([-2.1, 1.1])).toBe("2.10 lower to 1.10 higher");
+  });
+
+  it("sets the two scores side by side, with the turns the first one won", () => {
+    const arm = (config: string, value: number, by_fold: number[]) => ({
+      config,
+      name: config,
+      metric: "rmse",
+      value,
+      by_fold,
+    });
+    const reading = {
+      design: "d",
+      part: "development",
+      decision: { conclusion: "better_size_unclear" },
+    } as unknown as Reading;
+    const c = {
+      id: "d/C3-C2",
+      compared: "With hours",
+      reference: "Attendance only",
+      metric: "rmse",
+      unit: null,
+      higherIsBetter: false,
+    } as unknown as Comparison;
+    const runs = [
+      { design: "d", part: "development", result: { arms: [arm("C2", 8.187, [8, 8.4]), arm("C3", 5.302, [5, 9])] } },
+    ] as unknown as ExecutionState["runs"];
+    expect(finding(c, reading, { runs })).toEqual({
+      head: expect.stringMatching(/^With hours predicts better than .*ttendance only\.$/),
+      detail: "Its typical error is 5.30, against 8.19. It did better in 1 of the 2 turns.",
+    });
+    expect(finding(c, reading, { runs: [] }).detail).toBeNull();
+  });
+
+  it("opens with the answer when the data settle nothing", () => {
+    const reading = {
+      design: "d",
+      part: "development",
+      decision: { conclusion: "inconclusive", estimate: 1.75 },
+    } as unknown as Reading;
+    const c = {
+      id: "d/C2-C1",
+      compared: "Random forest",
+      reference: "Linear regression",
+      metric: "mae",
+      unit: null,
+    } as unknown as Comparison;
+    const { head, detail } = finding(c, reading, { runs: [] });
+    expect(head).toBe("No clear answer.");
+    expect(detail).toMatch(/^The data cannot tell whether random forest/);
   });
 });

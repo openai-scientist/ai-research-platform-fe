@@ -1,13 +1,11 @@
 "use client";
 
-import { createContext, type ReactNode, useContext, useState } from "react";
+import type { ReactNode } from "react";
 
 import { cn } from "cn";
-import { ChevronDown } from "lucide-react";
 import { CartesianGrid, ErrorBar, ReferenceLine, Scatter, ScatterChart, XAxis, YAxis } from "recharts";
 
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ExecutionDesign, ExecutionFigure, Part } from "@/lib/api/services/fetch-execution";
@@ -26,85 +24,20 @@ import {
   otherAnalyses,
 } from "./figures-model";
 import { IntervalPlot } from "./interval-plot";
-import { Panel } from "./step-parts";
-
-/** Inside a page that already gives the title and the numbers, a figure is only its drawing. */
-const Bare = createContext(false);
-export const BareFigures = ({ children }: { children: ReactNode }) => <Bare value>{children}</Bare>;
 
 export interface FigureProps {
   figure: ExecutionFigure;
   design: ExecutionDesign | undefined;
 }
 
-function Numbers({ figure, design, open: initial = false }: FigureProps & { open?: boolean }) {
-  const [open, setOpen] = useState(initial);
-  const table = numbersTable(figure, design);
+/** A figure under the title its page gives it: what it shows above it, how to read it under it. */
+export function FigurePanel({ reading, how, children }: { reading?: string; how: ReactNode; children: ReactNode }) {
   return (
-    <Collapsible open={open} onOpenChange={setOpen}>
-      <CollapsibleTrigger asChild>
-        <button
-          type="button"
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground text-xs outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {open ? "Hide the numbers" : "Show the numbers"}
-          <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} aria-hidden />
-        </button>
-      </CollapsibleTrigger>
-      <CollapsibleContent className="mt-2.5 max-h-72 overflow-auto rounded-lg border border-border/70">
-        <Table className="text-xs">
-          <TableHeader>
-            <TableRow>
-              {table.columns.map((c, i) => (
-                <TableHead key={c} className={cn("h-8 whitespace-nowrap", table.numeric[i] && "text-right")}>
-                  {c}
-                </TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {table.rows.map((row, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: rows of a frozen result, never reordered
-              <TableRow key={i}>
-                {row.map((cell, j) => (
-                  <TableCell
-                    key={table.columns[j]}
-                    className={cn("whitespace-nowrap py-1.5", table.numeric[j] && "text-right tabular-nums")}
-                  >
-                    {cell}
-                  </TableCell>
-                ))}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </CollapsibleContent>
-    </Collapsible>
-  );
-}
-
-/** A figure with what it shows above it, how to read it under it, and its numbers on demand. */
-export function FigurePanel({
-  title,
-  reading,
-  how,
-  children,
-  ...props
-}: FigureProps & { title: string; reading?: string; how: ReactNode; children: ReactNode }) {
-  if (useContext(Bare))
-    return (
-      <div className="@container flex min-w-0 flex-col gap-3.5">
-        {reading && <p className="text-foreground text-sm leading-relaxed">{reading}</p>}
-        {children}
-        <p className="text-muted-foreground text-xs leading-relaxed">{how}</p>
-      </div>
-    );
-  return (
-    <Panel title={title} note={reading}>
+    <div className="@container flex min-w-0 flex-col gap-3.5">
+      {reading && <p className="text-foreground text-sm leading-relaxed">{reading}</p>}
       {children}
       <p className="text-muted-foreground text-xs leading-relaxed">{how}</p>
-      <Numbers {...props} />
-    </Panel>
+    </div>
   );
 }
 
@@ -116,9 +49,6 @@ export function FlowFigure({ figure, design, part }: FigureProps & { part: Part 
   const last = steps[steps.length - 1];
   return (
     <FigurePanel
-      figure={figure}
-      design={design}
-      title="From the data to the analysis"
       reading={`${last.rows.toLocaleString("en-US")} of ${steps[0].rows.toLocaleString("en-US")} rows were analysed here.`}
       how="Each bar is the number of rows still in use after that step."
     >
@@ -156,9 +86,6 @@ export function ConfigsFigure({ figure, design, part }: FigureProps & { part: Pa
   const folds = scores[0].folds ?? 1;
   return (
     <FigurePanel
-      figure={figure}
-      design={design}
-      title="Each configuration"
       reading={configsReading(scores, design)}
       how={
         <>
@@ -234,9 +161,6 @@ export function FoldsFigure({ figure, design }: FigureProps) {
   const end = edge.toFixed(edge < 1 ? 2 : 1);
   return (
     <FigurePanel
-      figure={figure}
-      design={design}
-      title="Is the result steady?"
       reading={rows.length === 1 ? rows[0].reading : undefined}
       how={`Each dot is the difference in ${unit} on one test split of the development rows; the short line is their average. Dots on both sides of zero mean the result depends on which rows are tested.`}
     >
@@ -332,9 +256,6 @@ export function FitFigure({ figure, design, part: only }: FigureProps & { part?:
   const title = (value: string) => ({ value, className: "fill-muted-foreground text-[11px]" });
   return (
     <FigurePanel
-      figure={figure}
-      design={design}
-      title="Predicted against observed"
       reading={`On the ${part === "sealed" ? "rows kept aside" : "development rows"}, for ${design?.estimand.outcome ?? "the outcome"}.`}
       how={`Each dot groups rows with similar predictions. On the dashed line the model is right on average; above it, it predicts too low; below it, too high.${spread ? " The thin line holds the middle 80% of the rows." : ""}`}
     >
@@ -404,7 +325,6 @@ export function FitFigure({ figure, design, part: only }: FigureProps & { part?:
 /** The main result beside the same comparison under every other choice the plan named. */
 export function OtherAnalysesFigure({ figure, design }: FigureProps) {
   const groups = otherAnalyses(figure, design);
-  const bare = useContext(Bare);
   if (!groups.length || !design) return null;
   const margin = marginOf(figure);
   const all = groups.flatMap((g) => g.rows.flatMap((r) => [r.estimate, r.low ?? 0, r.high ?? 0]));
@@ -423,16 +343,45 @@ export function OtherAnalysesFigure({ figure, design }: FigureProps) {
           />
         </div>
       ))}
-      {!bare && <Numbers figure={figure} design={design} />}
     </div>
   );
 }
 
 /** A figure of a kind that is not drawn yet: what it shows, with its numbers. */
 export function NumbersFigure({ figure, design }: FigureProps) {
+  const table = numbersTable(figure, design);
   return (
-    <Panel title={figure.title} note={figure.shows}>
-      <Numbers figure={figure} design={design} open />
-    </Panel>
+    <div className="flex min-w-0 flex-col gap-3.5">
+      <p className="text-foreground text-sm leading-relaxed">{figure.shows}</p>
+      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a long table is scrolled with the keyboard */}
+      <section className="max-h-72 overflow-auto rounded-lg border border-border/70" tabIndex={0} aria-label="Numbers">
+        <Table className="text-xs">
+          <TableHeader>
+            <TableRow>
+              {table.columns.map((c, i) => (
+                <TableHead key={c} className={cn("h-8 whitespace-nowrap", table.numeric[i] && "text-right")}>
+                  {c}
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {table.rows.map((row, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: rows of a frozen result, never reordered
+              <TableRow key={i}>
+                {row.map((cell, j) => (
+                  <TableCell
+                    key={table.columns[j]}
+                    className={cn("whitespace-nowrap py-1.5", table.numeric[j] && "text-right tabular-nums")}
+                  >
+                    {cell}
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </section>
+    </div>
   );
 }

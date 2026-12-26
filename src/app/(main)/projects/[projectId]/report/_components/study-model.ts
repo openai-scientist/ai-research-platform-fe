@@ -3,7 +3,7 @@ import type { Study, StudyLine, StudyRun } from "@/lib/api/services/fetch-resear
 import type { WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import { type ProjectRef, projectUrl, runDigits } from "@/lib/projects/project-url";
 
-import { answerMeta, worthOf } from "../../_components/execution/evidence";
+import { answerShown, worthOf } from "../../_components/execution/evidence";
 import { type Comparison, comparisons, isDraft } from "../../_components/execution/execution-model";
 import type { ChipTone } from "../../_components/execution/step-parts";
 import { STAGE_NAME } from "./report-model";
@@ -114,6 +114,10 @@ export const tagsOf = (state: Pick<ExecutionState, "answers" | "family">): strin
       state.family?.members.find((m) => m.member === answer.member)?.title?.match(/^(H\d+):/)?.[1] ?? `H${i + 1}`,
   );
 
+/** The hypothesis each answer is about. */
+export const statementsOf = (state: Pick<ExecutionState, "answers" | "family">) =>
+  state.answers.map((answer) => state.family?.members.find((m) => m.design_id === answer.design)?.statement);
+
 /** The comparisons the answers were read from. Two hypotheses read from one comparison share it. */
 export function findingsOf(state: ExecutionState, contents: ExecutionContents | undefined): Finding[] {
   const found = new Map<string, Finding>();
@@ -162,15 +166,16 @@ export function conclusionsOf(state: ExecutionState): { text: string; tags: stri
 
 /** What came out, each answer once, and what it is worth when that is the same for all. */
 export function resultOf(
-  answers: readonly Pick<HypothesisAnswer, "answer" | "level">[],
+  answers: readonly Pick<HypothesisAnswer, "answer" | "level" | "results" | "size_that_matters">[],
   names: readonly string[] = answers.map((_, i) => `H${i + 1}`),
+  statements: readonly (string | null | undefined)[] = [],
 ): {
   answers: ResultLine[];
   worth: { label: string; tone: ChipTone } | null;
 } {
   const found = new Map<string, ResultLine>();
   answers.forEach((a, i) => {
-    const { label, tone } = answerMeta(a.answer);
+    const { label, tone } = answerShown(a, statements[i]);
     const entry = found.get(label) ?? { label, tone, tags: [] };
     entry.tags.push(names[i]);
     found.set(label, entry);

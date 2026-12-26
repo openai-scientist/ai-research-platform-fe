@@ -32,7 +32,7 @@ export function BeforeOpening({ state, contents }: Pick<StepProps, "state" | "co
   );
   const warnings = found.map(({ id, tag, same, weak }) => (
     <Note key={id} tone="warn">
-      <strong className="font-semibold">{tag && `${tag}: `}Know this before you open them.</strong>
+      <strong className="font-semibold">{tag && `${tag}: `}What this test may miss.</strong>
       <ul className="mt-1 flex list-disc flex-col gap-1 pl-4">
         {same && <li>{same}</li>}
         {weak.length > 0 && (

@@ -5,11 +5,10 @@ import { type RefObject, useEffect, useMemo, useRef } from "react";
 import Link from "next/link";
 
 import { cn } from "cn";
-import { ArrowRight, Check, ChevronDown, Clock, Info } from "lucide-react";
+import { ArrowRight, Check, Clock, Info } from "lucide-react";
 
 import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import type { StreamState } from "@/hooks/use-workspace-stream";
@@ -416,37 +415,26 @@ export function ExecutionAside({
 
             <Roster records={records} now={now} workingActor={workingActor} />
 
-            {/* Collapsible Run context (matches HSW Workspace context) */}
             {facts.length > 0 && (
-              <Collapsible className="group overflow-hidden rounded-xl border border-border/70 bg-background shadow-2xs">
-                <CollapsibleTrigger asChild>
-                  <button
-                    type="button"
-                    className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left font-medium text-foreground text-xs transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Info className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                      <span className="truncate">Run context</span>
-                    </span>
-                    <ChevronDown
-                      className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180"
-                      aria-hidden
-                    />
-                  </button>
-                </CollapsibleTrigger>
-                <CollapsibleContent className="border-border/60 border-t px-3 py-2">
-                  <dl className="divide-y divide-border/60 text-xs">
-                    {facts.map(([label, value]) => (
-                      <div key={label} className="flex items-center justify-between gap-2 py-1.5">
-                        <dt className="text-muted-foreground capitalize">{label}</dt>
-                        <dd className="truncate font-medium font-mono text-foreground tabular-nums" title={value}>
-                          {value}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                </CollapsibleContent>
-              </Collapsible>
+              <section
+                aria-label="Run context"
+                className="overflow-hidden rounded-xl border border-border/70 bg-background px-3 py-2.5 shadow-2xs"
+              >
+                <h3 className="flex items-center gap-2 font-medium text-foreground text-xs">
+                  <Info className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  Run context
+                </h3>
+                <dl className="mt-1.5 divide-y divide-border/60 text-xs">
+                  {facts.map(([label, value]) => (
+                    <div key={label} className="flex items-center justify-between gap-2 py-1.5">
+                      <dt className="text-muted-foreground capitalize">{label}</dt>
+                      <dd className="truncate font-medium font-mono text-foreground tabular-nums" title={value}>
+                        {value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
             )}
           </div>
         </TabsContent>

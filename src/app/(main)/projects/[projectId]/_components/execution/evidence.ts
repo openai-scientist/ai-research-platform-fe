@@ -7,6 +7,7 @@ import type {
 } from "@/lib/api/services/fetch-execution";
 
 import { itemText } from "./execution-model";
+import { besideSize, deniesSize, type Measured } from "./size-claim";
 import type { ChipTone } from "./step-parts";
 
 /* What a result is worth: the answer to each hypothesis, the papers beside it, and what limits it. */
@@ -23,8 +24,38 @@ const ANSWERS: Record<string, { label: string; tone: ChipTone; text: string }> =
   not_answerable: { label: "No answer", tone: "muted", text: "No result came out for this hypothesis." },
 };
 
-export const answerMeta = (answer: string) =>
-  ANSWERS[answer] ?? { label: "No answer", tone: "muted" as const, text: "No result came out for this hypothesis." };
+export const answerMeta = (answer: string): (typeof ANSWERS)[string] =>
+  ANSWERS[answer] ?? { label: "No answer", tone: "muted", text: "No result came out for this hypothesis." };
+
+const FITS = { label: "Fits so far", tone: "emerald" } as const;
+const AGAINST = { label: "Does not fit so far", tone: "rose" } as const;
+
+/**
+ * The answer as a reader sees it: a lead only fits "so far". A result on the predicted side is set beside the size
+ * the hypothesis names when the plan tested none, so "adds less than one point" does not read as met by a larger gain.
+ */
+export function answerShown(
+  answer: Pick<HypothesisAnswer, "answer" | "level"> & Measured,
+  statement?: string | null,
+): (typeof ANSWERS)[string] {
+  const meta = answerMeta(answer.answer);
+  const lead = answer.level === "exploration";
+  if (answer.answer === "more_unclear_size") {
+    const size = besideSize(answer, statement);
+    if (size === "against")
+      return {
+        ...(lead ? AGAINST : { ...AGAINST, label: "Does not fit" }),
+        text: "The whole interval is on the other side of the size the hypothesis names. The plan did not test that size, so this does not formally reject it.",
+      };
+    if (size === null && deniesSize(statement)) return ANSWERS.inconclusive;
+    if (lead && size !== "open" && answer.size_that_matters == null)
+      return { ...meta, ...FITS, tone: size === "fits" ? "emerald" : "sky" };
+    return meta;
+  }
+  if (lead && answer.answer === "yes") return { ...meta, ...FITS };
+  if (lead && answer.answer === "no") return { ...meta, ...AGAINST };
+  return meta;
+}
 
 export function worthOf(answer: Pick<HypothesisAnswer, "level">): { label: string; tone: ChipTone } | null {
   switch (answer.level) {
@@ -128,6 +159,8 @@ export function limitText(l: Limitation, designs: readonly ExecutionDesign[]): s
     // a rule of an earlier stage, then what was not met: only the second is a limit
     .replace(/^[A-Z][a-z]+: .*\((?:fail|left open): ([\s\S]+)\)$/, "$1")
     .replace(/^[a-z]+(?:_[a-z]+)+(?= on the table)/, (kind) => kind.replaceAll("_", " "))
+    // the number of a rule of the standard
+    .replace(/ \([A-Z]{2}-[A-Z]{2}-\d+\)/g, "")
     .replace(/^literature: /, "")
     .replace(/^1 columns are used on the assumption that they are/, "1 column is used on the assumption that it is")
     .replace(/^1 papers the searches found were/, "1 paper the searches found was")

@@ -3,18 +3,19 @@ import { describe, expect, it } from "vitest";
 import type { ExecutionDesign, SandboxRun } from "@/lib/api/services/fetch-execution";
 
 import {
-  apart,
+  bestAt,
   bestModel,
-  cloud,
   momentOf,
   partsOf,
   questionOf,
   replayed,
-  rowsPerDot,
   sceneModels,
   scoresOf,
   scoresReading,
   strokes,
+  targetText,
+  turnsOf,
+  turnsWon,
 } from "./scene-model";
 
 const design = {
@@ -77,23 +78,29 @@ describe("the picture of a test", () => {
 });
 
 describe("how it is drawn", () => {
-  it("lets a dot stand for as many rows as keeps the cloud small", () => {
-    expect(rowsPerDot(64)).toBe(1);
-    expect(rowsPerDot(480)).toBe(4);
-    expect(rowsPerDot(1_000_000)).toBe(10_000);
-    const dots = cloud(96, 6, 5);
-    expect(new Set(dots.map((d) => d.part)).size).toBe(5);
-    expect(cloud(96, 6, 5)).toEqual(dots);
+  it("draws one row for each turn, and says when it cannot", () => {
+    expect(turnsOf(design)).toMatchObject({ way: "parts", drawn: 3, parts: 3, each: true, cut: false });
+    expect(turnsOf({ ...design, validation: null })).toBeNull();
+    const repeated = { ...design, validation: { scheme: "repeated_kfold", folds: 5, repeats: 10 } };
+    expect(turnsOf(repeated)).toMatchObject({ drawn: 5, repeats: 10, all: 50, each: false });
+    const forward = { ...design, validation: { scheme: "rolling_origin", origins: 4 } };
+    expect(turnsOf(forward)).toMatchObject({ way: "forward", drawn: 4, parts: 5, each: true });
+    const many = { ...design, validation: { scheme: "kfold", folds: 20 } };
+    expect(turnsOf(many)).toMatchObject({ drawn: 5, all: 20, cut: true, each: false });
   });
 
-  it("moves labels apart without leaving the figure", () => {
-    expect(apart([10, 12, 60], 16, 100)).toEqual([10, 26, 60]);
-    expect(apart([95, 98], 16, 100)).toEqual([84, 100]);
+  it("counts the turns the best model won", () => {
+    expect(turnsWon(design, scoresOf(run(32, 22), design))).toBe("“Linear regression” was best in all 3 turns.");
+    const close = scoresOf(run(22.5, 22), design);
+    expect(bestAt(close, 2, false)).toBe("C1");
+    expect(turnsWon(design, close)).toBe("“Linear regression” was best in 2 of the 3 turns.");
+    expect(turnsWon(design, scoresOf(run(32, 32), design))).toBeNull();
   });
 
-  it("ends on the question the plan asks", () => {
+  it("opens on the question the plan asks", () => {
     const one = { ...design, rule: { ...design.rule, smallest_difference: 1 } };
-    expect(questionOf(one, "milliseconds")).toBe("Is the RMSE lower by 1 millisecond or more?");
+    expect(questionOf(one, "milliseconds")).toBe("Is the RMSE lower by more than 1 millisecond?");
+    expect(targetText(one, "milliseconds")).toContain("more than 1 millisecond,");
     expect(questionOf(design, null)).toBe("Which has the lower RMSE?");
   });
 });

@@ -54,7 +54,7 @@ function RoundRow({
       <RoundTwoReasons answer={answer} />
 
       {!approved && canWrite && (
-        <Button size="sm" variant="outline" className="self-start" onClick={() => onReview(roundKey(answer.member))}>
+        <Button size="sm" variant="outline" className="self-end" onClick={() => onReview(roundKey(answer.member))}>
           Review decision
         </Button>
       )}

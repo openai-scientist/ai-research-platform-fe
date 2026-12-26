@@ -4,12 +4,11 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { BookOpen, ChevronDown, Download, RefreshCw } from "lucide-react";
+import { BookOpen, Download, RefreshCw } from "lucide-react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   Select,
   SelectContent,
@@ -26,7 +25,6 @@ import { saveProjectFile } from "../project-file-download";
 import { wholeFigure } from "./curves";
 import { figureOfFile } from "./curves-model";
 import { hypothesisTag, metricOf } from "./execution-model";
-import { BareFigures } from "./figures";
 import { IntervalPlot, type IntervalRow } from "./interval-plot";
 import {
   cellOf,
@@ -170,19 +168,12 @@ function CsvView({
           higherIsBetter={design?.rule.higher_is_better}
         />
       )}
-      {drawing && (
-        <BareFigures>
-          <div className="flex min-w-0 flex-col gap-8">{drawing}</div>
-        </BareFigures>
-      )}
+      {drawing && <div className="flex min-w-0 flex-col gap-8">{drawing}</div>}
       {drawing || (figure && plot.length > 0) ? (
-        <Collapsible className="group flex min-w-0 flex-col gap-4 border-t pt-4">
-          <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1.5 self-start rounded-sm text-muted-foreground text-sm outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-            The numbers behind the figure
-            <ChevronDown className="size-4 transition-transform group-data-[state=open]:rotate-180" aria-hidden />
-          </CollapsibleTrigger>
-          <CollapsibleContent className="flex min-w-0 flex-col gap-4">{numbers}</CollapsibleContent>
-        </Collapsible>
+        <section className="flex min-w-0 flex-col gap-3 border-t pt-4">
+          <h4 className="font-medium text-sm">The numbers behind the figure</h4>
+          {numbers}
+        </section>
       ) : (
         numbers
       )}
@@ -257,18 +248,12 @@ const navItem = (on: boolean) =>
     on ? "bg-foreground text-background" : "hover:bg-muted",
   );
 
-function NavGroup({ label, open, children }: { label: string; open: boolean; children: ReactNode }) {
+function NavGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <Collapsible defaultOpen={open}>
-      <CollapsibleTrigger className="group flex w-full items-center justify-between rounded-md px-2 py-1.5 font-medium text-[13px] outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">
-        {label}
-        <ChevronDown
-          className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]:rotate-180"
-          aria-hidden
-        />
-      </CollapsibleTrigger>
-      <CollapsibleContent className="pb-1">{children}</CollapsibleContent>
-    </Collapsible>
+    <section className="min-w-0 break-inside-avoid pb-2">
+      <h4 className="px-2 py-1.5 font-medium text-[13px]">{label}</h4>
+      {children}
+    </section>
   );
 }
 
@@ -298,6 +283,7 @@ export function PackageReader({
   const [picked, setPicked] = useState<string | null>(null);
   const [active, setActive] = useState("report-1");
   const box = useRef<HTMLElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
   const goTo = useRef<string | null>(null);
   // a section just chosen stays marked while the page moves to it
   const heldUntil = useRef(0);
@@ -351,7 +337,7 @@ export function PackageReader({
   function open(value: string) {
     if (!value.startsWith("report-")) {
       setPicked(value);
-      box.current?.scrollIntoView({ block: "start" });
+      sheet.current?.scrollIntoView({ block: "start" });
       return;
     }
     setActive(value);
@@ -403,7 +389,7 @@ export function PackageReader({
         </div>
       ) : (
         <>
-          <div className="@3xl:hidden border-b p-3">
+          <div className="@xl:hidden border-b p-3">
             <Select value={file ? file.file.path : active} onValueChange={open}>
               <SelectTrigger aria-label="Part of the package" className="w-full">
                 <SelectValue />
@@ -431,9 +417,12 @@ export function PackageReader({
             </Select>
           </div>
           <div className="grid min-w-0 @3xl:grid-cols-[14rem_minmax(0,1fr)]">
-            <nav aria-label="Parts of the package" className="@max-3xl:hidden rounded-bl-xl border-r bg-muted/30 p-2">
-              <div className="sticky top-3 flex max-h-[calc(100dvh-7rem)] flex-col gap-1 overflow-y-auto">
-                <NavGroup label="Report" open>
+            <nav
+              aria-label="Parts of the package"
+              className="@max-xl:hidden @3xl:rounded-bl-xl border-b @3xl:border-r @3xl:border-b-0 bg-muted/30 p-2"
+            >
+              <div className="@3xl:sticky @3xl:top-3 @3xl:flex @3xl:max-h-[calc(100dvh-7rem)] @3xl:flex-col gap-1 @3xl:overflow-y-auto @max-3xl:columns-2">
+                <NavGroup label="Report">
                   <ol className="flex flex-col gap-0.5">
                     {sections.map((s, i) => {
                       const on = onReport && active === s.id;
@@ -457,7 +446,7 @@ export function PackageReader({
                   </ol>
                 </NavGroup>
                 {groups.map((g) => (
-                  <NavGroup key={g.key} label={g.label} open>
+                  <NavGroup key={g.key} label={g.label}>
                     <ul className="flex flex-col gap-0.5">
                       {g.files.map((n) => {
                         const on = file === n;
@@ -490,7 +479,7 @@ export function PackageReader({
                 ))}
               </div>
             </nav>
-            <div className="min-w-0 rounded-b-xl bg-muted/40 @3xl:px-4 px-2 @3xl:py-8 py-4">
+            <div ref={sheet} className="min-w-0 scroll-mt-3 rounded-b-xl bg-muted/40 @3xl:px-4 px-2 @3xl:py-8 py-4">
               {file ? (
                 <article className="mx-auto w-full max-w-[60rem] bg-background @3xl:p-8 px-4 py-6 shadow-sm ring-1 ring-foreground/5">
                   <FilePage key={file.file.path} named={file} packageId={packageId} contents={contents} />

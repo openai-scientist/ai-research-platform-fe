@@ -2,16 +2,14 @@
 
 import { useEffect, useState } from "react";
 
-import { ChevronDown } from "lucide-react";
-
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { ExecutionDesign, Part, SandboxRun } from "@/lib/api/services/fetch-execution";
 
 import type { KeptAside } from "../execution-model";
 import { LOG_MS, useStreamed } from "../live";
-import { type Moment, momentOf, replayed, scoresOf, scoresReading, strokes } from "../scene-model";
+import { type Moment, momentOf, replayed, scoresOf, scoresReading, strokes, turnsOf, turnsWon } from "../scene-model";
 import { RunLog } from "./run-log";
-import { cloudParts, RowCloud, Scene, ScoreLanes, StageLine, UnseenLines, useTurn, WaitingLanes } from "./test-scene";
+import { Scene, StageLine, useTurn } from "./test-scene";
+import { TurnsKey, TurnTable } from "./turn-table";
 
 const clock = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -66,7 +64,8 @@ export function RunScene({
   const working = run?.status === "running";
   const mine = scoresOf(run, design);
   const models = design?.configs.length ?? 0;
-  const cells = part === "sealed" ? models : models * Math.max(1, ...[...mine.values()].map((s) => s.byPart.length));
+  const turns = part === "development" ? turnsOf(design) : null;
+  const cells = models * (turns?.each ? turns.drawn : 1);
   const total = strokes(cells);
   const shown = useStreamed(total, play, LOG_MS);
   const told = { design, part, kept: kept.rows };
@@ -80,53 +79,13 @@ export function RunScene({
   if (moment) now = moment.text;
   else if (done) now = scoresReading(run, design, unseen) || "The run is finished and its results are recorded.";
 
-  const drawn = design && models > 0 && (!done || mine.size > 0);
-  const parts = part === "development" ? cloudParts(design) : 1;
-  const cycling = useTurn(moment?.stage === "train", parts);
-  // a replay lights the part whose scores are landing
+  const drawn = Boolean(design && rows !== undefined && models > 0 && (!done || mine.size > 0));
+  const cycling = useTurn(moment?.stage === "train", turns?.drawn ?? 1);
+  // a replay lights the turn whose scores are landing
   const landing =
-    !working && moment?.stage === "score" && parts > 1 ? Math.floor((moment.cells ?? 0) / models) % parts : null;
+    !working && moment?.stage === "score" && turns?.each ? Math.floor((moment.cells ?? 0) / models) : null;
   const turn = cycling ?? landing;
-  const given = moment?.cells ?? Number.POSITIVE_INFINITY;
-  const cloud = rows !== undefined && (
-    <RowCloud
-      development={Math.max(0, rows - kept.rows)}
-      kept={part === "development" ? { ...kept, opened: false } : kept}
-      parts={parts}
-      turn={turn}
-    />
-  );
-
-  let picture = cloud;
-  if (drawn && part === "sealed" && done)
-    picture = (
-      <UnseenLines
-        design={design}
-        development={scoresOf(first, design)}
-        sealed={mine}
-        kept={kept.rows}
-        locked={false}
-        given={given}
-      />
-    );
-  else if (drawn)
-    picture = (
-      <div className="grid @2xl:grid-cols-[12rem_minmax(0,1fr)] grid-cols-1 items-center gap-x-8 gap-y-5">
-        <div className="flex flex-col gap-1.5">
-          {cloud}
-          {turn !== null && (
-            <p className="text-center text-[11.5px] text-muted-foreground leading-snug">
-              Bright: the part being tested. The rest is what the models learn from.
-            </p>
-          )}
-        </div>
-        {done ? (
-          <ScoreLanes design={design} scores={mine} given={given} />
-        ) : (
-          <WaitingLanes design={design} working={working} />
-        )}
-      </div>
-    );
+  const won = design && done && !moment ? turnsWon(design, part === "sealed" ? scoresOf(first, design) : mine) : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -135,25 +94,36 @@ export function RunScene({
         now={now}
         aside={working && since ? <Elapsed since={since} /> : undefined}
       >
-        {picture}
+        {drawn && design && rows !== undefined && (
+          <>
+            <TurnTable
+              design={design}
+              development={Math.max(0, rows - kept.rows)}
+              kept={kept}
+              scores={part === "sealed" ? scoresOf(first, design) : done ? mine : undefined}
+              last={part === "sealed" && done ? mine : undefined}
+              given={moment?.cells}
+              focus={part === "sealed" ? "last" : "turns"}
+              turn={turn}
+              working={working}
+              lastNote={kept.opened ? "In the Confirm step" : "Not opened yet"}
+            />
+            {part === "development" && (
+              <div className="flex flex-col gap-1">
+                {won && <p className="text-foreground text-xs leading-relaxed">{won}</p>}
+                <TurnsKey design={design} />
+              </div>
+            )}
+          </>
+        )}
         {working && (
           <p className="text-[11.5px] text-muted-foreground leading-relaxed">
             The sandbox gives all the scores at once when it ends, and they land here. You can leave this page.
-            {turn !== null && " The moving dots show how the test works, not how far it is."}
+            {turn !== null && " The moving highlight shows how the test works, not how far it is."}
           </p>
         )}
       </Scene>
-      {run && done && (
-        <Collapsible className="group" defaultOpen={!drawn}>
-          <CollapsibleTrigger className="inline-flex cursor-pointer items-center gap-1.5 rounded-sm px-1 py-1 text-muted-foreground text-xs outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-            Every step of this run, and its checks for leaks
-            <ChevronDown className="size-3.5 transition-transform group-data-[state=open]:rotate-180" aria-hidden />
-          </CollapsibleTrigger>
-          <CollapsibleContent className="pt-1.5">
-            <RunLog run={run} design={design} play={drawn ? 0 : play} />
-          </CollapsibleContent>
-        </Collapsible>
-      )}
+      {run && done && !drawn && <RunLog run={run} design={design} play={play} />}
     </div>
   );
 }

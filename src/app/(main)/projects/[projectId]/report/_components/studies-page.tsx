@@ -29,6 +29,7 @@ import {
   STAGES,
   type Standing,
   standingOf,
+  statementsOf,
   studyUrl,
   tagsOf,
   titleOf,
@@ -71,7 +72,11 @@ function Results({ study, tests }: { study: Study; tests: Map<string, TestRead> 
     <ul className="flex flex-col gap-2">
       {runs.map((run) => {
         const test = tests.get(run.id);
-        const { answers, worth } = resultOf(test?.state?.answers ?? [], test?.state && tagsOf(test.state));
+        const { answers, worth } = resultOf(
+          test?.state?.answers ?? [],
+          test?.state && tagsOf(test.state),
+          test?.state && statementsOf(test.state),
+        );
         return (
           <li key={run.id} className="flex min-w-0 flex-col">
             {test?.pending ? (

@@ -63,9 +63,6 @@ function CurvesFigure({ figure, design, part }: PartProps) {
   const label = (value: string) => ({ value, className: "fill-muted-foreground text-[11px]" });
   return (
     <FigurePanel
-      figure={figure}
-      design={design}
-      title={figure.title}
       reading={whereRead(part)}
       how={`${kind.how}${missing > 0 ? ` ${missing} more configurations are in the numbers.` : ""}`}
     >
@@ -218,9 +215,6 @@ function GroupsFigure({ figure, design, part }: PartProps) {
   const top = Math.max(...binned.flatMap((g) => g.bins.map((b) => b.share ?? 0)), 0.01);
   return (
     <FigurePanel
-      figure={figure}
-      design={design}
-      title={figure.title}
       reading={whereRead(part)}
       how={
         binned.length
@@ -253,9 +247,6 @@ function BalanceFigure({ figure, design, part }: PartProps) {
   const at = (v: number) => `${((v + edge) / (2 * edge)) * 100}%`;
   return (
     <FigurePanel
-      figure={figure}
-      design={design}
-      title={figure.title}
       reading={whereRead(part)}
       how={`Each dot is how far apart the two groups are on one column, in standard deviations. Inside the band (±${line}) they are alike.`}
     >
@@ -294,9 +285,6 @@ function ClustersFigure({ figure, design, part }: PartProps) {
   const most = Math.max(...models.flatMap((m) => m.sizes.map((s) => s.n ?? 0)), 1);
   return (
     <FigurePanel
-      figure={figure}
-      design={design}
-      title={figure.title}
       reading={whereRead(part)}
       how="Each bar is the number of rows in one cluster. How steady the clusters are is in the numbers."
     >

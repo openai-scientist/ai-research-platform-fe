@@ -1,13 +1,12 @@
 "use client";
 
 import { cn } from "cn";
-import { Check, ChevronDown, CircleAlert } from "lucide-react";
+import { Check, CircleAlert } from "lucide-react";
 
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { ExecutionDesign, SandboxRun } from "@/lib/api/services/fetch-execution";
 
 import { Caret, LOG_MS, useStreamed } from "../live";
-import { type LogLine, leakChecks, runLog } from "../plan-words";
+import { type LogLine, runLog } from "../plan-words";
 
 const box = "overflow-hidden rounded-xl border border-border/75 bg-muted/20";
 
@@ -79,7 +78,6 @@ export function RunLog({
     at += lengthOf(line);
     return { line, mine };
   });
-  const checks = leakChecks(run);
   return (
     <div className={box}>
       <ol className="flex flex-col gap-1.5 px-3.5 py-3" aria-label="What this run did" aria-busy={shown < total}>
@@ -87,33 +85,6 @@ export function RunLog({
           <Line key={line.key} line={line} shown={Math.max(0, mine)} />
         ))}
       </ol>
-      {checks.length > 0 && (
-        <Collapsible className="group border-border/60 border-t">
-          <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2 text-left text-muted-foreground text-xs outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
-            The {checks.length} checks for leaks
-            <ChevronDown className="size-3.5 transition-transform group-data-[state=open]:rotate-180" aria-hidden />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <ul className="flex flex-col gap-2.5 px-3.5 pt-1 pb-3.5">
-              {checks.map((c) => (
-                <li key={c.code} className="grid grid-cols-[1rem_minmax(0,1fr)] gap-2 text-xs leading-relaxed">
-                  {c.status === "pass" ? (
-                    <Check className="mt-0.5 size-3.5 text-teal-700 dark:text-teal-400" aria-hidden />
-                  ) : (
-                    <CircleAlert className="mt-0.5 size-3.5 text-amber-600 dark:text-amber-400" aria-hidden />
-                  )}
-                  <span className="min-w-0 [overflow-wrap:anywhere]">
-                    <span className="text-foreground/90">{c.text}</span>
-                    {c.status !== "pass" && c.detail && (
-                      <span className="mt-0.5 block text-amber-900 dark:text-amber-200">To note: {c.detail}</span>
-                    )}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </CollapsibleContent>
-        </Collapsible>
-      )}
     </div>
   );
 }

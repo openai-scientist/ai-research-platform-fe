@@ -110,14 +110,14 @@ describe("what came out", () => {
       { answer: "yes", level: "exploration" },
       { answer: "yes", level: "exploration" },
     ]);
-    expect(same.answers.map((a) => [a.label, a.tags])).toEqual([["Holds", []]]);
+    expect(same.answers.map((a) => [a.label, a.tags])).toEqual([["Fits so far", []]]);
     expect(same.worth?.label).toBe("Lead, not proof");
     const mixed = resultOf([
       { answer: "yes", level: "exploration" },
       { answer: "inconclusive", level: "confirmation" },
     ]);
     expect(mixed.answers.map((a) => [a.label, a.tags])).toEqual([
-      ["Holds", ["H1"]],
+      ["Fits so far", ["H1"]],
       ["Not settled", ["H2"]],
     ]);
     expect(mixed.worth).toBeNull();

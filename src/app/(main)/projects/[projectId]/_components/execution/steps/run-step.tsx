@@ -1,17 +1,29 @@
 "use client";
 
-import type { ExecutionFigure } from "@/lib/api/services/fetch-execution";
+import { ChartScatter, FlaskConical, Rows3, ShieldCheck } from "lucide-react";
 
-import { comparisons, hypothesisTag, memberName, metricOf, partRuns, runState, sharedEdges } from "../execution-model";
+import {
+  comparisons,
+  hypothesisTag,
+  memberName,
+  metricOf,
+  partRuns,
+  runState,
+  sharedEdges,
+  tagText,
+} from "../execution-model";
 import { ConfigsFigure, FlowFigure } from "../figures";
-import { figureOf, flowSteps } from "../figures-model";
-import { Fold, Folds } from "../folds";
+import { configScores, figureOf, flowSteps } from "../figures-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot, type IntervalRow } from "../interval-plot";
 import { LOG_MS, Reveal, useArrival } from "../live";
+import { alike } from "../plan-words";
+import { resultKey } from "../scene-model";
 import { Chip, Panel } from "../step-parts";
+import { LeakChecks } from "./leak-checks";
 import { RunRows } from "./run-rows";
 import type { StepProps } from "./step-props";
+import { Zone } from "./zone";
 
 /** The development runs and what they suggest. */
 export function RunStep(props: StepProps) {
@@ -63,85 +75,104 @@ export function RunStep(props: StepProps) {
     })),
   );
 
-  const drawn = leads.map(({ member, design }) => ({
-    member,
-    design,
-    flow: figureOf(contents, member.design_id, "flow") || undefined,
-    configs: figureOf(contents, member.design_id, "configs") || undefined,
-  }));
-  const firstFlow = drawn.find((d) => d.flow);
-  // the designs of a run usually read the same rows: then they are counted once
-  const flowText = (flow: ExecutionFigure) => JSON.stringify(flowSteps(flow, "development"));
-  const sameFlow = drawn.every((d) => !d.flow || !firstFlow?.flow || flowText(d.flow) === flowText(firstFlow.flow));
+  const plans = leads.map((lead) => {
+    const id = lead.member.design_id;
+    return {
+      ...lead,
+      tag: hypothesisTag(id, members, contents),
+      result: resultKey(devRuns.find(({ member }) => member.design_id === id)?.run, lead.design),
+      flow: figureOf(contents, id, "flow") || undefined,
+      configs: figureOf(contents, id, "configs") || undefined,
+    };
+  });
+  // hypotheses put to the same test have the same scores, and usually the same rows: each is drawn once
+  const scored = alike(plans, ({ result, rows }) => result && `${result}|${JSON.stringify(rows)}`);
+  const flows = alike(
+    plans.filter(({ flow }) => flow && flowSteps(flow, "development").length > 1),
+    ({ flow }) => JSON.stringify(flow && flowSteps(flow, "development")),
+  );
 
   return (
-    <div className="@container flex min-w-0 flex-col gap-4">
-      <RunRows {...props} part="development" arrival={arrival} />
+    <div className="@container flex min-w-0 flex-col gap-9 pt-2">
+      <Zone
+        icon={FlaskConical}
+        tone="sky"
+        title="The test"
+        note="Turn by turn, every model is scored on rows it did not learn from."
+      >
+        <RunRows {...props} part="development" arrival={arrival} />
+      </Zone>
 
-      <Reveal play={arrival.play} after={LOG_MS} className="flex flex-col gap-4">
-        {leads.some((l) => l.rows.length) && (
-          <Panel
-            title="What the development rows suggest"
-            note="A lead, not proof: these rows were also used to build the models."
-            aside={<Chip tone="amber">Lead, not proof</Chip>}
-          >
-            <div className="flex flex-col gap-5">
-              {leads.map(
-                ({ member, design, rows }) =>
-                  rows.length > 0 && (
-                    <HypothesisGroup
-                      key={member.design_id}
-                      tag={hypothesisTag(member.design_id, members, contents)}
-                      title={design?.question ?? memberName(member, members, contents)}
-                    >
-                      <div className="flex flex-col gap-2">
-                        <IntervalPlot
-                          rows={rows}
-                          margin={design?.rule.smallest_difference}
-                          edge={edges.get(design?.metric ?? "")}
-                          unit={design ? metricOf(design.metric).short : "the measure"}
-                          higherIsBetter={design?.rule.higher_is_better}
-                        />
-                        {design && (
-                          <p className="text-muted-foreground text-xs">
-                            <strong className="font-medium text-foreground">{metricOf(design.metric).short}</strong> is{" "}
-                            {metricOf(design.metric).meaning}. A difference above zero means the first model has the
-                            higher value.
-                          </p>
-                        )}
-                      </div>
-                    </HypothesisGroup>
-                  ),
-              )}
-            </div>
-          </Panel>
-        )}
-
-        {drawn.some((d) => d.flow || d.configs) && (
-          <Folds
-            title="The figures of the plan"
-            note="As the locked plan asked for them. They are also in the package."
-          >
-            {sameFlow && firstFlow?.flow && (
-              <Fold title="From the data to the analysis" reading="Which rows were used, and which were left out.">
-                <FlowFigure figure={firstFlow.flow} design={firstFlow.design} part="development" />
-              </Fold>
-            )}
-            {drawn.map(
-              ({ member, design, flow, configs }) =>
-                (configs || (flow && !sameFlow)) && (
-                  <Fold
-                    key={member.design_id}
-                    title={drawn.length > 1 ? memberName(member, members, contents) : "Each configuration"}
-                    reading="The measure of every model, with its spread over the tests."
+      <Reveal play={arrival.play} after={LOG_MS} className="flex flex-col gap-9 empty:hidden">
+        <Zone
+          icon={ChartScatter}
+          tone="teal"
+          title="What the scores suggest"
+          note="A lead, not proof: these rows were also used to build the models."
+        >
+          {scored.map((group) => {
+            const { member, design, rows, configs } = group[0];
+            if (!rows.length && !configs) return null;
+            const tags = tagText(group.map(({ tag }) => tag));
+            return (
+              <HypothesisGroup
+                key={member.design_id}
+                tag={scored.length > 1 ? tags : null}
+                title={design?.question ?? memberName(member, members, contents)}
+              >
+                {configs && design && configScores(configs, design, "development").length > 0 && (
+                  <Panel
+                    title="Every model side by side"
+                    aside={scored.length === 1 && tags && <Chip tone="muted">{tags}</Chip>}
                   >
-                    {flow && !sameFlow && <FlowFigure figure={flow} design={design} part="development" />}
-                    {configs && <ConfigsFigure figure={configs} design={design} part="development" />}
-                  </Fold>
-                ),
-            )}
-          </Folds>
-        )}
+                    <ConfigsFigure figure={configs} design={design} part="development" />
+                  </Panel>
+                )}
+                {rows.length > 0 && (
+                  <Panel title="The difference between them" aside={<Chip tone="amber">Lead, not proof</Chip>}>
+                    <IntervalPlot
+                      rows={rows}
+                      margin={design?.rule.smallest_difference}
+                      edge={edges.get(design?.metric ?? "")}
+                      unit={design ? metricOf(design.metric).short : "the measure"}
+                      higherIsBetter={design?.rule.higher_is_better}
+                    />
+                    <p className="text-muted-foreground text-xs leading-relaxed">
+                      {rows.some((r) => r.low !== null) && "Dot: the difference. Bar: the range it may really be in. "}A
+                      difference above zero means the first model has the higher value.
+                    </p>
+                  </Panel>
+                )}
+              </HypothesisGroup>
+            );
+          })}
+        </Zone>
+
+        <Zone
+          icon={ShieldCheck}
+          tone="violet"
+          title="Is the test fair?"
+          note="Checked by the platform, not by an AI: no answer may leak into the models."
+        >
+          <LeakChecks state={state} contents={contents} part="development" />
+        </Zone>
+
+        <Zone icon={Rows3} tone="muted" title="The rows" note="Which rows were used, and which were left out.">
+          {flows.map((group) => {
+            const { member, design, flow } = group[0];
+            return (
+              flow && (
+                <Panel
+                  key={member.design_id}
+                  title="From the data to the analysis"
+                  aside={flows.length > 1 && <Chip tone="muted">{tagText(group.map(({ tag }) => tag))}</Chip>}
+                >
+                  <FlowFigure figure={flow} design={design} part="development" />
+                </Panel>
+              )
+            );
+          })}
+        </Zone>
       </Reveal>
     </div>
   );

@@ -1,0 +1,81 @@
+"use client";
+
+import type { ReactNode } from "react";
+
+import type { ExecutionFigure } from "@/lib/api/services/fetch-execution";
+
+import { distinct } from "../answers-model";
+import { ResultFigure } from "../curves";
+import { byHypothesis, type Comparison } from "../execution-model";
+import { FitFigure, FoldsFigure, OtherAnalysesFigure } from "../figures";
+import { figureOf, otherAnalyses, undrawnFigures } from "../figures-model";
+import { HypothesisGroup } from "../hypothesis-group";
+import { Panel } from "../step-parts";
+import type { StepProps } from "./step-props";
+
+type Contents = StepProps["contents"];
+
+interface Chart {
+  key: string;
+  title: string;
+  drawing: ReactNode;
+}
+
+/** The charts behind the comparisons of one design: how steady they are, where the models miss, and what else says so. */
+function chartsOf(designId: string, contents: Contents, checked: boolean): Chart[] {
+  const design = contents?.designs.find((d) => d.design === designId);
+  const folds = figureOf(contents, designId, "folds");
+  const fit = figureOf(contents, designId, "residuals");
+  const others = checked ? figureOf(contents, designId, "robustness") : undefined;
+  const more = (figure: ExecutionFigure) => ({
+    key: figure.id,
+    title: figure.title,
+    drawing: <ResultFigure figure={figure} design={design} />,
+  });
+  return [
+    ...(folds
+      ? [{ key: "folds", title: "Is the result steady?", drawing: <FoldsFigure figure={folds} design={design} /> }]
+      : []),
+    ...(fit
+      ? [{ key: "fit", title: "Predicted against observed", drawing: <FitFigure figure={fit} design={design} /> }]
+      : []),
+    ...(others && otherAnalyses(others, design).length
+      ? [
+          {
+            key: "others",
+            title: "Does it hold when one choice of the plan changes?",
+            drawing: <OtherAnalysesFigure figure={others} design={design} />,
+          },
+        ]
+      : []),
+    ...undrawnFigures(contents, designId).map(more),
+  ];
+}
+
+/** Every chart of the result, open. */
+export function ChartsPanel({
+  state,
+  contents,
+  read,
+}: Pick<StepProps, "state" | "contents"> & { read: readonly Comparison[] }) {
+  const designOf = (c: Comparison) => c.id.split("/")[0];
+  // two designs with the very same numbers have the very same charts
+  const drawn = new Set(distinct(read).map(({ c }) => designOf(c)));
+  const checked = new Set((state.reading?.forks ?? []).filter((f) => f.holds !== null).map((f) => f.design));
+  const groups = byHypothesis(read, designOf, state.family?.members ?? [], contents)
+    .map((group) => {
+      const id = designOf(group.items[0]);
+      return { ...group, charts: drawn.has(id) ? chartsOf(id, contents, checked.has(id)) : [] };
+    })
+    .filter((group) => group.charts.length);
+  if (!groups.length) return null;
+  return groups.map((group) => (
+    <HypothesisGroup key={group.tag ?? "all"} tag={groups.length > 1 ? group.tag : null} title={group.title}>
+      {group.charts.map(({ key, title, drawing }) => (
+        <Panel key={key} title={title} bodyClassName="@container">
+          {drawing}
+        </Panel>
+      ))}
+    </HypothesisGroup>
+  ));
+}

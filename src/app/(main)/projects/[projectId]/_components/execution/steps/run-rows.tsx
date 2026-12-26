@@ -27,6 +27,7 @@ import {
   runState,
 } from "../execution-model";
 import { useArrival } from "../live";
+import { resultKey } from "../scene-model";
 import { Chip, Note, Panel, when } from "../step-parts";
 import { RunScene } from "./run-scene";
 import type { StepProps } from "./step-props";
@@ -56,6 +57,7 @@ function RunRow({
   kept,
   rows,
   first,
+  same,
 }: {
   member: ExecutionMember;
   run: SandboxRun | undefined;
@@ -68,6 +70,8 @@ function RunRow({
   kept: KeptAside;
   rows: number | undefined;
   first: SandboxRun | undefined;
+  /** The hypothesis above whose run is this one again, to the last score. */
+  same: string | null;
 }) {
   const now = runState(run);
   const [tone, label] = STATE[now];
@@ -108,7 +112,12 @@ function RunRow({
           {label}
         </Chip>
       </div>
-      {(now === "running" || now === "done" || now === "waiting") && (
+      {same && (
+        <p className="text-foreground/90 text-sm leading-relaxed">
+          The same test as {same}, with the same scores: read them above.
+        </p>
+      )}
+      {!same && (now === "running" || now === "done" || now === "waiting") && (
         <RunScene
           run={run}
           design={design}
@@ -153,6 +162,8 @@ export function RunRows({
   const runs = partRuns(state, part);
   const members = state.family?.members ?? [];
   const kept = keptAside(state);
+  const designOf = (id: string) => contents?.designs.find((d) => d.design === id);
+  const keys = runs.map(({ member, run }) => resultKey(run, designOf(member.design_id)));
   const doneCount = runs.filter(({ run }) => runState(run) === "done").length;
 
   return (
@@ -194,18 +205,23 @@ export function RunRows({
     >
       {canWrite && needsRetry(state, part) && <RunAnswerNotice className="px-4 pt-3" />}
       <ul className="divide-y divide-border/70">
-        {runs.map(({ member, run }) => (
+        {runs.map(({ member, run }, i) => (
           <RunRow
             key={member.design_id}
             member={member}
             run={run}
-            design={contents?.designs.find((d) => d.design === member.design_id)}
+            design={designOf(member.design_id)}
             tag={hypothesisTag(member.design_id, members, contents)}
             name={memberName(member, members, contents)}
             since={startOf(records, run)}
+            same={
+              keys[i] && keys.indexOf(keys[i]) < i
+                ? hypothesisTag(runs[keys.indexOf(keys[i])].member.design_id, members, contents)
+                : null
+            }
             replays={arrival.replays}
             part={part}
-            kept={kept}
+            kept={{ ...kept, planned: Boolean(state.family?.confirms.includes(member.design_id)) }}
             rows={contents?.data.rows}
             first={
               part === "sealed"

@@ -1,6 +1,7 @@
 import type { ExecutionContents, ExecutionDesign, Part, SandboxRun } from "@/lib/api/services/fetch-execution";
 
 import { amount, configName, metricOf, unitWord } from "./execution-model";
+import { testKey } from "./plan-words";
 
 /* What the picture of a test shows: its rows, its models, and what the sandbox has got to. */
 
@@ -62,6 +63,12 @@ export function scoresOf(run: SandboxRun | undefined, design: ExecutionDesign | 
   );
 }
 
+/** Two finished runs with the same key ran the same test and got the same scores. */
+export function resultKey(run: SandboxRun | undefined, design: ExecutionDesign | undefined): string | undefined {
+  const scores = scoresOf(run, design);
+  return run?.status === "done" && scores.size ? JSON.stringify([testKey(design), [...scores]]) : undefined;
+}
+
 /** The unit of a score, for the measures that are in the outcome's own. */
 export function scoreUnit(design: ExecutionDesign | undefined, contents: ExecutionContents | undefined): string | null {
   if (!design || !["rmse", "mae"].includes(design.metric)) return null;
@@ -69,59 +76,86 @@ export function scoreUnit(design: ExecutionDesign | undefined, contents: Executi
   return unitWord(contents?.data?.dictionary?.find((entry) => entry.column === outcome)?.unit);
 }
 
-/** The one question the numbers answer, short enough for the end of a path. */
+/** The one question the numbers answer. */
 export function questionOf(design: ExecutionDesign, unit: string | null): string {
   const metric = metricOf(design.metric).short;
   const word = design.rule.higher_is_better ? "higher" : "lower";
   const margin = design.rule.smallest_difference;
-  return margin ? `Is the ${metric} ${word} by ${amount(margin, unit)} or more?` : `Which has the ${word} ${metric}?`;
+  return margin ? `Is the ${metric} ${word} by more than ${amount(margin, unit)}?` : `Which has the ${word} ${metric}?`;
 }
 
-/* ---- the rows as dots ------------------------------------------------------------------------------------------- */
+/* ---- the turns of the test ---------------------------------------------------------------------------------------- */
 
-const PER_DOT = [1, 2, 3, 4, 5, 10, 20, 25, 50, 100, 200, 500];
-const MOST_DOTS = 130;
+/** More turns than this are not drawn one by one. */
+const MOST_TURNS = 10;
+const FEW_TURNS = 5;
 
-/** How many rows one dot stands for, so that a cloud stays a cloud. */
-export function rowsPerDot(rows: number): number {
-  const known = PER_DOT.find((n) => rows / n <= MOST_DOTS);
-  if (known) return known;
-  const power = 10 ** Math.floor(Math.log10(rows / MOST_DOTS));
-  return ([1, 2, 5, 10].find((m) => rows / (m * power) <= MOST_DOTS) ?? 10) * power;
+export interface Turns {
+  /** `parts`: every part of the rows is the test once. `forward`: the test is always what comes next in time. */
+  way: "parts" | "forward";
+  /** The turns drawn, and the parts the rows are drawn in. */
+  drawn: number;
+  parts: number;
+  /** How many times the whole is done, the rows cut differently each time. */
+  repeats: number;
+  all: number;
+  /** Fewer turns are drawn than the plan has. */
+  cut: boolean;
+  /** Each turn drawn is one turn of the plan, so its scores can stand beside it. */
+  each: boolean;
 }
 
-export interface Dot {
-  x: number;
-  y: number;
-  /** The part of the rows it belongs to: scattered, as the real parts are. */
-  part: number;
+/** The turns in which the plan tests the models on the development rows; null when it names no split. */
+export function turnsOf(design: ExecutionDesign | undefined): Turns | null {
+  const all = partsOf(design);
+  if (all < 2) return null;
+  const forward = Boolean(design?.validation?.scheme.startsWith("rolling_origin"));
+  const repeats = forward ? 1 : Math.max(1, design?.validation?.repeats ?? 1);
+  const planned = all / repeats;
+  if (planned < 2) return null;
+  const cut = planned > MOST_TURNS;
+  const drawn = cut ? FEW_TURNS : planned;
+  return {
+    way: forward ? "forward" : "parts",
+    drawn,
+    parts: forward ? drawn + 1 : drawn,
+    repeats,
+    all,
+    cut,
+    each: !cut && repeats === 1,
+  };
 }
 
-/** Dots packed in a round cloud about (0, 0); the same count always gives the same cloud. */
-export function cloud(count: number, spacing: number, parts = 1): Dot[] {
-  return Array.from({ length: count }, (_, i) => {
-    const angle = i * 2.39996;
-    const away = spacing * Math.sqrt(i + 0.5);
-    return {
-      x: Number((Math.cos(angle) * away).toFixed(2)),
-      y: Number((Math.sin(angle) * away).toFixed(2)),
-      part: ((i * 7919 + 104729) % 1009) % parts,
-    };
-  });
+/** The model that did best in one turn, when one stands alone. */
+export function bestAt(scores: Map<string, Score> | undefined, turn: number, higher: boolean): string | null {
+  const values = [...(scores ?? [])].flatMap(([id, s]) =>
+    s.byPart[turn] === undefined ? [] : [{ id, value: s.byPart[turn] }],
+  );
+  if (values.length < 2) return null;
+  const top = (higher ? Math.max : Math.min)(...values.map((v) => v.value));
+  const first = values.filter((v) => v.value === top);
+  return first.length === 1 ? first[0].id : null;
 }
 
-/** Places for labels that would sit on each other: moved apart, in order, within the figure. */
-export function apart(places: readonly number[], gap: number, most: number): number[] {
-  const order = places.map((_, i) => i).sort((a, b) => places[a] - places[b]);
-  const out = [...places];
-  order.forEach((at, i) => {
-    if (i) out[at] = Math.max(out[at], out[order[i - 1]] + gap);
-  });
-  for (let i = order.length - 1; i >= 0; i -= 1) {
-    const ceiling = i === order.length - 1 ? most : out[order[i + 1]] - gap;
-    out[order[i]] = Math.min(out[order[i]], ceiling);
-  }
-  return out;
+/** In how many turns the model with the best score was also the best of the turn. */
+export function turnsWon(design: ExecutionDesign, scores: Map<string, Score>): string | null {
+  const higher = design.rule.higher_is_better;
+  const best = bestModel(scores, higher);
+  const rounds = Math.min(...[...scores.values()].map((s) => s.byPart.length));
+  if (!best || scores.size < 2 || rounds < 2) return null;
+  const name = sceneModels(design).find((m) => m.id === best)?.name ?? best;
+  const won = Array.from({ length: rounds }, (_, t) => bestAt(scores, t, higher)).filter((id) => id === best).length;
+  return won === rounds
+    ? `“${name}” was best in all ${rounds} turns.`
+    : `“${name}” was best in ${won} of the ${rounds} turns.`;
+}
+
+/** What a difference has to reach to count, as the plan fixed it. */
+export function targetText(design: ExecutionDesign, unit: string | null): string {
+  const margin = design.rule.smallest_difference;
+  return margin
+    ? `Fixed before any result: a difference counts only when it is more than ${amount(margin, unit)}, with the uncertainty included.`
+    : "The plan names no smallest difference that matters.";
 }
 
 const bestOf = (scores: Map<string, Score>, higher: boolean) =>
