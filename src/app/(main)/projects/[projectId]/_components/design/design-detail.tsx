@@ -54,9 +54,10 @@ import { selectAuth } from "@/lib/redux/slices/auth-slice";
 import { ApiError } from "@/types/api";
 
 import { DataStudioSkeleton } from "../../workspaces/_components/data-studio/data-studio";
+import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
 import { DecisionGateFrame } from "../../workspaces/_components/decision-gate-frame";
 import { StudioAside, StudioLayout, StudioStepHeader } from "../../workspaces/_components/studio-layout";
-import { allRead, handedRecords } from "../execution/hand-on-model";
+import { allRead, handedRecords, requestOf } from "../execution/hand-on-model";
 import { HAND_ON_ID, HandOnPanel, useRunOutputs } from "../execution/hand-on-panel";
 import { PulseDot } from "../run-studio/run-bits";
 import type { WorkspaceProps } from "../workspace-ui";
@@ -91,6 +92,7 @@ import {
   criticState,
   decisionWaits,
   designSteps,
+  handOnNow,
   handOnState,
   stepTurn,
   type Turn,
@@ -557,11 +559,17 @@ function DesignWorkspace({
   const ended = Boolean(run) && run?.status !== "running" && design.status === "committed";
   const outputs = useRunOutputs(projectId, workspaceId, run?.id ?? "", ended);
   const handed = handedRecords(stream.records);
-  const handOn = handOnState(
-    { id: design.id, status: design.status, version: latest?.version },
-    run && run.status === "running",
-    handed,
-    outputs.isSuccess && allRead(outputs.data.data, handed),
+  const links = useProjectLinks(projectId).data?.data;
+  const own = handed.find((h) => h.members.some((m) => m.designId === design.id && m.version === latest?.version));
+  const handOn = handOnNow(
+    handOnState(
+      { id: design.id, status: design.status, version: latest?.version },
+      run && run.status === "running",
+      handed,
+      outputs.isSuccess && allRead(outputs.data.data, handed),
+    ),
+    design.family,
+    links && own && requestOf(own, links),
   );
   const viewer: Viewer = {
     canEdit: editable,
@@ -572,7 +580,7 @@ function DesignWorkspace({
     // read again by the critic with nothing left to answer, it only waits to be signed
     returned: untouchedReturn(design.status, mine, design.id) && !readyToSign(design),
     handOn: changing ? null : handOn,
-    canHandOn: mayWrite && handOn === "due",
+    canHandOn: mayWrite && (handOn === "due" || handOn === "stopped"),
   };
   const openHandOn = useRef<(() => void) | null>(null);
   const showHandOn = () => {
@@ -828,7 +836,9 @@ function DesignWorkspace({
                     >
                       {changing
                         ? "You are changing a locked plan. When you submit, the change is recorded as a design deviation and approved again."
-                        : "Locked. Execution runs exactly this plan."}
+                        : handOn === "handed"
+                          ? "Locked. Execution runs exactly this plan."
+                          : "Locked. A later change is recorded and approved again."}
                     </Notice>
                   )}
                   {design.status === "committed" && !changing && run && (
@@ -1114,10 +1124,8 @@ function DesignWorkspace({
                       records={mine}
                       canManage={canManage}
                       handOn={viewer.handOn ?? null}
-                      canHandOn={Boolean(viewer.canHandOn)}
                       onDecide={showApproval}
                       onReview={() => setView("review")}
-                      onHandOn={showHandOn}
                     />
                   )}
                   {view === "approve" && design.family && (

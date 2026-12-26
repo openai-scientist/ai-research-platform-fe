@@ -35,6 +35,7 @@ export function stagesOf(
   };
   let lock: StageState = "upcoming";
   if (handOn === "due") lock = canHandOn ? "needs" : "open";
+  else if (handOn === "stopped" || handOn === "asked") lock = "open";
   else if (design.status === "committed" || design.status === "approved") lock = "done";
   else if (design.status === "proposed") {
     if (closed) lock = "open";

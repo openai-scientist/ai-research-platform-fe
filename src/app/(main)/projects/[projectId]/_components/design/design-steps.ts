@@ -26,8 +26,33 @@ export type Viewer = {
   canHandOn?: boolean;
 };
 
-/** due: still to be handed on; handed: it was; missed: its run was finished without it; reading: not known yet. */
-export type HandOn = "due" | "handed" | "missed" | "reading" | null;
+/**
+ * due: still to be handed on; held: only together with a design that is not locked yet; asked: its request waits for
+ * someone; stopped: it has no request, or the last one was withdrawn or turned down; handed: Execution has it;
+ * missed: its run was finished without it; reading: not known yet.
+ */
+export type HandOn = "due" | "held" | "asked" | "stopped" | "handed" | "missed" | "reading" | null;
+
+const TURNED_DOWN = ["withdrawn", "rejected", "declined"];
+
+/** Where a locked plan stands with what else decides it: the designs handed on with it, and its request. */
+export function handOnNow(
+  state: HandOn,
+  family: Design["family"],
+  /** The latest request that carries the plan: null when there is none, undefined while not read. */
+  request: { status: string } | null | undefined,
+): HandOn {
+  if (state === "due") {
+    const open = (family?.members ?? []).some((m) =>
+      m.design_id ? m.status !== "committed" && m.status !== "superseded" : m.primary,
+    );
+    return open ? "held" : "due";
+  }
+  if (state !== "handed") return state;
+  if (request === undefined) return "reading";
+  if (request === null || TURNED_DOWN.includes(request.status)) return "stopped";
+  return request.status === "accepted" ? "handed" : "asked";
+}
 
 /** Handing on finishes the run, so a locked plan in an open run is still to be handed on. */
 export function handOnState(
@@ -88,7 +113,7 @@ export type Turn = "done" | "working" | "yours" | "pm" | "open" | "waiting";
 export function stepTurn(design: Design, view: DesignView, viewer: Viewer): Turn {
   const { canEdit, canManage, closed, critic, owner, handOn, canHandOn } = viewer;
   if (view === "approve" && handOn === "due") return canHandOn ? "yours" : "open";
-  if (view === "approve" && (handOn === "missed" || handOn === "reading")) return "open";
+  if (view === "approve" && handOn && handOn !== "handed") return "open";
   // the plan itself has to change first, whatever its steps say
   if (view === "draft" && viewer.returned && !closed) return canEdit && !owner ? "yours" : "open";
   const state = stepState(design, view);
@@ -113,6 +138,9 @@ const STATUS_OF: Record<Turn, StudioStep["status"]> = {
 
 const HAND_ON_NOTE = {
   due: "Locked, not handed on yet",
+  held: "Locked, waits for the designs handed on with it",
+  asked: "Handed on, not accepted yet",
+  stopped: "Locked, Execution does not have it",
   missed: "Locked, never handed on",
   reading: "Locked",
 } as const;
@@ -155,9 +183,12 @@ export function nextStop(
   viewer: Viewer,
 ): { view: DesignView; lead: string; pm: boolean; title?: string } | null {
   if (design.status === "committed") {
-    if (viewer.handOn !== "due" || viewer.canEdit) return null;
-    const lead = viewer.canHandOn ? "Next for you" : "Next step";
-    return { view: "approve", lead, pm: false, title: "Hand on to Execution" };
+    if (viewer.canEdit) return null;
+    const stop = (lead: string, title: string) => ({ view: "approve" as const, lead, pm: false, title });
+    if (viewer.handOn === "due") return stop(viewer.canHandOn ? "Next for you" : "Next step", "Hand on to Execution");
+    if (viewer.handOn === "held") return stop("Next step", "Lock the other designs of this question");
+    if (viewer.handOn === "stopped" && viewer.canHandOn) return stop("Next step", "Ask again to hand it on");
+    return null;
   }
   if (viewer.critic === "working") return { view: "review", lead: "The critic is reading the plan", pm: false };
   if (viewer.critic === "failed" && !viewer.closed)

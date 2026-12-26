@@ -64,6 +64,9 @@ export function DesignApproveBody({
                 <h4 className="text-muted-foreground text-xs">A change of the approved question, accepted</h4>
                 <p className="leading-snug">{change.text}</p>
                 {change.reason && <p className="text-muted-foreground leading-snug">Reason: “{change.reason}”</p>}
+                {change.drafted && (
+                  <p className="text-muted-foreground text-xs">Drafted by the assistant, accepted by the researcher</p>
+                )}
               </div>
             ))}
             {design.statement && (

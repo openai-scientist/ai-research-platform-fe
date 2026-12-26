@@ -64,6 +64,15 @@ export interface HandFamily {
   lockedAt: string;
 }
 
+/** The latest request that carries what was handed on; null when none does. */
+export function requestOf(handed: Pick<Handed, "objectId" | "version">, links: readonly WorkspaceLinkRecord[]) {
+  return (
+    links
+      .filter((l) => l.items?.some((i) => i.object_id === handed.objectId && i.version === handed.version))
+      .sort((a, b) => (b.requested_at ?? "").localeCompare(a.requested_at ?? ""))[0] ?? null
+  );
+}
+
 /** The families of a run, the one locked first at the top; only those with a locked design. */
 export function handFamilies(
   designs: readonly RunDesign[],
@@ -85,11 +94,7 @@ export function handFamilies(
         record && members.every((d) => record.members.some((m) => m.designId === d.id && m.version === d.version))
           ? record
           : undefined;
-      const link = current
-        ? links
-            .filter((l) => l.items?.some((i) => i.object_id === current.objectId && i.version === current.version))
-            .sort((a, b) => (b.requested_at ?? "").localeCompare(a.requested_at ?? ""))[0]
-        : undefined;
+      const link = current ? (requestOf(current, links) ?? undefined) : undefined;
       const lockedAt =
         members
           .map((d) => d.lockedAt ?? "")

@@ -20,6 +20,7 @@ import {
   gatesOf,
   gateView,
   type PlanGate,
+  sizeGate,
   waitingGates,
 } from "./design-gate-queue";
 import { words } from "./design-labels";
@@ -46,7 +47,9 @@ export function useDesignGate({
   onStep: boolean;
 }) {
   const build = builds.findLast((b) => b.done);
-  const queue = waitingGates(build, design.decisions);
+  const asked = waitingGates(build, design.decisions);
+  const size = build ? sizeGate(design, asked) : null;
+  const queue = size ? [...asked, size] : asked;
   const [requested, setRequested] = useState<string | null>(null);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [revealed, setRevealed] = useState(false);
@@ -54,7 +57,7 @@ export function useDesignGate({
   const view = gateView({
     editable,
     queue,
-    all: gatesOf(build),
+    all: size ? [...gatesOf(build).filter((g) => g.field !== size.field), size] : gatesOf(build),
     requested,
     hidden,
     arrived: onStep && revealed,

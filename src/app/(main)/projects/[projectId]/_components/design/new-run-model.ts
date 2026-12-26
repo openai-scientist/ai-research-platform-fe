@@ -96,10 +96,24 @@ export function sentence(draft: HandoffDraft, form: DraftForm, id: string): Piec
   const h = form.hypotheses[id];
   const outcome: Piece = h.outcome ? { strong: columnWords(h.outcome) } : "the outcome";
   const columns = readColumns(draft, form, id);
+  // the hypothesis claims there is nothing to find: asked the other way, it would read as its opposite
+  const same = h.direction === "no_difference";
   if (columns.length) {
     const tested = columns.filter((c) => !h.baseline.includes(c));
     const known = columns.filter((c) => h.baseline.includes(c));
     if (!tested.length) return ["Nothing new is tested yet: choose what is added to predict ", outcome, "."];
+    if (same && !known.length)
+      return ["Does reading ", ...listed(tested), " predict ", outcome, " no better than a simple guess?"];
+    if (same)
+      return [
+        "Does adding ",
+        ...listed(tested),
+        " to ",
+        ...listed(known),
+        " leave the prediction of ",
+        outcome,
+        " about as good?",
+      ];
     if (!known.length)
       return ["Does reading ", ...listed(tested), " predict ", outcome, " better than a simple guess?"];
     return ["Does adding ", ...listed(tested), " predict ", outcome, " better than ", ...listed(known), " alone?"];
@@ -108,9 +122,9 @@ export function sentence(draft: HandoffDraft, form: DraftForm, id: string): Piec
     if (!h.groupColumn || !h.groupA.trim() || !h.groupB.trim())
       return ["Does ", outcome, " differ between two groups?"];
     return [
-      "Does ",
+      same ? "Is " : "Does ",
       outcome,
-      " differ between rows where ",
+      same ? " about the same between rows where " : " differ between rows where ",
       { strong: columnWords(h.groupColumn) },
       " is ",
       { strong: h.groupA.trim() },

@@ -195,7 +195,8 @@ export const STAGES: StageMeta[] = [
         key: "plan",
         number: "6",
         label: "Analysis plan",
-        purpose: "The plan your supervisor and committee read; the PDF is compiled from these pages.",
+        purpose:
+          "The full plan as your Project Manager and later readers see it; the PDF is compiled from these pages.",
         reads: "Locked plan",
         writes: "Analysis plan",
         cast: ["platform"],

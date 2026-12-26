@@ -54,10 +54,16 @@ export function sentAgain(
   return { reason: String(returned.payload.reason ?? ""), changes };
 }
 
+/** The saved reason is the assistant's draft, word for word: nobody is to read it as the researcher's own. */
+export function draftedReason(design: Pick<Design, "drafts">, item: { id: string; reason?: string | null }): boolean {
+  const same = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
+  return same(item.reason) !== "" && same(design.drafts?.[item.id]?.text) === same(item.reason);
+}
+
 /** What the Project Manager reads before locking a plan. */
 export function designBrief(design: Design): DecisionBrief & {
   /** Changes of the approved question the researcher accepted, with the reason given. */
-  accepted: { text: string; reason: string }[];
+  accepted: { text: string; reason: string; drafted: boolean }[];
   /** Points of the review nobody answered. */
   open: string[];
 } {
@@ -81,7 +87,7 @@ export function designBrief(design: Design): DecisionBrief & {
       "the plan is locked and Execution runs exactly this version. It cannot be unlocked: a later change is recorded as a change of the plan and approved again.",
     accepted: items
       .filter((i) => i.id === PROMISE_ITEM && i.resolution === "limit")
-      .map((i) => ({ text: pointText(i.text), reason: i.reason ?? "" })),
+      .map((i) => ({ text: pointText(i.text), reason: i.reason ?? "", drafted: draftedReason(design, i) })),
     open: items
       .filter((i) => i.verdict !== "pass" && i.resolution === null)
       .sort((a, b) => Number(b.source === "critic") - Number(a.source === "critic"))

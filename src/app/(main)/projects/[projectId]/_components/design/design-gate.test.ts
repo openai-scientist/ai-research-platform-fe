@@ -10,6 +10,7 @@ import {
   gatesOf,
   gateView,
   type PlanGate,
+  sizeGate,
   waitingGates,
 } from "./design-gate-queue";
 import type { Build, BuildStep } from "./design-stream";
@@ -81,6 +82,17 @@ describe("gates of the plan", () => {
   it("save every decision of the design with what was typed over it", () => {
     const design = { decisions } as Design;
     expect(gateAnswer(design, { primary_metric: "roc_auc" })).toEqual({ ...decisions, primary_metric: "roc_auc" });
+  });
+});
+
+describe("the size a hypothesis names", () => {
+  const named = { decisions, suggestions: [{ field: "sesoi", value: 1 }] } as unknown as Design;
+  it("is asked about until it is used or not known", () => {
+    expect(sizeGate(named, [])).toMatchObject({ field: "sesoi", message: expect.stringContaining("Use 1 ") });
+    expect(sizeGate(named, waitingGates(build, decisions))).toBeNull();
+    expect(sizeGate({ ...named, decisions: { ...decisions, sesoi: 1 } }, [])).toBeNull();
+    expect(sizeGate({ ...named, decisions: { ...decisions, sesoi_unknown: true } }, [])).toBeNull();
+    expect(sizeGate({ ...named, suggestions: [] }, [])).toBeNull();
   });
 });
 

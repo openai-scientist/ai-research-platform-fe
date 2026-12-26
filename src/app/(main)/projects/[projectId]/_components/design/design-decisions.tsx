@@ -529,7 +529,8 @@ export function DecisionsStep({
       </div>
       <FieldDescription>
         In the units of {d.primary_metric ? words(d.primary_metric).toLowerCase() : "the metric"}. Would a difference
-        half this size change anyone's decision? "I don't know" gives an interval only and asks your supervisor.
+        half this size change anyone's decision? With "I don't know" the result is an interval only, with no verdict on
+        whether it matters.
       </FieldDescription>
       <Suggestion design={design} field="sesoi" editable={editable && !d.sesoi_unknown} onUse={use} />
     </Field>

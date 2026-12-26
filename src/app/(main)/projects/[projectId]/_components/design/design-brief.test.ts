@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { designBrief, designWeakness, handedBrief, sentAgain } from "./design-brief";
+import { designBrief, designWeakness, draftedReason, handedBrief, sentAgain } from "./design-brief";
 
 const point = (over: object) => ({
   id: "c1",
@@ -46,6 +46,15 @@ describe("designBrief", () => {
     expect(got.facts.join(" ")).not.toMatch(/nobody has looked/);
   });
 
+  it("tells the assistant's own words from the researcher's", () => {
+    const drafts = { promise: { resolution: "limit" as const, text: "I accept that this is\n exploratory.", seq: 1 } };
+    const of = (reason: string | null) => draftedReason({ drafts }, { id: "promise", reason });
+    expect(of("I accept that this is exploratory. ")).toBe(true);
+    expect(of("The rows were opened before.")).toBe(false);
+    expect(of(null)).toBe(false);
+    expect(draftedReason({}, { id: "promise", reason: "Fine." })).toBe(false);
+  });
+
   it("lists what was left open and what was accepted, with its reason", () => {
     const got = designBrief(
       design({
@@ -58,7 +67,7 @@ describe("designBrief", () => {
       }),
     );
     expect(got.open).toEqual(["Rows are weighed, not people."]);
-    expect(got.accepted).toEqual([{ text: "Changed.", reason: "Fine here." }]);
+    expect(got.accepted).toEqual([{ text: "Changed.", reason: "Fine here.", drafted: false }]);
     expect(got.weak).toContain("1 point of the review left without an answer.");
   });
 

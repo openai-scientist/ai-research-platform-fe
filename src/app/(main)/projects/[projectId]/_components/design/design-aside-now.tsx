@@ -190,7 +190,7 @@ export function DesignNow({
 
   const goNext = () => {
     if (!next) return;
-    if (viewer.handOn === "due") onHandOn();
+    if (design.status === "committed" && viewer.handOn) onHandOn();
     else if (next.title === SIGN_ACT) onSign();
     else onView(next.view);
   };
@@ -202,13 +202,25 @@ export function DesignNow({
 
   let status = <Quiet done title="Locked" detail="Execution runs exactly this plan." />;
   if (viewer.handOn === "handed")
-    status = <Quiet done title="Locked and handed on" detail="Lock & hand off shows where the request stands." />;
+    status = <Quiet done title="Locked, Execution has it" detail="Execution runs exactly this plan." />;
+  if (viewer.handOn === "asked")
+    status = (
+      <Quiet title="Handed on, not accepted yet" detail="The Execution card shows whom the request waits for." />
+    );
+  if (viewer.handOn === "stopped")
+    status = (
+      <Quiet
+        title="Locked, Execution does not have it"
+        detail="Its request was withdrawn, turned down or never sent."
+      />
+    );
   if (viewer.handOn === "missed")
     status = (
       <Quiet title="Locked, never handed on" detail="Its run was finished without it, so Execution cannot run it." />
     );
   if (!decision && next?.pm) status = <Quiet title="Waiting for the Project Manager" detail={stepName(next.view)} />;
-  else if (!decision && next && viewer.closed) status = <Quiet title="Not done" detail={stepName(next.view)} />;
+  else if (!decision && next && viewer.closed && viewer.handOn !== "stopped")
+    status = <Quiet title="Not done" detail={stepName(next.view)} />;
   else if (decision || next) {
     const working = !decision && (active.size > 0 || turn === "working");
     const mine = Boolean(decision) || turn === "yours";

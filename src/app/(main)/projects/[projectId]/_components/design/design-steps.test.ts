@@ -6,6 +6,7 @@ import {
   criticState,
   decisionWaits,
   designSteps,
+  handOnNow,
   handOnState,
   nextStop,
   stepTurn,
@@ -120,6 +121,44 @@ describe("a locked plan on its way to Execution", () => {
     expect(of(lockedPlan, "approve", { ...due, handOn: "handed" })?.status).toBe("done");
     expect(nextStop(lockedPlan, { ...due, handOn: "handed" })).toBeNull();
     expect(of(lockedPlan, "approve", { ...finished, handOn: "missed" })?.note).toBe("Locked, never handed on");
+  });
+});
+
+describe("a locked plan with its request and the designs handed on with it", () => {
+  const lockedPlan = design("committed");
+  const family = (status: "committed" | "draft") => ({
+    key: "k",
+    members: [
+      { hypothesis: "a", statement: "", primary: true, design_id: "d", status: "committed" as const },
+      { hypothesis: "b", statement: "", primary: true, design_id: "e", status },
+    ],
+  });
+
+  it("waits for the designs that go with it", () => {
+    expect(handOnNow("due", null, null)).toBe("due");
+    expect(handOnNow("due", family("committed"), null)).toBe("due");
+    expect(handOnNow("due", family("draft"), null)).toBe("held");
+    expect(nextStop(lockedPlan, { ...finished, handOn: "held" })?.title).toBe(
+      "Lock the other designs of this question",
+    );
+  });
+
+  it("is with Execution only once the request is accepted", () => {
+    const now = (status: string) => handOnNow("handed", null, { status });
+    expect(now("accepted")).toBe("handed");
+    expect([now("submitted"), now("approved"), now("changes_requested")]).toEqual(["asked", "asked", "asked"]);
+    expect([now("withdrawn"), now("rejected"), now("declined")]).toEqual(["stopped", "stopped", "stopped"]);
+    expect(handOnNow("handed", null, null)).toBe("stopped");
+    expect(handOnNow("handed", null, undefined)).toBe("reading");
+    expect(handOnNow("missed", null, null)).toBe("missed");
+  });
+
+  it("does not count a turned down request as done", () => {
+    const stopped: Viewer = { ...finished, handOn: "stopped", canHandOn: true };
+    expect(of(lockedPlan, "approve", stopped)?.status).toBe("not_started");
+    expect(nextStop(lockedPlan, stopped)?.title).toBe("Ask again to hand it on");
+    expect(nextStop(lockedPlan, { ...stopped, canHandOn: false })).toBeNull();
+    expect(decisionWaits(lockedPlan, stopped)).toBe(false);
   });
 });
 

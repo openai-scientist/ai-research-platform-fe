@@ -54,6 +54,23 @@ export function waitingGates(build: Build | undefined, decisions: Decisions | nu
   });
 }
 
+/** The size the hypothesis names and the plan does not use yet, asked for as a decision; null when there is none. */
+export function sizeGate(
+  design: Pick<Design, "suggestions" | "decisions">,
+  queue: readonly PlanGate[],
+): PlanGate | null {
+  const d = design.decisions;
+  if (!d || d.sesoi != null || d.sesoi_unknown || queue.some((g) => asks(g) === "sesoi")) return null;
+  const named = design.suggestions.find((s) => s.field === "sesoi" && s.value != null);
+  if (!named) return null;
+  return {
+    field: "sesoi",
+    kind: "sesoi",
+    step: "",
+    message: `Use ${String(named.value)} as the smallest difference that matters?`,
+  };
+}
+
 export const SUBGROUP_OFFER: PlanGate = {
   field: "subgroups",
   kind: "subgroups",

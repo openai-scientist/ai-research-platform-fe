@@ -111,7 +111,7 @@ export function HandOnPanel({
   run: StageRun;
   records: StudyRecordItem[];
   canWrite: boolean;
-  /** Filled with what opens the question to hand on, so another button of the page can ask it. */
+  /** Filled with what opens the next sheet here (the question to hand on, or its request), for another button. */
   opener?: RefObject<(() => void) | null>;
 }) {
   const client = useQueryClient();
@@ -240,7 +240,12 @@ export function HandOnPanel({
   const pending = runOpen && Boolean(plan.handOn.length || plan.finish);
   const accepted = families.some((f) => f.link?.status === "accepted");
   const canHandOn = canWrite && pending && Boolean(mine?.ready);
-  if (opener) opener.current = canHandOn && !busy ? () => setOpen(true) : null;
+  const asked = mine?.link?.id;
+  if (opener) {
+    opener.current = null;
+    if (canHandOn && !busy) opener.current = () => setOpen(true);
+    else if (!runOpen && asked) opener.current = () => setReading(asked);
+  }
 
   return (
     <section

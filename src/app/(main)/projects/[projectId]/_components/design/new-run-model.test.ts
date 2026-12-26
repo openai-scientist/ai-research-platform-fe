@@ -68,6 +68,16 @@ describe("what is compared, in a sentence", () => {
     );
   });
 
+  it("does not turn a claim of no difference into its opposite", () => {
+    const draft = draftWith([]);
+    const form = initialForm(draft);
+    for (const id of [A, B]) form.hypotheses[id] = { ...form.hypotheses[id], direction: "no_difference" };
+    expect(read(sentence(draft, form, A))).toBe(
+      "Does adding *study hours* to *attendance pct* and *pretest score* leave the prediction of *final score* about as good?",
+    );
+    expect(read(sentence(draft, form, B))).toContain("no better than a simple guess?");
+  });
+
   it("says one sentence for hypotheses that compare the same", () => {
     const draft = draftWith();
     const [only, ...rest] = comparisons(draft, initialForm(draft), [A, B]);

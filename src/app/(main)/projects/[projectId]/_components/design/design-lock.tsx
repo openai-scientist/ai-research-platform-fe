@@ -128,10 +128,8 @@ export function LockStream({
   records,
   canManage,
   handOn,
-  canHandOn,
   onDecide,
   onReview,
-  onHandOn,
 }: {
   projectId: string;
   workspaceId: string;
@@ -139,11 +137,9 @@ export function LockStream({
   records: StudyRecordItem[];
   canManage: boolean;
   handOn: HandOn;
-  canHandOn: boolean;
   /** Opens the sheet on which the Project Manager decides. */
   onDecide(): void;
   onReview(): void;
-  onHandOn(): void;
 }) {
   const still = useReducedMotion();
   const mine = records.filter((r) => r.object_id === design.id);
@@ -173,7 +169,17 @@ export function LockStream({
     : "every critique point answered and the statement signed.";
   let handLine = "Handed on once the plan is locked.";
   let handState: State = "waiting";
-  if (locked && handOn === "due") {
+  if (locked && handOn === "held") {
+    handLine = "Not handed on yet: it goes together with the other designs of this question, once each is locked.";
+    handState = "now";
+  } else if (locked && handOn === "asked") {
+    handLine = "Handed on. Execution can run it once the request is approved and accepted.";
+    handState = "now";
+  } else if (locked && handOn === "stopped") {
+    handLine =
+      "Execution does not have this plan: its request was withdrawn, turned down or never sent. The Execution card above opens it.";
+    handState = "now";
+  } else if (locked && handOn === "due") {
     handLine = "Not handed on yet: Execution cannot run this plan until it is. This is how it will read it.";
     handState = "now";
   } else if (locked && handOn === "missed") {
@@ -238,16 +244,7 @@ export function LockStream({
       title: "Execution receives the plan",
       line: handLine,
       state: handState,
-      body: locked ? (
-        <>
-          {handOn === "due" && canHandOn && (
-            <Button size="sm" className="self-start" onClick={onHandOn}>
-              Hand on to Execution
-            </Button>
-          )}
-          <HandedOn projectId={projectId} workspaceId={workspaceId} design={design} />
-        </>
-      ) : undefined,
+      body: locked ? <HandedOn projectId={projectId} workspaceId={workspaceId} design={design} /> : undefined,
     },
   ];
   return (

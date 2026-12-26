@@ -7,6 +7,7 @@ import { ArrowRight, Plus, UserPlus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import type { Assignment } from "@/lib/api/services/fetch-design";
+import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import {
   type DesignGroup,
@@ -20,13 +21,20 @@ import {
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { listedDesignUrl, NO_RUN } from "@/lib/projects/project-url";
 
+import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
 import { RunStarter } from "../run-starter";
 import { ListState } from "../workspace-ui";
 import { FeaturedDesign, FeaturedDesignSkeleton } from "./design-hub-featured";
 import { HUB_COLUMNS, HUB_LIST, HubEmpty, HubListSkeleton, StatusBadge } from "./design-hub-shared";
 import { currentStage, designTone, facts, STAGE_TONE, stagesOf } from "./design-hub-status";
 import { QUESTION_TYPES } from "./design-labels";
-import type { Viewer } from "./design-steps";
+import { type HandOn, handOnNow, type Viewer } from "./design-steps";
+
+/** The latest request a run's designs were sent to Execution with; null when it has none. */
+const latestOf = (links: readonly WorkspaceLinkRecord[], runId: string) =>
+  links
+    .filter((l) => l.source?.run_id === runId)
+    .sort((a, b) => (b.requested_at ?? "").localeCompare(a.requested_at ?? ""))[0] ?? null;
 
 export type DesignFilter = "all" | DesignGroup;
 
@@ -81,6 +89,7 @@ export function DesignsTab({
   /** Missing where no run can be started. */
   onNewRun?: () => void;
 }) {
+  const links = useProjectLinks(projectId).data?.data;
   const term = search.trim().toLocaleLowerCase();
   const narrowed = Boolean(term) || filter !== "all";
 
@@ -89,7 +98,9 @@ export function DesignsTab({
   const viewerOf = (design: ProjectDesign): Viewer => {
     const closed = readOnlyReason(design.run?.id ?? NO_RUN, runs) !== null;
     // handing a plan on finishes its run: a locked one in an open run still has to go
-    const handOn = design.status === "committed" && design.run && !closed ? "due" : null;
+    let handOn: HandOn = null;
+    if (design.status === "committed" && design.run)
+      handOn = closed ? handOnNow("handed", null, links && latestOf(links, design.run.id)) : "due";
     return { canEdit: canWrite, canManage, closed, handOn, canHandOn: canWrite };
   };
 
