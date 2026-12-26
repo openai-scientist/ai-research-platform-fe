@@ -50,6 +50,7 @@ export function CheckAndStart({
 
   const meanings = new Map((draft.fields.data?.dictionary ?? []).map((c) => [c.name, c.meaning]));
   const sealed = sealedLine(draft);
+  const unopened = sealed !== null && !draft.fields.data?.sealed?.opened;
   const late = chosen.filter((id) => draft.hypotheses.find((h) => h.id === id)?.look === "after");
   const lateNames = late.length < chosen.length ? `${late.map((id) => hypothesisLabel(draft, id)).join(", ")}: ` : "";
 
@@ -144,7 +145,7 @@ export function CheckAndStart({
           {late.length > 0 && (
             <p className="text-muted-foreground">
               {lateNames}
-              {sealed
+              {unopened
                 ? "Found after looking at the data, so only those sealed rows can confirm it."
                 : "Found after looking at the data, so the design counts as exploration."}
             </p>

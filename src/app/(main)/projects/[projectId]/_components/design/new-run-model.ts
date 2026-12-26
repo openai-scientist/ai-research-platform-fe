@@ -149,10 +149,15 @@ export function comparisons(draft: HandoffDraft, form: DraftForm, chosen: readon
   return all;
 }
 
-/** The line about rows nobody has read; null when the data keeps none. */
+/** The line about the rows kept aside, unopened or already read; null when the data keeps none. */
 export function sealedLine(draft: HandoffDraft): string | null {
   const sealed = draft.fields.data?.sealed;
-  if (!sealed || sealed.rows <= 0 || sealed.opened) return null;
+  if (!sealed || sealed.rows <= 0) return null;
+  if (sealed.opened) {
+    const kept =
+      sealed.rows === 1 ? "The row kept aside was" : `The ${sealed.rows.toLocaleString("en-US")} rows kept aside were`;
+    return `${kept} already opened by an earlier run, so this design can give a lead, not a confirmed result.`;
+  }
   const rows = sealed.rows === 1 ? "1 row is" : `${sealed.rows.toLocaleString("en-US")} rows are`;
   return `${rows} kept unopened and ${sealed.rows === 1 ? "is" : "are"} used once, at the end, to confirm the result.`;
 }

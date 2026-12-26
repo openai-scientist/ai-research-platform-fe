@@ -6,7 +6,7 @@ export type SectionKey = "compared" | "matters" | "columns" | "known" | "checks"
 const FIELDS: Record<SectionKey, readonly (keyof Decisions)[]> = {
   compared: ["level", "population", "outcome", "primary_metric", "groups", "horizon", "target", "intercurrent"],
   matters: ["sesoi", "sesoi_unknown", "sesoi_basis", "sesoi_source", "forecast"],
-  columns: ["variables", "features", "feature_sets", "arms"],
+  columns: ["variables", "features", "feature_sets", "full_against_baseline", "arms"],
   known: ["known_before"],
   checks: ["forks_off"],
   standard: [],

@@ -79,6 +79,7 @@ import { LockStream, SapCoverage } from "./design-lock";
 import { type DesignView, firstOpen, locked, STEPS, type StepState, stageOf, stepMeta } from "./design-meta";
 import { PlanPaper } from "./design-paper";
 import { CheckHead, DraftHead, ImproveHead, improveEntries, ReviewHead, Timeline } from "./design-phases";
+import { AssistantProposals, openProposals } from "./design-proposals";
 import { FamilyCard } from "./design-reading";
 import { savedDespiteLoss } from "./design-recover";
 import { DiagnosisScene } from "./design-scenes";
@@ -87,6 +88,7 @@ import { criticState, decisionWaits, designSteps, stepTurn, type Turn, type View
 import { BuildDiff, BuildStream, buildsOf, DryRunStream, WaitingDecision } from "./design-stream";
 import { TeachButton, WhyButton } from "./design-teach";
 import { criticTurns, fixTurns, lastStart, reviewTurns, Transcript } from "./design-transcript";
+import { questionRestored } from "./restore-question";
 import { useMyApprovals } from "./use-my-approvals";
 
 const WHY_FIELD: Partial<Record<DesignView, string>> = {
@@ -567,7 +569,18 @@ function DesignWorkspace({
   });
 
   const saving = decide.isPending || deviate.isPending || state.isPending || answer.isPending;
-  const TEACH: Partial<Record<DesignView, "S1" | "S8" | "S9">> = { improve: "S1", check: "S8", review: "S9" };
+  /** Use one proposal: it is saved over the decisions as they stand, never over what is typed and not saved. */
+  const applyProposal = (field: string, value: unknown) =>
+    decide.mutate(
+      { decisions: { ...(design.decisions ?? draft.decisions), [field]: value } as Decisions, accepted: [field] },
+      { onSuccess: () => toast.success(`Proposal used: the plan of ${name} is built again.`) },
+    );
+  const restored = editable ? questionRestored(design) : null;
+  const TEACH: Partial<Record<DesignView, "estimand" | "dry_run" | "lock">> = {
+    improve: "estimand",
+    check: "dry_run",
+    review: "lock",
+  };
   const teach = TEACH[view] ? standard?.steps?.[TEACH[view]] : undefined;
 
   const saveButton = editable && (
@@ -664,6 +677,9 @@ function DesignWorkspace({
       pendingNow={waits}
       viewer={viewer}
       draftRef={typed}
+      proposals={
+        editable && <AssistantProposals proposals={openProposals(design)} saving={saving} onUse={applyProposal} />
+      }
       gate={editable ? gate.gate : null}
       gatesWaiting={gate.waiting}
       onReviewGate={() => {
@@ -906,17 +922,7 @@ function DesignWorkspace({
                                 </Button>
                               )
                             }
-                            onUse={(field, value) =>
-                              decide.mutate(
-                                {
-                                  decisions: { ...(design.decisions ?? draft.decisions), [field]: value } as Decisions,
-                                  accepted: [field],
-                                },
-                                {
-                                  onSuccess: () => toast.success(`Proposal used: the plan of ${name} is built again.`),
-                                },
-                              )
-                            }
+                            onUse={applyProposal}
                           />
                           <BuildDiff records={mine} designId={design.id} />
                         </>
@@ -1019,6 +1025,20 @@ function DesignWorkspace({
                             { kind: "critique_item", label: `${item.ref}, item ${item.id}`, text: item.text },
                             `What does this critique item mean, and how should I answer it? Please draft my answer. (${item.ref}, item ${item.id}): "${item.text}"`,
                           )
+                        }
+                        onRestore={
+                          restored
+                            ? () =>
+                                decide.mutate(
+                                  { decisions: { ...(design.decisions as Decisions), ...restored }, accepted: [] },
+                                  {
+                                    onSuccess: () =>
+                                      toast.success("The approved question is back in the plan", {
+                                        description: "The plan was built again. Run the critique on this version.",
+                                      }),
+                                  },
+                                )
+                            : undefined
                         }
                         verifying={verify.isPending}
                         onVerify={() => {

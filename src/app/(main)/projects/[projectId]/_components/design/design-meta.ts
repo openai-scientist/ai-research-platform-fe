@@ -218,7 +218,8 @@ export function stageOf(view: DesignView): StageMeta {
 
 export type StepState = "done" | "open" | "waiting" | "running" | "gate";
 
-const IMPROVE_STEPS = ["S1", "S2", "S3", "S4", "S5", "S6", "S7", "B1", "B2", "B3", "B4"];
+/** The steps of the standard, as the server names them, that code builds the plan from. */
+const PLAN_STEPS = ["estimand", "variables", "rows", "analysis", "rule", "power", "robustness"];
 
 /** Where a stage stands, read from the server's steps of the standard. */
 export function stepState(design: Design, view: DesignView): StepState {
@@ -235,18 +236,27 @@ export function stepState(design: Design, view: DesignView): StepState {
   // the decisions the plan waits for are asked where code builds it (stage 1)
   if (view === "draft") {
     if (!design.protocol) return "open";
-    return of(IMPROVE_STEPS).some((s) => s.state === "open") ? "open" : "done";
+    return of(PLAN_STEPS).some((s) => s.state === "open") ? "open" : "done";
   }
   if (!design.protocol) return "waiting";
   // the agents read the plan; their proposals wait for the researcher
   if (view === "improve") {
     const read = design.reviews?.plan;
     if (!read) return "open";
-    // a review holds for the plan it read: a changed plan is read again
-    return design.plan_hash && read.plan_hash !== design.plan_hash ? "running" : "done";
+    // the step tells that the plan changed since they read it; that takes no step back
+    return "done";
   }
-  if (view === "check") return of(["S8", "B5"])[0]?.state ?? "waiting";
-  if (view === "review") return of(["S9", "B6"])[0]?.state ?? "waiting";
+  // a locked plan was checked and reviewed before it was locked, whatever the open steps say of a new version
+  if (design.status === "committed") {
+    if (view === "check" && design.protocol.dry_run?.status === "passed") return "done";
+    if (view === "review" && (design.critique?.runs ?? 0) > 0) return "done";
+  }
+  if (view === "check") return of(["dry_run"])[0]?.state ?? "waiting";
+  // submitting it is the last act of the review; the lock that follows waits for the Project Manager
+  if (view === "review")
+    return design.status === "proposed" || design.status === "approved"
+      ? "done"
+      : (of(["lock"])[0]?.state ?? "waiting");
   return design.steps.find((s) => s.step === view)?.state ?? "waiting";
 }
 
@@ -265,7 +275,8 @@ export function locked(design: Design, view: DesignView): boolean {
 /** The stage a design opens on: the first one that needs work. */
 export function firstOpen(design: Design): DesignView {
   if (design.status === "committed" || design.status === "proposed") return "approve";
-  return ORDER.find((v) => ["open", "running", "gate"].includes(stepState(design, v))) ?? "review";
+  // the analysis plan can be read from the start, so it is never the next thing to do
+  return ORDER.find((v) => v !== "plan" && stepState(design, v) !== "done") ?? "approve";
 }
 
 export function actorOf(record: StudyRecordItem): Actor {

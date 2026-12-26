@@ -631,7 +631,8 @@ export function ChecklistMap({ items }: { items: CritiqueItem[] }) {
   };
   const groups = new Map<string, CritiqueItem[]>();
   for (const i of items) {
-    const key = i.source === "critic" ? "Independent critic" : (i.ref.split(/[\s:]/)[0] ?? "Other");
+    const list = i.ref.startsWith("The approved question") ? "The question" : (i.ref.split(/[\s:]/)[0] ?? "Other");
+    const key = i.source === "critic" ? "Independent critic" : list;
     groups.set(key, [...(groups.get(key) ?? []), i]);
   }
   return (

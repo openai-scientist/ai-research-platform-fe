@@ -5,8 +5,17 @@ import { projectPath, requestDownload } from "../request";
 
 /** The experiment design Workspace (ED): designs on a question and a data handoff, step by step. */
 
-/** The seven steps of ed-1.1 and the nine of ed-1.2 and later (ed-methods.html). */
+/** The steps of the standard, as the server names them; the numbers are those of plans kept from before. */
 export const DESIGN_STEPS = [
+  "estimand",
+  "variables",
+  "rows",
+  "analysis",
+  "rule",
+  "power",
+  "robustness",
+  "dry_run",
+  "lock",
   "B0",
   "B1",
   "B2",
@@ -94,6 +103,14 @@ export interface Decisions {
   forks_off?: { id: string; reason: string }[];
   /** Nested sets of columns one model reads, smallest first. */
   feature_sets?: { id: string; label: string; columns: string[] }[];
+  /** The largest set is also compared with a guess that uses no column. */
+  full_against_baseline?: boolean;
+  /** How the units came to be in their group, as the researcher tells it. */
+  assignment?: string | null;
+  /** Kept as given: set through the assistant, never edited on the screen. */
+  rival_checks?: unknown[];
+  own_methods?: unknown[];
+  own_method_confirmations?: Record<string, string>;
   missing_mechanism?: "mcar" | "mar" | "mnar" | null;
   missing_reason?: string | null;
   subgroups?: { column: string; reason: string; direction?: string }[];
@@ -561,6 +578,10 @@ export interface Design {
     hypothesis?: {
       diagram?: { nodes: { name: string; measured: boolean }[]; edges: [string, string][] } | null;
       confounders?: { name: string; measured: boolean; reason: string }[];
+      outcome?: { column?: string } | null;
+      contrast?: { kind?: string; sets?: { id: string; label: string; columns: string[] }[] } | null;
+      asked?: { sesoi?: number | null } | null;
+      sesoi_suggestion?: { value?: number | null } | null;
       [key: string]: unknown;
     } | null;
     input_gaps?: InputGap[];

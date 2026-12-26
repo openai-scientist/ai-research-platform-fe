@@ -190,6 +190,9 @@ function toolEntry(
       return {
         kind: "challenge",
         head: `Challenges ${String(a.target ?? "the step")
+          // an address inside the record: "methodologist.proposals[0].note"
+          .replace(/^methodologist\.proposals\b.*$/, "a proposal of the methodologist")
+          .replace(/^methodologist\.\w+(\[\d+\].*)?$/, "what the methodologist said")
           .replace(/^part\./, "")
           .replace(/_/g, " ")}`,
         body: String(a.text ?? ""),
@@ -243,7 +246,7 @@ function Avatar({ who }: { who: Speaker }) {
 const WEIGHT: Record<NonNullable<Entry["weight"]>, { label: string; tone: string }> = {
   major: { label: "Major", tone: "bg-rose-500/15 text-rose-800 dark:text-rose-200" },
   minor: { label: "Minor", tone: "bg-muted text-muted-foreground" },
-  fix: { label: "Must be fixed", tone: "bg-rose-500/15 text-rose-800 dark:text-rose-200" },
+  fix: { label: "Worth fixing", tone: "bg-rose-500/15 text-rose-800 dark:text-rose-200" },
   limit: { label: "A limit to state", tone: "bg-amber-500/15 text-amber-900 dark:text-amber-200" },
 };
 

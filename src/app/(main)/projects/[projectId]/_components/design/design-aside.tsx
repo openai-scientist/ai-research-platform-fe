@@ -1,6 +1,6 @@
 "use client";
 
-import { type RefObject, useEffect, useRef } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 
 import { cn } from "cn";
 
@@ -140,6 +140,7 @@ export function DesignAside({
   pendingNow,
   viewer,
   draftRef,
+  proposals,
   gate,
   gatesWaiting,
   onReviewGate,
@@ -167,6 +168,8 @@ export function DesignAside({
   viewer: Viewer;
   /** The question being typed, kept above the panel. */
   draftRef: RefObject<string>;
+  /** What the assistant proposed and nobody used yet. */
+  proposals?: ReactNode;
   gate: PlanGate | null;
   gatesWaiting: number;
   onReviewGate(): void;
@@ -211,6 +214,7 @@ export function DesignAside({
             pending={ask}
             screen={screen}
             draftRef={draftRef}
+            proposals={proposals}
           />
         </TabsContent>
       </Tabs>

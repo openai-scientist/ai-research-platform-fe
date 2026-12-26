@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { cn } from "cn";
-import { CircleCheck, CircleDashed, ScanSearch, Send, ShieldCheck, Sparkles } from "lucide-react";
+import { CircleCheck, CircleDashed, ScanSearch, Send, ShieldCheck, Sparkles, Undo2 } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
@@ -15,10 +15,15 @@ import { Textarea } from "@/components/ui/textarea";
 import type { CritiqueItem, Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { PulseDot } from "../run-studio/run-bits";
-import { critiqueCounts, words } from "./design-labels";
+import { critiqueCounts, isRequired, isSettled, PROMISE_ITEM, pointText, words } from "./design-labels";
 
 const STATE_WORDS: Record<string, { label: string; dot: string; text: string }> = {
-  blocking: { label: "Must be fixed", dot: "bg-rose-500", text: "text-rose-700 dark:text-rose-300" },
+  blocking: { label: "Required: fix it", dot: "bg-rose-500", text: "text-rose-700 dark:text-rose-300" },
+  promise: {
+    label: "Required: put it back, or accept the change",
+    dot: "bg-rose-500",
+    text: "text-rose-700 dark:text-rose-300",
+  },
   fix: {
     label: "Optional: fix it, or accept it as a limit",
     dot: "bg-rose-400",
@@ -39,6 +44,37 @@ const TONE = {
   use: "bg-blue-600 text-white hover:bg-blue-700",
 } as const;
 
+const itemAnchor = (id: string) => `review-${id.replace(/[^\w-]/g, "-")}`;
+
+function goTo(id: string) {
+  document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/** What still holds up the submission, each with the way to it. */
+function Blockers({ design, items }: { design: Design; items: readonly CritiqueItem[] }) {
+  return (
+    <ul className="flex flex-col gap-2 text-sm">
+      {design.submit_blockers.map((p) => {
+        const item = items.find((i) => i.id === p.field);
+        let to: string | null = null;
+        if (item) to = itemAnchor(item.id);
+        else if (p.field === "statement") to = "commitment";
+        return (
+          <li key={`${p.code}-${p.field}`} className="flex items-start gap-2">
+            <CircleDashed className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+            <span className="min-w-0 flex-1">{pointText(p.message)}</span>
+            {to && (
+              <Button size="sm" variant="outline" className="shrink-0" onClick={() => goTo(to)}>
+                Go to it
+              </Button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function ItemCard({
   item,
   editable,
@@ -47,6 +83,7 @@ function ItemCard({
   onAnswer,
   draft,
   onAsk,
+  onRestore,
   check,
 }: {
   item: CritiqueItem;
@@ -56,6 +93,8 @@ function ItemCard({
   onAnswer: (resolution: "fixed" | "limit", reason: string | null) => void;
   draft?: { resolution: "limit" | "fixed"; text: string };
   onAsk?: () => void;
+  /** Put back what the approved question asked. */
+  onRestore?: () => void;
   /** The critic's check of a fix, on this version of the plan. */
   check?: { resolved: boolean; why: string };
 }) {
@@ -63,15 +102,21 @@ function ItemCard({
   const [reason, setReason] = useState("");
   const open = item.resolution === null;
   const canFix = item.source === "critic";
+  const promise = item.id === PROMISE_ITEM;
   let stripe = item.verdict === "fix" ? "fix" : "limit";
   if (item.blocking) stripe = "blocking";
+  if (promise) stripe = "promise";
+  let placeholder = "Why you accept it as a limit (20+ characters)";
+  if (promise) placeholder = "Why the study may answer the changed question (20+ characters)";
+  if (item.blocking) placeholder = "What you changed to fix it";
   if (!open) stripe = "done";
   return (
     <motion.li
+      id={itemAnchor(item.id)}
       initial={still ? false : { opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ type: "spring", stiffness: 280, damping: 28, delay: still ? 0 : index * 0.04 }}
-      className="flex flex-col gap-2 py-4 first:pt-1"
+      className="flex scroll-mt-4 flex-col gap-2 py-4 first:pt-1"
     >
       <div className="flex flex-wrap items-center gap-2 text-xs">
         <span
@@ -95,13 +140,19 @@ function ItemCard({
         {!open && (
           <span className="ml-auto inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
             <CircleCheck className="size-3.5" aria-hidden />
-            {item.resolution === "limit" ? "Accepted as a limit" : "Fixed"}
+            {item.resolution === "limit" ? (promise ? "Change accepted" : "Accepted as a limit") : "Fixed"}
           </span>
         )}
       </div>
-      <p className="text-sm leading-relaxed">{item.text}</p>
+      <p className="text-sm leading-relaxed">{pointText(item.text)}</p>
       {item.reason && <p className="text-muted-foreground text-sm">“{item.reason}”</p>}
       {item.source === "critic" && item.resolution === "fixed" && <FixCheck check={check} />}
+      {open && editable && onRestore && (
+        <Button size="sm" className="w-fit" disabled={saving} onClick={onRestore}>
+          <Undo2 data-icon="inline-start" />
+          Put it back in the plan
+        </Button>
+      )}
       {open && editable && draft && (
         <div className="flex flex-col gap-2 rounded-xl bg-blue-500/8 p-3 text-sm sm:flex-row sm:items-start">
           <Sparkles className="mt-0.5 size-4 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden />
@@ -120,7 +171,7 @@ function ItemCard({
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input
             aria-label="Why you accept it, or what you changed"
-            placeholder={item.blocking ? "What you changed to fix it" : "Why you accept it as a limit (20+ characters)"}
+            placeholder={placeholder}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
           />
@@ -135,7 +186,7 @@ function ItemCard({
                   : onAnswer("limit", reason.trim())
               }
             >
-              Accept as a limit
+              {promise ? "Accept the change" : "Accept as a limit"}
             </Button>
           )}
           {canFix && (
@@ -216,6 +267,7 @@ export function CritiqueStep({
   onStatement,
   onSubmit,
   onAsk,
+  onRestore,
   onVerify,
   verifying,
 }: {
@@ -233,6 +285,8 @@ export function CritiqueStep({
   onSubmit: () => void;
   /** Ask the assistant about one item: it explains it and drafts an answer the researcher uses or not. */
   onAsk?: (item: CritiqueItem) => void;
+  /** Put back what the approved question asked; absent when no decision of the plan can. */
+  onRestore?: () => void;
   /** Ask the critic to check the items marked fixed against the plan as it is now. */
   onVerify?: () => void;
   verifying?: boolean;
@@ -240,7 +294,9 @@ export function CritiqueStep({
   const critique = design.protocol?.critique;
   const ran = design.critique.runs > 0;
   const [statement, setStatement] = useState(design.statement ?? "");
-  const items = (critique?.items ?? []).filter((i) => i.verdict !== "pass");
+  // what holds up the submission first, then what is still open
+  const rank = (i: CritiqueItem) => (isRequired(i) ? 0 : 2) + (isSettled(i) ? 1 : 0);
+  const items = (critique?.items ?? []).filter((i) => i.verdict !== "pass").sort((a, b) => rank(a) - rank(b));
   const passed = (critique?.items ?? []).filter((i) => i.verdict === "pass");
   const counts = critiqueCounts(items);
   const unchecked = items.filter(
@@ -277,6 +333,17 @@ export function CritiqueStep({
           </Button>
         )}
       </section>
+
+      {editable && ran && !ready && (
+        <section className="flex flex-col gap-3 rounded-xl bg-amber-500/[0.08] p-4 ring-1 ring-amber-500/30">
+          <h3 className="font-medium">
+            {design.submit_blockers.length === 1
+              ? "One thing left before you can submit"
+              : `${design.submit_blockers.length} things left before you can submit`}
+          </h3>
+          <Blockers design={design} items={items} />
+        </section>
+      )}
 
       {items.length > 0 && (
         <section className="flex flex-col gap-3">
@@ -319,6 +386,7 @@ export function CritiqueStep({
                 onAnswer={(resolution, reason) => onAnswer(item.id, resolution, reason)}
                 draft={design.drafts?.[item.id]}
                 onAsk={onAsk ? () => onAsk(item) : undefined}
+                onRestore={item.id === PROMISE_ITEM ? onRestore : undefined}
                 check={design.fix_checks?.[item.id]}
               />
             ))}
@@ -335,7 +403,7 @@ export function CritiqueStep({
                 <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
                 <span className="min-w-0">
                   <span className="text-muted-foreground">{i.ref}: </span>
-                  {i.text}
+                  {pointText(i.text)}
                 </span>
               </li>
             ))}
@@ -343,7 +411,7 @@ export function CritiqueStep({
         </section>
       )}
 
-      <section className="flex flex-col gap-3">
+      <section id="commitment" className="flex scroll-mt-4 flex-col gap-3">
         <div className="flex flex-col gap-0.5">
           <h3 className="font-medium">Your commitment</h3>
           <p className="text-muted-foreground text-sm">
@@ -384,14 +452,7 @@ export function CritiqueStep({
         {ready ? (
           <p className="text-muted-foreground text-sm">Nothing is left. The Project Manager approves and locks it.</p>
         ) : (
-          <ul className="flex flex-col gap-1.5 text-sm">
-            {design.submit_blockers.map((p) => (
-              <li key={`${p.code}-${p.field}`} className="flex gap-2">
-                <CircleDashed className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
-                <span>{p.message}</span>
-              </li>
-            ))}
-          </ul>
+          <Blockers design={design} items={items} />
         )}
         {editable && (
           <Button className="self-start" size="lg" onClick={onSubmit} disabled={submitting || !ready}>

@@ -9,7 +9,7 @@ import { motion, useReducedMotion } from "motion/react";
 import type { Design, Protocol } from "@/lib/api/services/fetch-design";
 
 import { AnimatedNumber } from "../run-studio/animated-number";
-import { hypothesisBadge, words } from "./design-labels";
+import { gapStep, hypothesisBadge, words } from "./design-labels";
 import { FigurePlanList, ReadingsTable } from "./design-reading";
 
 /* The plan as one board, the way the run's experiment design shows it: a strip of facts, which rows the test reads,
@@ -468,7 +468,7 @@ export function StillOpen({ design, protocol }: { design: Design; protocol: Prot
     ...(design.question.input_gaps ?? []).map((g) => ({
       key: g.field,
       text: g.message,
-      note: `Input · step ${g.step.slice(1)}`,
+      note: `Missing from the hypothesis · ${gapStep(g.step)}`,
     })),
     ...(protocol.rivals ?? [])
       .filter((r) => !r.testable)

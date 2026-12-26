@@ -69,6 +69,11 @@ export function cleaned(d: Decisions): Decisions {
   if (d.forks_off?.length) out.forks_off = d.forks_off;
   // saving replaces every decision, so one left out here would be lost
   if (d.feature_sets?.length) out.feature_sets = d.feature_sets;
+  if (d.full_against_baseline) out.full_against_baseline = true;
+  if (d.assignment?.trim()) out.assignment = d.assignment.trim();
+  if (d.rival_checks?.length) out.rival_checks = d.rival_checks;
+  if (d.own_methods?.length) out.own_methods = d.own_methods;
+  if (Object.keys(d.own_method_confirmations ?? {}).length) out.own_method_confirmations = d.own_method_confirmations;
   if (d.missing_mechanism) out.missing_mechanism = d.missing_mechanism;
   if (d.missing_reason?.trim()) out.missing_reason = d.missing_reason.trim();
   const subgroups = (d.subgroups ?? []).filter((x) => x.column && x.reason.trim().length >= 3);
@@ -242,7 +247,7 @@ function Suggestion({
       <Sparkles className="size-4 text-muted-foreground" aria-hidden />
       <span className="min-w-0 flex-1">
         {proposer(s.by)} proposes <span className="font-medium">{shown(s.value)}</span>
-        {s.why ? `: ${s.why}` : ""}
+        {s.why ? `: ${proposalWhy(s.why)}` : ""}
       </span>
       <Button size="sm" variant="outline" onClick={() => onUse(field, s.value)}>
         Use
@@ -253,9 +258,15 @@ function Suggestion({
 
 /** Who made a proposal, from the record's actor label. */
 export function proposer(by: string | null): string {
-  if (by?.startsWith("input:")) return `The design input (${by.slice(6)})`;
+  // the label ends in the account that handed the study on: an id says nothing to a reader
+  if (by?.startsWith("input:")) return "The hypothesis";
   if (by?.startsWith("methodologist:")) return "The methodologist";
   return "The assistant";
+}
+
+/** Why a value is proposed, without the account id the design input starts it with. */
+export function proposalWhy(why: string): string {
+  return why.replace(/^Suggested by [0-9a-f]{8}-[0-9a-f-]{27} \((\w+)\): /i, "");
 }
 
 const OPS: RowFilter["op"][] = ["==", "!=", ">", ">=", "<", "<="];

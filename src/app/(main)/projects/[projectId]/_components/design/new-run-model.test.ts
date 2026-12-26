@@ -108,10 +108,14 @@ describe("what is compared, in a sentence", () => {
     expect(as({ questionType: "describe" })).toBe("How large is *final score*, and how precisely can that be said?");
   });
 
-  it("names the sealed rows only while they are unopened", () => {
+  it("says whether the rows kept aside can still confirm a result", () => {
     const draft = draftWith();
     expect(sealedLine(draft)).toBe("64 rows are kept unopened and are used once, at the end, to confirm the result.");
     if (draft.fields.data) draft.fields.data.sealed = { method: "random", rows: 64, opened: true };
+    expect(sealedLine(draft)).toBe(
+      "The 64 rows kept aside were already opened by an earlier run, so this design can give a lead, not a confirmed result.",
+    );
+    if (draft.fields.data) draft.fields.data.sealed = { method: "random", rows: 0, opened: false };
     expect(sealedLine(draft)).toBeNull();
   });
 });

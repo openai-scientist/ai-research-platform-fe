@@ -50,7 +50,7 @@ import {
   RuleFigure,
   SpecMatrix,
 } from "./design-figures";
-import { words } from "./design-labels";
+import { gapStep, words } from "./design-labels";
 
 /* One scene per step. Each opens on the output its step hands on, drawn the way that output is best read: a sentence
    for the estimand, a causal map or a timeline for the columns, a funnel for the rows, the matrix and its fallbacks
@@ -146,12 +146,10 @@ function InputGaps({ gaps }: { gaps: InputGap[] }) {
       <ul className="flex flex-col divide-y rounded-xl bg-amber-500/8">
         {gaps.map((g) => (
           <li key={g.field} className="grid gap-x-4 gap-y-0.5 px-4 py-2.5 text-sm sm:grid-cols-[6rem_minmax(0,1fr)]">
-            <span className="text-amber-900 text-xs leading-5 dark:text-amber-200">Step {g.step.slice(1)}</span>
+            <span className="text-amber-900 text-xs leading-5 dark:text-amber-200">{gapStep(g.step)}</span>
             <span>
               {g.message}
-              <span className="block text-muted-foreground text-xs">
-                {g.field} · {g.method}
-              </span>
+              <span className="block text-muted-foreground text-xs">{g.method}</span>
             </span>
           </li>
         ))}

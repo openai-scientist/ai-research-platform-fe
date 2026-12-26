@@ -11,7 +11,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import type { Decisions, Design } from "@/lib/api/services/fetch-design";
 
 import { AskButton } from "./design-ask";
-import { DecisionsStep, type Draft, InputsStep, metricOptions, proposer } from "./design-decisions";
+import { DecisionsStep, type Draft, InputsStep, metricOptions, proposalWhy, proposer } from "./design-decisions";
 import {
   type Ask,
   acceptedIn,
@@ -124,7 +124,7 @@ function MetricChoices({
                 </span>
                 {recommended && proposal && (
                   <span className="text-muted-foreground text-xs leading-relaxed">
-                    {proposer(proposal.by)} proposes it{proposal.why ? `: ${proposal.why}` : "."}
+                    {proposer(proposal.by)} proposes it{proposal.why ? `: ${proposalWhy(proposal.why)}` : "."}
                   </span>
                 )}
               </span>

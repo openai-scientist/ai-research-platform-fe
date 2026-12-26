@@ -4,6 +4,7 @@ import { cn } from "cn";
 
 import type { StudyRecordItem } from "@/lib/api/services/fetch-design";
 
+import { words } from "./design-labels";
 import { ACTORS, type Actor } from "./design-meta";
 
 /** An actor as the run shows its agents: initials on a soft disc, in the actor's colour. */
@@ -135,7 +136,7 @@ export function describe(
         lines: short(p.sha256) ? [`run function sha256 ${short(p.sha256)}`] : [],
       };
     case "design.suggested":
-      return { text: `Proposed ${String(p.field ?? "").replaceAll("_", " ")}`, lines: p.why ? [String(p.why)] : [] };
+      return { text: `Proposed ${words(String(p.field ?? "")).toLowerCase()}`, lines: p.why ? [String(p.why)] : [] };
     case "design.dry_run_started":
       return { text: "Dry run started", lines: p.attempt ? [`attempt ${String(p.attempt)}`] : [] };
     case "design.dry_run_step": {

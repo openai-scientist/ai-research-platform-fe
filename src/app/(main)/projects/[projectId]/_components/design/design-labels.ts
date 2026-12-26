@@ -15,6 +15,15 @@ export const QUESTION_TYPES: Record<QuestionType, { label: string; hint: string 
 };
 
 export const STEP_TITLES: Record<DesignStep, string> = {
+  estimand: "What is estimated",
+  variables: "Which columns",
+  rows: "Which rows",
+  analysis: "How it is analysed",
+  rule: "Decision rule",
+  power: "Can it detect it",
+  robustness: "Robustness",
+  dry_run: "Dry run",
+  lock: "Critique and lock",
   B0: "Inputs",
   B1: "Decisions",
   B2: "What will run",
@@ -110,6 +119,46 @@ export function words(code: string | null | undefined): string {
   return WORDS[code] ?? code.replaceAll("_", " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 
+const DECISIONS: Record<string, string> = {
+  level: "What you aim for",
+  outcome: "The outcome",
+  primary_metric: "The one metric that decides",
+  groups: "The two groups",
+  arms: "What you compare",
+  feature_sets: "The sets of columns compared",
+  full_against_baseline: "Compare the full model with a guess that uses no column",
+  variables: "The variables taken into account",
+  features: "The variables the models read",
+  horizon: "The forecast horizon",
+  target: "The precision you need",
+  population: "Who the result speaks for",
+  intercurrent: "Events that change what the outcome means",
+  sesoi: "The smallest difference that matters",
+  sesoi_basis: "Where the smallest difference comes from",
+  assignment: "How the units came to be in their group",
+  missing_mechanism: "Why values are missing",
+  subgroups: "The subgroups",
+  rival_checks: "How the rival explanations are told apart",
+};
+
+/** A decision of the plan by the name a person knows it by. */
+export function decisionLabel(field: string): string {
+  return DECISIONS[field] ?? words(field);
+}
+
+/** A point of the review as a sentence: no name of a field, no address of an item, no doubled stop. */
+export function pointText(text: string): string {
+  return text
+    .replace(/: decision \w+(?=\))/g, "")
+    .replace(/, item (?:code|critic):[^\s)]+(?=\))/g, "")
+    .replace(/([.)])\.(?=\s)/g, "$1");
+}
+
+/** The part of the plan a gap of the design input belongs to: "S1" by its title, "rows" as a word. */
+export function gapStep(step: string): string {
+  return STEP_TITLES[step as DesignStep] ?? words(step);
+}
+
 /** "Solves 1 open problem": what a proposal does to the plan's list of problems, without their codes. */
 export function problemCount(verb: "Solves" | "Adds", codes: readonly string[] | undefined): string {
   const count = codes?.length ?? 0;
@@ -132,17 +181,30 @@ export function hypothesisBadge(id: unknown, family?: readonly { hypothesis: str
   return at < 0 ? null : `H${at + 1}`;
 }
 
-/**
- * The points of a review that did not pass. Only a blocking one holds up the submission (the backend's
- * `critique_problems`), and only by being fixed; the others may be answered or left.
- */
-export function critiqueCounts(items: readonly Pick<CritiqueItem, "verdict" | "blocking" | "resolution">[]) {
+/** The plan no longer answers the approved question: put it back, or accept the change with a reason. */
+export const PROMISE_ITEM = "code:promise";
+
+type Point = Pick<CritiqueItem, "id" | "verdict" | "blocking" | "resolution">;
+
+/** Whether a point holds up the submission until it is settled (the backend's `critique_problems`). */
+export function isRequired(item: Pick<Point, "id" | "blocking">): boolean {
+  return item.blocking || item.id === PROMISE_ITEM;
+}
+
+/** A blocking point is settled only by a fix; a change of the question only by accepting it. */
+export function isSettled(item: Point): boolean {
+  if (item.id === PROMISE_ITEM) return item.resolution === "limit";
+  return item.blocking ? item.resolution === "fixed" : item.resolution !== null;
+}
+
+/** The points of a review that did not pass: those that hold up the submission, and those that may be left. */
+export function critiqueCounts(items: readonly Point[]) {
   const open = items.filter((i) => i.verdict !== "pass");
-  const required = open.filter((i) => i.blocking);
-  const optional = open.filter((i) => !i.blocking);
+  const required = open.filter(isRequired);
+  const optional = open.filter((i) => !isRequired(i));
   return {
     required: required.length,
-    requiredAnswered: required.filter((i) => i.resolution === "fixed").length,
+    requiredAnswered: required.filter(isSettled).length,
     optional: optional.length,
     optionalAnswered: optional.filter((i) => i.resolution !== null).length,
   };

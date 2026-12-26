@@ -15,8 +15,8 @@ const finished: Viewer = { canEdit: false, canManage: false, closed: true };
 const of = (d: Design, key: string, viewer: Viewer) => designSteps(d, viewer).find((s) => s.key === key);
 
 const draft = design("draft", [
-  { step: "S8", state: "running" },
-  { step: "S9", state: "open" },
+  { step: "dry_run", state: "running" },
+  { step: "lock", state: "open" },
 ]);
 const proposed = design("proposed");
 
@@ -35,6 +35,23 @@ describe("designSteps", () => {
       status: "not_started",
       note: "Waiting for the Project Manager",
     });
+  });
+
+  it("asks for the open part of the plan first, and counts the review as done once the plan is submitted", () => {
+    const asked = design("draft", [
+      { step: "estimand", state: "open" },
+      { step: "dry_run", state: "open" },
+      { step: "lock", state: "open" },
+    ]);
+    expect(nextStop(asked, researcher)).toMatchObject({ view: "draft", lead: "Next for you" });
+    const built = design("draft", [
+      { step: "estimand", state: "done" },
+      { step: "dry_run", state: "open" },
+      { step: "lock", state: "open" },
+    ]);
+    expect(nextStop(built, researcher)?.view).toBe("check");
+    const sent = design("proposed", [{ step: "lock", state: "waiting" }]);
+    expect(of(sent, "review", researcher)?.status).toBe("done");
   });
 
   it("names nobody's turn for someone who cannot act", () => {

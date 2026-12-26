@@ -1,6 +1,6 @@
 "use client";
 
-import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   type AppendMessage,
@@ -29,6 +29,7 @@ import type { StreamState } from "@/hooks/use-workspace-stream";
 import { type AskScreen, fetchDesign, type StreamDelta, type StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { PulseDot } from "../run-studio/run-bits";
+import { pointText } from "./design-labels";
 import { useMyApprovals } from "./use-my-approvals";
 
 const TOOL_TITLES: Record<string, string> = {
@@ -341,6 +342,7 @@ export function DesignAssistant({
   pending,
   screen,
   draftRef,
+  proposals,
 }: {
   projectId: string;
   workspaceId: string;
@@ -359,6 +361,8 @@ export function DesignAssistant({
   screen?: () => AskScreen;
   /** The unsent question, held by the screen: this panel is unmounted while a narrow screen has it closed. */
   draftRef: RefObject<string>;
+  /** What the assistant proposed and nobody used yet, over the composer. */
+  proposals?: ReactNode;
 }) {
   const [sent, setSent] = useState<Sent[]>([]);
   const [sending, setSending] = useState(false);
@@ -382,7 +386,7 @@ export function DesignAssistant({
       {
         id: `user-${m.turn}`,
         role: "user" as const,
-        content: m.text,
+        content: pointText(m.text),
         metadata: { custom: { platform: Boolean(m.platform) } },
       },
       assistantMessage(m.turn, records, live),
@@ -495,6 +499,7 @@ export function DesignAssistant({
           disabled={disabled}
           source={source}
         />
+        {proposals}
         {/* the composer of the other studios */}
         <div className="flex flex-col gap-2 px-3 pt-1.5 pb-3">
           {closed && <p className="text-muted-foreground text-xs">{closed}</p>}
