@@ -4,11 +4,12 @@ import type { WorkspaceLinkRecord, WorkspaceLinkStatus } from "@/lib/api/service
 
 import {
   focusTargetId,
+  handoffLabel,
   handoffView,
   isMyLink,
   isOwnOrUnknown,
   linkForTarget,
-  runHandoffState,
+  runLink,
   shownLink,
 } from "./handoff-link";
 
@@ -90,9 +91,9 @@ describe("handoffView", () => {
 describe("per target state", () => {
   it("does not mark another Hypothesis workspace accepted", () => {
     const links = [link("accepted", "res", "h1")];
-    expect(runHandoffState(links, "run", ["h1", "h2"])).toBe("accepted");
+    expect(runLink(links, "run", ["h1", "h2"])?.status).toBe("accepted");
     expect(linkForTarget(links, "run", "h2")).toBeUndefined();
-    expect(runHandoffState(links, "run", ["h2"])).toBe("none");
+    expect(runLink(links, "run", ["h2"])).toBeUndefined();
   });
 
   it("shows the target with an open request first, and the open link before a closed one", () => {
@@ -120,12 +121,23 @@ describe("Mine", () => {
   });
 });
 
+describe("handoffLabel", () => {
+  it("tells the person it waits for that it is their turn, and the others whom it waits for", () => {
+    expect(handoffLabel("submitted", link("submitted"), manager)).toBe("Waiting for you");
+    expect(handoffLabel("submitted", link("submitted"), researcher)).toBe("Waiting for Project Manager");
+    expect(handoffLabel("approved", link("approved"), researcher)).toBe("Waiting for you to accept");
+    expect(handoffLabel("approved", link("approved"), manager)).toBe("Waiting to accept");
+    expect(handoffLabel("replaced", link("submitted"), manager)).toBe("Publication replaced");
+    expect(handoffLabel("none", undefined, manager)).toBe("Not requested");
+  });
+});
+
 describe("shownLink", () => {
   const links = [link("rejected"), link("accepted")];
 
   it("shows the request that was opened, as history once a later one took its place", () => {
     expect(shownLink(links, "run", "h1", "rejected")).toEqual({ link: links[0], past: true });
-    expect(runHandoffState(links, "run", ["h1"], "rejected")).toBe("rejected");
+    expect(runLink(links, "run", ["h1"], "rejected")?.status).toBe("rejected");
   });
 
   it("shows where the run stands when no request, the current one or an unknown one is named", () => {

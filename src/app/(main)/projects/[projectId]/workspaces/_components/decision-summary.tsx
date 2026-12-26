@@ -44,13 +44,7 @@ export function DecisionSummary({
         />
       )}
       {brief.weak.length > 0 ? (
-        <div className="flex flex-col gap-1.5 rounded-lg bg-amber-500/10 p-2.5">
-          <h3 className="font-medium text-amber-900 text-xs dark:text-amber-200">Weak points to weigh</h3>
-          <Lines
-            lines={brief.weak}
-            icon={<TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />}
-          />
-        </div>
+        <WeakPoints lines={brief.weak} />
       ) : (
         <p className="flex items-start gap-2 text-foreground/90">
           <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
@@ -65,6 +59,19 @@ export function DecisionSummary({
         </p>
       )}
     </section>
+  );
+}
+
+/** What could make the result wrong or weak, the same for whoever signs and whoever approves. */
+export function WeakPoints({ lines }: { lines: readonly string[] }) {
+  return (
+    <div className="flex flex-col gap-1.5 rounded-lg bg-amber-500/10 p-2.5 text-[13px]">
+      <h3 className="font-medium text-amber-900 text-xs dark:text-amber-200">Weak points to weigh</h3>
+      <Lines
+        lines={lines}
+        icon={<TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />}
+      />
+    </div>
   );
 }
 

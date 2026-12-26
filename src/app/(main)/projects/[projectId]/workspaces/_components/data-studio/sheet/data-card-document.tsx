@@ -315,9 +315,12 @@ export function DataCardDocument({
   const reviewReadinessCounts = reviewSummary?.readiness.assessed ? reviewSummary.readiness.counts : null;
   const metConditions = reviewReadinessCounts ? reviewReadinessCounts.passed : readinessView.metCount;
   const availableConditions = reviewReadinessCounts ? reviewReadinessCounts.available : allConditions.length;
-  const readinessLabelText = reviewSummary
+  // rows a test already read confirm nothing new, whatever the version reached when it was published
+  const keptWasRead = Boolean(controller.publishedSplit?.opened);
+  const statedLabel = reviewSummary
     ? formatReadinessLevelLabel(reviewSummary.readiness.level, reviewSummary.readiness.assessed)
     : readinessView.label;
+  const readinessLabelText = keptWasRead ? "Ready for exploration" : statedLabel;
 
   const totalRows = controller.totalRows;
   const sealCountsFromApi = useSealCounts(projectId, workspaceId, controller.sealed ? datasetInfo?.versionId : null);
@@ -624,7 +627,7 @@ export function DataCardDocument({
       ? `Clean ${versionLabel(controller.headVersion)}`
       : "Working copy";
 
-  const isReadyConfirmation = readinessView.status === "confirmation";
+  const isReadyConfirmation = readinessView.status === "confirmation" && !keptWasRead;
 
   return (
     <article className="flex w-full flex-col gap-5">

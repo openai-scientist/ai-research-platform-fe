@@ -17,9 +17,20 @@ import type { StageRun } from "@/lib/api/services/stage-runs";
 
 /** The dataset version a run published last, or null while it has published none. */
 export function publishedVersionOf(run: Pick<StageRun, "outputs"> | null | undefined): string | null {
-  const published = (run?.outputs as { published_datasets?: Array<{ version_id?: string }> } | null | undefined)
+  return publishedDatasetOf(run)?.version_id ?? null;
+}
+
+interface PublishedDataset {
+  version_id?: string;
+  number?: number;
+  rows?: number | null;
+}
+
+/** The dataset version a run published last, with its number and its rows. */
+export function publishedDatasetOf(run: Pick<StageRun, "outputs"> | null | undefined): PublishedDataset | null {
+  const published = (run?.outputs as { published_datasets?: PublishedDataset[] } | null | undefined)
     ?.published_datasets;
-  return published?.findLast((item) => item.version_id)?.version_id ?? null;
+  return published?.findLast((item) => item.version_id) ?? null;
 }
 
 /** The columns approved cleaning steps add to the table the run opened. */

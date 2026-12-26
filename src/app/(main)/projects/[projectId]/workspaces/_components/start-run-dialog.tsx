@@ -75,6 +75,7 @@ import { ApiError } from "@/types/api";
 import { type Finding, findingGoal, findingOf, parseFinding } from "../../explore/_components/explore-finding";
 import { confirmationNotice } from "./confirmation-notice";
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./data-studio/add-data-dialog";
+import { publishedDatasetOf } from "./data-studio/card-schema";
 import { SEAL_METHOD_OPTIONS } from "./data-studio/seal-dialog";
 import { deriveSealHoverPreview } from "./data-studio/sheet/sheet-model";
 import { DialogPopoverContent } from "./dialog-popover-content";
@@ -194,11 +195,13 @@ function resolveHandoffMeta(link: WorkspaceLinkRecord, sourceRun?: StageRun): Ha
   if (primaryDataset?.dataset_name?.trim() && primaryDataset.dataset_name.trim() !== title) {
     datasetParts.push(primaryDataset.dataset_name.trim());
   }
-  if (typeof primaryDataset?.number === "number") {
-    datasetParts.push(`v${primaryDataset.number}`);
+  // what is handed on is the version the run published, not the one it opened
+  const handed = publishedDatasetOf(sourceRun) ?? primaryDataset;
+  if (typeof handed?.number === "number") {
+    datasetParts.push(`v${handed.number}`);
   }
-  if (typeof primaryDataset?.rows === "number") {
-    datasetParts.push(`${numFmt.format(primaryDataset.rows)} rows`);
+  if (typeof handed?.rows === "number") {
+    datasetParts.push(`${numFmt.format(handed.rows)} rows`);
   }
   const datasetSummary = datasetParts.length > 0 ? datasetParts.join(" · ") : null;
 

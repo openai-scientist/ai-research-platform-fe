@@ -1083,6 +1083,7 @@ export function CritiqueScene({
  * ========================================================================== */
 export function HandoffScene({
   finished = false,
+  handed = false,
   storyScope,
   summary,
   canvas,
@@ -1096,6 +1097,8 @@ export function HandoffScene({
 }: {
   /** The run is completed: what is out of date is told as a limit it left with, not as work to do. */
   finished?: boolean;
+  /** Its request to Design was sent: before that, a completed run is only ready to be handed on. */
+  handed?: boolean;
   storyScope?: string;
   summary: HswStudioSummary | null | undefined;
   canvas?: QuestionCanvasResponse | null;
@@ -1165,7 +1168,7 @@ export function HandoffScene({
 
   const latestHandoff = review?.handoff.latest ?? null;
   let handoffAge = latestHandoff?.current ? "Current" : "Outdated";
-  if (finished) handoffAge = "Handed on";
+  if (finished) handoffAge = handed ? "Handed on" : "Ready to hand on";
   const publishedReadiness = latestHandoff?.current ? latestHandoff.published_readiness : null;
   const publishedWithRepairs =
     publishedReadiness?.level === "handoff" && latestHandoff?.published_critique_state === "repaired";
@@ -1188,12 +1191,13 @@ export function HandoffScene({
       : exitStats.pending === 0
         ? "All workflow checks met"
         : finished
-          ? `Handed on with ${exitStats.pending === 1 ? "one open point" : `${exitStats.pending} open points`}`
+          ? `${handed ? "Handed on" : "Ready to hand on,"} with ${exitStats.pending === 1 ? "one open point" : `${exitStats.pending} open points`}`
           : `${exitStats.pending} ${exitStats.pending === 1 ? "check is" : "checks are"} still open`;
 
+  const stopped = handed ? "did not" : exitStats.pending === 1 ? "does not" : "do not";
   const ringSubtitle = [
     finished && exitStats.pending > 0
-      ? `${exitStats.pending === 1 ? "It" : "They"} did not stop the handoff. Below is what ${exitStats.pending === 1 ? "it means" : "each one means"}`
+      ? `${exitStats.pending === 1 ? "It" : "They"} ${stopped} stop the handoff. Below is what ${exitStats.pending === 1 ? "it means" : "each one means"}`
       : null,
     `${questions.length} ${questions.length === 1 ? "question" : "questions"}`,
     `${hypotheses.length} ${hypotheses.length === 1 ? "hypothesis" : "hypotheses"}`,
@@ -1405,7 +1409,7 @@ export function HandoffScene({
                   )}
                 >
                   {finished
-                    ? `Handed on v${latestHandoff.version}`
+                    ? `${handed ? "Handed on" : "Ready to hand on"} v${latestHandoff.version}`
                     : latestHandoff.current
                       ? `Current handoff v${latestHandoff.version}`
                       : `Previous handoff v${latestHandoff.version} (outdated)`}

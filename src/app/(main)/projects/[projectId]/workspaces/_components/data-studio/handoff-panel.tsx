@@ -15,7 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useMembersQuery } from "@/hooks/use-members-query";
 import { workspaceLinksApi } from "@/lib/api/services/hsw";
 
-import { focusTargetId, HANDOFF_STATE, HANDOFF_TONE_CLASS, handoffView, shownLink } from "./handoff-link";
+import { focusTargetId, HANDOFF_STATE, HANDOFF_TONE_CLASS, handoffLabel, handoffView, shownLink } from "./handoff-link";
 import { type HandoffTurn, handoffTurns } from "./handoff-next";
 import {
   HANDOFF_TARGETS,
@@ -304,7 +304,7 @@ export function HandoffPanel({
             variant="outline"
             className={cn("h-5 self-start px-1.5 text-[10.5px]", HANDOFF_TONE_CLASS[state.tone])}
           >
-            {state.label}
+            {handoffLabel(view.state, link, viewer)}
           </Badge>
         )}
         {notes.map((note) => (

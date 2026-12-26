@@ -56,9 +56,9 @@ import { ApiError } from "@/types/api";
 import { SettingsGroup, SettingsHeading, SettingsRow, useUnsavedWarning } from "../../../_components/settings-panel";
 import { DecisionSummary } from "../decision-summary";
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
-import { publishedSplitOf, publishedVersionOf } from "./card-schema";
+import { publishedDatasetOf, publishedSplitOf, publishedVersionOf } from "./card-schema";
 import { dataBrief } from "./handoff-brief";
-import { focusTargetId, HANDOFF_STATE, HANDOFF_TONE_CLASS, linkForTarget, runHandoffState } from "./handoff-link";
+import { focusTargetId, HANDOFF_STATE, HANDOFF_TONE_CLASS, handoffLabel, linkForTarget, runLink } from "./handoff-link";
 import { handoffVerb } from "./handoff-next";
 import { HandoffActionBar, HandoffPanel } from "./handoff-panel";
 import { LoadingHandoffDialog } from "./loading-handoff-dialog";
@@ -170,7 +170,8 @@ function buildDswHandoffEntries(
       datasetId: primary?.dataset_id ?? null,
       versionId: primary?.version_id ?? null,
       publishedVersionId: publishedVersionOf(run),
-      rows: primary?.rows ?? null,
+      // what is handed on is the version the run published, not the one it opened
+      rows: publishedDatasetOf(run)?.rows ?? primary?.rows ?? null,
       columns: null,
       readinessLabel: "Published",
       packageHref: `${workspaceUrl(projectRefOf(projectId), run.workspace_id)}?runId=${encodeURIComponent(run.id)}&phase=handoff`,
@@ -238,12 +239,13 @@ export function HandoffsView({
     );
     return handoffVerb(linkForTarget(all, id, target), { ...person, canWrite: person.canWrite && canWrite });
   };
-  const handoffState = (id: string) =>
-    runHandoffState(
+  const linkOf = (id: string) =>
+    runLink(
       links.data?.data ?? [],
       id,
       targets.map((target) => target.id),
     );
+  const handoffState = (id: string) => linkOf(id)?.status ?? "none";
   const entries = useMemo(
     () => buildDswHandoffEntries(projectId, summary, stageRunsList),
     [projectId, summary, stageRunsList],
@@ -427,7 +429,7 @@ export function HandoffsView({
                         variant="outline"
                         className={cn("h-5 shrink-0 px-1.5 text-[10px]", HANDOFF_TONE_CLASS[status.tone])}
                       >
-                        {status.label}
+                        {handoffLabel(state, linkOf(entry.id), person)}
                       </Badge>
                     </TableCell>
 
@@ -544,6 +546,7 @@ export function HandoffDetailDialog({
 }) {
   const links = useProjectLinks(projectId);
   const { targets } = useHandoffTargets(projectId, "data");
+  const person = useHandoffViewer(projectId);
   const entries = useMemo(
     () => buildDswHandoffEntries(projectId, summary, stageRunsList),
     [projectId, summary, stageRunsList],
@@ -721,15 +724,13 @@ export function HandoffDetailDialog({
     );
   }
 
-  const status =
-    HANDOFF_STATE[
-      runHandoffState(
-        links.data?.data ?? [],
-        selectedEntry.id,
-        targets.map((target) => target.id),
-        linkId,
-      )
-    ];
+  const shown = runLink(
+    links.data?.data ?? [],
+    selectedEntry.id,
+    targets.map((target) => target.id),
+    linkId,
+  );
+  const status = HANDOFF_STATE[shown?.status ?? "none"];
   const StateIcon = status.tone === "done" ? CheckCircle2 : status.tone === "stopped" ? XCircle : Clock;
   const pubLabel = selectedEntry.pubLabel;
   const packageHref = selectedEntry.packageHref;
@@ -797,7 +798,7 @@ export function HandoffDetailDialog({
                   className={cn("h-5 gap-1 px-1.5 font-medium text-[10.5px]", HANDOFF_TONE_CLASS[status.tone])}
                 >
                   <StateIcon className="size-3" aria-hidden />
-                  {status.label}
+                  {handoffLabel(shown?.status ?? "none", shown, person)}
                 </Badge>
               </div>
               <DialogDescription asChild>
@@ -805,7 +806,11 @@ export function HandoffDetailDialog({
                   <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/75 px-1.5 py-0.5 font-sans font-medium text-[11px] text-foreground/85">
                     <ShieldCheck className="size-3" aria-hidden />
                     <GlossaryTerm term="readiness">
-                      {readinessSentence(readinessView.status, readinessView.label)}
+                      {/* rows a test already read confirm nothing new, whatever the version reached when it was published */}
+                      {readinessSentence(
+                        publishedSplit?.opened ? "exploration" : readinessView.status,
+                        readinessView.label,
+                      )}
                     </GlossaryTerm>
                     {allConditions.length > 0 && ` · ${metConditions} of ${allConditions.length} checks met`}
                   </span>

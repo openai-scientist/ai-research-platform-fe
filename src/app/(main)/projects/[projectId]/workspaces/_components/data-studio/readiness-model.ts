@@ -60,8 +60,8 @@ export function deriveReadinessView(readiness: Readiness | null | undefined): Re
     const raw = byLevel.get(tier.key);
     const conditions = raw?.conditions ?? [];
     const assessed = conditions.length > 0;
-    const reached =
-      idx <= declaredIdx && chainHolds && assessed && raw?.reached === true && conditions.every((c) => c.holds);
+    // an unmet condition may only be stated beside the level: the server says which ones lower it
+    const reached = idx <= declaredIdx && chainHolds && assessed && raw?.reached === true;
     if (reached) {
       ladderIdx = idx;
     } else {

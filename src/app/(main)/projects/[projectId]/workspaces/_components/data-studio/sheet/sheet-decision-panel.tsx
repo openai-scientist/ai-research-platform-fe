@@ -882,8 +882,9 @@ export function SheetGateBody({
   const cleanTitle = formatGateTitle(decision.question);
   const distinctContext = dedupeDecisionContext(cleanTitle, decision.context);
 
-  const defaultId =
-    options.find((opt) => opt.recommended && !opt.disabled)?.id ?? options.find((opt) => !opt.disabled)?.id ?? "";
+  // only a recommended answer, or the only one there is, is picked for the person
+  const open = options.filter((opt) => !opt.disabled);
+  const defaultId = (open.find((opt) => opt.recommended) ?? (open.length === 1 ? open[0] : undefined))?.id ?? "";
 
   const [localSelection, setLocalSelection] = useState<string>();
   const picked = selectedOptionId ?? localSelection;

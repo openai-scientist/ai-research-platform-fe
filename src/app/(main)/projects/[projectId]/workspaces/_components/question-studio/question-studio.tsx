@@ -40,11 +40,13 @@ import { PulseDot } from "../../../_components/run-studio/run-bits";
 import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
 import { affectTheme } from "../data-studio/affect-theme";
 import { DataStudioSkeleton } from "../data-studio/data-studio";
+import { isOpenLink } from "../data-studio/handoff-link";
 import { RunBar } from "../data-studio/run-bar";
 import { hypothesisRunResult } from "../data-studio/run-result";
 import { FollowAgentBanner, LiveWorkstreamBanner, PausedRunBanner } from "../data-studio/sheet/live-agent-choreography";
 import { StudioComposer, useNowComposerMode } from "../data-studio/studio-composer";
 import { derivePauseExplanation, type TimelineItem } from "../data-studio/timeline-reducer";
+import { useProjectLinks } from "../data-studio/use-handoffs";
 import { useOpenDecisions, WorkspaceTimeline } from "../data-studio/workspace-timeline";
 import { EndRunButton } from "../end-run-dialog";
 import { useNextHandoff } from "../next-handoff";
@@ -306,6 +308,12 @@ export function QuestionStudio({
 
   // Later work can mark a step of a finished run out of date: its history stays as it ended.
   const runCompleted = currentRun.status === "completed";
+  const projectLinks = useProjectLinks(project.id).data?.data;
+  const handedOn = Boolean(
+    projectLinks?.some(
+      (link) => link.source?.run_id === currentRun.id && (isOpenLink(link) || link.status === "accepted"),
+    ),
+  );
   const doneCount = useMemo(
     () =>
       runCompleted ? PHASE_ORDER.length : (phasesQuery.data?.phases ?? []).filter((p) => p.state === "done").length,
@@ -435,7 +443,8 @@ export function QuestionStudio({
       ? "done"
       : hasWaiting && phasesQuery.data?.current === key
         ? "needs_you"
-        : turnRunning && phasesQuery.data?.current === key && phaseMap.get(key)?.state !== "done"
+        : // a step whose minimum is met is not done while the agent still works in it
+          turnRunning && phasesQuery.data?.current === key
           ? "in_progress"
           : idle && phaseMap.get(key)?.state === "in_progress"
             ? "paused"
@@ -1246,6 +1255,7 @@ export function QuestionStudio({
                     {activePhase === "handoff" && (
                       <HandoffScene
                         finished={runCompleted}
+                        handed={handedOn}
                         storyScope={currentRun.id}
                         summary={studioSummaryQuery.data}
                         canvas={canvasQuery.data}

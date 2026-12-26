@@ -69,7 +69,7 @@ describe("readiness-model", () => {
         },
         {
           level: "confirmation",
-          reached: true,
+          reached: false,
           conditions: [{ name: "holdout_sealed", holds: false, why: "Holdout is not sealed." }],
         },
       ],
@@ -82,6 +82,25 @@ describe("readiness-model", () => {
     expect(view.filledTiers).toBe(2);
     expect(view.levels[2]?.reached).toBe(false);
     expect(view.primaryReason).toBe("Holdout is not sealed.");
+  });
+
+  it("keeps the level the server reached when an unmet condition is only stated beside it", () => {
+    const view = deriveReadinessView({
+      level: "exploration",
+      levels: [
+        {
+          level: "exploration",
+          reached: true,
+          conditions: [
+            { name: "checks_run", holds: true, why: "Checks passed." },
+            { name: "verified_clean", holds: false, why: "One finding is left open." },
+          ],
+        },
+      ],
+      scoped: [],
+    });
+    expect(view.status).toBe("exploration");
+    expect(view.primaryReason).toBe("One finding is left open.");
   });
 
   it("respects the API level ceiling and reaches Confirmation only when all tiers hold", () => {

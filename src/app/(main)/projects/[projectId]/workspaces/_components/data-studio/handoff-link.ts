@@ -35,6 +35,22 @@ export const HANDOFF_STATE: Record<HandoffState, { label: string; tone: "waiting
   replaced: { label: "Publication replaced", tone: "stopped" },
 };
 
+/** What a handoff waits for, said to the person it waits for. */
+const YOUR_TURN: Partial<Record<HandoffState, string>> = {
+  submitted: "Waiting for you",
+  approved: "Waiting for you to accept",
+};
+
+/** Where a handoff stands, in the words of the one who reads it. */
+export function handoffLabel(
+  state: HandoffState,
+  link: WorkspaceLinkRecord | undefined,
+  viewer: Pick<HandoffViewer, "userId" | "canManage" | "otherManagers">,
+): string {
+  const yours = link && link.status === state && isMyLink(link, viewer) ? YOUR_TURN[state] : undefined;
+  return yours ?? HANDOFF_STATE[state].label;
+}
+
 export const HANDOFF_TONE_CLASS = {
   waiting: "border-amber-600/30 bg-amber-500/10 text-amber-800 dark:border-amber-400/30 dark:text-amber-300",
   done: "border-emerald-600/30 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-300",
@@ -74,15 +90,15 @@ export function focusTargetId(links: readonly WorkspaceLinkRecord[], runId: stri
   return open ?? targetIds[0] ?? "";
 }
 
-export function runHandoffState(
+/** The request that says where a run stands: the one named, else the one of the target shown first. */
+export function runLink(
   links: readonly WorkspaceLinkRecord[],
   runId: string,
   targetIds: readonly string[],
   linkId?: string,
-): HandoffState {
+): WorkspaceLinkRecord | undefined {
   const named = linkId ? links.find((link) => link.id === linkId) : undefined;
-  if (named) return named.status;
-  return linkForTarget(links, runId, focusTargetId(links, runId, targetIds))?.status ?? "none";
+  return named ?? linkForTarget(links, runId, focusTargetId(links, runId, targetIds));
 }
 
 /**

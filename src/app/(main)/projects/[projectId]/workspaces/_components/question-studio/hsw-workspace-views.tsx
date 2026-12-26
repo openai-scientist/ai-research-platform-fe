@@ -72,8 +72,9 @@ import {
   focusTargetId,
   HANDOFF_STATE,
   HANDOFF_TONE_CLASS,
+  handoffLabel,
   linkForTarget,
-  runHandoffState,
+  runLink,
 } from "../data-studio/handoff-link";
 import { handoffVerb } from "../data-studio/handoff-next";
 import { HandoffActionBar, HandoffPanel } from "../data-studio/handoff-panel";
@@ -745,12 +746,13 @@ export function HswHandoffsView({
     );
     return handoffVerb(linkForTarget(all, id, target), { ...person, canWrite: person.canWrite && canWrite });
   };
-  const handoffState = (id: string) =>
-    runHandoffState(
+  const linkOf = (id: string) =>
+    runLink(
       links.data?.data ?? [],
       id,
       targets.map((target) => target.id),
     );
+  const handoffState = (id: string) => linkOf(id)?.status ?? "none";
   const entries = useMemo(
     () => buildHswHandoffEntries({ workspaceId: workspace.id, runs, stageRunsList, handoff, progress, openRun }),
     [workspace.id, runs, stageRunsList, handoff, progress, openRun],
@@ -913,7 +915,7 @@ export function HswHandoffsView({
                         variant="outline"
                         className={cn("h-5 shrink-0 px-1.5 text-[10px]", HANDOFF_TONE_CLASS[status.tone])}
                       >
-                        {status.label}
+                        {handoffLabel(handoffState(entry.id), linkOf(entry.id), person)}
                       </Badge>
                     </TableCell>
 
@@ -1052,6 +1054,7 @@ function HswHandoffDetailDialogBody({
 }) {
   const links = useProjectLinks(projectId);
   const { targets } = useHandoffTargets(projectId, "question");
+  const person = useHandoffViewer(projectId);
   const [checksOpen, setChecksOpen] = useState(false);
   const [showAllLimitations, setShowAllLimitations] = useState(false);
 
@@ -1118,15 +1121,13 @@ function HswHandoffDetailDialogBody({
     ? `${workspaceUrl(projectRefOf(projectId), selectedEntry.workspaceId)}?runId=${encodeURIComponent(selectedEntry.runId)}`
     : workspaceUrl(projectRefOf(projectId), selectedEntry.workspaceId);
 
-  const status =
-    HANDOFF_STATE[
-      runHandoffState(
-        links.data?.data ?? [],
-        selectedEntry.id,
-        targets.map((target) => target.id),
-        linkId,
-      )
-    ];
+  const shown = runLink(
+    links.data?.data ?? [],
+    selectedEntry.id,
+    targets.map((target) => target.id),
+    linkId,
+  );
+  const status = HANDOFF_STATE[shown?.status ?? "none"];
   const StateIcon = status.tone === "done" ? CheckCircle2 : status.tone === "stopped" ? XCircle : Clock;
   const runCompleted = [...(stageRunsList ?? []), ...runs].some(
     (run) => run.id === selectedEntry.runId && run.status === "completed",
@@ -1206,7 +1207,7 @@ function HswHandoffDetailDialogBody({
               className={cn("h-5 gap-1 px-1.5 font-medium text-[10.5px]", HANDOFF_TONE_CLASS[status.tone])}
             >
               <StateIcon className="size-3" aria-hidden />
-              {status.label}
+              {handoffLabel(shown?.status ?? "none", shown, person)}
             </Badge>
           </div>
           <DialogDescription asChild>
