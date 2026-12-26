@@ -1015,11 +1015,20 @@ export const fetchDesign = {
         base_seq: baseSeq,
       }),
     ),
-  putStatement: (projectId: string, workspaceId: string, designId: string, statement: string, baseSeq: number) =>
+  /** `fromPlan`: the sentence was written from the plan's rule and signed as it was. */
+  putStatement: (
+    projectId: string,
+    workspaceId: string,
+    designId: string,
+    statement: string,
+    baseSeq: number,
+    fromPlan = false,
+  ) =>
     data<Design>(
       apiService.put<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/statement`, {
         statement,
         base_seq: baseSeq,
+        ...(fromPlan && { drafted_by: "plan" }),
       }),
     ),
   refresh: (projectId: string, workspaceId: string, designId: string) =>

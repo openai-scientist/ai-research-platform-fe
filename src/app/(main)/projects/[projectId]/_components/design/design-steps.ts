@@ -2,6 +2,10 @@ import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import type { StudioStep } from "../../workspaces/_components/studio-steps";
 import { type DesignView, firstOpen, locked, STAGES, stepMeta, stepState } from "./design-meta";
+import { leftToDo } from "./design-sign";
+
+/** The act that ends the review: the words over it, and what opens its sheet. */
+export const SIGN_ACT = "Sign and submit";
 
 export type Viewer = {
   /** This person may change the design as it stands. */
@@ -170,7 +174,14 @@ export function nextStop(
   if (turn === "yours") lead = "Next for you";
   else if (viewer.closed) lead = "Not done";
   else if (viewer.owner && turn === "open") lead = waiting(viewer);
-  return { view, lead, pm: false };
+  const title = view === "review" && turn === "yours" ? reviewAct(design) : undefined;
+  return { view, lead, pm: false, title };
+}
+
+/** What the review asks of the person now. */
+function reviewAct(design: Design): string {
+  if (design.critique.runs === 0) return "Run the critique";
+  return leftToDo(design).length > 0 ? "Answer the review" : SIGN_ACT;
 }
 
 /** Whom an open step waits for, read by someone it does not wait for first. */

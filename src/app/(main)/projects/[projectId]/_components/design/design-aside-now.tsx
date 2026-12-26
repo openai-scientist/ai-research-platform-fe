@@ -10,7 +10,7 @@ import { TypedLine } from "../run-studio/run-bits";
 import { ActorAvatar, describe } from "./design-agents";
 import type { PlanGate } from "./design-gate-queue";
 import { ACTORS, type Actor, actorOf, type DesignView, stepMeta } from "./design-meta";
-import { designSteps, nextStop, stepTurn, type Viewer } from "./design-steps";
+import { designSteps, nextStop, SIGN_ACT, stepTurn, type Viewer } from "./design-steps";
 
 const TEAM: Actor[] = ["you", "platform", "sandbox", "assistant", "critic", "pm"];
 
@@ -156,6 +156,7 @@ export function DesignNow({
   activity,
   onReviewGate,
   onHandOn,
+  onSign,
   onView,
   onTab,
 }: {
@@ -173,6 +174,8 @@ export function DesignNow({
   onReviewGate(): void;
   /** Opens the way to Execution of a locked plan. */
   onHandOn(): void;
+  /** Opens the sheet on which a plan is signed and sent. */
+  onSign(): void;
   onView(view: DesignView): void;
   onTab(tab: string): void;
 }) {
@@ -188,6 +191,7 @@ export function DesignNow({
   const goNext = () => {
     if (!next) return;
     if (viewer.handOn === "due") onHandOn();
+    else if (next.title === SIGN_ACT) onSign();
     else onView(next.view);
   };
   const openPending = () => {
@@ -198,7 +202,7 @@ export function DesignNow({
 
   let status = <Quiet done title="Locked" detail="Execution runs exactly this plan." />;
   if (viewer.handOn === "handed")
-    status = <Quiet done title="Locked and handed on" detail="Execution runs exactly this plan." />;
+    status = <Quiet done title="Locked and handed on" detail="Lock & hand off shows where the request stands." />;
   if (viewer.handOn === "missed")
     status = (
       <Quiet title="Locked, never handed on" detail="Its run was finished without it, so Execution cannot run it." />

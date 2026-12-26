@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 import { cn } from "cn";
-import { CircleCheck, CircleDashed, ScanSearch, Send, ShieldCheck, Sparkles, Undo2 } from "lucide-react";
+import { ChevronDown, CircleCheck, CircleDashed, ScanSearch, ShieldCheck, Sparkles, Undo2 } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
@@ -11,11 +11,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
 import type { CritiqueItem, Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { PulseDot } from "../run-studio/run-bits";
-import { critiqueCounts, isRequired, isSettled, PROMISE_ITEM, pointText, words } from "./design-labels";
+import { critiqueCounts, isRequired, isSettled, PROMISE_ITEM, pointText } from "./design-labels";
+import { leftToDo } from "./design-sign";
 
 const STATE_WORDS: Record<string, { label: string; dot: string; text: string }> = {
   blocking: { label: "Required: fix it", dot: "bg-rose-500", text: "text-rose-700 dark:text-rose-300" },
@@ -46,13 +46,6 @@ const TONE = {
 
 const itemAnchor = (id: string) => `review-${id.replace(/[^\w-]/g, "-")}`;
 
-/** Whether a text names a number, as that number and not as part of another: 1 is not named by 10 or 0.1. */
-export function namesNumber(text: string, value: number | null | undefined): boolean {
-  if (value === null || value === undefined) return true;
-  const digits = String(value).replace(".", "\\.");
-  return new RegExp(`(?<![\\d.])${digits}(?!\\d|\\.\\d)`).test(text);
-}
-
 function goTo(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -61,11 +54,9 @@ function goTo(id: string) {
 function Blockers({ design, items }: { design: Design; items: readonly CritiqueItem[] }) {
   return (
     <ul className="flex flex-col gap-2 text-sm">
-      {design.submit_blockers.map((p) => {
+      {leftToDo(design).map((p) => {
         const item = items.find((i) => i.id === p.field);
-        let to: string | null = null;
-        if (item) to = itemAnchor(item.id);
-        else if (p.field === "statement") to = "commitment";
+        const to = item ? itemAnchor(item.id) : null;
         return (
           <li key={`${p.code}-${p.field}`} className="flex items-start gap-2">
             <CircleDashed className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
@@ -273,13 +264,9 @@ export function CritiqueStep({
   saving,
   critiquing,
   critiqueFailed = false,
-  submitting,
   onCritique,
   onAnswer,
-  onStatement,
-  onSubmit,
   onAsk,
-  onAskStatement,
   onRestore,
   onVerify,
   verifying,
@@ -291,15 +278,10 @@ export function CritiqueStep({
   critiquing: boolean;
   /** The last reading did not finish and nothing was recorded of it. */
   critiqueFailed?: boolean;
-  submitting: boolean;
   onCritique: () => void;
   onAnswer: (itemId: string, resolution: "fixed" | "limit", reason: string | null) => void;
-  onStatement: (text: string) => void;
-  onSubmit: () => void;
   /** Ask the assistant about one item: it explains it and drafts an answer the researcher uses or not. */
   onAsk?: (item: CritiqueItem) => void;
-  /** Ask the assistant for a draft of the statement; it answers in its own panel. */
-  onAskStatement?: () => void;
   /** Put back what the approved question asked; absent when no decision of the plan can. */
   onRestore?: () => void;
   /** Ask the critic to check the items marked fixed against the plan as it is now. */
@@ -308,15 +290,6 @@ export function CritiqueStep({
 }) {
   const critique = design.protocol?.critique;
   const ran = design.critique.runs > 0;
-  const saved = design.statement ?? "";
-  const [statement, setStatement] = useState(saved);
-  // a draft the assistant wrote shows as it arrives, never over what is being typed
-  const shown = useRef(saved);
-  useEffect(() => {
-    const before = shown.current;
-    shown.current = saved;
-    setStatement((text) => (text === before || !text.trim() ? saved : text));
-  }, [saved]);
   // what holds up the submission first, then what is still open
   const rank = (i: CritiqueItem) => (isRequired(i) ? 0 : 2) + (isSettled(i) ? 1 : 0);
   const items = (critique?.items ?? []).filter((i) => i.verdict !== "pass").sort((a, b) => rank(a) - rank(b));
@@ -327,15 +300,9 @@ export function CritiqueStep({
   ).length;
   const last = [...records].reverse().find((r) => r.kind === "design.critique" && r.object_id === design.id);
   const read = (last?.payload.read ?? {}) as { sha256?: string; characters?: number };
-  const metric = design.protocol?.analysis.primary_metric;
-  const sesoi = design.decisions?.sesoi;
-  const lower = statement.toLowerCase();
-  const namesMetric = Boolean(metric && lower.includes(words(metric).toLowerCase()));
-  const namesSesoi = namesNumber(statement, sesoi);
-  const ready = design.submit_blockers.length === 0;
-  // the plan may be sent, but what was written no longer says what the plan decides by
+  const left = leftToDo(design);
   const sent = SENT[design.status];
-  const statementOff = !sent && ready && Boolean(design.statement) && !namesNumber(design.statement ?? "", sesoi);
+  const listed = editable && ran && left.length > 0;
   const earlier = !ran && items.some((i) => i.source === "critic");
 
   return (
@@ -361,12 +328,12 @@ export function CritiqueStep({
         )}
       </section>
 
-      {editable && ran && !ready && (
+      {listed && (
         <section className="flex flex-col gap-3 rounded-xl bg-amber-500/[0.08] p-4 ring-1 ring-amber-500/30">
           <h3 className="font-medium">
-            {design.submit_blockers.length === 1
+            {left.length === 1
               ? "One thing left before you can submit"
-              : `${design.submit_blockers.length} things left before you can submit`}
+              : `${left.length} things left before you can submit`}
           </h3>
           <Blockers design={design} items={items} />
         </section>
@@ -428,9 +395,16 @@ export function CritiqueStep({
       )}
 
       {passed.length > 0 && (
-        <section className="flex flex-col gap-2">
-          <h3 className="font-medium text-sm">{passed.length} checks pass</h3>
-          <ul className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
+        <details className="group/passed text-sm">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-md font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <CircleCheck className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
+            {passed.length === 1 ? "1 check passes" : `${passed.length} checks pass`}
+            <ChevronDown
+              className="size-3.5 text-muted-foreground transition-transform group-open/passed:rotate-180"
+              aria-hidden
+            />
+          </summary>
+          <ul className="mt-3 grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
             {passed.map((i) => (
               <li key={i.id} className="flex gap-2">
                 <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
@@ -441,103 +415,28 @@ export function CritiqueStep({
               </li>
             ))}
           </ul>
+        </details>
+      )}
+
+      {(sent || !listed) && (
+        <section
+          className={cn(
+            "flex flex-col gap-3 rounded-xl p-4",
+            left.length === 0 && !sent ? "bg-emerald-500/8" : "bg-muted/50",
+          )}
+        >
+          <h3 className="font-medium">
+            {sent?.title ?? (left.length === 0 ? "The review is answered" : "Before you submit")}
+          </h3>
+          {sent || left.length === 0 ? (
+            <p className="text-muted-foreground text-sm">
+              {sent?.text ?? "What is left is to sign what the plan will conclude, and send it to the Project Manager."}
+            </p>
+          ) : (
+            <Blockers design={design} items={items} />
+          )}
         </section>
       )}
-
-      <section id="commitment" className="flex scroll-mt-4 flex-col gap-3">
-        <div className="flex flex-col gap-0.5">
-          <h3 className="font-medium">Your commitment</h3>
-          <p className="text-muted-foreground text-sm">
-            Written before any result. It goes into the plan word for word, and the Project Manager reads it before
-            locking the plan.
-          </p>
-        </div>
-        <Textarea
-          id="statement"
-          aria-label="Your statement, in your own words"
-          rows={3}
-          value={statement}
-          disabled={!editable}
-          className="text-base"
-          onChange={(e) => setStatement(e.target.value)}
-          placeholder="I will conclude ___ if ___; I will say it is inconclusive if ___."
-        />
-        <div className="flex flex-wrap items-center gap-3 text-xs">
-          <Check ok={namesMetric} label={`Names the metric${metric ? ` (${words(metric).toLowerCase()})` : ""}`} />
-          {sesoi !== null && sesoi !== undefined && (
-            <Check ok={namesSesoi} label={`Names the smallest difference (${sesoi})`} />
-          )}
-          {editable && onAskStatement && (
-            <Button variant="ghost" size="sm" className={cn("ml-auto", TONE.ask)} onClick={onAskStatement}>
-              <Sparkles data-icon="inline-start" />
-              Ask the assistant to draft it
-            </Button>
-          )}
-          {editable && (
-            <Button
-              variant="outline"
-              size="sm"
-              className={cn(!onAskStatement && "ml-auto")}
-              disabled={saving || statement.trim() === (design.statement ?? "") || !statement.trim()}
-              onClick={() => onStatement(statement.trim())}
-            >
-              Save the statement
-            </Button>
-          )}
-        </div>
-      </section>
-
-      <section
-        className={cn(
-          "flex flex-col gap-3 rounded-xl p-4",
-          ready && !sent ? "bg-emerald-500/8" : "bg-muted/50",
-          statementOff && "bg-amber-500/[0.08]",
-        )}
-      >
-        <h3 className="font-medium">
-          {sent?.title ?? (ready && !statementOff ? "Ready for the Project Manager" : "Before you submit")}
-        </h3>
-        {sent ? (
-          <p className="text-muted-foreground text-sm">{sent.text}</p>
-        ) : statementOff ? (
-          <div className="flex items-start gap-2 text-sm">
-            <CircleDashed className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
-            <span className="min-w-0 flex-1">
-              Your statement does not name the smallest difference that matters ({sesoi}). Read it again: it should say
-              what this version of the plan decides by.
-            </span>
-            <Button size="sm" variant="outline" className="shrink-0" onClick={() => goTo("commitment")}>
-              Go to it
-            </Button>
-          </div>
-        ) : ready ? (
-          <p className="text-muted-foreground text-sm">
-            Nothing is left here. Submit the plan, then the Project Manager approves and locks it.
-          </p>
-        ) : (
-          <Blockers design={design} items={items} />
-        )}
-        {editable && (
-          <Button className="self-start" size="lg" onClick={onSubmit} disabled={submitting || !ready}>
-            <Send data-icon="inline-start" />
-            Submit to the Project Manager
-          </Button>
-        )}
-      </section>
     </div>
-  );
-}
-
-function Check({ ok, label }: { ok: boolean; label: string }) {
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center gap-1",
-        ok ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground",
-      )}
-    >
-      {ok ? <CircleCheck className="size-3.5" aria-hidden /> : <CircleDashed className="size-3.5" aria-hidden />}
-      {label}
-    </span>
   );
 }

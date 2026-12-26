@@ -29,6 +29,7 @@ export function DecisionGateFrame({
   open,
   onOpenChange,
   waitingFor,
+  action = "Review decision",
   count,
   focusId,
   children,
@@ -41,6 +42,8 @@ export function DecisionGateFrame({
   onOpenChange(open: boolean): void;
   /** What the pill says is waited for. */
   waitingFor: ReactNode;
+  /** The pill's button. */
+  action?: string;
   /** Where this one stands when several wait, e.g. "1 of 3". */
   count?: string;
   /** The element focused when the sheet opens. */
@@ -89,7 +92,7 @@ export function DecisionGateFrame({
             </span>
             <Button ref={reopen} size="sm" className="rounded-full" onClick={() => onOpenChange(true)}>
               <ChevronUp data-icon="inline-start" />
-              Review decision
+              {action}
             </Button>
           </motion.div>
         )}

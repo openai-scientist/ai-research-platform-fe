@@ -7,6 +7,7 @@ import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { DecisionSummary } from "../../workspaces/_components/decision-summary";
 import { designBrief, sentAgain } from "./design-brief";
+import { statementSource } from "./design-sign";
 
 export const APPROVE_TITLE_ID = "design-approve-title";
 
@@ -28,6 +29,7 @@ export function DesignApproveBody({
 }) {
   const brief = designBrief(design);
   const again = sentAgain(records, design.id);
+  const source = statementSource(records, design.id);
   return (
     <>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
@@ -68,6 +70,7 @@ export function DesignApproveBody({
               <div className="flex flex-col gap-1">
                 <h4 className="text-muted-foreground text-xs">What the researcher will conclude</h4>
                 <p className="leading-snug">“{design.statement}”</p>
+                {source && <p className="text-muted-foreground text-xs">{source}</p>}
               </div>
             )}
             {brief.open.length > 0 && (

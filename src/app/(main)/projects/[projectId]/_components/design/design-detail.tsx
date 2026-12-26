@@ -85,6 +85,8 @@ import { FamilyCard } from "./design-reading";
 import { savedDespiteLoss } from "./design-recover";
 import { DiagnosisScene } from "./design-scenes";
 import { DesignSidebar } from "./design-sidebar";
+import { isPlanWorded, readyToSign } from "./design-sign";
+import { DesignSignBody, SIGN_TITLE_ID } from "./design-sign-gate";
 import {
   criticState,
   decisionWaits,
@@ -394,6 +396,7 @@ function DesignWorkspace({
   const [draft, setDraft] = useState<Draft>(() => draftOf(design));
   const [returning, setReturning] = useState(false);
   const [approvalHidden, setApprovalHidden] = useState(false);
+  const [signing, setSigning] = useState(false);
   const [improveTab, setImproveTab] = useState<"plan" | "happened">("plan");
   // the part of the plan whose decisions are being changed
   const [changingPart, setChangingPart] = useState<SectionKey | null>(null);
@@ -471,8 +474,15 @@ function DesignWorkspace({
   const deviate = useDesignChange(projectId, workspaceId, design.id, (v: Design["deviations"]) =>
     fetchDesign.putDeviations(projectId, workspaceId, design.id, v, design.base_seq),
   );
-  const state = useDesignChange(projectId, workspaceId, design.id, (text: string) =>
-    fetchDesign.putStatement(projectId, workspaceId, design.id, text, design.base_seq),
+  const sign = useDesignChange(
+    projectId,
+    workspaceId,
+    design.id,
+    async (v: { statement: string; fromPlan: boolean }) => {
+      if (v.statement !== design.statement)
+        await fetchDesign.putStatement(projectId, workspaceId, design.id, v.statement, design.base_seq, v.fromPlan);
+      return fetchDesign.submit(projectId, workspaceId, design.id);
+    },
   );
   /** A critic's call is saved by the backend even when its answer is lost on the way: read the design again. */
   const fromCritic = (call: () => Promise<Design>, saved: (now: Design) => boolean) =>
@@ -517,9 +527,6 @@ function DesignWorkspace({
           .every((i) => now.fix_checks?.[i.id]),
     ),
   );
-  const submit = useDesignChange(projectId, workspaceId, design.id, () =>
-    fetchDesign.submit(projectId, workspaceId, design.id),
-  );
   const approve = useDesignChange(projectId, workspaceId, design.id, () =>
     fetchDesign.approve(projectId, workspaceId, design.id),
   );
@@ -562,7 +569,8 @@ function DesignWorkspace({
     closed,
     critic,
     owner: others ? [...new Set(waitsFor)].join(" and ") || "its designer" : null,
-    returned: untouchedReturn(design.status, mine, design.id),
+    // read again by the critic with nothing left to answer, it only waits to be signed
+    returned: untouchedReturn(design.status, mine, design.id) && !readyToSign(design),
     handOn: changing ? null : handOn,
     canHandOn: mayWrite && handOn === "due",
   };
@@ -574,6 +582,8 @@ function DesignWorkspace({
   };
   const builds = buildsOf(mine, design.id);
   const gate = useDesignGate({ design, builds, editable, onStep: view === "draft" });
+  // the last act of the review: nothing is left but the sentence that is signed with the plan
+  const signable = view === "review" && editable && !gate.present && readyToSign(design);
   const restOfGate = gate.gate ? sectionOf(gate.gate.field) : null;
   /** Each part opens on what is saved, so nothing typed and left in another part is saved with it. */
   const changePart = (part: SectionKey | null) => {
@@ -601,7 +611,7 @@ function DesignWorkspace({
     critic: critic === "working",
   });
 
-  const saving = decide.isPending || deviate.isPending || state.isPending || answer.isPending;
+  const saving = decide.isPending || deviate.isPending || sign.isPending || answer.isPending;
   /** Use one proposal: it is saved over the decisions as they stand, never over what is typed and not saved. */
   const applyProposal = (field: string, value: unknown) =>
     decide.mutate(
@@ -726,6 +736,11 @@ function DesignWorkspace({
         gate.review();
       }}
       onHandOn={showHandOn}
+      onSign={() => {
+        panel.current?.closeIfCompact();
+        setView("review");
+        setSigning(true);
+      }}
     />
   );
 
@@ -1051,7 +1066,6 @@ function DesignWorkspace({
                         saving={saving}
                         critiquing={critic === "working"}
                         critiqueFailed={critic === "failed"}
-                        submitting={submit.isPending}
                         onCritique={() => {
                           setCritiqueFrom(mine.at(-1)?.seq ?? 0);
                           critique.mutate(undefined, { onSuccess: () => toast.success(`Critique of ${name} done.`) });
@@ -1062,23 +1076,11 @@ function DesignWorkspace({
                             { onSuccess: () => toast.success("Answer recorded.") },
                           )
                         }
-                        onStatement={(text) =>
-                          state.mutate(text, { onSuccess: () => toast.success(`Statement saved for ${name}.`) })
-                        }
                         onAsk={(item) =>
                           askFrom(
                             { kind: "critique_item", label: `${item.ref}, item ${item.id}`, text: item.text },
                             `What does this critique item mean, and how should I answer it? Please draft my answer in my own words, as I would sign it. (${item.ref}): "${item.text}"`,
                           )
-                        }
-                        onAskStatement={
-                          assistantClosed
-                            ? undefined
-                            : () =>
-                                askFrom(
-                                  { kind: "part", label: "Your commitment" },
-                                  "Please draft my statement for this plan, in my own words: what I will conclude, from which metric and which smallest difference, and when I will call it inconclusive.",
-                                )
                         }
                         onRestore={
                           restored
@@ -1101,14 +1103,6 @@ function DesignWorkspace({
                             onSuccess: () => toast.success(`The critic checked the fixes of ${name}.`),
                           });
                         }}
-                        onSubmit={() =>
-                          submit.mutate(undefined, {
-                            onSuccess: () => {
-                              toast.success(`Design ${name} submitted for approval.`);
-                              setView("approve");
-                            },
-                          })
-                        }
                       />
                     </div>
                   )}
@@ -1168,7 +1162,44 @@ function DesignWorkspace({
               actionHost,
             )}
           {actionHost &&
+            signable &&
+            createPortal(
+              <DecisionGateFrame
+                host={actionHost}
+                present
+                open={signing}
+                onOpenChange={setSigning}
+                waitingFor="Sign this plan and send it"
+                action="Review and submit"
+                focusId={SIGN_TITLE_ID}
+              >
+                <DesignSignBody
+                  design={design}
+                  planWorded={isPlanWorded(mine, design.id)}
+                  sending={sign.isPending}
+                  onSign={(statement, fromPlan) =>
+                    sign.mutate(
+                      { statement, fromPlan },
+                      {
+                        onSuccess: () => {
+                          setSigning(false);
+                          toast.success(`Design ${name} submitted for approval.`);
+                          setView("approve");
+                        },
+                      },
+                    )
+                  }
+                  onChangePlan={() => {
+                    setSigning(false);
+                    changePart(sectionOf("sesoi"));
+                  }}
+                />
+              </DecisionGateFrame>,
+              actionHost,
+            )}
+          {actionHost &&
             !approvable &&
+            !signable &&
             createPortal(
               <DecisionGateFrame
                 host={actionHost}

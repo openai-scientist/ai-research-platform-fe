@@ -145,6 +145,7 @@ export function DesignAside({
   gatesWaiting,
   onReviewGate,
   onHandOn,
+  onSign,
 }: {
   projectId: string;
   workspaceId: string;
@@ -175,6 +176,7 @@ export function DesignAside({
   gatesWaiting: number;
   onReviewGate(): void;
   onHandOn(): void;
+  onSign(): void;
 }) {
   const count = records.filter((r) => describe(r)).length;
   const approvals = useMyApprovals(projectId, workspaceId, records).length;
@@ -195,6 +197,7 @@ export function DesignAside({
             activity={count}
             onReviewGate={onReviewGate}
             onHandOn={onHandOn}
+            onSign={onSign}
             onView={onView}
             onTab={onTab}
           />
