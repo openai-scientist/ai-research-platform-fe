@@ -14,6 +14,7 @@ import {
 import { workspacesKey } from "@/hooks/use-workspaces-query";
 import {
   dswDictionaryContextDocuments,
+  dswEdaFeaturesPatternsOutcome,
   dswFindingsCoverageCardsCritique,
   dswHandoff,
   dswProgressPhase,
@@ -232,6 +233,26 @@ export function useDswFindingsQuery(
       enabled: enabled && Boolean(projectId && workspaceId),
       silentErrorCodes: SILENT_DSW_CODES,
       refetchOnWindowFocus: false,
+    },
+  );
+}
+
+/** How the outcome changes along each column, in groups of rows. A picture beside the recorded links: no toast without it. */
+export function useDswOutcomeShapesQuery(
+  projectId: string,
+  workspaceId: string,
+  runId: string | null | undefined,
+  enabled: boolean,
+) {
+  return useApiQuery(
+    [...dswRootKey(projectId, workspaceId), "outcome-shapes", runId ?? "default"],
+    async (signal) =>
+      (await dswEdaFeaturesPatternsOutcome.getOutcomeShapes(projectId, workspaceId, signal, runId)).data,
+    {
+      enabled: Boolean(enabled && projectId && workspaceId),
+      silentErrorCodes: [...SILENT_DSW_CODES, "WORKSPACE_NOT_OPENED"],
+      refetchOnWindowFocus: false,
+      staleTime: 5 * 60_000,
     },
   );
 }

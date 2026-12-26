@@ -76,6 +76,36 @@ export interface OutcomeViewResponse {
   questions: OutcomeQuestionItem[];
 }
 
+/** A group of rows along a column: a band of a number column, open at an end that is null, or one level. */
+export interface OutcomeShapeGroup {
+  from?: number | null;
+  to?: number | null;
+  /** The middle value of the column in the band. */
+  at?: number;
+  label?: string;
+  n: number;
+  /** The outcome's middle value, or the share of `level` from 0 to 1. */
+  middle: number;
+  low?: number;
+  high?: number;
+}
+
+export interface OutcomeShapeColumn {
+  column: string;
+  kind: "number" | "level";
+  groups: OutcomeShapeGroup[];
+  /** Rows of groups too small to be shown. */
+  left_out: number;
+}
+
+export interface OutcomeShapes {
+  outcome: string;
+  /** The level whose share is given when the outcome is a class; null when it is a number. */
+  level: string | null;
+  rows: number;
+  columns: OutcomeShapeColumn[];
+}
+
 export type ClaimStatus = "exploratory_uncorrected" | "corrected";
 export type FeatureLearning = "local" | "data" | "outcome";
 
@@ -171,6 +201,21 @@ export const dswEdaFeaturesPatternsOutcome = {
     const response = await apiService.post<ApiResult<OutcomeViewResponse>>(
       withRunScope(`${base(projectId, workspaceId)}/eda/outcome`, runId),
       body,
+    );
+    return response.data;
+  },
+
+  /** Null until a prediction opened the chart of the outcome. */
+  getOutcomeShapes: async (
+    projectId: string,
+    workspaceId: string,
+    signal?: AbortSignal,
+    runId?: string | null,
+  ): Promise<ApiResult<OutcomeShapes | null>> => {
+    const response = await apiService.get<ApiResult<OutcomeShapes | null>>(
+      withRunScope(`${base(projectId, workspaceId)}/eda/outcome/shapes`, runId),
+      undefined,
+      { signal },
     );
     return response.data;
   },

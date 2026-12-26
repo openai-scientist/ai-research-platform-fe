@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { useDswOutcomeShapesQuery } from "@/hooks/use-dsw-workflow";
 
 import { WorkspaceAskButton } from "../../../workspace-ask";
 import { EdaChartRenderer } from "../../workflow/phase-6-eda/eda-chart-renderer";
@@ -93,6 +94,13 @@ export function ExploreScene({
     totalRows,
     reducedMotion,
   } = controller;
+
+  const shapesQuery = useDswOutcomeShapesQuery(
+    projectId,
+    workspaceId,
+    controller.activeRunId,
+    Boolean(recordedLinks && outcomeUnlocked),
+  );
 
   const lockedOutcome = declaredOutcome && !outcomeUnlocked ? declaredOutcome : null;
   const observations = studioSummary?.eda.observations ?? [];
@@ -244,7 +252,15 @@ export function ExploreScene({
       {blueprint}
       {liveAgent?.working && <DswLiveActionStrip choreography={liveAgent} reducedMotion={reducedMotion} />}
 
-      {recordedLinks && <OutcomeLinks evidence={recordedLinks} confirmLater={sealed && !exploratoryOnly} />}
+      {recordedLinks && (
+        <OutcomeLinks
+          evidence={recordedLinks}
+          confirmLater={sealed && !exploratoryOnly}
+          shapes={shapesQuery.data ?? null}
+          shapesLoading={shapesQuery.isLoading}
+          reducedMotion={reducedMotion}
+        />
+      )}
 
       {/* 1. Correlation Heatmap */}
       {(heatmap.numeric > 1 || canWrite) && (
