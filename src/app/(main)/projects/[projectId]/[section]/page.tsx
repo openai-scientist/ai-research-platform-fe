@@ -1,5 +1,10 @@
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { Lock } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { getProjectAccess } from "@/lib/auth/project-access";
 import { projectUrl } from "@/lib/projects/project-url";
 import { getAuthenticatedUser } from "@/server/auth";
@@ -26,7 +31,29 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
   const access = getProjectAccess(project.my_role, project.status);
 
   if (config.managerOnly && !access.canAccessSettings) {
-    redirect(projectUrl(project));
+    return (
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Lock aria-hidden />
+          </EmptyMedia>
+          <EmptyTitle>Settings are for Project Managers</EmptyTitle>
+          <EmptyDescription>
+            Ask a Project Manager of this project to change something here. You can see who they are under Members.
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button asChild size="sm">
+              <Link href={projectUrl(project)}>Back to the overview</Link>
+            </Button>
+            <Button asChild size="sm" variant="outline">
+              <Link href={projectUrl(project, "/members")}>See members</Link>
+            </Button>
+          </div>
+        </EmptyContent>
+      </Empty>
+    );
   }
 
   if (section === "activity" && !access.canViewActivity) {
