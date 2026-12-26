@@ -94,7 +94,7 @@ export function IntervalPlot({
         {rows.map((r, i) => {
           const colors = barColors(r);
           return (
-            <div key={r.label} className="flex min-w-0 flex-col gap-1.5">
+            <div key={`${r.label}|${r.estimate}`} className="flex min-w-0 flex-col gap-1.5">
               <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs">
                 <span className={cn("min-w-0 font-medium", r.faint ? "text-muted-foreground" : "text-foreground")}>
                   {r.label}

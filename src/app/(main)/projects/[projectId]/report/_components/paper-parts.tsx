@@ -88,12 +88,18 @@ export function Lines({ items, first = 5 }: { items: readonly Said[]; first?: nu
               {s.tags.length > 0 && <strong className="font-semibold">{s.tags.join(", ")}: </strong>}
               {s.text}
               {s.unsourced && (
-                <span className="ml-1.5 whitespace-nowrap font-sans text-amber-800 text-xs dark:text-amber-300">
-                  source not recorded
+                <span className="text-amber-800 dark:text-amber-300">
+                  <span aria-hidden>*</span>
+                  <span className="sr-only"> (source not recorded)</span>
                 </span>
               )}
             </li>
           ))}
+          {shown.some((s) => s.unsourced) && (
+            <li className="list-none font-sans text-amber-800 text-xs dark:text-amber-300" aria-hidden>
+              * The study did not record where this comes from.
+            </li>
+          )}
         </ul>
       )}
     </Shortened>

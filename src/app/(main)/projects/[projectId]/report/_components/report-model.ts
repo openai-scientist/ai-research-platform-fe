@@ -27,6 +27,8 @@ function words(text: string): string {
       .replace(/\b(better_meaningful|better_size_unclear|worse|equivalent|inconclusive)\b/g, (code) =>
         verdictMeta(code).label.toLowerCase(),
       )
+      .replace(/\bunder the corrected_resampled_t with\b/g, "under a t-test corrected for the reused rows, with")
+      .replace(/\bcorrected_resampled_t\b/g, "a t-test corrected for the reused rows")
       .replace(/\bsealed rows\b/g, "rows kept aside")
       .replace(/\b(\d+) sealed\b/g, "$1 kept-aside")
       .replace(/(changed its meaning) \([^)]*\)/, "$1")
@@ -76,7 +78,15 @@ export function once(
     if (named && !entry.tags.includes(named[1])) entry.tags.push(named[1]);
     found.set(text, entry);
   }
-  return [...found.values()];
+  // a reason shared by several of them is given once, under the first
+  const reasons = new Set<string>();
+  return [...found.values()].map((entry) => {
+    if (!entry.why || !reasons.has(entry.why)) {
+      if (entry.why) reasons.add(entry.why);
+      return entry;
+    }
+    return { ...entry, why: null };
+  });
 }
 
 /** What to check before relying on the answer; what a handover lost has a place of its own. */
