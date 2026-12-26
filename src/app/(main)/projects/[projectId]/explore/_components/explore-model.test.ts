@@ -48,6 +48,7 @@ import {
   isTableLimitReached,
   isUncombinedCollectionSource,
   MAX_EXPLORE_TABLES,
+  openingSession,
   resolveAutoSelectedCollectionResource,
   resolveExploreLayoutState,
   resolveInitialGroupVersionId,
@@ -61,6 +62,7 @@ import {
   stepTitle,
   summarizeStepTables,
   toggleSourceSelection,
+  usedSessions,
 } from "./explore-model";
 import { ExploreSessionControls } from "./explore-session-controls";
 import { ExploreSourcePicker, ExploreTablePickerList } from "./explore-source-picker";
@@ -108,6 +110,23 @@ const makeStep = (id: string, parentId: string | null = null, overrides: Partial
   created_at: "2026-01-01T00:00:00Z",
   created_by: "u1",
   ...overrides,
+});
+
+describe("which analysis Explore opens on", () => {
+  const list = [
+    { id: "empty", step_count: 0 },
+    { id: "used", step_count: 2 },
+  ];
+  it("goes on with the one open last, else the latest that was used", () => {
+    expect(openingSession(list, "empty")).toBe("empty");
+    expect(openingSession(list, "gone")).toBe("used");
+    expect(openingSession(list.slice(0, 1), null)).toBe("empty");
+    expect(openingSession([], null)).toBeNull();
+  });
+  it("leaves the never used ones out of the history, except the open one", () => {
+    expect(usedSessions(list, null).map((s) => s.id)).toEqual(["used"]);
+    expect(usedSessions(list, "empty").map((s) => s.id)).toEqual(["empty", "used"]);
+  });
 });
 
 describe("source picker state, sealed, and unreadable rules", () => {

@@ -30,7 +30,16 @@ describe("an answer of Explore taken into a run", () => {
     const table = { ...step.tables?.[0], part: "exploration" };
     expect(findingOf({ ...step, tables: [table] } as ExploreStep).sawEveryRow).toBe(false);
     expect(findingGoal(finding, "question")).toBe(
-      "Test whether this holds, seen in Explore: Scores rise with study hours.\n\nQuestion asked there: Does study time matter?",
+      "Test whether an answer found in Explore holds.\n\nQuestion: Does study time matter?\nAnswer found: Scores rise with study hours.",
     );
+  });
+
+  it("carries more than a bare yes, and names the run after the question", () => {
+    const finding = findingOf({
+      ...step,
+      explanation: "Yes.\n- Mean reaction time falls by 12 ms with each hour of sleep.\n- 387 rows were read.",
+    } as ExploreStep);
+    expect(finding.text).toBe("Yes. Mean reaction time falls by 12 ms with each hour of sleep.");
+    expect(finding.title).toBe("Does study time matter");
   });
 });

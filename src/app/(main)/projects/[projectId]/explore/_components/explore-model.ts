@@ -1153,6 +1153,30 @@ export function shouldShowSessionSearch(sessionCount: number): boolean {
   return sessionCount > SESSION_SEARCH_THRESHOLD;
 }
 
+type SessionUse = Pick<ExploreSession, "id" | "step_count">;
+
+/** The analysis Explore opens on: the one open last time, else the latest that has a question, else the latest. */
+export function openingSession(sessions: readonly SessionUse[], last: string | null): string | null {
+  const found = sessions.find((s) => s.id === last) ?? sessions.find((s) => s.step_count > 0) ?? sessions[0];
+  return found?.id ?? null;
+}
+
+/** The analyses worth going back to: one nothing was asked in is listed only while it is open. */
+export function usedSessions<T extends SessionUse>(sessions: readonly T[], openId: string | null): T[] {
+  return sessions.filter((s) => s.step_count > 0 || s.id === openId);
+}
+
+/** An analysis this person started and never used: opened again rather than making one more. */
+export function blankSession(sessions: readonly ExploreSession[], userId: string): ExploreSession | undefined {
+  return sessions.find(
+    (s) =>
+      s.created_by === userId &&
+      s.step_count === 0 &&
+      s.dataset_version_ids.length === 0 &&
+      (s.paper_file_ids ?? []).length === 0,
+  );
+}
+
 /** Filters sessions by title, first question, or dataset names (including lookup via `sourcesByVersion`). */
 export function filterExploreSessions<
   T extends Pick<ExploreSession, "title" | "first_question"> &

@@ -333,7 +333,8 @@ function FindingNote({ finding, prepareHref }: { finding: Finding; prepareHref: 
   return (
     <div className="flex flex-col gap-1 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-xs leading-relaxed">
       <p className="text-muted-foreground">From Explore{finding.dataset && ` · ${finding.dataset}`}</p>
-      <p className="line-clamp-3 text-foreground text-sm">{finding.text}</p>
+      <p className="line-clamp-2 font-medium text-foreground text-sm">{finding.question}</p>
+      {finding.text && <p className="line-clamp-3 text-foreground text-sm">{finding.text}</p>}
       {finding.sawEveryRow && (
         <p className="text-muted-foreground">
           This was seen in all rows of the data. A test on the same rows proves less than a test on new data.

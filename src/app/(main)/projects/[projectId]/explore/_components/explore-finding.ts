@@ -1,7 +1,7 @@
 import type { ExploreStep } from "@/lib/api/services/fetch-explore";
 
 import { parseExplanation } from "./explore-format";
-import { stepTakeaway, stepTitle, summarizeStepTables } from "./explore-model";
+import { stepTakeaway, summarizeStepTables } from "./explore-model";
 
 /** The address part that carries an answer of Explore into a new run: `<session>.<step>`. */
 export const findingParam = (step: Pick<ExploreStep, "id" | "session_id">) => `${step.session_id}.${step.id}`;
@@ -21,12 +21,32 @@ export interface Finding {
   sawEveryRow: boolean;
 }
 
+const MAX_NAME = 90;
+
+/** A run is named by the question that was asked: a chart's or a table's own title says little outside Explore. */
+function nameOf(question: string): string {
+  const name = question
+    .replace(/\s+/g, " ")
+    .replace(/[?.!\s]+$/, "")
+    .trim();
+  if (name.length <= MAX_NAME) return name;
+  return `${name.slice(0, MAX_NAME).replace(/\s+\S*$/, "")}…`;
+}
+
+/** What was seen, as something that can be read without the question: "Yes." alone goes on to its next sentence. */
+function seen(said: string | null): string {
+  if (!said) return "";
+  const { lead, bullets } = parseExplanation(said);
+  const parts = [lead, ...bullets].map((part) => part.replace(/\*\*|`/g, "").trim()).filter(Boolean);
+  let text = parts.shift() ?? "";
+  while (parts.length > 0 && text.split(/\s+/).length < 6) text = `${text} ${parts.shift()}`;
+  return text;
+}
+
 export function findingOf(step: ExploreStep): Finding {
-  const said = stepTakeaway(step);
-  const lead = said && parseExplanation(said).lead.trim();
   return {
-    title: stepTitle(step),
-    text: (lead ? lead : stepTitle(step)).replace(/\*\*|`/g, "").trim(),
+    title: nameOf(step.question),
+    text: seen(stepTakeaway(step)),
     question: step.question.trim(),
     dataset: step.tables?.[0]?.name ?? null,
     sawEveryRow: !summarizeStepTables(step).anyExploration,
@@ -37,7 +57,8 @@ export function findingOf(step: ExploreStep): Finding {
 export function findingGoal(finding: Finding, stage: "data" | "question"): string {
   const start =
     stage === "data"
-      ? "Prepare this data to test something seen in Explore"
-      : "Test whether this holds, seen in Explore";
-  return `${start}: ${finding.text}\n\nQuestion asked there: ${finding.question}`.slice(0, 2000);
+      ? "Prepare this data to test an answer found in Explore."
+      : "Test whether an answer found in Explore holds.";
+  const answer = finding.text ? `\nAnswer found: ${finding.text}` : "";
+  return `${start}\n\nQuestion: ${finding.question}${answer}`.slice(0, 2000);
 }

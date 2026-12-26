@@ -139,6 +139,7 @@ import {
 } from "./explore-ingest";
 import { useExploreModeConfirmation } from "./explore-mode-confirmation";
 import {
+  blankSession,
   buildExploreStarterPrompts,
   buildExploreStarterQuestions,
   buildFollowUpSuggestions,
@@ -154,6 +155,7 @@ import {
   isExploreAccessDenied,
   isSourceUnreadable,
   isUncombinedCollectionSource,
+  openingSession,
   type PendingExploreStep,
   removeLoadConfirmation,
   resolveAutoSelectedCollectionResource,
@@ -163,6 +165,7 @@ import {
   stepTitle,
   toggleSourceSelection,
   upsertLoadConfirmation,
+  usedSessions,
 } from "./explore-model";
 import {
   clampExplorePanelWidth,
@@ -302,6 +305,23 @@ const EXPLORE_MODES = [
 
 const EMPTY_DATASET_RESOURCES: Record<string, string[]> = {};
 
+/** Browser storage can be blocked: Explore then opens on the latest analysis. */
+function readStored(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // nothing to remember it with
+  }
+}
+
 /**
  * Julius-style Project Explore page: one session = one conversation.
  * - Top bar: current session title top-left, Data/Sources panel triggers + corner History popover & '+' top-right
@@ -382,17 +402,20 @@ export function ExploreStudio({
     setDraftCreatedAt((current) => current || new Date().toISOString());
   }, []);
 
-  // Pick the most recent session automatically on initial load unless starting a draft ?load session.
+  // A reload goes on with the analysis that was open, unless starting a draft ?load session.
+  const lastSessionKey = `explore:last-session:${projectId}:${userId}`;
   useEffect(() => {
     if (creatingNewSession) return;
-    if (sessionId === null && sessionList.length > 0) {
-      setSessionId(sessionList[0].id);
-    } else if (sessionId !== null && sessionsQuery.isSuccess && !sessionList.some((item) => item.id === sessionId)) {
-      setSessionId(sessionList[0]?.id ?? null);
-    }
-  }, [creatingNewSession, sessionId, sessionList, sessionsQuery.isSuccess]);
+    const known = sessionId !== null && sessionList.some((item) => item.id === sessionId);
+    if (known || (sessionId === null ? sessionList.length === 0 : !sessionsQuery.isSuccess)) return;
+    setSessionId(openingSession(sessionList, readStored(lastSessionKey)));
+  }, [creatingNewSession, lastSessionKey, sessionId, sessionList, sessionsQuery.isSuccess]);
 
   const activeSessionId = creatingNewSession ? null : sessionId;
+  useEffect(() => {
+    if (activeSessionId) writeStored(lastSessionKey, activeSessionId);
+  }, [activeSessionId, lastSessionKey]);
+  const historySessions = useMemo(() => usedSessions(sessionList, activeSessionId), [sessionList, activeSessionId]);
   const sessionDetailQuery = useExploreSessionQuery(
     projectId,
     activeSessionId,
@@ -1609,6 +1632,11 @@ export function ExploreStudio({
   const handleCreateNewSession = async () => {
     if (!canAsk) return;
     setAskError(null);
+    const blank = blankSession(sessionList, userId);
+    if (blank && (blank.id !== activeSessionId || sessionSteps.length === 0)) {
+      resetSessionView(blank.id, false);
+      return;
+    }
     setBusy(true);
     try {
       const created = (await fetchExplore.createSession(projectId, {})).data;
@@ -3498,7 +3526,7 @@ export function ExploreStudio({
       onImportFromConnection={canAsk ? openConnectionImport : undefined}
       onRetryIngest={handleRetryIngest}
       onDismissIngest={handleDismissIngest}
-      sessions={sessionList}
+      sessions={historySessions}
       currentSessionId={activeSessionId}
       currentFirstQuestion={sessionSteps[0]?.question ?? null}
       generatingTitleSessionIds={generatingTitleSessionIds}
@@ -3851,7 +3879,7 @@ export function ExploreStudio({
             onHistoryOpenChange={setHistoryOpen}
             historyContent={
               <ExploreHistoryPanel
-                sessions={sessionList}
+                sessions={historySessions}
                 currentSessionId={activeSessionId}
                 currentFirstQuestion={sessionSteps[0]?.question ?? null}
                 sourcesByVersion={sourcesByVersion}
@@ -3900,7 +3928,7 @@ export function ExploreStudio({
               turns={entryTurns}
               loadConfirmations={loadConfirmations}
               ingestJobs={ingestJobs}
-              recentSessions={sessionList.slice(0, 3)}
+              recentSessions={historySessions.slice(0, 4)}
               sourcesByVersion={sourcesByVersion}
               starterPrompts={sessionSuggestions.length === 0 ? starterPrompts : []}
               canAsk={canAsk}
