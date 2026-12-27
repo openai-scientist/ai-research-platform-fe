@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { toast } from "sonner";
 
-import { CardSheet, type OpenCard } from "@/app/(main)/admin/writing-bank/_components/card-sheet";
+import { CardDialog, type OpenCard } from "@/app/(main)/admin/writing-bank/_components/card-dialog";
 import { ContextOutline } from "@/app/(main)/admin/writing-bank/_components/context-outline";
 import { StyleChoices, VenueRequirements } from "@/app/(main)/admin/writing-bank/_components/context-overview";
 import { Badge } from "@/components/ui/badge";
@@ -85,7 +85,7 @@ function ContextDetail({ journalId, contextId }: { readonly journalId: string; r
           <StyleChoices blueprint={blueprint} enabled onOpenCard={openCard} onOpenRules={() => setTab("outline")} />
         </TabsContent>
       </Tabs>
-      <CardSheet card={card} onClose={() => setCard(null)} onOpen={openCard} />
+      <CardDialog card={card} onClose={() => setCard(null)} onOpen={openCard} />
     </div>
   );
 }

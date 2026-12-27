@@ -5,7 +5,14 @@ import { type Dispatch, type ReactNode, type SetStateAction, useState } from "re
 import { ArrowRight } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import type { Decisions, Design, Deviation, Protocol } from "@/lib/api/services/fetch-design";
 
 import { changedSections, type SectionKey, savedWithPlan } from "./decision-sections";
@@ -31,8 +38,8 @@ const COPY: Record<SectionKey, { title: string; note: string }> = {
   subgroups: { title: "Subgroups", note: "Declared before any result, at most three." },
 };
 
-interface DecisionsSheetProps {
-  /** The part being changed; null when the panel is closed. */
+interface DecisionsDialogProps {
+  /** The part being changed; null when the dialog is closed. */
   section: SectionKey | null;
   /** Closed without saving: what was typed is dropped. */
   onClose(): void;
@@ -48,7 +55,7 @@ interface DecisionsSheetProps {
 }
 
 /** Changes what one part of the plan already holds. A decision still missing is asked by the gate instead. */
-export function DecisionsSheet({
+export function DecisionsDialog({
   section,
   onClose,
   design,
@@ -60,8 +67,8 @@ export function DecisionsSheet({
   savingDeviations,
   onSave,
   onDeviate,
-}: DecisionsSheetProps) {
-  // the part stays while the panel slides out
+}: DecisionsDialogProps) {
+  // the part stays while the dialog closes
   const [shown, setShown] = useState<SectionKey>("compared");
   if (section && section !== shown) setShown(section);
   const changed = changedSections(draftOf(design).decisions, draft.decisions).length > 0;
@@ -96,27 +103,25 @@ export function DecisionsSheet({
     ),
     standard: () => <ValidationStep protocol={protocol} editable saving={savingDeviations} onDeviate={onDeviate} />,
   };
-  // a slip outside the panel must not drop what was typed: Cancel and the cross say so on purpose
+  // a slip outside the dialog must not drop what was typed: Cancel and the cross say so on purpose
   const hold = (event: Event) => {
     if (changed) event.preventDefault();
   };
 
   return (
-    <Sheet open={section !== null} onOpenChange={(open) => !open && onClose()}>
-      {/* the sheet's own side rules set the width, so they are the ones to replace */}
-      <SheetContent
-        side="right"
-        className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:w-[90vw] data-[side=right]:sm:max-w-2xl"
+    <Dialog open={section !== null} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
+        className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
         onInteractOutside={hold}
         onEscapeKeyDown={hold}
       >
-        <SheetHeader className="border-b px-5 py-4 pr-12">
-          <SheetTitle>{COPY[shown].title}</SheetTitle>
-          <SheetDescription>{COPY[shown].note}</SheetDescription>
-        </SheetHeader>
+        <DialogHeader className="gap-1 border-b px-5 py-4 pr-12">
+          <DialogTitle>{COPY[shown].title}</DialogTitle>
+          <DialogDescription>{COPY[shown].note}</DialogDescription>
+        </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overscroll-contain p-5">{body[shown]()}</div>
         {savedWithPlan(shown) && (
-          <SheetFooter className="flex-row flex-wrap items-center justify-end gap-2 border-t px-5 py-3">
+          <DialogFooter className="mx-0 mb-0 flex-row flex-wrap items-center justify-end px-5 py-3">
             <Button variant="ghost" disabled={saving} onClick={onClose}>
               Cancel
             </Button>
@@ -124,9 +129,9 @@ export function DecisionsSheet({
               {saving ? "Building again…" : "Save and build again"}
               {!saving && <ArrowRight data-icon="inline-end" />}
             </Button>
-          </SheetFooter>
+          </DialogFooter>
         )}
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }

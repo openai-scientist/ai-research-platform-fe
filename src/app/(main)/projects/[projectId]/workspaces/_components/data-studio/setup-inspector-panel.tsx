@@ -7,8 +7,8 @@ import { ChartNoAxesColumn, Check, Search, Table2, Target, X } from "lucide-reac
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsLg } from "@/hooks/use-lg";
 
@@ -298,16 +298,15 @@ export function SetupInspectorPanel({
   }
 
   return (
-    <Sheet open={Boolean(tab)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent
-        side="right"
+    <Dialog open={Boolean(tab)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent
         showCloseButton={false}
-        className="data-[side=right]:w-full p-0 data-[side=right]:sm:max-w-lg"
+        className="flex h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
         aria-describedby={undefined}
       >
-        <SheetHeader className="sr-only">
-          <SheetTitle>Setup details</SheetTitle>
-        </SheetHeader>
+        <DialogHeader className="sr-only">
+          <DialogTitle>Setup details</DialogTitle>
+        </DialogHeader>
         <InspectorBody
           projectId={projectId}
           tab={tab}
@@ -319,7 +318,7 @@ export function SetupInspectorPanel({
           canWrite={canWrite}
           onPickOutcome={onPickOutcome}
         />
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }

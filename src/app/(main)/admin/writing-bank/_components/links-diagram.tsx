@@ -12,7 +12,7 @@ import {
   type LinkEdge,
 } from "../../../projects/[projectId]/_components/run-studio/writing/flow";
 import { CARD_KINDS, type CardKind, cardKindOf } from "./bank-colors";
-import type { CardOpener } from "./step-sheet";
+import type { CardOpener } from "./step-dialog";
 import { humanize } from "./writing-bank-format";
 
 /** How many linked entries one relation shows before it counts the rest. */

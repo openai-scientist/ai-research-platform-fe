@@ -4,7 +4,7 @@ import { ExternalLink } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 import { type BankReference, FRAMING_ELEMENTS, placeText, type StepPlace } from "./bank-reference";
 import { humanize, plural } from "./writing-bank-format";
@@ -80,11 +80,11 @@ function ThreatBody({
   if (!threat) return null;
   return (
     <>
-      <SheetHeader className="gap-2 border-b pr-12">
+      <DialogHeader className="gap-2 border-b p-4 pr-12">
         <p className="text-muted-foreground text-sm">Threat to validity · {humanize(threat.type)}</p>
-        <SheetTitle className="text-lg">{threat.name}</SheetTitle>
-        <SheetDescription className="text-foreground text-sm leading-relaxed">{threat.mechanism}</SheetDescription>
-      </SheetHeader>
+        <DialogTitle className="text-lg">{threat.name}</DialogTitle>
+        <DialogDescription className="text-foreground text-sm leading-relaxed">{threat.mechanism}</DialogDescription>
+      </DialogHeader>
       <div className="flex flex-col gap-4 overflow-y-auto px-4 pt-4 pb-6">
         <Part title="How to guard against it">
           <p className="text-sm leading-relaxed">{threat.mitigation}</p>
@@ -121,17 +121,17 @@ function StandardBody({
   const placed = items.filter((item) => item.steps.some((step) => places.has(step))).length;
   return (
     <>
-      <SheetHeader className="gap-2 border-b pr-12">
+      <DialogHeader className="gap-2 border-b p-4 pr-12">
         <p className="text-muted-foreground text-sm">
           Reporting standard{standard.version ? ` · ${standard.version}` : ""} · asked for by {askedBy.join(", ")}
         </p>
-        <SheetTitle className="text-lg">
+        <DialogTitle className="text-lg">
           {standard.name}
           {standard.fullName !== standard.name && (
             <span className="font-normal text-muted-foreground"> · {standard.fullName}</span>
           )}
-        </SheetTitle>
-        <SheetDescription className="text-foreground text-sm leading-relaxed">{standard.scope}</SheetDescription>
+        </DialogTitle>
+        <DialogDescription className="text-foreground text-sm leading-relaxed">{standard.scope}</DialogDescription>
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <span>
             {plural(items.length, "item")} · {placed} placed in this outline
@@ -145,7 +145,7 @@ function StandardBody({
             </Button>
           )}
         </div>
-      </SheetHeader>
+      </DialogHeader>
       <div className="flex flex-col gap-5 overflow-y-auto px-4 pt-4 pb-6">
         {items.length === 0 && (
           <p className="text-muted-foreground text-sm">The bank does not list this standard's items.</p>
@@ -208,11 +208,11 @@ function FramingBody({
   });
   return (
     <>
-      <SheetHeader className="gap-2 border-b pr-12">
+      <DialogHeader className="gap-2 border-b p-4 pr-12">
         <p className="text-muted-foreground text-sm">{element}</p>
-        <SheetTitle className="text-lg">{type.name}</SheetTitle>
-        <SheetDescription className="text-foreground text-sm leading-relaxed">{type.definition}</SheetDescription>
-      </SheetHeader>
+        <DialogTitle className="text-lg">{type.name}</DialogTitle>
+        <DialogDescription className="text-foreground text-sm leading-relaxed">{type.definition}</DialogDescription>
+      </DialogHeader>
       <div className="flex flex-col gap-4 overflow-y-auto px-4 pt-4 pb-6">
         {type.whenToUse && (
           <Part title="When to use it">
@@ -266,8 +266,8 @@ function FramingBody({
   );
 }
 
-/** The sheet a reference entry opens in, beside the page. */
-export function ReferenceSheet({
+/** The dialog a reference entry opens in. */
+export function ReferenceDialog({
   open,
   reference,
   places,
@@ -279,14 +279,14 @@ export function ReferenceSheet({
   readonly onClose: () => void;
 }) {
   return (
-    <Sheet open={Boolean(open)} onOpenChange={(value) => !value && onClose()}>
-      <SheetContent className="data-[side=right]:w-full gap-0 data-[side=right]:sm:max-w-2xl">
+    <Dialog open={Boolean(open)} onOpenChange={(value) => !value && onClose()}>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
         {open?.kind === "threat" && <ThreatBody id={open.id} reference={reference} places={places} />}
         {open?.kind === "standard" && (
           <StandardBody id={open.id} askedBy={open.askedBy} reference={reference} places={places} />
         )}
         {open?.kind === "framing" && <FramingBody id={open.id} reference={reference} places={places} />}
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -33,7 +33,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
@@ -327,7 +326,7 @@ function writeStored(key: string, value: string) {
  * - Top bar: current session title top-left, Data/Sources panel triggers + corner History popover & '+' top-right
  * - Empty session: centred entry with composer, loaded source chips, and starter questions
  * - Active session: centred conversation stream (max ~760px) when no panel is open; narrows cleanly to the left
- *   when the resizable right panel (Result / Data / Sources) opens (full-screen Sheet below md)
+ *   when the resizable right panel (Result / Data / Sources) opens (a dialog below md)
  */
 export function ExploreStudio({
   project,
@@ -3929,7 +3928,7 @@ export function ExploreStudio({
         </div>
       </header>
 
-      {/* Main wide workspace: centered chat + optional on-demand right detail panel (Sheet below md) */}
+      {/* Main wide workspace: centered chat + optional on-demand right detail panel (a dialog below md) */}
       <div ref={workspaceContainerRef} className="flex min-h-0 w-full min-w-0 flex-1 overflow-hidden">
         <div
           className={cn(
@@ -4312,31 +4311,29 @@ export function ExploreStudio({
       <ExploreSourcesDialog
         open={sourcesDialogOpen}
         onOpenChange={setSourcesDialogOpen}
-        isMobile={false}
         onNestedEscape={confirmationOpen ? cancelConfirmation : undefined}
         {...sharedSourcesPickerProps}
       />
       {sourceModeDialog}
 
-      {/* Below md: full-screen Sheet for the right panel */}
-      <Sheet
+      {/* Below md: a dialog holds the right panel */}
+      <Dialog
         open={panel.open && isBelowMd}
         onOpenChange={(open) => {
           if (!open) handleClosePanel();
         }}
       >
-        <SheetContent
-          side="right"
+        <DialogContent
           showCloseButton={false}
-          className="inset-0 flex h-dvh data-[side=right]:w-screen max-w-none flex-col gap-0 border-l-0 p-0 data-[side=right]:sm:max-w-none"
+          className="flex h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
         >
-          <SheetTitle className="sr-only">Explore detail panel</SheetTitle>
-          <SheetDescription className="sr-only">
+          <DialogTitle className="sr-only">Explore detail panel</DialogTitle>
+          <DialogDescription className="sr-only">
             Inspect result charts, loaded session data, sources, and session history.
-          </SheetDescription>
+          </DialogDescription>
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{detailPanel}</div>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

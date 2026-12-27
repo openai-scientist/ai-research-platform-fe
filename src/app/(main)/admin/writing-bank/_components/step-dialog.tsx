@@ -4,12 +4,12 @@ import { cn } from "cn";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { BankStep, BankTechnique, BlueprintSection } from "@/lib/api/services/fetch-writing-bank";
 
 import { CARD_KINDS, type CardKind } from "./bank-colors";
 import { contextStandards, FRAMING_ELEMENTS, useBankReference } from "./bank-reference";
-import { LevelMark, SlotText } from "./reference-sheets";
+import { LevelMark, SlotText } from "./reference-dialogs";
 import { ExpectationBadge } from "./writing-bank-badges";
 import { breadthLabel, spanLabel, stepReasons, strengthLabel, usesLabel } from "./writing-bank-format";
 
@@ -170,22 +170,22 @@ function StepDetail({
   const why = stepReasons(step.reasons);
   return (
     <>
-      <SheetHeader className="gap-2 border-b pr-12">
+      <DialogHeader className="gap-2 border-b p-4 pr-12">
         <p className="text-muted-foreground text-sm">
           {section.label}
           {move && ` · Move ${moveIndex + 1}: ${move.name}`}
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          <SheetTitle className="text-lg">{step.name}</SheetTitle>
+          <DialogTitle className="text-lg">{step.name}</DialogTitle>
           <ExpectationBadge expectation={step.expectation} />
         </div>
-        <SheetDescription className="text-foreground text-sm leading-relaxed">{step.purpose}</SheetDescription>
+        <DialogDescription className="text-foreground text-sm leading-relaxed">{step.purpose}</DialogDescription>
         {(facts || uses) && (
           <p className="text-muted-foreground text-sm">
             {[facts, uses ? `written from the study's ${uses}` : null].filter(Boolean).join(" · ")}
           </p>
         )}
-      </SheetHeader>
+      </DialogHeader>
       <div className="flex flex-col gap-4 overflow-y-auto px-4 pb-6">
         <ArgumentParts step={step} elements={reference.elements} />
         {framing.length > 0 && (
@@ -339,7 +339,7 @@ function StepDetail({
 }
 
 /** One step of the outline opened beside it: everything the bank gives for writing that sentence. */
-export function StepSheet({
+export function StepDialog({
   section,
   step,
   techniques,
@@ -356,8 +356,8 @@ export function StepSheet({
   readonly onOpenCard: CardOpener;
 }) {
   return (
-    <Sheet open={Boolean(section && step)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="data-[side=right]:w-full gap-0 data-[side=right]:sm:max-w-xl">
+    <Dialog open={Boolean(section && step)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
         {section && step && (
           <StepDetail
             section={section}
@@ -367,7 +367,7 @@ export function StepSheet({
             onOpenCard={onOpenCard}
           />
         )}
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -5,7 +5,14 @@ import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import type { AuditItem } from "@/lib/api/services/fetch-admin";
 
 import { formatTimestamp } from "../../_components/admin-api-utils";
@@ -25,7 +32,7 @@ export type AuditEventView = {
  * One event's details in a panel on the right. Previous and Next step through the events of the page,
  * so a run of events can be read without closing the panel.
  */
-export function AuditDetailsSheet({
+export function AuditDetailsDialog({
   event,
   position,
   onOpenChange,
@@ -40,10 +47,10 @@ export function AuditDetailsSheet({
   onNext?: () => void;
 }) {
   return (
-    <Sheet open={event !== null} onOpenChange={onOpenChange}>
-      <SheetContent className="data-[side=right]:w-full gap-0 data-[side=right]:sm:max-w-lg">
+    <Dialog open={event !== null} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
         {event && <AuditDetailsBody event={event} />}
-        <SheetFooter className="flex-row items-center justify-between border-t">
+        <DialogFooter className="mx-0 mb-0 flex-row items-center justify-between sm:justify-between">
           <Button type="button" variant="outline" size="sm" disabled={!onPrevious} onClick={onPrevious}>
             <ChevronLeft data-icon="inline-start" />
             Newer
@@ -53,9 +60,9 @@ export function AuditDetailsSheet({
             Older
             <ChevronRight data-icon="inline-end" />
           </Button>
-        </SheetFooter>
-      </SheetContent>
-    </Sheet>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -74,10 +81,10 @@ function AuditDetailsBody({ event }: { event: AuditEventView }) {
   ];
   return (
     <>
-      <SheetHeader className="border-b pr-10">
-        <SheetTitle>{auditTitle(item)}</SheetTitle>
-        <SheetDescription>{auditSummary(item, actor, subject)}</SheetDescription>
-      </SheetHeader>
+      <DialogHeader className="border-b p-4 pr-12">
+        <DialogTitle>{auditTitle(item)}</DialogTitle>
+        <DialogDescription>{auditSummary(item, actor, subject)}</DialogDescription>
+      </DialogHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">
         <dl className="grid gap-4 rounded-lg border p-4 sm:grid-cols-2">
           <div className="min-w-0 space-y-1">

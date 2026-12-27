@@ -1,14 +1,14 @@
 "use client";
 
 import { Badge } from "@/components/ui/badge";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useWritingBankEntryQuery } from "@/hooks/use-writing-bank-query";
 
 import { CardKindBadge, cardKindOf, LevelBadge } from "./bank-colors";
 import { type Usage, usageText } from "./context-cards-index";
 import { LinksDiagram } from "./links-diagram";
-import { type CardOpener, FrameText } from "./step-sheet";
+import { type CardOpener, FrameText } from "./step-dialog";
 import { EntryStatusBadge, ToneBadge } from "./writing-bank-badges";
 import { humanize, humanizeId, sourceText, strengthLabel, verificationLabel } from "./writing-bank-format";
 
@@ -302,7 +302,7 @@ function levelOf(collection: string | null, entry: Entry | undefined) {
 }
 
 /** One card of the bank opened beside the page: what it says, where this research context uses it, its links. */
-export function CardSheet({
+export function CardDialog({
   card,
   onClose,
   onOpen,
@@ -320,9 +320,9 @@ export function CardSheet({
   const source = entry ? sourceText(entry as never) : null;
 
   return (
-    <Sheet open={Boolean(card)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="data-[side=right]:w-full gap-0 data-[side=right]:sm:max-w-4xl">
-        <SheetHeader className="gap-3 border-b pr-12">
+    <Dialog open={Boolean(card)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
+        <DialogHeader className="gap-3 border-b p-4 pr-12">
           <div className="flex flex-wrap items-center gap-2">
             {kind && <CardKindBadge kind={kind} />}
             {level && <LevelBadge level={level} />}
@@ -331,11 +331,11 @@ export function CardSheet({
               <ToneBadge tone="look">{verificationLabel(entry.verification)}</ToneBadge>
             )}
           </div>
-          <SheetTitle className="font-heading text-xl leading-snug">
+          <DialogTitle className="font-heading text-xl leading-snug">
             {card?.collection === "phrase-frames" ? <FrameText text={title} /> : title}
-          </SheetTitle>
-          {said && <SheetDescription className="text-base text-foreground leading-relaxed">{said}</SheetDescription>}
-        </SheetHeader>
+          </DialogTitle>
+          {said && <DialogDescription className="text-base text-foreground leading-relaxed">{said}</DialogDescription>}
+        </DialogHeader>
         <div className="flex flex-col gap-6 overflow-y-auto px-4 py-5">
           {query.isPending && card ? (
             <div className="flex flex-col gap-3" role="status" aria-label="Loading the card">
@@ -372,7 +372,7 @@ export function CardSheet({
 
           {source && <p className="text-muted-foreground text-xs">Source: {source}</p>}
         </div>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -12,8 +12,8 @@ import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { useApiMutation } from "@/hooks/use-api";
 import { useProjectDetailQuery } from "@/hooks/use-projects-query";
@@ -1161,11 +1161,11 @@ function RunWorkspace({
             )}
           </div>
         )}
-        <Sheet open={detailsOpen} onOpenChange={setDetailsOpen}>
-          <SheetContent side="bottom" className="h-[80vh] p-0">
-            <SheetHeader className="sr-only">
-              <SheetTitle>Steps and activity</SheetTitle>
-            </SheetHeader>
+        <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
+          <DialogContent className="flex h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+            <DialogHeader className="sr-only">
+              <DialogTitle>Steps and activity</DialogTitle>
+            </DialogHeader>
             <RunAside
               state={state}
               holding={holding}
@@ -1184,8 +1184,8 @@ function RunWorkspace({
               executionAside={executionAside}
               openGate={executionAside ? executionOtherGate : asideGate}
             />
-          </SheetContent>
-        </Sheet>
+          </DialogContent>
+        </Dialog>
       </div>
     </WorkspaceContext.Provider>
   );

@@ -7,7 +7,6 @@ import { ArrowLeft, Grid2X2, List, Plug, Search, Upload, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
@@ -74,7 +73,6 @@ export interface ExploreSourcesPickerSharedProps {
 export interface ExploreSourcesDialogProps extends ExploreSourcesPickerSharedProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  isMobile: boolean;
   onNestedEscape?: () => void;
 }
 
@@ -817,38 +815,12 @@ export function ExploreSourcesPanelBody({
 export function ExploreSourcesDialog({
   open,
   onOpenChange,
-  isMobile,
   onNestedEscape,
   ...sharedProps
 }: ExploreSourcesDialogProps) {
   const accessibleDescription = sharedProps.papersEnabled
     ? "Choose datasets, dataset packages, or confirmed project documents for this Explore session."
     : "Choose datasets or dataset packages for this Explore session.";
-
-  if (isMobile) {
-    return (
-      <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent
-          side="bottom"
-          showCloseButton={false}
-          data-sources-overlay="sheet"
-          className="flex max-h-[min(82dvh,38rem)] min-h-0 flex-col gap-0 overflow-hidden rounded-t-2xl bg-popover p-0 motion-reduce:animate-none motion-reduce:transition-none"
-        >
-          <SheetTitle className="sr-only">Sources</SheetTitle>
-          <SheetDescription className="sr-only">{accessibleDescription}</SheetDescription>
-          <SheetClose className="sr-only">Close</SheetClose>
-          {open && (
-            <ExploreSourcesPanelBody
-              {...sharedProps}
-              open={open}
-              onClose={() => onOpenChange(false)}
-              scrollClassName="min-h-0 max-h-[55dvh] overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-2.5"
-            />
-          )}
-        </SheetContent>
-      </Sheet>
-    );
-  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

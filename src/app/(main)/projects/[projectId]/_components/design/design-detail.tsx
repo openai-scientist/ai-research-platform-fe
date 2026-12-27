@@ -62,7 +62,7 @@ import { HAND_ON_ID, HandOnPanel, useRunOutputs } from "../execution/hand-on-pan
 import { PulseDot } from "../run-studio/run-bits";
 import type { WorkspaceProps } from "../workspace-ui";
 import { type SectionKey, sectionOf } from "./decision-sections";
-import { DecisionsSheet } from "./decisions-sheet";
+import { DecisionsDialog } from "./decisions-dialog";
 import { mayChangeDesign, questionKeyOf, waitsForLine } from "./design-access";
 import { APPROVE_TITLE_ID, DesignApproveBody } from "./design-approve-gate";
 import { DesignAside, designRecords, workingActors } from "./design-aside";
@@ -1317,7 +1317,7 @@ function DesignWorkspace({
         </StudioLayout>
 
         {protocol && editable && (
-          <DecisionsSheet
+          <DecisionsDialog
             section={changingPart}
             onClose={() => changePart(null)}
             design={design}

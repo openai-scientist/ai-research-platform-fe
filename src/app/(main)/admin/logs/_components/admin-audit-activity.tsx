@@ -15,7 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { AuditItem } from "@/lib/api/services/fetch-admin";
 import { getInitials } from "@/lib/utils";
 
-import { AuditDetailsSheet, type AuditEventView } from "./audit-details";
+import { AuditDetailsDialog, type AuditEventView } from "./audit-details";
 import { actionPhrase, auditCategory } from "./audit-directory";
 import { auditActivityTone, auditTransition, readableValue } from "./audit-presentation";
 
@@ -207,7 +207,7 @@ export function AdminAuditActivity({
         </CardContent>
       </Card>
       <PageNav paged={paged} noun="events" />
-      <AuditDetailsSheet
+      <AuditDetailsDialog
         event={opened}
         position={openIndex >= 0 ? `${openIndex + 1} of ${rows.length} on this page` : undefined}
         onOpenChange={(open) => !open && setOpenId(null)}

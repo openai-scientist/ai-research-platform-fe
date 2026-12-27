@@ -11,7 +11,7 @@ import { useWritingBankContextQuery, useWritingBankLibraryQuery } from "@/hooks/
 
 import { useAdminAccess } from "../../_components/use-admin-access";
 import { BankProblem, DetailSkeleton, errorCode, StaleNotice } from "./bank-states";
-import { CardSheet, type OpenCard } from "./card-sheet";
+import { CardDialog, type OpenCard } from "./card-dialog";
 import { CardsTab } from "./cards-tab";
 import { ClaimStrength } from "./claim-strength";
 import { contextCards } from "./context-cards-index";
@@ -192,7 +192,7 @@ export function ContextScreen({ journalId, contextId }: { readonly journalId: st
           {release && <BankReleaseNote release={release} />}
         </aside>
       </div>
-      <CardSheet card={card} onClose={() => setCard(null)} onOpen={openCard} />
+      <CardDialog card={card} onClose={() => setCard(null)} onOpen={openCard} />
     </div>
   );
 }

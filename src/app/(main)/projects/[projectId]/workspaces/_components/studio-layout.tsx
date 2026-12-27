@@ -16,7 +16,7 @@ import { ListTree, PanelRight } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 
 import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 type PanelState = {
@@ -50,13 +50,13 @@ export function StudioLayout({
   const [stepsOpen, setStepsOpen] = useState(false);
   const [compact, setCompact] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(true);
-  const [sheet, setSheet] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(true);
   const stepsTrigger = useRef<HTMLButtonElement>(null);
   const panelTrigger = useRef<HTMLButtonElement>(null);
-  const open = compact ? sheet : desktopOpen;
+  const open = compact ? panelOpen : desktopOpen;
   const setOpen = useCallback((value: boolean) => {
-    if (window.matchMedia("(width < 80rem)").matches) setSheet(value);
+    if (window.matchMedia("(width < 80rem)").matches) setPanelOpen(value);
     else setDesktopOpen(value);
   }, []);
 
@@ -65,7 +65,7 @@ export function StudioLayout({
     const desktopNav = window.matchMedia("(width >= 64rem)");
     const resize = () => {
       setCompact(narrow.matches);
-      if (!narrow.matches) setSheet(false);
+      if (!narrow.matches) setPanelOpen(false);
       if (desktopNav.matches) setStepsOpen(false);
     };
     resize();
@@ -145,11 +145,10 @@ export function StudioLayout({
           <div className="flex min-h-0 min-w-0 flex-col overflow-hidden">{children}</div>
           {aside}
         </div>
-        <Sheet open={stepsOpen} onOpenChange={setStepsOpen}>
-          <SheetContent
-            side="left"
+        <Dialog open={stepsOpen} onOpenChange={setStepsOpen}>
+          <DialogContent
             aria-describedby={undefined}
-            className="gap-0 overflow-hidden bg-sidebar p-0 pt-10 [&>nav]:w-full"
+            className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden bg-sidebar p-0 pt-10 sm:max-w-sm [&>nav]:w-full"
             onCloseAutoFocus={(e) => {
               e.preventDefault();
               stepsTrigger.current?.focus();
@@ -164,10 +163,10 @@ export function StudioLayout({
                 setStepsOpen(false);
             }}
           >
-            <SheetTitle className="sr-only">Workspace steps</SheetTitle>
+            <DialogTitle className="sr-only">Workspace steps</DialogTitle>
             {sidebar}
-          </SheetContent>
-        </Sheet>
+          </DialogContent>
+        </Dialog>
       </section>
     </PanelContext.Provider>
   );
@@ -179,21 +178,19 @@ export function StudioAside({ children, onReturnFocus }: { children: ReactNode; 
   if (!panel) return children;
   if (panel.compact)
     return (
-      <Sheet open={panel.open} onOpenChange={panel.setOpen}>
-        <SheetContent
+      <Dialog open={panel.open} onOpenChange={panel.setOpen}>
+        <DialogContent
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             if (!onReturnFocus?.()) panel.trigger.current?.focus();
           }}
-          side="bottom"
           aria-describedby={undefined}
-          // the same variant as the sheet's own `h-auto`, which would win over a plain height
-          className="gap-0 overflow-hidden bg-sidebar p-0 data-[side=bottom]:h-[85dvh]"
+          className="flex h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden bg-sidebar p-0 sm:max-w-lg"
         >
-          <SheetTitle className="shrink-0 border-b px-4 py-3">Agents and activity</SheetTitle>
+          <DialogTitle className="shrink-0 border-b px-4 py-3">Agents and activity</DialogTitle>
           <div className="flex min-h-0 flex-1 flex-col">{children}</div>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
     );
   return (
     <aside className={cn("relative flex min-h-0 flex-col border-l bg-sidebar max-xl:hidden", !panel.open && "hidden")}>

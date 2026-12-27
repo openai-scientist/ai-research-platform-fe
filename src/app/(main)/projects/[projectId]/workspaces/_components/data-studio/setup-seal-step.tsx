@@ -10,7 +10,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import { planSplit, type StrategyOption } from "./setup-adapter";
@@ -34,12 +33,12 @@ function ExplorationPreview({
   const [search, setSearch] = useState("");
   const columns = flow.columns.filter((column) => column.name.toLowerCase().includes(search.trim().toLowerCase()));
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="data-[side=right]:w-full gap-0 data-[side=right]:sm:max-w-lg">
-        <SheetHeader>
-          <SheetTitle>Explore column profiles</SheetTitle>
-          <SheetDescription>Review checked column details without sealing or starting a run.</SheetDescription>
-        </SheetHeader>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+        <DialogHeader className="border-b p-4 pr-12">
+          <DialogTitle>Explore column profiles</DialogTitle>
+          <DialogDescription>Review checked column details without sealing or starting a run.</DialogDescription>
+        </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
           <Input
             aria-label="Search preview columns"
@@ -56,8 +55,8 @@ function ExplorationPreview({
             ))}
           </ul>
         </div>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }
 

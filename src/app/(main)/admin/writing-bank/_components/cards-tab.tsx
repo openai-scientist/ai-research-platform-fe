@@ -16,7 +16,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import { CARD_KINDS, type CardKind, LEVEL_LABELS, LevelBadge, TEXT_LEVELS } from "./bank-colors";
 import { type CardRow, usageText } from "./context-cards-index";
-import { type CardOpener, FrameText } from "./step-sheet";
+import { type CardOpener, FrameText } from "./step-dialog";
 import { plural } from "./writing-bank-format";
 
 const KINDS: CardKind[] = ["rules", "techniques", "words", "frames", "overclaims"];
