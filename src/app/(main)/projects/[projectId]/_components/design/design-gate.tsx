@@ -22,8 +22,9 @@ import {
   type PlanGate,
   sizeGate,
   waitingGates,
+  withProposedSize,
 } from "./design-gate-queue";
-import { words } from "./design-labels";
+import { metricMeaning, words } from "./design-labels";
 import { type Build, MechanismForm, SubgroupForm } from "./design-stream";
 
 type Standard = Parameters<typeof DecisionsStep>[0]["standard"];
@@ -125,6 +126,11 @@ function MetricChoices({
                   {words(m)}
                   {recommended && <Badge variant="secondary">Recommended</Badge>}
                 </span>
+                {metricMeaning(m, design.decisions?.outcome) && (
+                  <span className="text-muted-foreground text-xs leading-relaxed">
+                    {metricMeaning(m, design.decisions?.outcome)}
+                  </span>
+                )}
                 {recommended && proposal && (
                   <span className="text-muted-foreground text-xs leading-relaxed">
                     {proposer(proposal.by)} proposes it{proposal.why ? `: ${proposalWhy(proposal.why)}` : "."}
@@ -204,7 +210,8 @@ export function DesignGateBody({
   onRest?: () => void;
 }) {
   const ask = asks(gate);
-  const draft: Draft = { decisions: gateAnswer(design, typed), accepted: acceptedIn(design, typed) };
+  const given = withProposedSize(design, ask, typed);
+  const draft: Draft = { decisions: gateAnswer(design, given), accepted: acceptedIn(design, given) };
   const changed = JSON.stringify(draft.decisions) !== JSON.stringify(gateAnswer(design, {}));
   return (
     <>

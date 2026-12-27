@@ -16,6 +16,7 @@ import type { PlanGate } from "./design-gate-queue";
 import { ACTORS, type Actor, actorOf, type DesignView, viewOf } from "./design-meta";
 import type { Viewer } from "./design-steps";
 import { useMyApprovals } from "./use-my-approvals";
+import { type PersonOf, usePersonOf } from "./use-person-of";
 
 /** The records that belong to this design, plus the assistant's turns (they are Workspace-wide). */
 export function designRecords(records: StudyRecordItem[], designId: string) {
@@ -53,14 +54,16 @@ export function workingActors(design: Design, records: StudyRecordItem[], critiq
 function Activity({
   records,
   designId,
+  personOf,
   onView,
 }: {
   records: StudyRecordItem[];
   designId: string;
+  personOf: PersonOf;
   onView(view: DesignView): void;
 }) {
   const end = useRef<HTMLDivElement>(null);
-  const nameOf = agentNames(records, designId);
+  const nameOf = agentNames(records, designId, personOf);
   const items = records
     .map((r) => ({ r, d: describe(r) }))
     .filter((x): x is { r: StudyRecordItem; d: NonNullable<ReturnType<typeof describe>> } => x.d !== null);
@@ -81,7 +84,7 @@ function Activity({
         const view = viewOf(r);
         return (
           <li key={r.seq} className="grid grid-cols-[auto_1fr] gap-2.5 py-2.5 text-xs">
-            <ActorAvatar actor={actor} size="sm" className="mt-0.5" />
+            <ActorAvatar actor={actor} name={nameOf(r)} size="sm" className="mt-0.5" />
             <div className="min-w-0 [overflow-wrap:anywhere]">
               <b className={cn("font-semibold", ACTORS[actor].text)}>{nameOf(r)}</b>
               <time
@@ -179,6 +182,7 @@ export function DesignAside({
   onSign(): void;
 }) {
   const count = records.filter((r) => describe(r)).length;
+  const personOf = usePersonOf(projectId);
   const approvals = useMyApprovals(projectId, workspaceId, records).length;
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -195,6 +199,7 @@ export function DesignAside({
             gatesWaiting={gatesWaiting}
             approvals={canWrite ? approvals : 0}
             activity={count}
+            personOf={personOf}
             onReviewGate={onReviewGate}
             onHandOn={onHandOn}
             onSign={onSign}
@@ -203,7 +208,7 @@ export function DesignAside({
           />
         </TabsContent>
         <TabsContent value="activity" className="min-h-0 flex-1 overflow-y-auto px-3 py-1">
-          <Activity records={records} designId={design.id} onView={onView} />
+          <Activity records={records} designId={design.id} personOf={personOf} onView={onView} />
         </TabsContent>
         {/* kept mounted, so a question being typed outlives a look at another tab */}
         <TabsContent value="chat" forceMount className="min-h-0 flex-1 data-[state=inactive]:hidden">

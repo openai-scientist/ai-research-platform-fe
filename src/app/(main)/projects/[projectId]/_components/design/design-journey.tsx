@@ -4,7 +4,7 @@ import { Database, FileQuestion } from "lucide-react";
 
 import type { Design } from "@/lib/api/services/fetch-design";
 
-import { hypothesisBadge } from "./design-labels";
+import { gapStep, hypothesisBadge } from "./design-labels";
 
 /** What the design takes: the hypothesis the Hypothesis stage handed on, and the data version it reads. */
 export function InputCard({ design }: { design: Design }) {
@@ -66,7 +66,8 @@ export function InputCard({ design }: { design: Design }) {
           </dl>
           {gaps.length > 0 && (
             <p className="rounded-xl bg-amber-500/10 px-3 py-2 text-amber-900 text-xs dark:text-amber-200">
-              The input lacks {gaps.length} part{gaps.length === 1 ? "" : "s"}; the plan states each as open.
+              The hypothesis left {gaps.length === 1 ? "1 thing" : `${gaps.length} things`} open, and the plan says so:{" "}
+              {[...new Set(gaps.map((gap) => gapStep(gap.step).toLowerCase()))].join(", ")}.
             </p>
           )}
         </div>

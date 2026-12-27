@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "cn";
 import { FlaskConical } from "lucide-react";
 
 import type { Design } from "@/lib/api/services/fetch-design";
@@ -16,6 +17,17 @@ const RUN_DOT: Record<string, string> = {
   completed: "bg-emerald-500",
   failed: "bg-rose-500",
 };
+
+/** Whether one is the other, or its start cut with an ellipsis. */
+export function sameWords(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((s) =>
+    s
+      .trim()
+      .replace(/(…|\.{3})$/, "")
+      .trimEnd(),
+  );
+  return Boolean(x && y) && (x.startsWith(y) || y.startsWith(x));
+}
 
 export function DesignSidebar({
   design,
@@ -34,6 +46,8 @@ export function DesignSidebar({
   viewer: Viewer;
 }) {
   const type = QUESTION_TYPES[design.question.question_type].label;
+  // a design is often named after its question, and its run after both: the same sentence is shown once
+  const named = sameWords(design.title, design.question.text);
   return (
     <nav aria-label="Steps of the design" className="flex min-h-0 w-[15.5rem] flex-1 flex-col bg-sidebar">
       <div className="flex shrink-0 flex-col gap-1.5 border-border/70 border-b px-2 pt-2.5 pb-2.5">
@@ -42,24 +56,31 @@ export function DesignSidebar({
             <FlaskConical aria-hidden className="size-3.5" />
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
-            <b className="truncate font-semibold text-[13px] leading-tight" title={design.title}>
-              {design.title}
+            <b
+              className={cn("font-semibold text-[13px] leading-tight", named ? "line-clamp-5 break-words" : "truncate")}
+              title={named ? design.question.text : design.title}
+            >
+              {named ? design.question.text : design.title}
             </b>
             <span className="truncate text-[11px] text-muted-foreground">{type}</span>
           </span>
         </div>
-        <p
-          className="line-clamp-3 break-words px-1.5 text-[11px] text-muted-foreground leading-snug"
-          title={design.question.text}
-        >
-          {design.question.text}
-        </p>
+        {!named && (
+          <p
+            className="line-clamp-3 break-words px-1.5 text-[11px] text-muted-foreground leading-snug"
+            title={design.question.text}
+          >
+            {design.question.text}
+          </p>
+        )}
         {outside && <p className="px-2 py-1 text-muted-foreground text-xs">Made outside a run</p>}
         {run && (
           <div className="flex items-center gap-1.5 px-2 py-1 text-xs">
             <PulseDot className={RUN_DOT[run.status] ?? "bg-muted-foreground"} pulse={run.status === "running"} />
-            <span className="font-mono text-muted-foreground">#{String(run.number).padStart(3, "0")}</span>
-            <span className="min-w-0 flex-1 truncate font-medium">{run.title}</span>
+            <span className="font-mono text-muted-foreground">Run #{String(run.number).padStart(3, "0")}</span>
+            {!sameWords(run.title ?? "", design.title) && (
+              <span className="min-w-0 flex-1 truncate font-medium">{run.title}</span>
+            )}
           </div>
         )}
       </div>

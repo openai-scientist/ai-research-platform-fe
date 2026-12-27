@@ -8,9 +8,9 @@ import { motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 import type { CritiqueItem, Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { PulseDot } from "../run-studio/run-bits";
@@ -98,16 +98,32 @@ function ItemCard({
 }) {
   const still = useReducedMotion();
   const [reason, setReason] = useState("");
+  const promise = item.id === PROMISE_ITEM;
+  // the answer being written: a reason is asked for only once one is chosen, or when the plan waits for it
+  const [writing, setWriting] = useState<"limit" | "fixed" | null>(promise ? "limit" : null);
   const open = item.resolution === null;
   const canFix = item.source === "critic";
-  const promise = item.id === PROMISE_ITEM;
   let stripe = item.verdict === "fix" ? "fix" : "limit";
   if (item.blocking) stripe = "blocking";
   if (promise) stripe = "promise";
   let placeholder = "Why you accept it as a limit (20+ characters)";
   if (promise) placeholder = "Why the study may answer the changed question (20+ characters)";
-  if (item.blocking) placeholder = "What you changed to fix it";
+  if (writing === "fixed") placeholder = "What you changed to fix it";
   if (!open) stripe = "done";
+  const save = () => {
+    const text = reason.trim();
+    if (writing === "limit" && text.length < 20) {
+      toast.error("Say why in at least 20 characters.");
+      return;
+    }
+    onAnswer(writing ?? "limit", text || null);
+  };
+  const ask = onAsk && (
+    <Button variant="ghost" className={TONE.ask} onClick={onAsk}>
+      <Sparkles data-icon="inline-start" />
+      Ask the assistant
+    </Button>
+  );
   return (
     <motion.li
       id={itemAnchor(item.id)}
@@ -160,47 +176,57 @@ function ItemCard({
             </span>
             <span className="block">{draft.text}</span>
           </span>
-          <Button size="sm" className={TONE.use} onClick={() => setReason(draft.text)}>
+          <Button
+            size="sm"
+            className={TONE.use}
+            onClick={() => {
+              setReason(draft.text);
+              setWriting(draft.resolution);
+            }}
+          >
             Use
           </Button>
         </div>
       )}
-      {open && editable && (
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Input
+      {open && editable && writing && (
+        <div className="flex flex-col gap-2">
+          <Textarea
             aria-label="Why you accept it, or what you changed"
             placeholder={placeholder}
+            rows={2}
             value={reason}
+            autoFocus={!promise}
             onChange={(e) => setReason(e.target.value)}
           />
-          {!item.blocking && (
-            <Button
-              variant="ghost"
-              className={TONE.limit}
-              disabled={saving}
-              onClick={() =>
-                reason.trim().length < 20
-                  ? toast.error("Say why in at least 20 characters.")
-                  : onAnswer("limit", reason.trim())
-              }
-            >
-              {promise ? "Accept the change" : "Accept as a limit"}
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {ask}
+            {!promise && (
+              <Button variant="ghost" disabled={saving} onClick={() => setWriting(null)}>
+                Cancel
+              </Button>
+            )}
+            <Button disabled={saving} onClick={save}>
+              {writing === "fixed" ? "Mark as fixed" : promise ? "Accept the change" : "Accept as a limit"}
             </Button>
-          )}
+          </div>
+        </div>
+      )}
+      {open && editable && !writing && (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {ask}
           {canFix && (
             <Button
               variant="ghost"
               className={TONE.fixed}
               disabled={saving}
-              onClick={() => onAnswer("fixed", reason.trim() || null)}
+              onClick={() => (item.blocking ? setWriting("fixed") : onAnswer("fixed", null))}
             >
               <CircleCheck data-icon="inline-start" />I fixed it
             </Button>
           )}
-          {onAsk && (
-            <Button variant="ghost" className={TONE.ask} onClick={onAsk}>
-              <Sparkles data-icon="inline-start" />
-              Ask the assistant
+          {!item.blocking && (
+            <Button variant="ghost" className={TONE.limit} disabled={saving} onClick={() => setWriting("limit")}>
+              Accept as a limit
             </Button>
           )}
         </div>
@@ -258,14 +284,75 @@ function FixCheck({ check }: { check?: { resolved: boolean; why: string } }) {
   );
 }
 
-export function CritiqueStep({
+/** The critic's own summing-up of its last reading. Its points are listed one by one under it. */
+function criticVerdict(records: readonly StudyRecordItem[], designId: string): string | null {
+  const tag = `[design ${designId}]`;
+  const start = records.findLast(
+    (r) =>
+      r.kind === "turn.started" &&
+      String(r.payload.text ?? "").startsWith(tag) &&
+      String(r.payload.text ?? "").includes("\nProtocol:"),
+  );
+  if (!start) return null;
+  const said = records.findLast((r) => r.kind === "message.done" && r.payload.turn_id === start.payload.turn_id);
+  const text = typeof said?.payload.text === "string" ? said.payload.text.trim() : "";
+  return text || null;
+}
+
+/** The independent critic: who it is, where its reading stands, and the button that asks for it. */
+export function CriticCard({
   design,
   records,
   editable,
-  saving,
   critiquing,
   critiqueFailed = false,
   onCritique,
+}: {
+  design: Design;
+  records: StudyRecordItem[];
+  editable: boolean;
+  critiquing: boolean;
+  /** The last reading did not finish and nothing was recorded of it. */
+  critiqueFailed?: boolean;
+  onCritique: () => void;
+}) {
+  const critique = design.protocol?.critique;
+  const ran = isReviewed(design);
+  // a returned plan may be read once more, though the review of it still holds
+  const mayRunAgain = ran && design.critique.runs === 0;
+  const verdict = ran && !critiquing ? criticVerdict(records, design.id) : null;
+  return (
+    <section className="flex flex-col gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10 sm:flex-row sm:items-center">
+      <span className="grid size-10 shrink-0 place-items-center rounded-full bg-rose-500/12 font-semibold text-rose-700 text-xs dark:text-rose-300">
+        {critiquing ? <PulseDot className="bg-rose-500" /> : "Cr"}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <span className="font-medium">Independent critic</span>
+        <span className="text-muted-foreground text-sm">
+          {criticLine(ran, critique?.independent, critiquing, critiqueFailed)}
+        </span>
+        {verdict && <span className="mt-1 text-sm leading-relaxed">“{verdict}”</span>}
+      </div>
+      {ran && !mayRunAgain && !critiquing && (
+        <span className="flex items-center gap-1.5 text-emerald-700 text-sm dark:text-emerald-300">
+          <CircleCheck className="size-4" aria-hidden /> Done
+        </span>
+      )}
+      {editable && (critiquing || !ran || mayRunAgain) && (
+        <Button onClick={onCritique} disabled={critiquing} variant={ran ? "outline" : "default"}>
+          {critiquing ? <Spinner data-icon="inline-start" /> : <ScanSearch data-icon="inline-start" />}
+          {(critiquing && "Reading the plan…") || (mayRunAgain ? "Run it again" : "Run the critique")}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+export function CritiqueStep({
+  design,
+  editable,
+  saving,
+  critiquing,
   onAnswer,
   onAsk,
   onRestore,
@@ -273,13 +360,9 @@ export function CritiqueStep({
   verifying,
 }: {
   design: Design;
-  records: StudyRecordItem[];
   editable: boolean;
   saving: boolean;
   critiquing: boolean;
-  /** The last reading did not finish and nothing was recorded of it. */
-  critiqueFailed?: boolean;
-  onCritique: () => void;
   onAnswer: (itemId: string, resolution: "fixed" | "limit", reason: string | null) => void;
   /** Ask the assistant about one item: it explains it and drafts an answer the researcher uses or not. */
   onAsk?: (item: CritiqueItem) => void;
@@ -291,8 +374,6 @@ export function CritiqueStep({
 }) {
   const critique = design.protocol?.critique;
   const ran = isReviewed(design);
-  // a returned plan may be read once more, though the review of it still holds
-  const mayRunAgain = ran && design.critique.runs === 0;
   // what holds up the submission first, then what is still open
   const rank = (i: CritiqueItem) => (isRequired(i) ? 0 : 2) + (isSettled(i) ? 1 : 0);
   const items = (critique?.items ?? []).filter((i) => i.verdict !== "pass").sort((a, b) => rank(a) - rank(b));
@@ -301,8 +382,6 @@ export function CritiqueStep({
   const unchecked = items.filter(
     (i) => i.source === "critic" && i.resolution === "fixed" && !design.fix_checks?.[i.id],
   ).length;
-  const last = [...records].reverse().find((r) => r.kind === "design.critique" && r.object_id === design.id);
-  const read = (last?.payload.read ?? {}) as { sha256?: string; characters?: number };
   const left = leftToDo(design);
   const unanswered = counts.optional - counts.optionalAnswered;
   const sent = SENT[design.status];
@@ -311,32 +390,6 @@ export function CritiqueStep({
 
   return (
     <div className="flex flex-col gap-6">
-      <section className="flex flex-col gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10 sm:flex-row sm:items-center">
-        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-rose-500/12 font-semibold text-rose-700 text-xs dark:text-rose-300">
-          {critiquing ? <PulseDot className="bg-rose-500" /> : "Cr"}
-        </span>
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="font-medium">Independent critic</span>
-          <span className="text-muted-foreground text-sm">
-            {criticLine(ran, critique?.independent, critiquing, critiqueFailed)}
-          </span>
-          {read.characters != null && (
-            <span className="font-mono text-muted-foreground text-xs">read the plan only, nothing else</span>
-          )}
-        </div>
-        {editable && (
-          <Button
-            onClick={onCritique}
-            disabled={critiquing || (ran && !mayRunAgain)}
-            variant={ran ? "outline" : "default"}
-          >
-            {critiquing ? <Spinner data-icon="inline-start" /> : <ScanSearch data-icon="inline-start" />}
-            {(critiquing && "Reading the plan…") ||
-              (mayRunAgain ? "Run it again" : ran ? "Critique done" : "Run the critique")}
-          </Button>
-        )}
-      </section>
-
       {listed && (
         <section className="flex flex-col gap-3 rounded-xl bg-amber-500/[0.08] p-4 ring-1 ring-amber-500/30">
           <h3 className="font-medium">

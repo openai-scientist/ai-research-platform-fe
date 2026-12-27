@@ -241,7 +241,7 @@ describe("checks before creating", () => {
     expect(defaultTitle(draft, [A])).toBe("Statement of a");
     const [first, second] = draft.hypotheses;
     const long = { ...draft, hypotheses: [{ ...first, statement: "seven words ".repeat(12) }, second] };
-    expect(defaultTitle(long, [A])).toBe(`${"seven words ".repeat(6)}seven…`);
+    expect(defaultTitle(long, [A])).toBe(`${"seven words ".repeat(9)}seven…`);
     expect(defaultTitle(draft, [A, B])).toBe("Study of grade");
   });
 });

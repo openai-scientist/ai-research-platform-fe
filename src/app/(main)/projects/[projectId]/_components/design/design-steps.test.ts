@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import {
+  changedSinceRead,
   criticState,
   decisionWaits,
   designSteps,
@@ -241,6 +242,12 @@ describe("the critic at work", () => {
     expect(nextStop(draft, reading)?.lead).toBe("The critic is reading the plan");
   });
 
+  it("asks for no later step while the agents read the plan", () => {
+    const reading: Viewer = { ...researcher, reading: true };
+    expect(designSteps(draft, reading).some((s) => s.status === "needs_you")).toBe(false);
+    expect(nextStop(draft, reading)).toMatchObject({ view: "improve", lead: "The agents are reading the plan" });
+  });
+
   it("keeps a step open while its decision or its readers are not done, and asks for one step at a time", () => {
     const deciding: Viewer = { ...researcher, deciding: true, reading: true };
     expect(of(draft, "draft", deciding)?.status).toBe("needs_you");
@@ -251,5 +258,12 @@ describe("the critic at work", () => {
   it("does not count a step a locked plan left out", () => {
     const locked = design("committed");
     expect(designSteps(locked, reader).every((s) => s.status === "done" || s.status === "not_applicable")).toBe(true);
+  });
+
+  it("says the plan changed only when what it says was changed after the agents read it", () => {
+    const at = (seq: number, kind: string) => ({ seq, kind, object_id: "d" }) as StudyRecordItem;
+    const read = at(5, "design.review_started");
+    expect(changedSinceRead([at(4, "design.decided"), read, at(6, "design.dry_run")], "d")).toBe(false);
+    expect(changedSinceRead([read, at(7, "design.decided")], "d")).toBe(true);
   });
 });

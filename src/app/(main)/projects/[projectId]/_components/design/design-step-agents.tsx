@@ -51,10 +51,10 @@ export function StepAgents({
       <div className="flex flex-wrap items-center gap-3">
         <div className="flex pl-2">
           <span className="-ml-2 rounded-full bg-background p-0.5">
-            <ActorAvatar actor="assistant" />
+            <ActorAvatar actor="assistant" name="Methodologist" />
           </span>
           <span className="-ml-2 rounded-full bg-background p-0.5">
-            <ActorAvatar actor="critic" />
+            <ActorAvatar actor="critic" name="Skeptic" />
           </span>
         </div>
         <div className="min-w-0 flex-1">
@@ -82,7 +82,7 @@ export function StepAgents({
         <div className="grid gap-5 lg:grid-cols-2">
           <div className="flex flex-col gap-2">
             <span className="flex items-center gap-2 text-muted-foreground text-xs">
-              <ActorAvatar actor="assistant" size="sm" />
+              <ActorAvatar actor="assistant" name="Methodologist" size="sm" />
               Methodologist
             </span>
             {review.proposals.length === 0 && review.notes.length === 0 && (
@@ -143,7 +143,7 @@ export function StepAgents({
           </div>
           <div className="flex flex-col gap-2">
             <span className="flex items-center gap-2 text-muted-foreground text-xs">
-              <ActorAvatar actor="critic" size="sm" />
+              <ActorAvatar actor="critic" name="Skeptic" size="sm" />
               Skeptic
               {!review.independent && <Badge variant="outline">not independent</Badge>}
             </span>

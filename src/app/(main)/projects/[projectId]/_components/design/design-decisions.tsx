@@ -24,7 +24,7 @@ import type {
 } from "@/lib/api/services/fetch-design";
 
 import { patchSide, sideColumns } from "./design-groups";
-import { QUESTION_TYPES, words } from "./design-labels";
+import { QUESTION_TYPES, sizeUnit, words } from "./design-labels";
 
 export interface Draft {
   decisions: Decisions;
@@ -141,9 +141,9 @@ export function InputsStep({
             {design.data.rows.toLocaleString()} rows · outcome {design.data.outcome ?? "none"} (
             {design.data.outcome_kind}) · ready for {design.data.readiness}
           </Row>
-          <Row label="Sealed rows">
+          <Row label="Rows kept aside">
             {design.data.sealed_rows
-              ? `${design.data.sealed_rows.toLocaleString()} rows kept aside for one confirmation`
+              ? `${design.data.sealed_rows.toLocaleString()} rows, for one confirmation`
               : "None: a confirmation needs a blind analysis of all rows"}
           </Row>
           <Row label="Carried rules">
@@ -233,11 +233,14 @@ function Suggestion({
   design,
   field,
   editable,
+  used = false,
   onUse,
 }: {
   design: Design;
   field: string;
   editable: boolean;
+  /** The proposed value is the one filled in: only its reason is left to read. */
+  used?: boolean;
   onUse: (field: string, value: unknown) => void;
 }) {
   const s = design.suggestions.find((x) => x.field === field);
@@ -249,9 +252,13 @@ function Suggestion({
         {proposer(s.by)} proposes <span className="font-medium">{shown(s.value)}</span>
         {s.why ? `: ${proposalWhy(s.why)}` : ""}
       </span>
-      <Button size="sm" variant="outline" onClick={() => onUse(field, s.value)}>
-        Use
-      </Button>
+      {used ? (
+        <span className="text-muted-foreground text-xs">Filled in above</span>
+      ) : (
+        <Button size="sm" variant="outline" onClick={() => onUse(field, s.value)}>
+          Use
+        </Button>
+      )}
     </div>
   );
 }
@@ -528,11 +535,16 @@ export function DecisionsStep({
         </Field>
       </div>
       <FieldDescription>
-        In the units of {d.primary_metric ? words(d.primary_metric).toLowerCase() : "the metric"}. Would a difference
-        half this size change anyone's decision? With "I don't know" the result is an interval only, with no verdict on
-        whether it matters.
+        {sizeUnit(d.primary_metric, d.outcome)} Would a difference half this size change anyone's decision? With "I
+        don't know" the result is an interval only, with no verdict on whether it matters.
       </FieldDescription>
-      <Suggestion design={design} field="sesoi" editable={editable && !d.sesoi_unknown} onUse={use} />
+      <Suggestion
+        design={design}
+        field="sesoi"
+        editable={editable && !d.sesoi_unknown}
+        used={d.sesoi != null && design.suggestions.some((s) => s.field === "sesoi" && s.value === d.sesoi)}
+        onUse={use}
+      />
     </Field>
   );
   const sidesField = qtype === "compare_groups" && (

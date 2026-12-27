@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useMembersQuery } from "@/hooks/use-members-query";
 import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
+import { workspaceLabel } from "@/lib/projects/stage-name";
 
 import { HANDOFF_STATE, HANDOFF_TONE_CLASS, handoffView } from "../../workspaces/_components/data-studio/handoff-link";
 import { LinkHandoffDialog } from "../../workspaces/_components/data-studio/link-handoff-dialog";
@@ -18,15 +19,8 @@ import { dateLabel, HUB_COLUMNS, HUB_LIST, HubEmpty, HubListSkeleton } from "./d
 
 const COLUMNS = "lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.2fr)_7rem_8rem_12rem]";
 
-const STAGE_NAMES: Record<string, string> = {
-  data: "Data",
-  question: "Hypothesis",
-  design: "Design",
-  execution: "Execution",
-};
-
 function endName(end: WorkspaceLinkRecord["source"] | WorkspaceLinkRecord["target"]) {
-  return STAGE_NAMES[end?.kind ?? ""] ?? "Workspace";
+  return workspaceLabel(end?.kind);
 }
 
 function sourceName(link: WorkspaceLinkRecord) {
@@ -184,7 +178,7 @@ function HandoffRow({
           {from}
         </h3>
         <p className="truncate text-[11px] text-muted-foreground">
-          {link.source?.workspace_name ?? link.target?.workspace_name}
+          {workspaceLabel((link.source ?? link.target)?.kind, (link.source ?? link.target)?.workspace_name)}
         </p>
       </div>
       <div className="min-w-0 text-xs">

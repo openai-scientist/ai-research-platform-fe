@@ -9,7 +9,16 @@ import { motion, useReducedMotion } from "motion/react";
 import type { Design, Protocol } from "@/lib/api/services/fetch-design";
 
 import { AnimatedNumber } from "../run-studio/animated-number";
-import { gapStep, hypothesisBadge, planMethod, words } from "./design-labels";
+import {
+  gapStep,
+  hypothesisBadge,
+  inline,
+  modelWords,
+  plainCodes,
+  planMethod,
+  rowsTested,
+  words,
+} from "./design-labels";
 import { FigurePlanList, ReadingsTable } from "./design-reading";
 
 /* The plan as one board, the way the run's experiment design shows it: a strip of facts, which rows the test reads,
@@ -42,8 +51,9 @@ function powerNote(g: Protocol["diagnosis"]): string | undefined {
   return g?.detectable != null ? `detects ${g.detectable.toPrecision(2)}` : undefined;
 }
 
-function missingPower(method: string): string {
-  return method === "pending" ? "after the dry run" : "set a margin";
+function missingPower(method: string, sesoi: number | null | undefined): string {
+  if (method === "pending") return "after the dry run";
+  return sesoi == null ? "set a margin" : "not known before the run";
 }
 
 function badgeOf(design: Design): string | null {
@@ -74,8 +84,8 @@ export function PlanFacts({ design, protocol }: { design: Design; protocol: Prot
   const s = protocol.strategy;
   const kept = (protocol.forks ?? []).filter((f) => f.kept).length;
   const method = planMethod(protocol.matrix, a.test);
-  const rows =
-    s?.rows_used ?? (s?.part === "exploration_rows" ? s.rows_total - (design.data.sealed_rows ?? 0) : s?.rows_total);
+  const models = new Set(protocol.matrix.map((c) => c.model)).size;
+  const rows = rowsTested(s, design.data.sealed_rows);
   const g = protocol.diagnosis;
   const badge = badgeOf(design);
   const level = protocol.level === "confirmation" ? "Confirmatory" : "Exploratory";
@@ -85,18 +95,20 @@ export function PlanFacts({ design, protocol }: { design: Design; protocol: Prot
       <div className="grid grid-cols-2 gap-3 @lg:grid-cols-3 @4xl:grid-cols-6">
         <Tile dark label="Hypothesis" value={badge ?? level} note={badge ? level : undefined} />
         <Tile
-          label="Method"
-          value={method}
-          note={protocol.matrix.length > 1 ? `${protocol.matrix.length} configurations` : undefined}
+          label={models > 1 ? "Models compared" : "Method"}
+          value={models > 1 ? models : method}
+          note={
+            models > 1
+              ? [...new Set(protocol.matrix.map((c) => modelWords(c.model)))].join(", ")
+              : protocol.matrix.length > 1
+                ? `${protocol.matrix.length} configurations`
+                : undefined
+          }
         />
         <Tile
           label="Verdict rule"
           value={a.rule.sesoi != null ? `±${a.rule.sesoi}` : "Sign only"}
-          note={
-            a.comparisons > 1
-              ? `${a.comparisons} comparisons, ${words(a.multiplicity).toLowerCase()}`
-              : "one comparison"
-          }
+          note={a.comparisons > 1 ? `${a.comparisons} comparisons, ${inline(a.multiplicity)}` : "one comparison"}
         />
         <Tile
           label="Rows tested"
@@ -106,8 +118,8 @@ export function PlanFacts({ design, protocol }: { design: Design; protocol: Prot
         <Tile label="Extra analyses" value={kept} note="re-test the result another way" />
         <Tile
           label="Power at the margin"
-          value={g?.power_at_sesoi != null ? pct(g.power_at_sesoi) : "–"}
-          note={powerNote(g)}
+          value={g?.power_at_sesoi != null ? pct(g.power_at_sesoi) : "Not known"}
+          note={powerNote(g) ?? (g?.power_at_sesoi == null ? "before the run" : undefined)}
         />
       </div>
     </div>
@@ -123,10 +135,18 @@ export function RowsCard({ design, protocol }: { design: Design; protocol: Proto
   const sealed = design.data.sealed_rows ?? 0;
   const explore = s.rows_total - sealed;
   const onSealed = s.part === "sealed_part";
+  const opened = design.data.sealed_spent === true;
   const parts = [
     { label: "Exploration", value: explore, tone: onSealed ? "bg-sky-500/30" : "bg-sky-500", on: !onSealed },
     ...(sealed > 0
-      ? [{ label: "Sealed", value: sealed, tone: onSealed ? "bg-emerald-600" : "bg-foreground/25", on: onSealed }]
+      ? [
+          {
+            label: opened ? "Kept aside, opened before" : "Sealed",
+            value: sealed,
+            tone: onSealed ? "bg-emerald-600" : "bg-foreground/25",
+            on: onSealed,
+          },
+        ]
       : []),
   ];
   return (
@@ -136,7 +156,7 @@ export function RowsCard({ design, protocol }: { design: Design; protocol: Proto
         <span className="text-muted-foreground text-xs">
           {onSealed
             ? "Read once, after the lock. No result on them has been opened."
-            : "The exploration rows: the result stays a hint until rows nobody looked at confirm it."}
+            : `The exploration rows: the result stays a hint until ${opened ? "new " : ""}rows nobody looked at confirm it.`}
         </span>
       </div>
       <div className="flex h-3 overflow-hidden rounded-full bg-muted">
@@ -176,21 +196,23 @@ function Compares({ design, protocol }: { design: Design; protocol: Protocol }) 
   const changes =
     protocol.question_type === "compare_groups" && d.groups
       ? `${d.groups.a_label} vs ${d.groups.b_label}`
-      : (e?.exposure.replace(/^The arms compared: |^The models: /, "") ?? "–");
+      : plainCodes(e?.exposure.replace(/^The arms compared: |^The models: /, "") ?? "–");
   const held = protocol.adjust_for;
+  // a comparison of models names each of them in the box already
+  const oneModel = new Set(protocol.matrix.map((c) => c.model)).size < 2;
   const method = planMethod(protocol.matrix, protocol.analysis.test);
   return (
     <div className="flex flex-col gap-3">
       <span className="text-muted-foreground text-xs">What the test compares</span>
       <div className="grid grid-cols-[minmax(0,1fr)_2rem_minmax(0,1fr)] items-center gap-1">
-        <div className="flex flex-col gap-0.5 rounded-xl bg-sky-500/10 px-3.5 py-3 ring-1 ring-sky-500/40">
+        <div className="flex min-w-0 flex-col gap-0.5 rounded-xl bg-sky-500/10 px-3.5 py-3 ring-1 ring-sky-500/40">
           <span className="text-[11px] text-sky-800 dark:text-sky-200">Changes</span>
-          <span className="font-semibold text-[15px] leading-snug">{changes}</span>
+          <span className="break-words font-semibold text-[15px] leading-snug first-letter:uppercase">{changes}</span>
         </div>
         <ArrowRight className="mx-auto size-5 text-muted-foreground" aria-hidden />
-        <div className="flex flex-col gap-0.5 rounded-xl bg-violet-500/10 px-3.5 py-3 ring-1 ring-violet-500/40">
+        <div className="flex min-w-0 flex-col gap-0.5 rounded-xl bg-violet-500/10 px-3.5 py-3 ring-1 ring-violet-500/40">
           <span className="text-[11px] text-violet-800 dark:text-violet-200">Outcome</span>
-          <span className="font-semibold text-[15px] leading-snug">
+          <span className="break-words font-semibold text-[15px] leading-snug">
             {protocol.decisions.outcome ?? design.data.outcome ?? "–"}
             {design.data.outcome_kind === "binary" && " = yes"}
           </span>
@@ -199,9 +221,11 @@ function Compares({ design, protocol }: { design: Design; protocol: Protocol }) 
           )}
         </div>
       </div>
-      <span className="text-center text-muted-foreground text-xs">
-        by <b className="font-medium text-foreground">{method}</b>
-      </span>
+      {oneModel && (
+        <span className="text-center text-muted-foreground text-xs">
+          by <b className="font-medium text-foreground">{method}</b>
+        </span>
+      )}
       {held.length > 0 && (
         <div className="flex flex-col gap-1.5 rounded-xl border border-dashed p-3">
           <span className="text-muted-foreground text-xs">Held equal, so they do not explain the link</span>
@@ -301,7 +325,7 @@ function ResultCounts({ protocol }: { protocol: Protocol }) {
           style={{ left: at(0) }}
         >
           <Lock className="mr-1 inline size-3" aria-hidden />
-          {sealed ? "Sealed until Execution" : "Runs after the lock"}
+          {sealed ? "Sealed until Execution" : "Runs in Execution"}
         </span>
       </div>
       <div className="flex justify-between text-[11px] text-muted-foreground tabular-nums">
@@ -312,7 +336,7 @@ function ResultCounts({ protocol }: { protocol: Protocol }) {
         <span>{span.toPrecision(2)}</span>
       </div>
       <p className="text-muted-foreground text-xs">
-        Effect: {protocol.estimand ? protocol.estimand.summary : words(protocol.analysis.primary_metric)}.
+        Effect: {protocol.estimand ? plainCodes(protocol.estimand.summary) : words(protocol.analysis.primary_metric)}.
       </p>
       <PowerBar protocol={protocol} />
     </div>
@@ -336,20 +360,20 @@ function PowerBar({ protocol }: { protocol: Protocol }) {
               (value >= 0.8 ? "text-emerald-700 dark:text-emerald-300" : "text-amber-700 dark:text-amber-300"),
           )}
         >
-          {value == null ? missingPower(g.method) : pct(value)}
+          {value == null ? missingPower(g.method, protocol.analysis.rule.sesoi) : pct(value)}
         </span>
       </div>
-      <div className="relative h-2 overflow-hidden rounded-full bg-muted">
-        {value != null && (
+      {value != null && (
+        <div className="relative h-2 overflow-hidden rounded-full bg-muted">
           <motion.span
             className={cn("absolute inset-y-0 left-0 rounded-full", value >= 0.8 ? "bg-emerald-600" : "bg-amber-500")}
             initial={still ? false : { width: 0 }}
             animate={{ width: `${value * 100}%` }}
             transition={{ ...spring, delay: still ? 0 : 0.2 }}
           />
-        )}
-        <span className="absolute inset-y-0 left-[80%] w-px bg-foreground/40" title="80%" />
-      </div>
+          <span className="absolute inset-y-0 left-[80%] w-px bg-foreground/40" title="80%" />
+        </div>
+      )}
     </div>
   );
 }

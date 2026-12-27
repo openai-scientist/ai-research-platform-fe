@@ -46,9 +46,11 @@ export function HandedDesigns({ projectId, link }: { projectId: string; link: Wo
   // only a Project Manager with no other beside them approves what they asked for
   const alone = viewer.canManage && !viewer.otherManagers;
   const requester = own ? "you" : "requester";
+  const byWhom = own && alone ? "at_once" : requester;
   return (
     <DecisionSummary
-      brief={handedBrief(designs, own && alone ? "at_once" : requester)}
+      brief={handedBrief(designs, link.status === "approved" ? "done" : byWhom)}
+      yes={link.status === "approved" ? "accepted" : "approved"}
       decided={link.status === "accepted"}
     >
       <ul className="flex flex-col gap-1.5">

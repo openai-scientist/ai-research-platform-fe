@@ -33,7 +33,7 @@ const FORMED: Record<string, string> = {
 };
 
 function noSplitText(sealed: boolean, blind: boolean): string {
-  if (sealed) return "The analysis runs once on the sealed rows, after the plan is locked.";
+  if (sealed) return "The analysis runs once on the rows kept aside, after the plan is locked.";
   if (blind) return "The relation stays hidden until the plan is locked; then the analysis runs once on every row.";
   return "No split: the estimate reads the rows once.";
 }

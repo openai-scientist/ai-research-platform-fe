@@ -125,6 +125,21 @@ export function gateAnswer(design: Design, typed: Partial<Decisions>): Decisions
   return { ...draftOf(design).decisions, ...typed };
 }
 
+/**
+ * What is typed in the gate, with the size a hypothesis or an agent proposed filled in: the gate asks to use that
+ * number, so it is one click away. What the person typed, or cleared, wins.
+ */
+export function withProposedSize(
+  design: Pick<Design, "suggestions" | "decisions">,
+  ask: Ask | null,
+  typed: Partial<Decisions>,
+): Partial<Decisions> {
+  const d = design.decisions;
+  if (ask !== "sesoi" || "sesoi" in typed || typed.sesoi_unknown || d?.sesoi != null || d?.sesoi_unknown) return typed;
+  const value = design.suggestions.find((s) => s.field === "sesoi")?.value;
+  return typeof value === "number" ? { ...typed, sesoi: value } : typed;
+}
+
 /** The answers given in the gate that are what an agent proposed: the record says so. */
 export function acceptedIn(design: Pick<Design, "suggestions">, typed: Partial<Decisions>): string[] {
   return Object.entries(typed)

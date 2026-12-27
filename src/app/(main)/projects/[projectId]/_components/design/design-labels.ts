@@ -1,5 +1,7 @@
 import type { CritiqueItem, DesignStatus, DesignStep, QuestionType } from "@/lib/api/services/fetch-design";
 
+import { findingWords } from "../finding-words";
+
 export const QUESTION_TYPES: Record<QuestionType, { label: string; hint: string }> = {
   compare_groups: { label: "Compare two groups", hint: "Is the outcome different between two groups?" },
   compare_methods: { label: "Compare methods", hint: "Does one way of modelling beat another?" },
@@ -105,6 +107,9 @@ const WORDS: Record<string, string> = {
   none_needed: "Not needed",
   holm: "Holm",
   benjamini_hochberg: "Benjamini–Hochberg",
+  impute_missing: "Fill missing values",
+  encode_categories: "Encode categories",
+  scale_numeric: "Scale numbers",
 };
 
 /** A setting's value in words, where the same code means different things in different settings. */
@@ -119,10 +124,69 @@ export function words(code: string | null | undefined): string {
   return WORDS[code] ?? code.replaceAll("_", " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 
+/** A name of the standard inside a sentence: "mean absolute error", while "SMOTE" and "Holm" keep their capitals. */
+export function inline(code: string | null | undefined): string {
+  const name = words(code);
+  return /^(?:[A-Z]{2}|R²|Holm|Benjamini|Bayesian|Brier)/.test(name) ? name : name[0].toLowerCase() + name.slice(1);
+}
+
+/** A sentence the standard wrote with its own codes ("the difference in mae"), in words; column names stay. */
+export function plainCodes(text: string): string {
+  return findingWords(
+    text
+      .replace(/\bimpute in fold\b/g, "gaps filled inside each training fold")
+      .replace(/\b(?:[a-z0-9]+(?:_[a-z0-9]+)+|mae|rmse|r2)\b/g, (code) => (code in WORDS ? inline(code) : code)),
+  );
+}
+
+/** How many rows the test reads: the plan's own count, else what is left once the rows kept aside are taken out. */
+export function rowsTested(
+  strategy: { rows_used?: number | null; rows_total: number; part: string } | null | undefined,
+  sealed: number | null | undefined,
+): number | null {
+  if (!strategy) return null;
+  return (
+    strategy.rows_used ??
+    (strategy.part === "exploration_rows" ? strategy.rows_total - (sealed ?? 0) : strategy.rows_total)
+  );
+}
+
+/** A model of the plan by name, without how it was given. */
+export function modelWords(model: string): string {
+  return words(model.replace(/^(?:registered|estimate):/, ""));
+}
+
 /** The method a plan rests on: the fullest model it compares, not the constant guess the others are set against. */
 export function planMethod(matrix: readonly { model: string; role: string }[], otherwise = ""): string {
   const main = matrix.findLast((c) => c.role === "compared" || c.role === "estimate") ?? matrix[0];
   return words(main?.model.replace(/^registered:|^estimate:/, "") ?? otherwise);
+}
+
+const METRIC_MEANING: Record<string, (outcome: string) => string> = {
+  mae: (y) => `How far a prediction of ${y} is off on average, in its own unit. A few very wrong rows count little.`,
+  rmse: (y) => `How far a prediction of ${y} is off, in its own unit, with large misses counted more.`,
+  r2: (y) => `The share of the differences in ${y} the model explains. 1 is perfect, 0 is no better than the average.`,
+  roc_auc: () => "How often the model ranks a real case above a non-case. 0.5 is a coin toss, 1 is perfect.",
+  average_precision: () => "How many of the rows it flags are real cases. Suits an outcome that is rare.",
+  brier: () => "How close the predicted chances are to what happened. 0 is perfect.",
+  log_loss: () => "Like the Brier score, but a confident wrong prediction costs much more.",
+  risk_difference: () => "How many more in 100 have the outcome in one group than in the other.",
+  mean_difference: (y) => `How much higher the average of ${y} is in one group than in the other.`,
+};
+
+/** What a metric tells, in one line, for a person who has to choose one. Null when the name already says it. */
+export function metricMeaning(metric: string, outcome?: string | null): string | null {
+  return METRIC_MEANING[metric]?.(outcome ?? "the outcome") ?? null;
+}
+
+/** The metrics that are read in the outcome's own unit; the others have a scale of their own. */
+const IN_OUTCOME_UNIT = new Set(["mae", "rmse", "mean_difference"]);
+
+/** The unit a difference in this metric is given in, as a sentence. */
+export function sizeUnit(metric?: string | null, outcome?: string | null): string {
+  if (!metric) return "In the unit of the metric you choose.";
+  if (IN_OUTCOME_UNIT.has(metric)) return `In the unit of ${outcome ?? "the outcome"}.`;
+  return `On the scale of ${words(metric)}.`;
 }
 
 const DECISIONS: Record<string, string> = {
@@ -157,7 +221,8 @@ export function pointText(text: string): string {
   return text
     .replace(/: decision \w+(?=\))/g, "")
     .replace(/, item (?:code|critic):[^\s)]+(?=\))/g, "")
-    .replace(/([.)])\.(?=\s)/g, "$1");
+    .replace(/([.)])\.(?=[\s)])/g, "$1")
+    .replace(/\.;/g, ";");
 }
 
 /** The part of the plan a gap of the design input belongs to: "S1" by its title, "rows" as a word. */

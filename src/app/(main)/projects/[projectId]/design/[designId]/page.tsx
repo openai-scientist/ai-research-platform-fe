@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 
 import { AddressScopeProvider } from "@/lib/projects/address-scope";
-import { getAuthenticatedUser } from "@/server/auth";
+import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 import { redirectToDesignAddress, type SearchParams } from "@/server/run-address";
 
@@ -17,7 +17,7 @@ export default async function Page({
   const { projectId, designId } = await params;
   const search = await searchParams;
   const user = await getAuthenticatedUser();
-  if (!user) redirect("/auth/login");
+  if (!user) redirect(await loginAddress());
   const project = await getWorkspaceProject(projectId);
   // without a run the page finds it, then comes back here with it
   if (typeof search.runId === "string") await redirectToDesignAddress(project, designId, search.runId, search);

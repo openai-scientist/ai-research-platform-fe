@@ -149,7 +149,7 @@ export const STAGES: StageMeta[] = [
         cast: ["platform", "sandbox", "assistant"],
         waitsFor: "you",
         work: [
-          w("platform", "data", "Build the twin", "Exploration rows, outcome shuffled; sealed rows untouched"),
+          w("platform", "data", "Build the twin", "Exploration rows, outcome shuffled; rows kept aside untouched"),
           w("sandbox", "sandbox", "Open the sandbox", "Runs build() for every configuration, network off"),
           w("sandbox", "harness", "Fit on train folds", "The harness fits each pipeline on training folds only"),
           w("platform", "scorer", "Score & check leakage", "Scores in a separate process; leakage checklist"),
@@ -198,7 +198,7 @@ export const STAGES: StageMeta[] = [
         purpose:
           "The full plan as your Project Manager and later readers see it; the PDF is compiled from these pages.",
         reads: "Locked plan",
-        writes: "Analysis plan",
+        writes: "Readable document",
         cast: ["platform"],
         waitsFor: "platform",
         work: [w("platform", "print", "Print the sections", "Every section from the plan, its dry run and review")],

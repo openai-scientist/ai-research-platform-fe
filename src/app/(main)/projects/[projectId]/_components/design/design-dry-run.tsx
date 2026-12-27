@@ -6,11 +6,12 @@ import { Bar, BarChart, Cell, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Spinner } from "@/components/ui/spinner";
-import type { Design, DryRun, StudyRecordItem } from "@/lib/api/services/fetch-design";
+import type { Design, DryRun, Protocol, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { AskButton } from "./design-ask";
 import { Approvals } from "./design-assistant";
 import { LeakChips } from "./design-boards";
+import { modelWords } from "./design-labels";
 
 function clock(at: string) {
   return new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -120,12 +121,25 @@ const TIME_CHART = {
 } satisfies ChartConfig;
 
 /** How long one split of each configuration took in the sandbox: the longest bounds Execution's time. */
-function ConfigTimes({ configs }: { configs: DryRun["configs"] }) {
+function ConfigTimes({ configs, matrix }: { configs: DryRun["configs"]; matrix: Protocol["matrix"] }) {
+  // two configurations of one model are told apart by their number
+  const named = (id: string) => {
+    const model = matrix.find((c) => c.id === id)?.model;
+    if (!model) return id;
+    return matrix.filter((c) => c.model === model).length > 1 ? `${id} · ${modelWords(model)}` : modelWords(model);
+  };
   const data = configs.map((c) => ({
-    id: c.id,
+    id: named(c.id),
     seconds: Math.max(0.1, Number((c.seconds / Math.max(1, c.folds)).toFixed(2))),
     ok: c.ok,
   }));
+  // bars of the same shortest length would tell nothing
+  if (data.every((d) => d.ok && d.seconds < 1))
+    return (
+      <p className="rounded-xl bg-card px-4 py-3 text-sm ring-1 ring-foreground/10">
+        All {configs.length} configurations ran, each split in under a second: Execution will not take long.
+      </p>
+    );
   return (
     <section className="flex flex-col gap-2 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -137,14 +151,7 @@ function ConfigTimes({ configs }: { configs: DryRun["configs"] }) {
       <ChartContainer config={TIME_CHART} className="w-full" style={{ height: 28 + data.length * 30 }}>
         <BarChart data={data} layout="vertical" margin={{ left: 4, right: 56, top: 0, bottom: 0 }}>
           <XAxis type="number" hide />
-          <YAxis
-            type="category"
-            dataKey="id"
-            width={36}
-            axisLine={false}
-            tickLine={false}
-            tick={{ fontSize: 11, fontFamily: "var(--font-mono)" }}
-          />
+          <YAxis type="category" dataKey="id" width={132} axisLine={false} tickLine={false} tick={{ fontSize: 11 }} />
           <ChartTooltip content={<ChartTooltipContent hideIndicator />} />
           <Bar
             dataKey="seconds"
@@ -162,7 +169,7 @@ function ConfigTimes({ configs }: { configs: DryRun["configs"] }) {
         .filter((c) => !c.ok)
         .map((c) => (
           <p key={c.id} className="text-sm">
-            <span className="font-mono text-xs">{c.id}</span> failed: {c.error}
+            <span className="font-medium">{named(c.id)}</span> failed: {c.error}
             {c.line ? ` at line ${c.line}` : ""}
           </p>
         ))}
@@ -231,7 +238,7 @@ export function DryRunStep({
               Over the budget: compare fewer arms, or submit with a reason for the Project Manager.
             </p>
           )}
-          {dry.configs.length > 0 && <ConfigTimes configs={dry.configs} />}
+          {dry.configs.length > 0 && <ConfigTimes configs={dry.configs} matrix={design.protocol?.matrix ?? []} />}
           {dry.leakage.length > 0 && (
             <div className="flex flex-col gap-2">
               <h3 className="font-medium text-sm">Leakage checklist on the fitted pipeline</h3>

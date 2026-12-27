@@ -2,7 +2,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { AddressScopeProvider } from "@/lib/projects/address-scope";
 import { designSegments, NO_RUN, runDigits, shortDesignUrl } from "@/lib/projects/project-url";
-import { getAuthenticatedUser } from "@/server/auth";
+import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 import {
   findRunByNumber,
@@ -27,7 +27,7 @@ export async function DesignRunPage({
   searchParams: Promise<SearchParams>;
 }) {
   const user = await getAuthenticatedUser();
-  if (!user) redirect("/auth/login");
+  if (!user) redirect(await loginAddress());
   const project = await getWorkspaceProject(projectId);
   const run = number === null ? null : await findRunByNumber(project.id, "design", number);
   if (run === undefined) notFound();

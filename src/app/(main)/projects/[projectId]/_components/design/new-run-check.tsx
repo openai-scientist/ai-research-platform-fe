@@ -146,7 +146,7 @@ export function CheckAndStart({
             <p className="text-muted-foreground">
               {lateNames}
               {unopened
-                ? "Found after looking at the data, so only those sealed rows can confirm it."
+                ? "Found after looking at the data, so only those rows can confirm it."
                 : "Found after looking at the data, so the design counts as exploration."}
             </p>
           )}

@@ -19,7 +19,7 @@ import type { Decisions, Design, Problem, Protocol, StudyRecordItem } from "@/li
 
 import { weakness } from "../execution/plan-words";
 import { AskButton } from "./design-ask";
-import { critiqueCounts, minutes, words } from "./design-labels";
+import { critiqueCounts, decisionLabel, minutes, plainCodes, rowsTested, words } from "./design-labels";
 import { buildsOf } from "./design-stream";
 
 /* How each stage made what it hands on, the way the run's experiment design tells it: a line and counts at the top,
@@ -90,7 +90,7 @@ function parts(p: Protocol): { key: string; words: string; filled: string; field
     {
       key: "estimand",
       words: "What it estimates, in whom",
-      filled: p.estimand?.summary ?? "–",
+      filled: p.estimand ? plainCodes(p.estimand.summary) : "–",
       fields: ["level", "outcome", "population", "intercurrent", "primary_metric", "groups", "question"],
     },
     { key: "columns", words: "Which columns", filled: `${adjust}, ${out} left out`, fields: ["variables", "features"] },
@@ -334,7 +334,7 @@ export function improveEntries(records: StudyRecordItem[], designId: string): En
         seq: r.seq,
         at: r.created_at,
         icon: <MessageSquareWarning className="size-3.5 text-blue-600 dark:text-blue-400" aria-hidden />,
-        text: `Proposed ${words(String(p.field)).toLowerCase()}: ${typeof p.value === "string" ? words(p.value) : JSON.stringify(p.value)}`,
+        text: `Proposed “${decisionLabel(String(p.field)).toLowerCase()}”: ${typeof p.value === "string" ? words(p.value) : JSON.stringify(p.value)}`,
         detail: typeof p.why === "string" ? p.why : undefined,
       });
     } else if (r.kind === "design.deviation") {
@@ -394,15 +394,15 @@ export function DraftHead({
   const build = buildsOf(records, design.id).at(-1);
   const parts = build?.steps.length ?? 0;
   const waiting = build?.steps.filter((s) => s.status === "needs_you").length ?? 0;
-  const used = (protocol.variables ?? []).filter((v) => v.use !== "excluded" && v.use !== "unused").length;
-  const rows = protocol.strategy?.rows_used ?? design.data.rows;
+  const used = (protocol.variables ?? []).filter((v) => !["excluded", "unused", "outcome"].includes(v.use)).length;
+  const rows = rowsTested(protocol.strategy, design.data.sealed_rows) ?? design.data.rows;
   return (
     <PhaseHead
       title="How code builds the plan"
       line={`Code reads the hypothesis, ${design.data.rows.toLocaleString("en-US")} rows of data and the standard, and builds each part of the plan in order. No model writes a number here; where a part needs you, it stops and asks.`}
       counts={[
         { label: "Parts built", value: parts },
-        { label: "Columns used", value: used },
+        { label: "Columns used, besides the outcome", value: used },
         { label: "Rows the test reads", value: rows.toLocaleString("en-US") },
         {
           label: others ? "Wait for a decision" : "Wait for you",
@@ -440,16 +440,23 @@ export function ImproveHead({ design, records }: { design: Design; records: Stud
   );
 }
 
-export function CheckHead({ protocol }: { protocol: Protocol }) {
+/** The chance to see the effect. A dry run that could not work it out leaves it to the real run. */
+function powerText(power: number | null | undefined, checked: boolean): string {
+  if (power != null) return `${Math.round(power * 100)}%`;
+  return checked ? "Known only after the run" : "Not known yet";
+}
+
+export function CheckHead({ protocol, running }: { protocol: Protocol; running: boolean }) {
   const dry = protocol.dry_run;
   const ok = dry ? dry.configs.filter((c) => c.ok).length : 0;
   const seconds = dry ? dry.configs.reduce((n, c) => n + c.seconds, 0) : 0;
   const power = protocol.diagnosis?.power_at_sesoi;
   // a plan that runs may still be too weak to answer
   const weak = weakness({ diagnosis: protocol.diagnosis, sample_size: protocol.sample_size });
-  const status = dry ? words(dry.status) : "Not run";
+  let status = dry ? words(dry.status) : "Not run";
+  if (running) status = "Running";
   let tone: string | undefined;
-  if (dry)
+  if (dry && !running)
     tone = dry.status === "passed" ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300";
   return (
     <PhaseHead
@@ -462,7 +469,7 @@ export function CheckHead({ protocol }: { protocol: Protocol }) {
         { label: "Time", value: dry ? minutes(seconds) : "–" },
         {
           label: "Power at the margin",
-          value: power != null ? `${Math.round(power * 100)}%` : "–",
+          value: powerText(power, Boolean(dry)),
           tone: protocol.diagnosis?.adequate === false ? "text-amber-700 dark:text-amber-300" : undefined,
         },
       ]}

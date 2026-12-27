@@ -25,6 +25,7 @@ import { useAddressRunId } from "@/lib/projects/address-scope";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { designUrl } from "@/lib/projects/project-url";
 
+import { figureText } from "../execution/execution-model";
 import { AskButton } from "./design-ask";
 import { hypothesisBadge, STATUS, words } from "./design-labels";
 
@@ -312,9 +313,9 @@ export function FigurePlanList({ figures }: { figures: FigurePlan[] }) {
             <Thumb kind={f.key} />
             <div className="flex min-w-0 flex-col gap-0.5">
               <span className="font-medium text-sm">
-                {f.id}. {f.title}
+                {f.id}. {figureText(f.title)}
               </span>
-              <span className="text-muted-foreground text-xs leading-relaxed">{f.shows}</span>
+              <span className="text-muted-foreground text-xs leading-relaxed">{figureText(f.shows)}</span>
               <span className="text-xs leading-relaxed">Lets you check: {f.answers.toLowerCase()}</span>
             </div>
           </li>

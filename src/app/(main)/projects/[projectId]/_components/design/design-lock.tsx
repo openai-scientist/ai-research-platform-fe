@@ -48,7 +48,7 @@ function clock(at?: string) {
 /** How Execution will read one program, in words. */
 function programWords(x: HandedExperiment): { what: string; group: string; method: string } {
   const t = x.transforms?.[0];
-  let group = x.exposure?.join(", ") || "–";
+  let group = x.exposure?.join(", ") || "";
   if (t?.kind === "at_least") group = `${t.variables[0]} at least ${t.cut} (1) against below it (0)`;
   if (t?.kind === "binarize")
     group = `${t.variables[0]} in ${t.levels?.join(", ")} (1) against ${t.against?.length ? t.against.join(", ") : "the rest"} (0)`;
@@ -68,6 +68,8 @@ function HandedOn({ projectId, workspaceId, design }: { projectId: string; works
   );
   const found = query.data;
   if (!found) return <p className="text-muted-foreground text-sm">Reading what was handed on…</p>;
+  // a comparison of models has no two groups
+  const grouped = found.experiment_index.experiments.some((x) => programWords(x).group);
   return (
     <div className="flex flex-col gap-3">
       <div className="overflow-x-auto">
@@ -76,9 +78,9 @@ function HandedOn({ projectId, workspaceId, design }: { projectId: string; works
             <tr className="border-b text-left text-muted-foreground text-xs">
               <th className="py-1.5 pr-3 font-normal">Hypothesis</th>
               <th className="py-1.5 pr-3 font-normal">Outcome</th>
-              <th className="py-1.5 pr-3 font-normal">The two groups</th>
+              {grouped && <th className="py-1.5 pr-3 font-normal">The two groups</th>}
               <th className="py-1.5 pr-3 font-normal">Method</th>
-              <th className="py-1.5 font-normal">Level</th>
+              <th className="py-1.5 font-normal">Decided at</th>
             </tr>
           </thead>
           <tbody>
@@ -88,11 +90,11 @@ function HandedOn({ projectId, workspaceId, design }: { projectId: string; works
                 <tr key={x.experiment_id} className="border-b align-top last:border-0">
                   <td className="py-2 pr-3 font-medium">
                     {x.hypothesis_ids
-                      .map((id) => hypothesisBadge(id, design.family?.members) ?? "Hypothesis")
+                      .map((id) => hypothesisBadge(id, design.family?.members) ?? "This design's")
                       .join(", ")}
                   </td>
                   <td className="py-2 pr-3">{w.what}</td>
-                  <td className="py-2 pr-3">{w.group}</td>
+                  {grouped && <td className="py-2 pr-3">{w.group || "–"}</td>}
                   <td className="py-2 pr-3">
                     {w.method}
                     {x.covariates?.length ? (
@@ -102,8 +104,10 @@ function HandedOn({ projectId, workspaceId, design }: { projectId: string; works
                     ) : null}
                   </td>
                   <td className="py-2 tabular-nums">
-                    α {x.alpha}
-                    {x.sesoi != null && <span className="block text-muted-foreground text-xs">margin {x.sesoi}</span>}
+                    {x.alpha == null ? "–" : `${Math.round((1 - x.alpha) * 100)}% certainty`}
+                    {x.sesoi != null && (
+                      <span className="block text-muted-foreground text-xs">smallest difference {x.sesoi}</span>
+                    )}
                   </td>
                 </tr>
               );
@@ -113,8 +117,7 @@ function HandedOn({ projectId, workspaceId, design }: { projectId: string; works
       </div>
       <p className="flex items-center gap-1.5 text-emerald-800 text-xs dark:text-emerald-200">
         <ShieldCheck className="size-3.5" aria-hidden />
-        Checked by the shared contract's own models before it left: {found.sections.length} sections (
-        {found.sections.map((s) => s.key).join(", ")}).
+        Checked before it left: Execution can read every part of this plan.
       </p>
     </div>
   );

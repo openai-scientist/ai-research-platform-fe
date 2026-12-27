@@ -188,7 +188,10 @@ export function NewRunDialog({
     );
   };
   const ids = draft?.fields.hypotheses.map((h) => h.id) ?? [];
-  const chosen = ids.filter((id) => (checked ? checked.includes(id) : !inRun(id)));
+  const isRival = (id: string) => draft?.hypotheses.find((h) => h.id === id)?.rival === true;
+  // a rival is told apart inside the design of the hypothesis it rivals: a design of its own is a choice
+  const onlyRivals = ids.every((id) => isRival(id) || inRun(id));
+  const chosen = ids.filter((id) => (checked ? checked.includes(id) : !inRun(id) && (onlyRivals || !isRival(id))));
   const outdated = draft?.current === false;
   const ready = Boolean(draft?.fields.data) && !outdated && chosen.length > 0;
 
@@ -253,9 +256,9 @@ export function NewRunDialog({
   }
 
   /** The bound run, the one opened on an earlier try, or a new one: never a second new one. */
-  async function ensureRun(runTitle: string): Promise<OpenedRun> {
+  async function ensureRun(runTitle: string, purpose?: string): Promise<OpenedRun> {
     if (run) return run;
-    const started = (await stageRuns.start(projectId, workspaceId, { title: runTitle })).data;
+    const started = (await stageRuns.start(projectId, workspaceId, { title: runTitle, purpose })).data;
     setOpenedRun(started);
     void client.invalidateQueries({ queryKey: ["stage-history", projectId] });
     return started;
@@ -320,7 +323,9 @@ export function NewRunDialog({
           return;
         }
       }
-      const target = await ensureRun(title.trim().slice(0, TITLE_MAX));
+      // the title is cut to fit; what the run is for is kept whole
+      const statements = chosen.flatMap((id) => draft.hypotheses.find((h) => h.id === id)?.statement ?? []);
+      const target = await ensureRun(title.trim().slice(0, TITLE_MAX), statements.join(" ").slice(0, 2000));
       const record: Made = made.current.get(key) ?? { runId: target.id, designs: new Map() };
       const failed = await createInOrder(
         jobs,
@@ -550,6 +555,7 @@ export function NewRunDialog({
                         statement: draft?.hypotheses.find((h) => h.id === id)?.statement ?? "",
                         checked: chosen.includes(id),
                         inRun: inRun(id),
+                        rival: isRival(id),
                       }))}
                     >
                       {draftQuery.isPending && (

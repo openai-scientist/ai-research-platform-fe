@@ -4,23 +4,39 @@ import { cn } from "cn";
 
 import type { StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { words } from "./design-labels";
+import { decisionLabel, words } from "./design-labels";
 import { ACTORS, type Actor } from "./design-meta";
+
+/** The initials of the two agents of a step, which the page calls by their own names. */
+const NAMED: Record<string, string> = { Methodologist: "Me", Skeptic: "Sk" };
+
+function initialsOf(actor: Actor, name?: string): string {
+  if (!name || name === ACTORS[actor].name) return ACTORS[actor].initials;
+  if (actor !== "you") return NAMED[name] ?? ACTORS[actor].initials;
+  return name
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => word[0]?.toUpperCase())
+    .join("");
+}
 
 /** An actor as the run shows its agents: initials on a soft disc, in the actor's colour. */
 export function ActorAvatar({
   actor,
+  name,
   size = "md",
   className,
 }: {
   actor: Actor;
+  /** The name shown beside it, where the page gives the agent another one than its actor's. */
+  name?: string;
   size?: "sm" | "md";
   className?: string;
 }) {
   const meta = ACTORS[actor];
   return (
     <span
-      title={meta.name}
+      title={name ?? meta.name}
       className={cn(
         "relative inline-grid shrink-0 place-items-center rounded-full font-semibold ring-1 ring-inset",
         meta.soft,
@@ -29,7 +45,7 @@ export function ActorAvatar({
         className,
       )}
     >
-      {meta.initials}
+      {initialsOf(actor, name)}
     </span>
   );
 }
@@ -48,6 +64,7 @@ const TOOL_TITLES: Record<string, string> = {
   step_note: "Noted a risk",
   step_challenge: "Challenged a proposal",
   read_input: "Read a pinned input",
+  show_researcher: "Showed you a note",
 };
 
 /** Long ids and hashes are never shown to people (they stay in the machine-readable plan): nothing to print. */
@@ -71,7 +88,7 @@ export function stepEvidence(step: string, detail: Record<string, unknown> | und
         ? `outcome shuffled with seed ${String(detail.outcome_shuffled_with_seed)}`
         : "",
       detail.sealed_rows_untouched !== undefined
-        ? `${String(detail.sealed_rows_untouched)} sealed rows never read`
+        ? `${String(detail.sealed_rows_untouched)} rows kept aside, never read`
         : "",
     ].filter(Boolean);
   if (step === "sandbox")
@@ -136,7 +153,10 @@ export function describe(
         lines: short(p.sha256) ? [`run function sha256 ${short(p.sha256)}`] : [],
       };
     case "design.suggested":
-      return { text: `Proposed ${words(String(p.field ?? "")).toLowerCase()}`, lines: p.why ? [String(p.why)] : [] };
+      return {
+        text: `Proposed: ${decisionLabel(String(p.field ?? "")).toLowerCase()}`,
+        lines: p.why ? [String(p.why)] : [],
+      };
     case "design.dry_run_started":
       return { text: "Dry run started", lines: p.attempt ? [`attempt ${String(p.attempt)}`] : [] };
     case "design.dry_run_step": {

@@ -11,11 +11,18 @@ import { ActorAvatar, describe } from "./design-agents";
 import type { PlanGate } from "./design-gate-queue";
 import { ACTORS, type Actor, actorOf, type DesignView, stepMeta } from "./design-meta";
 import { designSteps, nextStop, SIGN_ACT, stepTurn, type Viewer } from "./design-steps";
+import type { PersonOf } from "./use-person-of";
 
 const TEAM: Actor[] = ["you", "platform", "sandbox", "assistant", "critic", "pm"];
 
-/** The assistant's records under the name the page gives that agent: the methodologist, the skeptic. */
-export function agentNames(records: StudyRecordItem[], designId: string): (record: StudyRecordItem) => string {
+/** Who a person's record is of, for the one who reads it: "You" only for the reader's own. */
+
+/** The records under the name the page gives who made them: the methodologist, the skeptic, a person by name. */
+export function agentNames(
+  records: StudyRecordItem[],
+  designId: string,
+  personOf: PersonOf,
+): (record: StudyRecordItem) => string {
   const reviews = new Map<unknown, string>();
   for (const r of records) {
     const text = String(r.payload.text ?? "");
@@ -27,6 +34,7 @@ export function agentNames(records: StudyRecordItem[], designId: string): (recor
     const by = String(record.payload.by ?? record.actor.label ?? "");
     if (by.startsWith("methodologist")) return "Methodologist";
     if (by.startsWith("skeptic")) return "Skeptic";
+    if (actor === "you") return personOf(record.actor.user_id);
     const review = record.payload.turn_id ? reviews.get(record.payload.turn_id) : undefined;
     return review ?? ACTORS[actor].name;
   };
@@ -44,6 +52,7 @@ export function Team({
   live,
   active,
   yours,
+  personOf,
 }: {
   design: Design;
   records: StudyRecordItem[];
@@ -51,9 +60,10 @@ export function Team({
   active: Set<Actor>;
   /** What the person is asked for now; null when nothing waits for them. */
   yours: string | null;
+  personOf: PersonOf;
 }) {
   const streaming = Object.values(live).at(-1);
-  const nameOf = agentNames(records, design.id);
+  const nameOf = agentNames(records, design.id, personOf);
   const last = new Map<Actor, { text: string; name: string }>();
   for (const r of records) {
     const d = describe(r);
@@ -81,12 +91,12 @@ export function Team({
               )}
             >
               <span className="mt-0.5 grid size-7 place-items-center">
-                <ActorAvatar actor={actor} size="md" />
+                <ActorAvatar actor={actor} name={isYouTurn ? undefined : last.get(actor)?.name} size="md" />
               </span>
               <span className="min-w-0">
                 <span className="flex items-center justify-between gap-2">
                   <span className="truncate font-medium text-[12.5px] text-foreground">
-                    {last.get(actor)?.name ?? ACTORS[actor].name}
+                    {isYouTurn ? ACTORS.you.name : (last.get(actor)?.name ?? ACTORS[actor].name)}
                   </span>
                   {(isYouTurn || isWorking) && (
                     <span
@@ -154,6 +164,7 @@ export function DesignNow({
   gatesWaiting,
   approvals,
   activity,
+  personOf,
   onReviewGate,
   onHandOn,
   onSign,
@@ -171,6 +182,7 @@ export function DesignNow({
   /** The assistant's changes that wait for this person. */
   approvals: number;
   activity: number;
+  personOf: PersonOf;
   onReviewGate(): void;
   /** Opens the way to Execution of a locked plan. */
   onHandOn(): void;
@@ -261,7 +273,7 @@ export function DesignNow({
   const data = design.data;
   const facts: [string, string][] = [
     ["Rows", data.rows.toLocaleString("en-US")],
-    ["Sealed rows", data.sealed_rows ? data.sealed_rows.toLocaleString("en-US") : "0"],
+    ["Rows kept aside", data.sealed_rows ? data.sealed_rows.toLocaleString("en-US") : "0"],
     ["Outcome", data.outcome ?? "–"],
   ];
   const count = (value: string | number, label: string) => (
@@ -299,8 +311,11 @@ export function DesignNow({
           {count(activity, "Activity")}
         </button>
       </div>
-      <Team design={design} records={records} live={live} active={active} yours={yours} />
-      <Collapsible className="group overflow-hidden rounded-xl border border-border/70 bg-background shadow-2xs">
+      <Team design={design} records={records} live={live} active={active} yours={yours} personOf={personOf} />
+      <Collapsible
+        defaultOpen
+        className="group overflow-hidden rounded-xl border border-border/70 bg-background shadow-2xs"
+      >
         <CollapsibleTrigger asChild>
           <button
             type="button"

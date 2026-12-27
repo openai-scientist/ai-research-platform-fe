@@ -155,7 +155,7 @@ export function ValidationStep({
           <dd>{v.group_by.join(", ") || "One row per unit"}</dd>
         </div>
         <div>
-          <dt className="text-muted-foreground">Sealed rows</dt>
+          <dt className="text-muted-foreground">Rows kept aside</dt>
           <dd>{sealedText(v.sealed, v.blind)}</dd>
         </div>
         <div>

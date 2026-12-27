@@ -12,6 +12,7 @@ import {
   type PlanGate,
   sizeGate,
   waitingGates,
+  withProposedSize,
 } from "./design-gate-queue";
 import type { Build, BuildStep } from "./design-stream";
 
@@ -93,6 +94,13 @@ describe("the size a hypothesis names", () => {
     expect(sizeGate({ ...named, decisions: { ...decisions, sesoi: 1 } }, [])).toBeNull();
     expect(sizeGate({ ...named, decisions: { ...decisions, sesoi_unknown: true } }, [])).toBeNull();
     expect(sizeGate({ ...named, suggestions: [] }, [])).toBeNull();
+  });
+  it("is filled in where it is asked, until the person types or clears it", () => {
+    expect(withProposedSize(named, "sesoi", {})).toEqual({ sesoi: 1 });
+    expect(withProposedSize(named, "sesoi", { sesoi: null })).toEqual({ sesoi: null });
+    expect(withProposedSize(named, "sesoi", { sesoi_unknown: true })).toEqual({ sesoi_unknown: true });
+    expect(withProposedSize(named, "metric", {})).toEqual({});
+    expect(withProposedSize({ ...named, decisions: { ...decisions, sesoi: 2 } }, "sesoi", {})).toEqual({});
   });
 });
 

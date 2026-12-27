@@ -163,7 +163,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
                 <EmptyMedia variant="icon">
                   <FlaskConical />
                 </EmptyMedia>
-                <EmptyTitle>No design workspace yet</EmptyTitle>
+                <EmptyTitle>Design is not open yet</EmptyTitle>
                 <EmptyDescription>
                   Plan each experiment before it runs: what is compared, how it is measured, how the test stays fair,
                   and when you will call the result.
@@ -173,11 +173,9 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
                 <EmptyContent>
                   <Button
                     disabled={open.isPending}
-                    onClick={() =>
-                      open.mutate("Design", { onSuccess: () => toast.success("Design workspace opened.") })
-                    }
+                    onClick={() => open.mutate("Design", { onSuccess: () => toast.success("Design opened.") })}
                   >
-                    Open the design workspace
+                    Open Design
                   </Button>
                 </EmptyContent>
               )}
@@ -213,7 +211,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
               </TabsTrigger>
             </TabsList>
 
-            {tab === "designs" && (
+            {tab === "designs" && designs.length > 0 && (
               <HubToolbar
                 noun="designs"
                 filters={designFilters(designs)}
@@ -224,7 +222,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
                 placeholder="Search designs or questions…"
               />
             )}
-            {tab === "runs" && (
+            {tab === "runs" && runs.length > 0 && (
               <HubToolbar
                 noun="runs"
                 filters={runFilters(runs)}

@@ -83,6 +83,16 @@ const WORK = [
   "design.critique_answered",
 ];
 
+/** What changes the plan itself: a dry run or a critique is added to it and leaves what it says as it was. */
+const REWRITES = ["design.decided", "design.deviation", "design.refreshed", "design.run_function"];
+
+/** Whether the plan says something else since the agents last read it. */
+export function changedSinceRead(records: readonly StudyRecordItem[], designId: string) {
+  const own = records.filter((r) => r.object_id === designId);
+  const read = own.findLast((r) => r.kind === "design.review_started")?.seq;
+  return read === undefined || own.some((r) => REWRITES.includes(r.kind) && r.seq > read);
+}
+
 /** Whether the plan was returned and nobody changed it since. */
 export function untouchedReturn(status: Design["status"], records: readonly StudyRecordItem[], designId: string) {
   if (status !== "rejected") return false;
@@ -132,7 +142,12 @@ export function stepTurn(design: Design, view: DesignView, viewer: Viewer): Turn
   if (critic === "working") return "open";
   if (waitsFor === "pm") return canManage ? "yours" : "pm";
   // one step at a time is asked of a person: those after it wait
-  const behind = Boolean(viewer.deciding) || (viewer.returned && !readyToSign(design)) || view !== firstOpen(design);
+  const behind =
+    Boolean(viewer.deciding) ||
+    // what the agents say may change the plan: a check of it now would have to be done again
+    Boolean(viewer.reading) ||
+    (viewer.returned && !readyToSign(design)) ||
+    view !== firstOpen(design);
   return waitsFor === "you" && canEdit && !owner && !behind ? "yours" : "open";
 }
 
@@ -210,6 +225,8 @@ export function nextStop(
     if (viewer.canEdit && !viewer.owner) return { view, lead: "Next for you", pm: false, title };
     return { view, lead: waiting(viewer), pm: false, title };
   }
+  if (viewer.reading && !viewer.deciding && !viewer.closed && design.status !== "proposed")
+    return { view: "improve", lead: "The agents are reading the plan", pm: false };
   const view = design.status === "proposed" ? "approve" : firstOpen(design);
   const turn = stepTurn(design, view, viewer);
   if (turn === "pm") return { view, lead: "Waiting for", pm: true };

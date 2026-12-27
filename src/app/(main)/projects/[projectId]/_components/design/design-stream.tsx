@@ -16,6 +16,7 @@ import type { Decisions, Design, Protocol, StudyRecordItem } from "@/lib/api/ser
 import { PART_SECTION, type SectionKey } from "./decision-sections";
 import type { DecisionsStep, Draft } from "./design-decisions";
 import { InputCard } from "./design-journey";
+import { plainCodes } from "./design-labels";
 import { FamilyCard, FigurePlanList, ReadingsTable } from "./design-reading";
 import {
   AnalysisScene,
@@ -266,9 +267,9 @@ function figureFor(
     case "variables":
       return <ColumnsScene design={design} protocol={protocol} />;
     case "missing":
-      return protocol.missing ? <MissingFigure plan={protocol.missing} n="M" /> : null;
+      return protocol.missing ? <MissingFigure plan={protocol.missing} n="2b" /> : null;
     case "balance":
-      return protocol.balance ? <LovePlot balance={protocol.balance} n="B" labels={groups} /> : null;
+      return protocol.balance ? <LovePlot balance={protocol.balance} n="2c" labels={groups} /> : null;
     case "rows":
       return <RowsScene design={design} protocol={protocol} />;
     case "analysis":
@@ -368,7 +369,7 @@ function StepCard({
             <span className="mr-1.5 text-muted-foreground tabular-nums">{index}.</span>
             {step.title}
           </h3>
-          <p className="text-muted-foreground text-sm">{step.line}</p>
+          <p className="text-muted-foreground text-sm">{plainCodes(step.line)}</p>
         </div>
         {changed && (
           <span
@@ -542,9 +543,9 @@ export function BuildDiff({ records, designId }: { records: StudyRecordItem[]; d
             >
               <span className="font-medium">{s.title}</span>
               <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                {was && <span className="text-muted-foreground line-through">{was.line}</span>}
+                {was && <span className="text-muted-foreground line-through">{plainCodes(was.line)}</span>}
                 <ArrowRight className="size-3.5 shrink-0 text-sky-700" aria-hidden />
-                <span className="font-medium text-sky-800 dark:text-sky-300">{s.line}</span>
+                <span className="font-medium text-sky-800 dark:text-sky-300">{plainCodes(s.line)}</span>
               </span>
             </li>
           );

@@ -306,8 +306,8 @@ export function clampTitle(title: string): string {
   return title.trim().slice(0, TITLE_MAX);
 }
 
-/** A long statement ends at a whole word. */
-function shortened(text: string, max = 80): string {
+/** A statement whole when a title can hold it; a longer one ends at a whole word. */
+function shortened(text: string, max = TITLE_MAX): string {
   const clean = text.trim();
   if (clean.length <= max) return clean;
   const cut = clean.slice(0, max - 1);

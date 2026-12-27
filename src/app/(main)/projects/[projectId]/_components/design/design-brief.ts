@@ -46,11 +46,14 @@ const told = (value: unknown): string | null => {
   return typeof value === "number" ? String(value) : null;
 };
 
+/** A point of the review answered after the return: the last answer given to it. */
+type Answered = { id: string; fixed: boolean; reason: string };
+
 /** Why a plan sent again was returned before, and what was changed since; null when it never was. */
 export function sentAgain(
   records: readonly StudyRecordItem[],
   designId: string,
-): { reason: string; changes: string[] } | null {
+): { reason: string; changes: string[]; answered: Answered[] } | null {
   const own = records.filter((r) => r.object_id === designId);
   const returned = own.findLast((r) => r.kind === "object.rejected");
   if (!returned) return null;
@@ -66,7 +69,13 @@ export function sentAgain(
   });
   if (own.some((r) => r.kind === "design.statement" && r.seq > returned.seq))
     changes.push("The researcher's statement was written again.");
-  return { reason: String(returned.payload.reason ?? ""), changes };
+  const answered = new Map<string, Answered>();
+  for (const r of own) {
+    if (r.kind !== "design.critique_answered" || r.seq < returned.seq) continue;
+    const id = String(r.payload.item_id ?? "");
+    answered.set(id, { id, fixed: r.payload.resolution === "fixed", reason: String(r.payload.reason ?? "") });
+  }
+  return { reason: String(returned.payload.reason ?? ""), changes, answered: [...answered.values()] };
 }
 
 /** The saved reason is the assistant's draft, word for word: nobody is to read it as the researcher's own. */
@@ -114,6 +123,7 @@ const ACCEPTS = {
   at_once: "it is accepted at once, because you asked for it yourself",
   you: "you accept it",
   requester: "the person who asked accepts it",
+  done: "",
 } as const;
 
 /**
@@ -128,6 +138,6 @@ export function handedBrief(designs: readonly Design[], accepts: keyof typeof AC
       : "One locked design, to be run exactly as planned.",
     facts: [],
     weak: designs.flatMap((d) => designWeakness(d).map((w) => (several ? `${d.title}: ${w}` : w))),
-    after: `${ACCEPTS[accepts]}, and Execution can start. Rows kept aside can be opened only once, and that run asks before it opens them.`,
+    after: `${accepts === "done" ? "" : `${ACCEPTS[accepts]}, and `}Execution can start. Rows kept aside can be opened only once, and that run asks before it opens them.`,
   };
 }

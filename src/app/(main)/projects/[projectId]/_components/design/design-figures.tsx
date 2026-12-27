@@ -10,7 +10,7 @@ import { motion, useReducedMotion } from "motion/react";
 import type { CritiqueItem, Design, Fork, Protocol, VariableRow } from "@/lib/api/services/fetch-design";
 
 import { AskButton } from "./design-ask";
-import { words } from "./design-labels";
+import { plainCodes, words } from "./design-labels";
 
 /* The figures of the nine steps, drawn the way a methods section draws them: the estimand framework of ICH E9(R1), a
    participant flow in the manner of CONSORT and STROBE, a variable availability timeline, a design matrix, an if-then
@@ -143,11 +143,16 @@ export function EstimandFigure({ protocol }: { protocol: Protocol }) {
       <div className="grid @3xl:grid-cols-[minmax(0,1fr)_1.5rem_minmax(0,1fr)_1.5rem_minmax(0,1fr)_1.5rem_minmax(0,1.2fr)] @3xl:items-stretch gap-2">
         <Card tone="population" title="Population" body={e.population} index={0} />
         <Arrow turn="@3xl:rotate-0" />
-        <Card tone="exposure" title="Compared" body={e.contrast === "None" ? e.exposure : e.contrast} index={1} />
+        <Card
+          tone="exposure"
+          title="Compared"
+          body={plainCodes(e.contrast === "None" ? e.exposure : e.contrast)}
+          index={1}
+        />
         <Arrow turn="@3xl:rotate-0" />
         <Card tone="outcome" title="Outcome" value={e.outcome ?? "–"} body={measure} index={2} />
         <Arrow turn="@3xl:rotate-0" />
-        <Card tone="summary" title="Population-level summary" body={e.summary} index={3} />
+        <Card tone="summary" title="Population-level summary" body={plainCodes(e.summary)} index={3} />
       </div>
       {e.intercurrent.length > 0 && (
         <div className="flex @3xl:grid @3xl:grid-cols-[minmax(0,1fr)_1.5rem_minmax(0,1fr)_1.5rem_minmax(0,1fr)_1.5rem_minmax(0,1.2fr)] flex-col gap-2">
@@ -183,7 +188,7 @@ const STRATEGY: Record<string, string> = {
 /* ---- step 3: the flow of rows (CONSORT, STROBE) -------------------------------------------------------------- */
 
 const PART: Record<string, string> = {
-  sealed_part: "the sealed rows, read once after the lock",
+  sealed_part: "the rows kept aside, read once after the lock",
   blind_all_rows: "every row, blind until the lock",
   exploration_rows: "the exploration rows",
   all_rows: "every row",
@@ -247,7 +252,7 @@ export function RowFlowFigure({ design, protocol }: { design: Design; protocol: 
             />
             <Card
               tone={fromSealed ? "exposure" : "muted"}
-              title="Sealed rows"
+              title="Rows kept aside"
               value={fmt(sealed)}
               body={sealedLine(design.data.sealed_spent)}
               index={3}
@@ -621,6 +626,15 @@ const VERDICT: Record<string, string> = {
   open: "bg-rose-500/70",
 };
 
+/** What each list is about, in words: the standards are known by their names only to those who use them. */
+const LIST_NAMES: Record<string, string> = {
+  "The question": "Answers the approved question",
+  REFORMS: "Reporting checklist (REFORMS)",
+  SAP: "Analysis plan complete (SAP)",
+  Leakage: "No leakage into the score",
+  "Independent critic": "The independent critic",
+};
+
 export function ChecklistMap({ items }: { items: CritiqueItem[] }) {
   const still = useReducedMotion();
   const stateOf = (i: CritiqueItem) => {
@@ -638,8 +652,11 @@ export function ChecklistMap({ items }: { items: CritiqueItem[] }) {
   return (
     <div className="flex flex-col gap-3 p-4 sm:p-5">
       {[...groups.entries()].map(([group, list], g) => (
-        <div key={group} className="grid grid-cols-[8rem_minmax(0,1fr)] items-center gap-3">
-          <span className="text-muted-foreground text-xs">{group}</span>
+        <div key={group} className="grid gap-x-3 gap-y-1.5 sm:grid-cols-[13rem_5.5rem_minmax(0,1fr)] sm:items-center">
+          <span className="text-sm">{LIST_NAMES[group] ?? group}</span>
+          <span className="text-muted-foreground text-xs tabular-nums">
+            {list.filter((i) => stateOf(i) !== "open").length} of {list.length} settled
+          </span>
           <div className="flex flex-wrap gap-1">
             {list.map((i, k) => (
               <motion.span
@@ -648,7 +665,7 @@ export function ChecklistMap({ items }: { items: CritiqueItem[] }) {
                 initial={still ? false : { opacity: 0, scale: 0.5 }}
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{ delay: still ? 0 : g * 0.08 + k * 0.03 }}
-                className={cn("size-6 rounded-md", VERDICT[stateOf(i)])}
+                className={cn("h-2.5 w-5 rounded-full", VERDICT[stateOf(i)])}
               />
             ))}
           </div>

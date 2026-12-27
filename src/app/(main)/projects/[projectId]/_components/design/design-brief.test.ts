@@ -124,6 +124,24 @@ describe("sentAgain", () => {
         "The variables the models read: changed",
         "The researcher's statement was written again.",
       ],
+      answered: [],
     });
+  });
+
+  it("gives the points of the review answered since the return, each with its last answer", () => {
+    const answer = (seq: number, item_id: string, reason: string) =>
+      record(seq, "design.critique_answered", { item_id, resolution: "limit", reason });
+    const got = sentAgain(
+      [
+        first,
+        answer(2, "critic:1", "before"),
+        record(3, "object.rejected", { reason: "Answer the points." }),
+        answer(4, "critic:2", "first"),
+        answer(5, "critic:2", "last"),
+      ],
+      "d",
+    );
+    expect(got?.changes).toEqual([]);
+    expect(got?.answered).toEqual([{ id: "critic:2", fixed: false, reason: "last" }]);
   });
 });

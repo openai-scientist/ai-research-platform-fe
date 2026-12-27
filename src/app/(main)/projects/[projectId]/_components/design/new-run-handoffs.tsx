@@ -14,6 +14,8 @@ export interface CardHypothesis {
   checked: boolean;
   /** The run this is added to holds a design of it already. */
   inRun: boolean;
+  /** An explanation the main hypothesis is tested against. */
+  rival: boolean;
 }
 
 /** Step 1: the accepted handoffs, newest first. The chosen one opens to its hypotheses. */
@@ -103,6 +105,11 @@ export function HandoffCards({
                         <label htmlFor={`nr-use-${h.id}`} className="min-w-0 break-words text-sm leading-snug">
                           <span className="mr-2 font-semibold">{h.label}</span>
                           <span className="font-(family-name:--font-lora)">{h.statement}</span>
+                          {h.rival && (
+                            <span className="mt-0.5 block text-muted-foreground text-xs">
+                              Rival explanation: the main design already names it. Choose it to test it on its own too.
+                            </span>
+                          )}
                           {h.inRun && (
                             <span className="mt-0.5 block text-muted-foreground text-xs">Already in this run</span>
                           )}

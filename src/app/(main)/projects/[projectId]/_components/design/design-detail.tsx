@@ -69,7 +69,7 @@ import { DesignAside, designRecords, workingActors } from "./design-aside";
 import { AskContext, type Focus, questionFor } from "./design-ask";
 import type { Asked } from "./design-assistant";
 import { PlanBoard } from "./design-board";
-import { CritiqueStep } from "./design-critique";
+import { CriticCard, CritiqueStep } from "./design-critique";
 import { AgentCursors, aimsOf } from "./design-cursor";
 import { cleaned, DecisionsStep, type Draft, draftOf, InputsStep } from "./design-decisions";
 import { DryRunStep } from "./design-dry-run";
@@ -89,6 +89,7 @@ import { DesignSidebar } from "./design-sidebar";
 import { isPlanWorded, readyToSign } from "./design-sign";
 import { DesignSignBody, SIGN_TITLE_ID } from "./design-sign-gate";
 import {
+  changedSinceRead,
   criticState,
   decisionWaits,
   designSteps,
@@ -389,8 +390,11 @@ function DesignWorkspace({
   const still = useReducedMotion();
   const [view, setViewNow] = useState<DesignView>(() => firstOpen(design));
   const [direction, setDirection] = useState(1);
+  // whether the step to open on is settled: read from the record, or chosen by the person
+  const placed = useRef(false);
   const go = (next: DesignView) => {
     if (locked(design, next)) return;
+    placed.current = true;
     setDirection(ORDER.indexOf(next) >= ORDER.indexOf(view) ? 1 : -1);
     setViewNow(next);
   };
@@ -573,6 +577,14 @@ function DesignWorkspace({
   );
   const builds = buildsOf(mine, design.id);
   const gate = useDesignGate({ design, builds, editable, onStep: view === "draft" });
+  // the record comes after the page: a decision that waits is asked in the first step, so the page opens there
+  const built = builds.length > 0;
+  const asks = gate.waiting > 0;
+  useEffect(() => {
+    if (!built || placed.current) return;
+    placed.current = true;
+    if (asks) setViewNow("draft");
+  }, [built, asks]);
   // the agents' latest review of the plan: started, running, or stopped with a reason
   const review = (() => {
     const own = mine.filter((r) => r.object_id === design.id);
@@ -625,7 +637,7 @@ function DesignWorkspace({
   const applyProposal = (field: string, value: unknown) =>
     decide.mutate(
       { decisions: { ...(design.decisions ?? draft.decisions), [field]: value } as Decisions, accepted: [field] },
-      { onSuccess: () => toast.success(`Proposal used: the plan of ${name} is built again.`) },
+      { onSuccess: () => toast.success("Proposal used, plan built again", { description: design.title }) },
     );
   const restored = editable ? questionRestored(design) : null;
   const TEACH: Partial<Record<DesignView, "estimand" | "dry_run" | "lock">> = {
@@ -639,7 +651,9 @@ function DesignWorkspace({
     <Button
       className="self-start"
       disabled={saving}
-      onClick={() => decide.mutate(draft, { onSuccess: () => toast.success(`Decisions saved for ${name}.`) })}
+      onClick={() =>
+        decide.mutate(draft, { onSuccess: () => toast.success("Decisions saved", { description: design.title }) })
+      }
     >
       <Save data-icon="inline-start" />
       Save decisions
@@ -657,7 +671,9 @@ function DesignWorkspace({
     go("approve");
   };
   const onApprove = () =>
-    approve.mutate(undefined, { onSuccess: () => toast.success(`Design ${name} approved and locked.`) });
+    approve.mutate(undefined, {
+      onSuccess: () => toast.success("Design approved and locked", { description: design.title }),
+    });
 
   /** What the researcher has on screen now: sent with each question to the assistant. */
   const screen = (): AskScreen => {
@@ -812,7 +828,9 @@ function DesignWorkspace({
                     }
                   />
 
-                  {notice && <Notice icon={<Info className="size-4" />}>{notice}</Notice>}
+                  {notice && design.status !== "committed" && (
+                    <Notice icon={<Info className="size-4" />}>{notice}</Notice>
+                  )}
                   {canWrite && mayChange === false && members.data && (
                     <Notice icon={<Info className="size-4" />}>{waitsForLine(waitsFor)}</Notice>
                   )}
@@ -862,6 +880,7 @@ function DesignWorkspace({
                         : handOn === "handed"
                           ? "Locked. Execution runs exactly this plan."
                           : "Locked. A later change is recorded and approved again."}
+                      {!changing && notice && ` ${notice}`}
                     </Notice>
                   )}
                   {design.status === "committed" && !changing && run && (
@@ -888,7 +907,9 @@ function DesignWorkspace({
                             variant="outline"
                             disabled={refresh.isPending}
                             onClick={() =>
-                              refresh.mutate(undefined, { onSuccess: () => toast.success(`Design ${name} refreshed.`) })
+                              refresh.mutate(undefined, {
+                                onSuccess: () => toast.success("Design refreshed", { description: design.title }),
+                              })
                             }
                           >
                             Use the new data
@@ -928,7 +949,7 @@ function DesignWorkspace({
                           onDecide={(decisions) =>
                             decide.mutate(
                               { decisions, accepted: [] },
-                              { onSuccess: () => toast.success(`Plan of ${name} built again.`) },
+                              { onSuccess: () => toast.success("Plan built again", { description: design.title }) },
                             )
                           }
                         />
@@ -959,7 +980,7 @@ function DesignWorkspace({
                       <ImproveHead design={design} records={mine} />
                       <Tabs value={improveTab} onValueChange={(v) => setImproveTab(v as "plan" | "happened")}>
                         <TabsList>
-                          <TabsTrigger value="plan">Live</TabsTrigger>
+                          <TabsTrigger value="plan">{review.running ? "Live" : "The debate"}</TabsTrigger>
                           <TabsTrigger value="happened">What happened</TabsTrigger>
                         </TabsList>
                       </Tabs>
@@ -979,7 +1000,8 @@ function DesignWorkspace({
                           )}
                           {design.reviews?.plan &&
                             design.plan_hash &&
-                            design.reviews.plan.plan_hash !== design.plan_hash && (
+                            design.reviews.plan.plan_hash !== design.plan_hash &&
+                            changedSinceRead(mine, design.id) && (
                               <p className="rounded-xl bg-sky-500/8 px-4 py-3 text-sky-900 text-sm dark:text-sky-200">
                                 {review.running
                                   ? "The plan changed since the agents read it: they are reading it again."
@@ -1007,7 +1029,8 @@ function DesignWorkspace({
                                   disabled={askAgents.isPending || review.running}
                                   onClick={() =>
                                     askAgents.mutate("plan", {
-                                      onSuccess: () => toast.info(`The agents are reading the plan of ${name}.`),
+                                      onSuccess: () =>
+                                        toast.info("The agents are reading the plan", { description: design.title }),
                                     })
                                   }
                                 >
@@ -1017,6 +1040,13 @@ function DesignWorkspace({
                             }
                             onUse={applyProposal}
                           />
+                          {!review.running && !review.failed && design.reviews?.plan?.proposals.length === 0 && (
+                            <p className="rounded-xl bg-muted/60 px-4 py-3 text-sm">
+                              The agents propose no change this time.
+                              {editable &&
+                                " If one of their points is right, change that part in step 1; otherwise go on to the next step."}
+                            </p>
+                          )}
                           <BuildDiff records={mine} designId={design.id} />
                         </>
                       )}
@@ -1024,7 +1054,7 @@ function DesignWorkspace({
                   )}
                   {view === "check" && protocol && (
                     <>
-                      <CheckHead protocol={protocol} />
+                      <CheckHead protocol={protocol} running={design.dry_run.running} />
                       <WaitingDecision
                         records={mine}
                         designId={design.id}
@@ -1048,11 +1078,13 @@ function DesignWorkspace({
                           editable={editable}
                           starting={dryRun.isPending}
                           onStart={() =>
-                            dryRun.mutate(undefined, { onSuccess: () => toast.info(`Dry run of ${name} started.`) })
+                            dryRun.mutate(undefined, {
+                              onSuccess: () => toast.info("Dry run started", { description: design.title }),
+                            })
                           }
                         />
                       </div>
-                      <DiagnosisScene protocol={protocol} />
+                      <DiagnosisScene protocol={protocol} running={design.dry_run.running} />
                     </>
                   )}
                   {view === "review" && protocol && <ReviewHead protocol={protocol} />}
@@ -1065,26 +1097,40 @@ function DesignWorkspace({
                     />
                   )}
                   {view === "review" && protocol && (
-                    <Transcript
-                      title="The independent critic, as it reads the plan"
+                    <CriticCard
+                      design={design}
                       records={mine}
-                      live={stream.live}
-                      sinceSeq={
-                        critique.isPending || verify.isPending ? critiqueFrom : lastStart(mine, criticTurns(design))
-                      }
-                      filter={criticTurns(design)}
-                      empty={
-                        critique.isPending || verify.isPending
-                          ? "The critic is opening the plan…"
-                          : "The critic has not read this version yet: run the review below."
-                      }
+                      editable={editable}
+                      critiquing={critic === "working"}
+                      critiqueFailed={critic === "failed"}
+                      onCritique={() => {
+                        setCritiqueFrom(mine.at(-1)?.seq ?? 0);
+                        critique.mutate(undefined, {
+                          onSuccess: () => toast.success("Critique done", { description: design.title }),
+                        });
+                      }}
                     />
                   )}
+                  {/* once it has read, its points are listed below with their answers: never twice */}
+                  {view === "review" &&
+                    protocol &&
+                    (critic === "working" || critique.isPending || verify.isPending) && (
+                      <Transcript
+                        title="The independent critic, as it reads the plan"
+                        records={mine}
+                        live={stream.live}
+                        sinceSeq={
+                          critique.isPending || verify.isPending ? critiqueFrom : lastStart(mine, criticTurns(design))
+                        }
+                        filter={criticTurns(design)}
+                        empty={critique.isPending || verify.isPending ? "The critic is opening the plan…" : undefined}
+                      />
+                    )}
                   {view === "review" && protocol?.critique && protocol.critique.items.length > 0 && (
                     <Figure
                       n={9}
-                      title="The review, item by item: REFORMS, the analysis plan items, the leakage checklist and the critic."
-                      caption="Every square is one item. One that does not pass is fixed at its step, or, unless it must be fixed, accepted as a limit with a reason."
+                      title="What was checked, list by list."
+                      caption="Every mark is one point. A red one is still open: it is listed below with what you can do about it."
                       legend={CHECKLIST_LEGEND}
                     >
                       <ChecklistMap items={protocol.critique.items} />
@@ -1094,15 +1140,9 @@ function DesignWorkspace({
                     <div data-cursor="critique">
                       <CritiqueStep
                         design={design}
-                        records={mine}
                         editable={editable}
                         saving={saving}
                         critiquing={critic === "working"}
-                        critiqueFailed={critic === "failed"}
-                        onCritique={() => {
-                          setCritiqueFrom(mine.at(-1)?.seq ?? 0);
-                          critique.mutate(undefined, { onSuccess: () => toast.success(`Critique of ${name} done.`) });
-                        }}
                         onAnswer={(id, resolution, reason) =>
                           answer.mutate(
                             { id, resolution, reason },
@@ -1133,7 +1173,8 @@ function DesignWorkspace({
                         onVerify={() => {
                           setCritiqueFrom(mine.at(-1)?.seq ?? 0);
                           verify.mutate(undefined, {
-                            onSuccess: () => toast.success(`The critic checked the fixes of ${name}.`),
+                            onSuccess: () =>
+                              toast.success("The critic checked the fixes", { description: design.title }),
                           });
                         }}
                       />
@@ -1192,8 +1233,10 @@ function DesignWorkspace({
               </DecisionGateFrame>,
               actionHost,
             )}
+          {/* one who may sign for someone else is not asked to: it opens from the panel */}
           {actionHost &&
             signable &&
+            (!viewer.owner || signing) &&
             createPortal(
               <DecisionGateFrame
                 host={actionHost}
@@ -1214,7 +1257,7 @@ function DesignWorkspace({
                       {
                         onSuccess: () => {
                           setSigning(false);
-                          toast.success(`Design ${name} submitted for approval.`);
+                          toast.success("Design submitted for approval", { description: design.title });
                           setView("approve");
                         },
                       },
@@ -1254,7 +1297,7 @@ function DesignWorkspace({
                       decide.mutate(answer, {
                         onSuccess: () => {
                           gate.saved();
-                          toast.success(`Plan of ${name} built again.`);
+                          toast.success("Plan built again", { description: design.title });
                         },
                       })
                     }
@@ -1284,11 +1327,13 @@ function DesignWorkspace({
             setDraft={setDraft}
             saving={saving}
             savingDeviations={deviate.isPending}
-            onDeviate={(v) => deviate.mutate(v, { onSuccess: () => toast.success(`Changes recorded for ${name}.`) })}
+            onDeviate={(v) =>
+              deviate.mutate(v, { onSuccess: () => toast.success("Changes recorded", { description: design.title }) })
+            }
             onSave={() =>
               decide.mutate(draft, {
                 onSuccess: () => {
-                  toast.success(`Plan of ${name} built again.`);
+                  toast.success("Plan built again", { description: design.title });
                   setChangingPart(null);
                 },
               })
@@ -1302,7 +1347,7 @@ function DesignWorkspace({
           onReturn={(reason) =>
             giveBack.mutate(reason, {
               onSuccess: () => {
-                toast.success(`Design ${name} returned.`);
+                toast.success("Design returned", { description: design.title });
                 setReturning(false);
               },
             })

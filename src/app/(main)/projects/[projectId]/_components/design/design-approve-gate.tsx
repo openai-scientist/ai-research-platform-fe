@@ -7,6 +7,7 @@ import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { DecisionSummary } from "../../workspaces/_components/decision-summary";
 import { designBrief, sentAgain } from "./design-brief";
+import { pointText } from "./design-labels";
 import { statementSource } from "./design-sign";
 
 export const APPROVE_TITLE_ID = "design-approve-title";
@@ -30,6 +31,7 @@ export function DesignApproveBody({
   const brief = designBrief(design);
   const again = sentAgain(records, design.id);
   const source = statementSource(records, design.id);
+  const items = design.protocol?.critique?.items ?? [];
   return (
     <>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3">
@@ -54,7 +56,30 @@ export function DesignApproveBody({
                   ))}
                 </ul>
               ) : (
-                <p>No choice of the plan was changed since.</p>
+                <p>The plan itself was not changed since.</p>
+              )}
+              {again.answered.length > 0 && (
+                <div className="mt-1 flex flex-col gap-2 border-t pt-2.5">
+                  <h5 className="font-medium">
+                    {again.answered.length === 1
+                      ? "1 point of the review answered since"
+                      : `${again.answered.length} points of the review answered since`}
+                  </h5>
+                  <ul className="flex flex-col gap-2.5">
+                    {again.answered.map((answer) => {
+                      const point = items.find((i) => i.id === answer.id);
+                      return (
+                        <li key={answer.id} className="flex flex-col gap-0.5">
+                          {point && <span className="text-muted-foreground">{pointText(point.text)}</span>}
+                          <span>
+                            {answer.fixed ? "Marked as fixed" : "Accepted as a limit"}
+                            {answer.reason && `: “${answer.reason}”`}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
               )}
             </section>
           )}

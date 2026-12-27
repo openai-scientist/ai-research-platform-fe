@@ -50,7 +50,7 @@ import {
   RuleFigure,
   SpecMatrix,
 } from "./design-figures";
-import { gapStep, words } from "./design-labels";
+import { gapStep, plainCodes, words } from "./design-labels";
 
 /* One scene per step. Each opens on the output its step hands on, drawn the way that output is best read: a sentence
    for the estimand, a causal map or a timeline for the columns, a funnel for the rows, the matrix and its fallbacks
@@ -98,8 +98,8 @@ export function EstimandScene({
         caption={
           <>
             In {lower(e.population)}
-            {e.contrast !== "None" ? `, comparing ${lower(e.contrast)}` : ""}, the study reports{" "}
-            {lower(readable(e.summary, e.measure))}. Claim: <b className="font-medium text-foreground">{e.claim}</b>
+            {e.contrast !== "None" ? `, comparing ${plainCodes(lower(e.contrast))}` : ""}, the study reports{" "}
+            {plainCodes(lower(e.summary))}. Claim: <b className="font-medium text-foreground">{e.claim}</b>
             {claim ? ` (${lower(claim)})` : ""}; level: {e.level}.
           </>
         }
@@ -130,11 +130,6 @@ export function EstimandScene({
       <InputGaps gaps={design.question.input_gaps ?? []} />
     </div>
   );
-}
-
-/** The summary with the metric's code read as words ("roc_auc" → "ROC AUC"). */
-function readable(text: string, measure: string | null): string {
-  return measure ? text.split(measure).join(words(measure)) : text;
 }
 
 /** What the design input lacks, by the step that reads it: the stage that owes it knows why it is asked. */
@@ -425,7 +420,7 @@ export function ColumnsScene({ design, protocol }: { design: Design; protocol: P
         <Figure
           n={2}
           title="When each variable is known, against the moment of prediction."
-          caption={`${features} inputs are known before the prediction is made; struck-through columns are known only after it, or have no known time, and are left out so that the outcome cannot leak in.`}
+          caption={`${features} inputs are known before the prediction is made; struck-through columns are left out so that the outcome cannot leak in: they are known only after it, have no known time, or only name the case.`}
           legend={[
             { label: "Used as an input", swatch: "bg-emerald-500/40" },
             { label: "Left out", swatch: "bg-rose-500/40" },
@@ -459,7 +454,11 @@ export function ColumnsScene({ design, protocol }: { design: Design; protocol: P
                     {r.role && r.use !== "adjust" ? ` · ${r.role}` : ""}
                   </span>
                 </span>
-                <span className="text-muted-foreground text-xs leading-snug">{r.ground}</span>
+                <span className="text-muted-foreground text-xs leading-snug">
+                  {protocol.validation.group_by.includes(r.column) && r.use === "excluded"
+                    ? "It names whose row this is. It keeps the rows of one case together when they are split, and is never an input."
+                    : r.ground}
+                </span>
               </li>
             ))}
           </ul>
@@ -469,8 +468,10 @@ export function ColumnsScene({ design, protocol }: { design: Design; protocol: P
   );
 }
 
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 const PART: Record<string, string> = {
-  sealed_part: "Sealed rows, read once after the lock",
+  sealed_part: "Rows kept aside, read once after the lock",
   blind_all_rows: "Every row, blind until the lock",
   exploration_rows: "Exploration rows only",
   all_rows: "Every row",
@@ -487,8 +488,8 @@ export function RowsScene({ design, protocol }: { design: Design; protocol: Prot
         title="The flow of rows, from the data version to the analysis."
         caption={`Answered on ${PART[s.part]}. ${
           design.data.sealed_spent
-            ? "The sealed rows were opened before, so they give no new confirmation."
-            : "The sealed rows are not read before the plan is locked."
+            ? "The rows kept aside were opened before, so they give no new confirmation."
+            : "The rows kept aside are not read before the plan is locked."
         }`}
       >
         <RowFlowFigure design={design} protocol={protocol} />
@@ -514,7 +515,9 @@ export function RowsScene({ design, protocol }: { design: Design; protocol: Prot
           {s.declared ? s.known_before : "Not declared yet: a confirmation needs it"}
         </Fact2>
         <Fact2 label="Limits the data carries" tone={s.limitations.length ? "amber" : "muted"}>
-          {s.limitations.length ? s.limitations.map((l) => l.text).join("; ") : "None on the columns used"}
+          {s.limitations.length
+            ? s.limitations.map((l) => capital(plainCodes(l.text))).join("; ")
+            : "None on the columns used"}
         </Fact2>
       </Rise>
     </div>
@@ -668,21 +671,44 @@ function countsText(inputs: Record<string, unknown>): string {
   return ` Computed from ${a} and ${b} rows in the two groups${spread}.`;
 }
 
-export function DiagnosisScene({ protocol, onDryRun }: { protocol: Protocol; onDryRun?: () => void }) {
+export function DiagnosisScene({
+  protocol,
+  running = false,
+  onDryRun,
+}: {
+  protocol: Protocol;
+  /** The dry run that tells it is under way. */
+  running?: boolean;
+  onDryRun?: () => void;
+}) {
   const g = protocol.diagnosis;
   if (!g) return <Pending>This plan was written under ed-1.1, which has no diagnosis step.</Pending>;
   if (g.method === "not_applicable") return <Pending>{g.note}</Pending>;
   if (g.method === "pending")
     return (
       <div className="flex flex-col items-start gap-3 rounded-xl bg-muted/40 p-5 text-sm">
-        <span className="font-medium">Waiting for the twin</span>
-        <p className="max-w-[64ch] text-muted-foreground">{g.note}</p>
+        <span className="font-medium">Can the test see the difference?</span>
+        <p className="max-w-[64ch] text-muted-foreground">
+          {running
+            ? "The dry run is under way. What it tells about the chance to see the difference shows here."
+            : "Not known yet. The dry run works it out where it can, from how much the folds differ."}
+        </p>
         {onDryRun && (
           <Button size="sm" variant="outline" onClick={onDryRun}>
             Go to the dry run
             <ArrowRight data-icon="inline-end" />
           </Button>
         )}
+      </div>
+    );
+  // nothing was estimated: three dashes and an empty chart would say less than the reason
+  if (!g.curve.length && g.detectable == null && g.power_at_sesoi == null)
+    return (
+      <div className="flex flex-col gap-1.5 rounded-xl bg-muted/40 p-5 text-sm">
+        <span className="font-medium">The chance to find the effect is not known before the run</span>
+        <p className="max-w-[72ch] text-muted-foreground">
+          {g.note.replace(/^Power is not estimated: (\w)/, (_, first: string) => first.toUpperCase())}
+        </p>
       </div>
     );
   const sesoi = protocol.analysis.rule.sesoi;
@@ -723,7 +749,7 @@ export function DiagnosisScene({ protocol, onDryRun }: { protocol: Protocol; onD
       <Figure
         n={6}
         title="Operating characteristics: the chance of each conclusion, by the true difference."
-        caption={`${verdict}. ${g.note}${counts} Alpha ${g.alpha}; standard error ${g.se?.toPrecision(3)}.${band.length ? " The shaded band runs from the twin's spread (solid) to a spread 1.5 times larger (dashed)." : ""}`}
+        caption={`${verdict}. ${g.note}${counts} Alpha ${g.alpha}${g.se == null ? "" : `; standard error ${g.se.toPrecision(3)}`}.${band.length ? " The shaded band runs from the twin's spread (solid) to a spread 1.5 times larger (dashed)." : ""}`}
         legend={Object.entries(POWER_CHART)
           .filter(([k]) => k === "power" || sesoi != null)
           .map(([k, v]) => ({ label: v.label, swatch: POWER_SWATCH[k] }))}
