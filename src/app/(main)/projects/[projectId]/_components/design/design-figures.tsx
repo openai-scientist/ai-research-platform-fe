@@ -546,6 +546,7 @@ const CHOICE: Record<string, string> = {
 function choiceOf(f: Fork): string {
   if (f.source === "limitation") return "Data limits";
   if (f.source === "rival") return "Rival";
+  if (f.source === "researcher") return "Secondary";
   return CHOICE[f.id] ?? "Method";
 }
 

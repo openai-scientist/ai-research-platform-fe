@@ -14,7 +14,15 @@ import { useWorkspaceRuns } from "./use-workspace-runs";
 vi.mock("@/lib/api/core", () => ({ default: { get: vi.fn() } }));
 const partial = { constraints: [], clean_version: "v1" };
 const phases = [{ phase: 1, key: "intake", state: "done", sealed: true, exit: [] }];
-const workspace = { id: "w1", project_id: "p1", name: "Bank prep", kind: "data", last_seq: 3 };
+const workspace = {
+  id: "w1",
+  project_id: "p1",
+  name: "Bank prep",
+  kind: "data",
+  last_seq: 3,
+  assignee_user_id: null,
+  due: null,
+};
 function History() {
   const { runs } = useWorkspaceRuns({ workspace, projectId: "p1", runs: [], hideId: null });
   return `${runs[0].tag} · ${runs[0].state}`;

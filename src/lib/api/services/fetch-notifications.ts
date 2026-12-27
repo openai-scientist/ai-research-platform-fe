@@ -17,6 +17,8 @@ export interface NotificationItem {
   dataset_name?: string | null;
   /** The reason a manager gave when rejecting a dataset. */
   note?: string | null;
+  /** The Workspace a notice is about: a link's source, or the Writing Workspace whose writing it is. */
+  workspace_id?: string | null;
   actor_user_id: string | null;
   actor_display_name: string | null;
   created_at: string;

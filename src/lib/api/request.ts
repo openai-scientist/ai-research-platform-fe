@@ -3,8 +3,18 @@ import apiService from "./core";
 import type { FileDownload } from "./types";
 
 export const projectPath = (projectId: string) => `/projects/${encodeURIComponent(projectId)}`;
+/** Runs read through another owner's routes: a Writing Workspace's writing is read and answered
+ * through the Workspace, at the same sub-paths a run has, so every reader of a run follows it. */
+const RUN_ROUTES = new Map<string, string>();
+/** Read the run `runId` through `base` (`null`: through the project's runs again). */
+export function routeRun(runId: string, base: string | null) {
+  if (base) RUN_ROUTES.set(runId, base);
+  else RUN_ROUTES.delete(runId);
+}
+export const workspaceWritingPath = (projectId: string, workspaceId: string) =>
+  `${projectPath(projectId)}/workspaces/${encodeURIComponent(workspaceId)}/writing/run`;
 export const runPath = (projectId: string, runId: string) =>
-  `${projectPath(projectId)}/runs/${encodeURIComponent(runId)}`;
+  RUN_ROUTES.get(runId) ?? `${projectPath(projectId)}/runs/${encodeURIComponent(runId)}`;
 export const downloadUrl = (path: string) => `${getApiBaseUrl()}${path}`;
 
 /** `body` makes it a POST: a download that names what to send, such as several datasets in one zip. */

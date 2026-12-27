@@ -5,7 +5,7 @@ import { useState } from "react";
 import Link from "next/link";
 
 import { cn } from "cn";
-import { ArrowRight, Database, Layers, LayoutGrid, List, Lock, Plus, Search } from "lucide-react";
+import { ArrowRight, Database, Layers, LayoutGrid, List, Lock, Plus, Search, UserRound } from "lucide-react";
 
 import { EmptyState } from "@/components/affectui/empty-state-clean";
 import { SegmentedControl } from "@/components/affectui/segmented-control-clean";
@@ -15,7 +15,9 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
+import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 
+import { AssignWorkspaceDialog, assignedWords, useRunners } from "../assign-workspace-dialog";
 import { workspacesUrl, workspaceUrl } from "../workspace-links";
 import { dswTone } from "./studio-tone";
 import {
@@ -106,16 +108,62 @@ function MiniStepProgress({ currentStep, waiting }: { currentStep: number; waiti
   );
 }
 
+/** Who runs the workspace; the Project Manager gives it to a member from here. */
+function AssignedTo({
+  words,
+  name,
+  onAssign,
+  inColumn = false,
+  className,
+}: {
+  words: string | null;
+  name: string;
+  onAssign?: () => void;
+  /** A row of the list: on a wide screen the column's heading says "Assigned to". */
+  inColumn?: boolean;
+  className?: string;
+}) {
+  if (!words && !onAssign) return null;
+  return (
+    <div className={cn("flex min-w-0 items-center gap-1.5 text-muted-foreground text-xs", className)}>
+      <UserRound aria-hidden className="size-3.5 shrink-0" />
+      <span
+        className={cn("truncate", inColumn && "@3xl:whitespace-normal @3xl:first-letter:uppercase")}
+        title={words ?? undefined}
+      >
+        <span className={cn(inColumn && "@3xl:hidden")}>Assigned to </span>
+        {words ?? "nobody"}
+      </span>
+      {onAssign && (
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          aria-label={`${words ? "Change who runs" : "Assign"} ${name}`}
+          className="relative z-10 h-auto shrink-0 p-0 text-xs"
+          onClick={onAssign}
+        >
+          {words ? "Change" : "Assign"}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function WorkspaceCard({
   projectId,
   summary,
   dataset,
   canWrite,
+  assigned,
+  onAssign,
 }: {
   projectId: string;
   summary: WorkspaceSummary;
   dataset?: DatasetItem;
   canWrite: boolean;
+  assigned: string | null;
+  onAssign?: () => void;
 }) {
   if (summary.loading) {
     return <Skeleton className="h-48 w-full rounded-xl" />;
@@ -125,16 +173,16 @@ function WorkspaceCard({
     resolveWorkspaceMeta(projectId, summary, dataset, canWrite);
 
   return (
-    <Link
-      href={href}
-      className="group flex flex-col justify-between gap-4 rounded-xl border bg-card p-5 text-sm transition-all hover:border-foreground/25 hover:shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-    >
+    <div className="group relative flex flex-col justify-between gap-4 rounded-xl border bg-card p-5 text-sm transition-all focus-within:ring-2 focus-within:ring-ring hover:border-foreground/25 hover:shadow-xs">
       <div className="flex flex-col gap-3.5">
         {/* Top row: Workspace name + single status badge */}
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <h2 className="truncate font-semibold text-base text-foreground tracking-tight" title={summary.name}>
-              {summary.name}
+              {/* the whole card opens the workspace; what else can be pressed lies above it */}
+              <Link href={href} className="after:absolute after:inset-0 focus-visible:outline-none">
+                {summary.name}
+              </Link>
             </h2>
             <p className="mt-0.5 truncate text-muted-foreground text-xs">{subtitle}</p>
           </div>
@@ -177,6 +225,8 @@ function WorkspaceCard({
           </div>
         </div>
 
+        <AssignedTo words={assigned} name={summary.name} onAssign={onAssign} />
+
         {/* 9-step visual progress */}
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between text-[11px] text-muted-foreground">
@@ -195,23 +245,27 @@ function WorkspaceCard({
           <ArrowRight aria-hidden className="size-3.5 transition-transform group-hover:translate-x-0.5" />
         </span>
       </div>
-    </Link>
+    </div>
   );
 }
 
 const rowLayout =
-  "grid items-center gap-x-4 gap-y-2 px-5 @3xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1.1fr)_7.5rem_5rem_9.5rem]";
+  "grid items-center gap-x-4 gap-y-2 px-5 @3xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1.1fr)_minmax(0,1fr)_7.5rem_5rem_9.5rem]";
 
 function WorkspaceRow({
   projectId,
   summary,
   dataset,
   canWrite,
+  assigned,
+  onAssign,
 }: {
   projectId: string;
   summary: WorkspaceSummary;
   dataset?: DatasetItem;
   canWrite: boolean;
+  assigned: string | null;
+  onAssign?: () => void;
 }) {
   if (summary.loading) {
     return (
@@ -229,17 +283,18 @@ function WorkspaceRow({
   );
 
   return (
-    <Link
-      href={href}
+    <div
       className={cn(
         rowLayout,
-        "group grid-cols-[minmax(0,1fr)_auto] py-3.5 text-sm transition-colors hover:bg-muted/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+        "group relative grid-cols-[minmax(0,1fr)_auto] py-3.5 text-sm transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-inset hover:bg-muted/35",
       )}
     >
       {/* Workspace identity (clean, no duplicate status icon box) */}
       <div className="min-w-0">
         <h2 className="truncate font-semibold text-sm text-foreground" title={summary.name}>
-          {summary.name}
+          <Link href={href} className="after:absolute after:inset-0 focus-visible:outline-none">
+            {summary.name}
+          </Link>
         </h2>
         <p className="mt-0.5 truncate text-muted-foreground text-xs">{subtitle}</p>
       </div>
@@ -274,6 +329,14 @@ function WorkspaceRow({
         </div>
       </div>
 
+      <AssignedTo
+        words={assigned}
+        name={summary.name}
+        onAssign={onAssign}
+        inColumn
+        className="col-span-full @3xl:col-auto"
+      />
+
       {/* Status */}
       <div className="col-start-2 row-start-1 justify-self-end @3xl:col-auto @3xl:row-auto @3xl:justify-self-start">
         {summary.setupDone ? (
@@ -293,7 +356,7 @@ function WorkspaceRow({
           <ArrowRight aria-hidden className="size-3.5 transition-transform group-hover:translate-x-0.5" />
         </span>
       </div>
-    </Link>
+    </div>
   );
 }
 
@@ -302,17 +365,28 @@ export function WorkspacesGalleryView({
   summaries,
   loading,
   canWrite,
+  canManage,
   onCreate,
 }: {
   projectId: string;
   summaries: readonly WorkspaceSummary[];
   loading: boolean;
   canWrite: boolean;
+  canManage: boolean;
   onCreate: () => void;
 }) {
   const [filter, setFilter] = useState<GalleryFilter>("all");
   const [search, setSearch] = useState("");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  const [assigning, setAssigning] = useState<ProjectWorkspace | null>(null);
+  const { nameOf } = useRunners(
+    projectId,
+    summaries.some((item) => Boolean(item.home.assignee_user_id)),
+  );
+  const assignment = (home: ProjectWorkspace) => ({
+    assigned: assignedWords(home, nameOf),
+    onAssign: canManage ? () => setAssigning(home) : undefined,
+  });
 
   const datasets = useDatasetsQuery(
     projectId,
@@ -464,6 +538,7 @@ export function WorkspacesGalleryView({
               summary={summary}
               dataset={summary.versionId ? byVersion.get(summary.versionId) : undefined}
               canWrite={canWrite}
+              {...assignment(summary.home)}
             />
           ))}
         </div>
@@ -476,6 +551,7 @@ export function WorkspacesGalleryView({
             >
               <span>Workspace</span>
               <span>Dataset</span>
+              <span>Assigned to</span>
               <span>Status</span>
               <span>Runs</span>
               <span className="text-right">Next step</span>
@@ -487,10 +563,14 @@ export function WorkspacesGalleryView({
                 summary={summary}
                 dataset={summary.versionId ? byVersion.get(summary.versionId) : undefined}
                 canWrite={canWrite}
+                {...assignment(summary.home)}
               />
             ))}
           </div>
         </section>
+      )}
+      {assigning && (
+        <AssignWorkspaceDialog projectId={projectId} workspace={assigning} onClose={() => setAssigning(null)} />
       )}
     </div>
   );

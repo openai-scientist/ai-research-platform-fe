@@ -780,9 +780,20 @@ function CharterView({ stop }: { stop: LiveStop }) {
 }
 const PI_HEADLINE: Partial<Record<LiveStop["kind"], string>> = {
   charter: "The PI recommends this charter",
-  outcome: "The PI recommends accepting the stage",
   close: "The PI recommends closing the run",
 };
+/** What the PI recommends for a finished stage: its headline said "accepting" over advice to send the paper back. */
+const OUTCOME_HEADLINE: Record<string, string> = {
+  accept: "The PI recommends accepting it",
+  send_back: "The PI recommends sending it back",
+};
+const piHeadline = (stop: LiveStop, action: string) =>
+  (stop.kind === "outcome" ? OUTCOME_HEADLINE[action] : PI_HEADLINE[stop.kind]) ??
+  `The PI recommends to ${action.replaceAll("_", " ")}`;
+const OUTCOME_OPTIONS = [
+  { id: "accept", label: "Accept it (what is still open stays listed for you to complete)" },
+  { id: "send_back", label: "Send it back to Writing (your note says what to change)" },
+];
 const KIND_LINE: Record<LiveStop["kind"], string> = {
   question: "A question of the run",
   artifact_review: "Checkpoint P1 · the lock",
@@ -807,20 +818,28 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
   const pi = stop.kind === "charter" || stop.kind === "outcome" || stop.kind === "close" || stop.kind === "failure";
   // A decision left to you is taken on the PI's recommendation: until the PI has made one there is nothing to take.
   const drafting = pi && !stop.pi;
-  const options = sign
-    ? [
-        { id: "approve", label: "Sign the manuscript (it becomes submission-ready only when nothing else is open)" },
-        { id: "comment", label: "Send it back to be revised (your note becomes an issue the revision must fix)" },
-      ]
-    : lock
+  // A finished stage is yours to accept or to send back, whichever of the two the PI recommends.
+  const advised = stop.kind === "outcome" && stop.pi && OUTCOME_HEADLINE[stop.pi.action] ? stop.pi.action : null;
+  const options = advised
+    ? OUTCOME_OPTIONS
+    : sign
       ? [
-          { id: "approve", label: "Lock these claims" },
-          { id: "comment", label: "Send them back with a note" },
+          { id: "approve", label: "Sign the manuscript (it becomes submission-ready only when nothing else is open)" },
+          { id: "comment", label: "Send it back to be revised (your note becomes an issue the revision must fix)" },
         ]
-      : stop.stepKey?.startsWith("review_")
-        ? stop.options.map((o) => (o.id === "other" ? { ...o, label: "Write a note for the next stages" } : o))
-        : stop.options;
-  const [choice, setChoice] = useState(lock || sign ? "approve" : (stop.recommended ?? options[0]?.id ?? ""));
+      : lock
+        ? [
+            { id: "approve", label: "Lock these claims" },
+            { id: "comment", label: "Send them back with a note" },
+          ]
+        : stop.stepKey?.startsWith("review_")
+          ? stop.options.map((o) => (o.id === "other" ? { ...o, label: "Write a note for the next stages" } : o))
+          : stop.options;
+  const [chosen, setChoice] = useState(
+    lock || sign ? "approve" : (stop.recommended ?? (pi ? "" : options[0]?.id) ?? ""),
+  );
+  const choice = chosen || (advised ?? "");
+  const recommended = advised ?? stop.recommended;
   const [text, setText] = useState("");
   const [note, setNote] = useState("");
   // At the writing frame (F) and the join (J) you may change the frame's choices: they go with your answer.
@@ -866,6 +885,13 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
       </M>
     );
   const confirm = async () => {
+    if (advised && choice !== advised) {
+      await answerStop({
+        action: choice === "accept" ? "accept_stage" : "send_back_stage",
+        note: note.trim() || undefined,
+      });
+      return;
+    }
     if (pi) {
       await answerStop({ action: "endorse", note: note.trim() || undefined });
       return;
@@ -934,7 +960,11 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
   const cta = pi
     ? stop.kind === "charter"
       ? "Use this charter"
-      : "Take the PI's recommendation"
+      : advised
+        ? choice === "accept"
+          ? "Accept"
+          : "Send back"
+        : "Take the PI's recommendation"
     : sign
       ? choice === "approve"
         ? "Sign the manuscript"
@@ -1046,7 +1076,7 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
                 text: stop.pi.reason,
                 ...(stop.pi.confidence != null ? { confidence: stop.pi.confidence } : {}),
               }}
-              headline={PI_HEADLINE[stop.kind] ?? `The PI recommends to ${stop.pi.action}`}
+              headline={piHeadline(stop, stop.pi.action)}
             />
           )}
           {drafting && (
@@ -1067,8 +1097,7 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
             <p className="text-sm">
               The paper is exported as <b className="font-semibold">{LIVE.exported.status}</b>
               {LIVE.exported.open_items ? ` with ${LIVE.exported.open_items} open items` : ""},{" "}
-              {LIVE.exported.signed ? "signed by you" : "not signed"}. The PI recommends to{" "}
-              <b className="font-semibold">{stop.pi?.action ?? "accept"}</b> the stage.
+              {LIVE.exported.signed ? "signed by you" : "not signed"}.
             </p>
           )}
           {stop.kind === "outcome" && !drafting && !(LIVE.full && LIVE.exported) && (
@@ -1076,8 +1105,7 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
               {LIVE.draft ? "The first draft is written" : "The outline is published"}:{" "}
               {String(LIVE.published?.sections ?? "")} sections, {String(LIVE.published?.paragraphs ?? "")} paragraphs
               and {String(LIVE.published?.sentences ?? "")} sentences,{" "}
-              {LIVE.draft ? "not read back yet" : "each tied to its statements"}. The PI recommends to{" "}
-              <b className="font-semibold">{stop.pi?.action ?? "accept"}</b> the stage.
+              {LIVE.draft ? "not read back yet" : "each tied to its statements"}.
             </p>
           )}
           {lock && <LockClaims />}
@@ -1091,7 +1119,7 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
           {warranting && <WarrantsForm reword={choice === "reword"} value={warrants} onChange={setWarrants} />}
           {framing && <FrameChoices edits={edits} onChange={setEdits} />}
           {stop.checkpoint && <ScoreRows checkpoint={stop.checkpoint} />}
-          {!pi && (
+          {(!pi || advised) && (
             <RadioGroup value={choice} onValueChange={setChoice} className="gap-2" aria-label={stop.prompt}>
               {options.map((o) => (
                 <label
@@ -1105,7 +1133,9 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
                   <RadioGroupItem id={`stop-${o.id}`} value={o.id} className="mt-0.5" />
                   <span className="flex flex-wrap items-center gap-2 font-semibold text-sm">
                     {o.label.replace(/\s*\(([^)]*)\)$/, "")}
-                    {o.id === stop.recommended && <Badge variant="secondary">Recommended</Badge>}
+                    {o.id === recommended && (
+                      <Badge variant="secondary">{advised ? "PI recommends" : "Recommended"}</Badge>
+                    )}
                   </span>
                   {/\(([^)]*)\)$/.test(o.label) && (
                     <span className="col-start-2 flex items-start gap-1.5 text-muted-foreground text-xs">

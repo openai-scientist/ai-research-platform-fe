@@ -16,6 +16,11 @@ export function getNotificationContent(notification: NotificationItem) {
     ? `${projectHref}/datasets/${encodeURIComponent(notification.dataset_id)}`
     : `${projectHref}/datasets`;
   const named = notification.dataset_name ? `“${notification.dataset_name}”` : null;
+  const workspacesHref = `${projectHref}/workspaces`;
+  // a run a Writing Workspace started is that Workspace's writing: its notices open the Workspace
+  const workspaceHref = notification.workspace_id
+    ? `${workspacesHref}/${encodeURIComponent(notification.workspace_id)}`
+    : null;
 
   switch (notification.kind) {
     case NotificationKind.BudgetWarning:
@@ -65,6 +70,12 @@ export function getNotificationContent(notification: NotificationItem) {
         href: projectHref,
       };
     case NotificationKind.RunAwaitingReview:
+      if (workspaceHref)
+        return {
+          icon: Workflow,
+          text: `The paper being written in ${project} needs your answer.`,
+          href: workspaceHref,
+        };
       return {
         icon: Workflow,
         text: `A research run in ${project} needs your decision.`,
@@ -72,6 +83,7 @@ export function getNotificationContent(notification: NotificationItem) {
       };
     case NotificationKind.RunFinished:
       // Finished also includes failed and budget-exceeded runs; do not imply success.
+      if (workspaceHref) return { icon: Flag, text: `The writing in ${project} has ended.`, href: workspaceHref };
       return { icon: Flag, text: `A run in ${project} has finished.`, href: runHref };
     case NotificationKind.DatasetPendingApproval:
       return {
@@ -90,6 +102,44 @@ export function getNotificationContent(notification: NotificationItem) {
         icon: ShieldX,
         text: `Your dataset${named ? ` ${named}` : ""} in ${project} was not approved${notification.note ? `: ${notification.note}` : "."}`,
         href: datasetHref,
+      };
+    case NotificationKind.ApprovalRequested:
+      return {
+        icon: ShieldCheck,
+        text: `${actor ?? "A member"} asked for your approval in ${project}.`,
+        href: projectHref,
+      };
+    case NotificationKind.ReleaseShared:
+      return {
+        icon: Flag,
+        text: actor
+          ? `${actor} shared a release of ${project} with you.`
+          : `A release of ${project} was shared with you.`,
+        href: projectHref,
+      };
+    case NotificationKind.LinkRequested:
+      return {
+        icon: Workflow,
+        text: `${actor ?? "A member"} asked to hand work on between workspaces in ${project}. It waits for your decision.`,
+        href: workspacesHref,
+      };
+    case NotificationKind.LinkDecided:
+      return {
+        icon: Workflow,
+        text: `Your hand-on between workspaces in ${project} was decided${notification.note ? `: ${notification.note}` : "."}`,
+        href: workspacesHref,
+      };
+    case NotificationKind.LinkAnswered:
+      return {
+        icon: Workflow,
+        text: `${actor ?? "A member"} answered a hand-on between workspaces in ${project}.`,
+        href: workspacesHref,
+      };
+    case NotificationKind.WorkspaceAssigned:
+      return {
+        icon: Workflow,
+        text: `${actor ?? "The project manager"} gave you a workspace to run in ${project}${notification.note ? `: ${notification.note}` : "."}`,
+        href: workspaceHref ?? workspacesHref,
       };
     case NotificationKind.RunCommented:
       return {

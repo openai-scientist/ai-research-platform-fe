@@ -66,6 +66,14 @@ export function cleaned(d: Decisions): Decisions {
   if (d.sesoi_source?.trim()) out.sesoi_source = d.sesoi_source.trim();
   if (d.forecast != null && !Number.isNaN(d.forecast)) out.forecast = d.forecast;
   if (d.forks_off?.length) out.forks_off = d.forks_off;
+  // decided with the assistant: the form does not edit them, and saving it must not drop them
+  if (d.missing_mechanism) out.missing_mechanism = d.missing_mechanism;
+  if (d.missing_reason?.trim()) out.missing_reason = d.missing_reason.trim();
+  if (d.subgroups?.length) out.subgroups = d.subgroups;
+  if (d.own_methods?.length) out.own_methods = d.own_methods;
+  if (d.own_method_confirmations && Object.keys(d.own_method_confirmations).length)
+    out.own_method_confirmations = d.own_method_confirmations;
+  if (d.planned_analyses?.length) out.planned_analyses = d.planned_analyses;
   return out;
 }
 

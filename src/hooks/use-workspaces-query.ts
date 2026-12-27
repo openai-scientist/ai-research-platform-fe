@@ -23,3 +23,13 @@ export function useCreateWorkspaceMutation(projectId: string) {
     [workspacesKey(projectId)],
   );
 }
+
+/** The Project Manager gives a workspace, and the dataset it studies, to the member who runs it. */
+export function useAssignWorkspaceMutation(projectId: string) {
+  return useApiMutation(
+    async (input: { workspaceId: string; assignee: string | null; due: string | null }): Promise<ProjectWorkspace> =>
+      (await fetchWorkspaces.assign(projectId, input.workspaceId, { assignee_user_id: input.assignee, due: input.due }))
+        .data,
+    [workspacesKey(projectId)],
+  );
+}

@@ -3,10 +3,16 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 
-import { Database, Flag, Lightbulb, type LucideIcon, PencilRuler, Play } from "lucide-react";
+import { Database, FileText, Flag, Lightbulb, type LucideIcon, PencilRuler, Play } from "lucide-react";
 
 import { SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
-import { WORKSPACE_KIND_INFO, WORKSPACE_KINDS, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
+import { useWorkspacesQuery } from "@/hooks/use-workspaces-query";
+import {
+  isWorkspaceKind,
+  WORKSPACE_KIND_INFO,
+  WORKSPACE_KINDS,
+  type WorkspaceKind,
+} from "@/lib/api/services/fetch-workspaces";
 
 import { useProjectInbox } from "./data-studio/use-project-inbox";
 import { workspacesUrl } from "./workspace-links";
@@ -16,6 +22,7 @@ const ICONS: Record<WorkspaceKind, LucideIcon> = {
   question: Lightbulb,
   design: PencilRuler,
   execution: Play,
+  writing: FileText,
 };
 
 /** The research modules as plain links. A module's workspaces live on its own page, not in the sidebar. */
@@ -25,12 +32,17 @@ export function WorkspaceModules({ projectId }: { projectId: string }) {
   const { isMobile, setOpenMobile } = useSidebar();
   const base = workspacesUrl(projectId);
   const inWorkspaces = pathname === base || pathname.startsWith(`${base}/`);
+  // inside one workspace the URL has no module: its own kind is the module the reader is in
+  const workspaces = useWorkspacesQuery(projectId);
+  const openId = pathname.startsWith(`${base}/`) ? pathname.slice(base.length + 1).split("/")[0] : null;
+  const openKind = workspaces.data?.find((w) => w.id === openId)?.kind;
+  const current = module ?? (openKind && isWorkspaceKind(openKind) ? openKind : "data");
   return (
     <>
       {WORKSPACE_KINDS.map((kind) => {
         const Icon = ICONS[kind];
         const label = WORKSPACE_KIND_INFO[kind].label;
-        const active = inWorkspaces && (kind === "data" ? !module || module === "data" : module === kind);
+        const active = inWorkspaces && current === kind;
         return (
           <SidebarMenuItem key={kind}>
             <SidebarMenuButton asChild tooltip={label} isActive={active}>

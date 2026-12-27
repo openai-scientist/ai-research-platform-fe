@@ -3,8 +3,8 @@ import type { ApiResult } from "@/types/api";
 import apiService from "../core";
 import { projectPath } from "../request";
 
-/** The stages of a study that have a workspace; Writing has none. */
-export const WORKSPACE_KINDS = ["data", "question", "design", "execution"] as const;
+/** The stages of a study that have a workspace, in their order. */
+export const WORKSPACE_KINDS = ["data", "question", "design", "execution", "writing"] as const;
 export type WorkspaceKind = (typeof WORKSPACE_KINDS)[number];
 
 export const WORKSPACE_KIND_INFO: Record<WorkspaceKind, { label: string; stage: string; description: string }> = {
@@ -28,6 +28,11 @@ export const WORKSPACE_KIND_INFO: Record<WorkspaceKind, { label: string; stage: 
     stage: "Execution",
     description: "Run the planned experiment and follow its results.",
   },
+  writing: {
+    label: "Writing",
+    stage: "Writing",
+    description: "Write the paper from the research package Execution froze.",
+  },
 };
 
 export interface ProjectWorkspace {
@@ -36,6 +41,10 @@ export interface ProjectWorkspace {
   kind: string;
   name: string;
   last_seq: number;
+  /** The member the Project Manager gave this workspace, and its dataset, to run; null for nobody. */
+  assignee_user_id: string | null;
+  /** When that member's work is due (YYYY-MM-DD). */
+  due: string | null;
 }
 
 export const isWorkspaceKind = (value: string): value is WorkspaceKind =>
@@ -56,6 +65,17 @@ export const fetchWorkspaces = {
   },
   create: async (projectId: string, kind: WorkspaceKind, name: string): Promise<ApiResult<ProjectWorkspace>> => {
     const response = await apiService.post<ApiResult<ProjectWorkspace>>(workspacesPath(projectId), { kind, name });
+    return response.data;
+  },
+  assign: async (
+    projectId: string,
+    workspaceId: string,
+    body: { assignee_user_id: string | null; due: string | null },
+  ): Promise<ApiResult<ProjectWorkspace>> => {
+    const response = await apiService.put<ApiResult<ProjectWorkspace>>(
+      `${workspacePath(projectId, workspaceId)}/assignee`,
+      body,
+    );
     return response.data;
   },
 };

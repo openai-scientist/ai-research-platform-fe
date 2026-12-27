@@ -23,11 +23,13 @@ import { CreateWorkspaceDialog } from "./create-workspace-dialog";
 import { useDataWorkspaces } from "./data-studio/use-data-workspaces";
 import { WorkspacesGalleryView } from "./data-studio/workspaces-gallery";
 import { QuestionWorkspacesGallery } from "./question-studio/question-workspaces-gallery";
-import { useCanWrite } from "./use-can-write";
+import { useCanManage, useCanWrite } from "./use-can-write";
 import { workspaceUrl } from "./workspace-links";
+import { WritingGallery } from "./writing-studio/writing-gallery";
 
 function DataGallery({ project }: { project: ProjectItem }) {
   const canWrite = useCanWrite(project);
+  const canManage = useCanManage(project);
   const { summaries, isPending } = useDataWorkspaces(project.id);
   const [creating, setCreating] = useState(false);
   return (
@@ -37,6 +39,7 @@ function DataGallery({ project }: { project: ProjectItem }) {
         summaries={summaries}
         loading={isPending}
         canWrite={canWrite}
+        canManage={canManage}
         onCreate={() => setCreating(true)}
       />
       {canWrite && (
@@ -121,6 +124,7 @@ function QuestionGallery({ project }: { project: ProjectItem }) {
 export function WorkspacesPage({ project }: { project: ProjectItem }) {
   const module = useSearchParams().get("module");
   if (module === "question") return <QuestionGallery project={project} />;
+  if (module === "writing") return <WritingGallery project={project} />;
   if (module && isWorkspaceKind(module) && module !== "data") return <OtherModule project={project} kind={module} />;
   return <DataGallery project={project} />;
 }

@@ -45,6 +45,16 @@ export const fetchArtifacts = {
     });
     return response.data;
   },
+  /** A Writing Workspace's text files with their contents, in one answer: the newest of each, every version of the
+   * names in `every`. Only a writing read through its Workspace has it (404 otherwise). */
+  bundle: async (projectId: string, runId: string, every: string[], signal?: AbortSignal) => {
+    const response = await apiService.get<ApiResult<(RunArtifactItem & { content: string })[]>>(
+      `${runPath(projectId, runId)}/artifacts/bundle`,
+      { every: every.join(",") },
+      { signal },
+    );
+    return response.data;
+  },
   getList: async (projectId: string, runId: string, signal?: AbortSignal): Promise<ArtifactListResponse> => {
     const response = await apiService.get<ArtifactListResponse>(`${runPath(projectId, runId)}/artifacts`, undefined, {
       signal,

@@ -22,6 +22,8 @@ const makeWorkspace = (id: string, kind: string, name = id): ProjectWorkspace =>
   kind,
   name,
   last_seq: 0,
+  assignee_user_id: null,
+  due: null,
 });
 
 describe("workspaceLabel", () => {

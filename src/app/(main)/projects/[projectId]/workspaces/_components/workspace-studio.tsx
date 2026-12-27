@@ -15,6 +15,7 @@ import { WorkspaceShell } from "./data-studio/workspace-shell";
 import { QuestionStudio } from "./question-studio/question-studio";
 import { useCanWrite } from "./use-can-write";
 import { workspacesUrl } from "./workspace-links";
+import { WritingStudio } from "./writing-studio/writing-studio";
 
 /** A workspace route: Data workspaces open in the full-screen shell; the other modules have no studio yet. */
 export function WorkspaceStudio({
@@ -37,6 +38,9 @@ export function WorkspaceStudio({
   }
   if (!workspace || kind === "data") {
     return <WorkspaceShell project={project} userId={userId} canWrite={canWrite} workspaceId={workspaceId} />;
+  }
+  if (kind === "writing") {
+    return <WritingStudio project={project} workspace={workspace} canWrite={canWrite} />;
   }
   if (kind === "question") {
     return <QuestionStudio project={project} userId={userId} canWrite={canWrite} workspace={workspace} />;

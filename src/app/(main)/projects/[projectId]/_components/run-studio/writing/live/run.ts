@@ -417,6 +417,7 @@ async function readFiles() {
     do {
       again = false;
       if (LIVE.pipeline) await readWritingStages(run);
+      await readBundle(run);
       const { data } = await fetchArtifacts.getList(run.projectId, run.runId);
       const items = [...data]
         .filter((a) => !LIVE.pipeline || (a.stage_run_id && LIVE.writingStages.has(a.stage_run_id)))
@@ -452,29 +453,30 @@ async function readWritingStages(run: { projectId: string; runId: string }) {
   const { data } = await fetchRuns.getStages(run.projectId, run.runId);
   for (const stage of data) if (stage.stage_key === WRITING_STAGE) LIVE.writingStages.add(stage.stage_run_id);
 }
+/** The runs whose files came in one bundle already: the bundle is read once, when the run opens. */
+const bundled = new Set<string>();
+/** Opens a run at once: every text file in one answer (a Writing Workspace's writing), so the screen draws where the
+ * writing is instead of reading a hundred files one by one. False when the route has no bundle. */
+async function readBundle(run: { projectId: string; runId: string }) {
+  if (bundled.has(run.runId)) return false;
+  bundled.add(run.runId);
+  try {
+    const { data } = await fetchArtifacts.bundle(run.projectId, run.runId, [...PER_SECTION]);
+    for (const a of data) {
+      if (LIVE.pipeline && !(a.stage_run_id && LIVE.writingStages.has(a.stage_run_id))) continue;
+      read.add(a.id);
+      take(run, a, a.content);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 async function readOne(run: { projectId: string; runId: string }, a: RunArtifactItem) {
   read.add(a.id);
   try {
     const { blob } = await fetchArtifacts.download(run.projectId, run.runId, a.id);
-    const text = await blob.text();
-    if (LIVE.runId !== run.runId) return;
-    const version = a.version ?? 0;
-    if (PER_SECTION.has(a.filename)) {
-      const body = JSON.parse(text) as { section_id: string };
-      const key = `${a.filename}#${body.section_id}`;
-      if ((LIVE.versions[key] ?? -1) > version) return;
-      (LIVE.bySection[a.filename as PerSectionName] as Record<string, unknown>)[body.section_id] = body;
-      LIVE.versions[key] = version;
-      LIVE.deliveredAt[key] = a.created_at;
-      changed();
-      return;
-    }
-    if ((LIVE.versions[a.filename] ?? -1) > version) return;
-    const content = a.filename.endsWith(".json") ? JSON.parse(text) : text;
-    (LIVE.files as Record<string, unknown>)[a.filename] = content;
-    LIVE.versions[a.filename] = version;
-    LIVE.deliveredAt[a.filename] = a.created_at;
-    changed();
+    take(run, a, await blob.text());
   } catch {
     // A download that failed is read again: the last file of a run has no later delivery to bring it in.
     read.delete(a.id);
@@ -488,6 +490,27 @@ async function readOne(run: { projectId: string; runId: string }, a: RunArtifact
         1000 * 2 ** tries,
       );
   }
+}
+/** Puts one file's text on the run: the newest version of each, every version of a per-section file. */
+function take(run: { projectId: string; runId: string }, a: RunArtifactItem, text: string) {
+  if (LIVE.runId !== run.runId) return;
+  const version = a.version ?? 0;
+  if (PER_SECTION.has(a.filename)) {
+    const body = JSON.parse(text) as { section_id: string };
+    const key = `${a.filename}#${body.section_id}`;
+    if ((LIVE.versions[key] ?? -1) > version) return;
+    (LIVE.bySection[a.filename as PerSectionName] as Record<string, unknown>)[body.section_id] = body;
+    LIVE.versions[key] = version;
+    LIVE.deliveredAt[key] = a.created_at;
+    changed();
+    return;
+  }
+  if ((LIVE.versions[a.filename] ?? -1) > version) return;
+  const content = a.filename.endsWith(".json") ? JSON.parse(text) : text;
+  (LIVE.files as Record<string, unknown>)[a.filename] = content;
+  LIVE.versions[a.filename] = version;
+  LIVE.deliveredAt[a.filename] = a.created_at;
+  changed();
 }
 
 /** What each file holds, in the words the screens use for it. */
@@ -773,8 +796,15 @@ function fold(ev: Ev, live: boolean) {
           stageRunId: ev.stage_run_id ?? LIVE.stageRunId,
           consultationId: p.consultation_id as string,
           prompt:
-            CONSULT_PROMPT[p.kind === "stage_outcome" && LIVE.draft ? "draft_outcome" : (p.kind as string)] ??
-            "The PI needs your decision",
+            CONSULT_PROMPT[
+              p.kind !== "stage_outcome"
+                ? (p.kind as string)
+                : LIVE.full
+                  ? "paper_outcome"
+                  : LIVE.draft
+                    ? "draft_outcome"
+                    : "stage_outcome"
+            ] ?? "The PI needs your decision",
           why: "",
           options: [],
           recommended: null,
@@ -938,6 +968,7 @@ const CONSULT_PROMPT: Record<string, string> = {
   charter: "Approve the charter the run writes from",
   stage_outcome: "Accept the paper outline",
   draft_outcome: "Accept the first draft",
+  paper_outcome: "Accept the paper, or send it back",
   close: "Close the run",
   failure: "Decide what happens after the failure",
 };
@@ -1128,7 +1159,9 @@ const showError = (error: unknown) =>
   );
 
 /** Answers the stop the run waits at. The stop closes when the run says it took the answer. */
-export async function answerStop(answer: StageGateAnswer | { action: "endorse"; note?: string }) {
+/** Your own decision on a finished stage, where it is not the one the PI recommends. */
+export type StageDecision = { action: "accept_stage"; note?: string } | { action: "send_back_stage"; note?: string };
+export async function answerStop(answer: StageGateAnswer | StageDecision | { action: "endorse"; note?: string }) {
   const stop = LIVE.stop;
   if (!stop || stop.sending) return false;
   stop.sending = true;
@@ -1139,10 +1172,24 @@ export async function answerStop(answer: StageGateAnswer | { action: "endorse"; 
       await fetchRuns.endorseConsultation(LIVE.projectId, LIVE.runId, stop.consultationId, answer.note);
       // The stop closes on the answer; the decision the run records closes it again on reopening.
       if (LIVE.stop === stop) closeStop();
+    } else if (answer.action === "accept_stage" || answer.action === "send_back_stage") {
+      if (!stop.stageRunId) throw new Error("The stage of this stop is not known yet. Try again in a moment.");
+      const kept = answer.note ? { note: answer.note } : {};
+      if (answer.action === "accept_stage")
+        await fetchRuns.acceptStage(LIVE.projectId, LIVE.runId, stop.stageRunId, { selection: {}, ...kept });
+      else
+        await fetchRuns.sendBackStage(LIVE.projectId, LIVE.runId, stop.stageRunId, {
+          target_stage_key: "writing",
+          ...kept,
+        });
+      if (LIVE.stop === stop) closeStop();
     } else {
       if (!stop.stageRunId) throw new Error("The stage of this stop is not known yet. Try again in a moment.");
       await fetchRuns.answerStageGate(LIVE.projectId, LIVE.runId, stop.stageRunId, stop.id, answer);
     }
+    if (answer.action === "accept_stage") note(stop.prompt, "Accepted.", "you", stop.stage, LIVE.lastSeq, true);
+    if (answer.action === "send_back_stage")
+      note(stop.prompt, "Sent back to Writing.", "you", stop.stage, LIVE.lastSeq, true);
     if (answer.action === "endorse")
       note(stop.prompt, "Took the PI's recommendation.", "you", stop.stage, LIVE.lastSeq, true);
     return true;

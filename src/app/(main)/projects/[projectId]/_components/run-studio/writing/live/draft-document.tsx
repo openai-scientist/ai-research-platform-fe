@@ -782,7 +782,7 @@ export function DocumentScene({ live }: { live: boolean }) {
       </div>
       {mode === "document" ? (
         <div className="grid items-start gap-5 lg:grid-cols-[13.5rem_minmax(0,1fr)]">
-          <aside className="sticky top-0 max-h-[calc(100vh-12rem)] overflow-y-auto pr-1 max-lg:hidden">
+          <aside className="sticky top-0 max-h-[calc(100vh-12rem)] overflow-y-auto overscroll-contain pr-1 max-lg:hidden">
             <Outline onSection={goSection} onParagraph={goParagraph} />
           </aside>
           {/* The page as the printed paper sets it: an A4 sheet, 2.5 cm margins, the serif at 11 pt, justified. */}

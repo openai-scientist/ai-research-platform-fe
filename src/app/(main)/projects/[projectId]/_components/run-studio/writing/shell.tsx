@@ -820,9 +820,22 @@ export function NowCard({ compact }: { compact?: boolean }) {
       <div className="flex flex-col gap-2 rounded-xl bg-card p-3.5 ring-1 ring-foreground/10">
         <span className="text-muted-foreground text-xs">Finished</span>
         <h3 className="font-semibold text-[15px]">
-          {LIVE.draft ? "The first draft is published" : "The paper outline is published"}
+          {LIVE.exported
+            ? "The paper is exported"
+            : LIVE.draft
+              ? "The first draft is published"
+              : "The paper outline is published"}
         </h3>
-        {!compact && (
+        {!compact && LIVE.exported && (
+          <p className="text-muted-foreground text-sm">
+            {LIVE.exported.signed ? "You signed it. " : "It is not signed. "}
+            {LIVE.exported.open_items
+              ? `It stays a draft until its ${LIVE.exported.open_items} open items are closed. `
+              : ""}
+            Open any stage in the track to look back.
+          </p>
+        )}
+        {!compact && !LIVE.exported && (
           <p className="text-muted-foreground text-sm">
             {LIVE.draft
               ? "Every section is written from its paragraph plans, the title and abstract from the finished text. It is not read back yet. Open "

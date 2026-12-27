@@ -95,6 +95,10 @@ export interface Decisions {
   missing_mechanism?: "mcar" | "mar" | "mnar" | null;
   missing_reason?: string | null;
   subgroups?: { column: string; reason: string; direction?: string }[];
+  own_methods?: { id: string; kind: "model" | "step"; label: string; learns: boolean; why: string }[];
+  own_method_confirmations?: Record<string, string>;
+  /** Secondary analyses locked with the plan: each is reported, none decides the hypothesis. */
+  planned_analyses?: { id: string; name: string; what: string; why: string }[];
 }
 
 export type SesoiBasis = "literature" | "practical" | "resource" | "convention";
@@ -378,7 +382,7 @@ export interface Fork {
   name: string;
   change: string;
   why: string;
-  source: "standard" | "limitation" | "rival" | "data_stage";
+  source: "standard" | "limitation" | "rival" | "data_stage" | "researcher";
   kept: boolean;
   reason_off: string | null;
 }

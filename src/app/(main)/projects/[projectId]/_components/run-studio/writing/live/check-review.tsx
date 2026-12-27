@@ -476,7 +476,11 @@ export function RevisionLive({ live }: { live: boolean }) {
   const fixed = log.reduce((n, x) => n + x.issues.filter((i) => i.outcome === "fixed").length, 0);
   const all = log.reduce((n, x) => n + x.issues.length, 0);
   const patched = log.reduce((n, x) => n + x.diff.length, 0);
-  const requested = log.flatMap((x) => x.requested_analyses);
+  // Each round of revision lists what is still open, so a request no round could answer comes back
+  // every round: it is one request, shown once.
+  const requested = [
+    ...new Map(log.flatMap((x) => x.requested_analyses).map((x) => [x.issue_id + x.analysis, x])).values(),
+  ];
   const list = more ? issues : issues.slice(0, 12);
   return (
     <StageAccent accent="indigo">

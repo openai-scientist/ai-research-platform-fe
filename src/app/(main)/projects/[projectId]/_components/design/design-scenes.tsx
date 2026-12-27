@@ -813,6 +813,7 @@ const SOURCE: Record<Fork["source"], string> = {
   limitation: "Data limit",
   rival: "Rival",
   data_stage: "Data stage",
+  researcher: "Secondary",
 };
 
 export function RobustnessScene({

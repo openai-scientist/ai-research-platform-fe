@@ -52,6 +52,14 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
       return [{ queryKey: projectKeys.detail(projectId) }, lists, ...audit];
     case NotificationKind.RunCommented:
       return [research, review, ...(runId ? [{ queryKey: projectKeys.run(projectId, runId) }] : []), ...audit];
+    // the project's detail holds its workspaces and their links: everything under it is read again
+    case NotificationKind.ApprovalRequested:
+    case NotificationKind.ReleaseShared:
+    case NotificationKind.LinkRequested:
+    case NotificationKind.LinkDecided:
+    case NotificationKind.LinkAnswered:
+    case NotificationKind.WorkspaceAssigned:
+      return [{ queryKey: projectKeys.detail(projectId) }, ...audit];
   }
 }
 
