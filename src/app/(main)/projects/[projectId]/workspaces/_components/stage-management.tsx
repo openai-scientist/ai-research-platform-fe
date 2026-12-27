@@ -4,11 +4,8 @@ import { useEffect, useState } from "react";
 
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Layers, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -22,12 +19,7 @@ import {
   useHswRuns,
 } from "@/hooks/use-hsw-workflow";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
-import {
-  defaultStageWorkspace,
-  type ProjectWorkspace,
-  WORKSPACE_KIND_INFO,
-  type WorkspaceKind,
-} from "@/lib/api/services/fetch-workspaces";
+import { defaultStageWorkspace, type ProjectWorkspace, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import { type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 
 import { HandoffDetailDialog, HandoffsView, SettingsView } from "./data-studio/handoffs-settings-views";
@@ -324,7 +316,6 @@ export function StageManagement({
     );
   }
 
-  const stageInfo = WORKSPACE_KIND_INFO[kind];
   const stageRunsList = (history.data?.data ?? []).filter((run) => run.workspace.kind === kind);
   const ownerRuns = stageRunsList.filter((run) => run.workspace_id === owner.id);
   const sortedOwnerRuns = [...ownerRuns].sort((a, b) => b.number - a.number);
@@ -392,34 +383,6 @@ export function StageManagement({
             approveId={approveId}
           />
         </WorkspaceRunScopeProvider>
-      ) : tab === "settings" ? (
-        <Card className="max-w-2xl">
-          <CardHeader>
-            <div className="flex items-center justify-between gap-2">
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Layers className="size-4 text-muted-foreground" aria-hidden />
-                Stage settings
-              </CardTitle>
-              <Badge variant="outline" className="gap-1 text-xs">
-                <ShieldCheck className="size-3" aria-hidden />
-                {canWrite ? "Contributor access" : "Read-only"}
-              </Badge>
-            </div>
-            <CardDescription>{stageInfo.description}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <dl className="grid grid-cols-1 gap-3 border-border/60 border-t pt-4 text-sm sm:grid-cols-2">
-              <div>
-                <dt className="font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider">Workspace</dt>
-                <dd className="mt-0.5 font-medium text-foreground">{owner.name}</dd>
-              </div>
-              <div>
-                <dt className="font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider">Stage</dt>
-                <dd className="mt-0.5 font-medium text-foreground">{stageInfo.label}</dd>
-              </div>
-            </dl>
-          </CardContent>
-        </Card>
       ) : (
         <ManagementEmpty title={`No ${tab} available`} description="This stage does not provide this view yet." />
       )}

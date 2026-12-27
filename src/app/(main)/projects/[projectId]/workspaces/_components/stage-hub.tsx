@@ -67,6 +67,7 @@ import { ReadyToStart } from "../../_components/execution/ready-to-start";
 import { useExecutionStage } from "../../_components/execution/use-execution-stage";
 import type { HandedDesign } from "../../_components/execution/use-handed-designs";
 import { useOpenExecutions } from "../../_components/execution/use-open-executions";
+import { WaitingDesigns } from "../../_components/execution/waiting-designs";
 import { RunStarter } from "../../_components/run-starter";
 import { CompletedProjectNote } from "./completed-project-note";
 import { deriveAllPhaseStatuses, WORKFLOW_PHASES } from "./data-studio/workflow/phase-status";
@@ -1119,17 +1120,12 @@ const EMPTY_RUNS: Record<WorkspaceKind, string> = {
 };
 
 /** What was handed on to Execution and still waits: for the Project Manager, or to be accepted. */
-function handedWaiting(count: number): string {
-  if (count === 1) return "1 design was handed off and waits for an answer. A run can start once it is accepted.";
-  return `${count} designs were handed off and wait for an answer. A run can start once one is accepted.`;
-}
-
-/** Where the next Execution run comes from: the request to answer, or a design to hand on. */
-function ExecutionWayIn({ project, waiting }: { project: ProjectItem; waiting: number }) {
+/** Where the next Execution run comes from: a design to hand off. */
+function ExecutionWayIn({ project }: { project: ProjectItem }) {
   return (
     <Button asChild size="sm" variant="outline">
-      <Link href={waiting > 0 ? projectUrl(project, "/needs-you") : stageUrl(project, "design")}>
-        {waiting > 0 ? "See the request" : "Go to Design"}
+      <Link href={stageUrl(project, "design")}>
+        Go to Design
         <ArrowRight data-icon="inline-end" />
       </Link>
     </Button>
@@ -1315,8 +1311,13 @@ export function StageHub({
     });
   }
 
-  // the empty box would only repeat the card that starts the first run
-  const startsAbove = kind === "execution" && execution.ready.length > 0 && !runs.length && !term && filter === "all";
+  // the empty box would only repeat the cards above it: a design to start, or one that waits for an answer
+  const startsAbove =
+    kind === "execution" &&
+    execution.ready.length + execution.waiting.length > 0 &&
+    !runs.length &&
+    !term &&
+    filter === "all";
   const isRunsHydrating =
     history.isPending ||
     dswProgressQueries.some((q) => q.isPending && q.data === undefined) ||
@@ -1399,10 +1400,11 @@ export function StageHub({
 
   const info = WORKSPACE_KIND_INFO[kind];
   const requestedTab = params.get("tab");
+  // only the stages the assistants work in have handoffs to send and something to set
+  const managed = kind === "data" || kind === "question";
   const initialTab =
-    requestedTab === "settings" ||
     (requestedTab === "versions" && kind === "data") ||
-    (requestedTab === "handoffs" && (kind === "data" || kind === "question"))
+    ((requestedTab === "handoffs" || requestedTab === "settings") && managed)
       ? requestedTab
       : "runs";
   const initialOwnerId = owners.find((item) => item.id === params.get("owner"))?.id;
@@ -1485,7 +1487,7 @@ export function StageHub({
               </TabsTrigger>
             )}
 
-            {(kind === "data" || kind === "question") && (
+            {managed && (
               <TabsTrigger
                 value="handoffs"
                 className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0 max-sm:px-2 max-sm:[&_svg]:hidden"
@@ -1502,13 +1504,15 @@ export function StageHub({
               </TabsTrigger>
             )}
 
-            <TabsTrigger
-              value="settings"
-              className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0 max-sm:px-2 max-sm:[&_svg]:hidden"
-            >
-              <Settings className="size-3.5" aria-hidden />
-              <span>Settings</span>
-            </TabsTrigger>
+            {managed && (
+              <TabsTrigger
+                value="settings"
+                className="flex-none gap-1.5 rounded-none px-2.5 text-[13px] after:bottom-[-9px] focus-visible:ring-0 max-sm:px-2 max-sm:[&_svg]:hidden"
+              >
+                <Settings className="size-3.5" aria-hidden />
+                <span>Settings</span>
+              </TabsTrigger>
+            )}
           </TabsList>
 
           {activeTab === "runs" && (isRunsHydrating || runs.length > 0) && (
@@ -1590,26 +1594,28 @@ export function StageHub({
 
         <TabsContent value="runs" className="flex flex-col gap-4">
           {kind === "execution" && workspace && !history.isPending && !history.isError && (
-            <ReadyToStart
-              projectId={project.id}
-              workspaceId={workspace.id}
-              links={execution.ready}
-              canStart={canStart}
-            />
+            <>
+              <ReadyToStart
+                projectId={project.id}
+                workspaceId={workspace.id}
+                links={execution.ready}
+                canStart={canStart}
+              />
+              <WaitingDesigns projectId={project.id} links={execution.waiting} canWrite={canWrite} />
+            </>
           )}
           {kind === "execution" &&
             !completed &&
             workspace &&
             !execution.isPending &&
             !execution.ready.length &&
+            !execution.waiting.length &&
             runs.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-border/80 border-dashed px-4 py-3">
                 <p className="min-w-0 text-muted-foreground text-sm">
-                  {execution.waiting > 0
-                    ? handedWaiting(execution.waiting)
-                    : "Every accepted handoff already has its run. To start another, hand off a locked design."}
+                  Every accepted handoff already has its run. To start another, hand off a locked design.
                 </p>
-                <ExecutionWayIn project={project} waiting={execution.waiting} />
+                <ExecutionWayIn project={project} />
               </div>
             )}
           {isRunsHydrating ? (
@@ -1676,16 +1682,10 @@ export function StageHub({
                   {term || filter !== "all" ? "No matching runs" : `No ${info.label.toLowerCase()} runs yet`}
                 </EmptyTitle>
                 <EmptyDescription>
-                  {term || filter !== "all"
-                    ? "Try adjusting your search query or status filter."
-                    : kind === "execution" && execution.waiting > 0
-                      ? handedWaiting(execution.waiting)
-                      : EMPTY_RUNS[kind]}
+                  {term || filter !== "all" ? "Try adjusting your search query or status filter." : EMPTY_RUNS[kind]}
                 </EmptyDescription>
               </EmptyHeader>
-              {!term && filter === "all" && kind === "execution" && (
-                <ExecutionWayIn project={project} waiting={execution.waiting} />
-              )}
+              {!term && filter === "all" && kind === "execution" && <ExecutionWayIn project={project} />}
               {!term && filter === "all" && canStart && workspace && kind !== "execution" && (
                 <Button size="sm" onClick={() => setCreating(true)}>
                   <Plus data-icon="inline-start" />
@@ -1792,7 +1792,7 @@ export function StageHub({
           </TabsContent>
         )}
 
-        {(kind === "data" || kind === "question") && (
+        {managed && (
           <TabsContent value="handoffs">
             <StageManagement
               key={initialOwnerId}
@@ -1807,17 +1807,19 @@ export function StageHub({
           </TabsContent>
         )}
 
-        <TabsContent value="settings">
-          <StageManagement
-            key={initialOwnerId}
-            project={project}
-            kind={kind}
-            workspaces={owners}
-            tab="settings"
-            canWrite={canWrite}
-            initialOwnerId={initialOwnerId}
-          />
-        </TabsContent>
+        {managed && (
+          <TabsContent value="settings">
+            <StageManagement
+              key={initialOwnerId}
+              project={project}
+              kind={kind}
+              workspaces={owners}
+              tab="settings"
+              canWrite={canWrite}
+              initialOwnerId={initialOwnerId}
+            />
+          </TabsContent>
+        )}
       </Tabs>
 
       {workspace && creating && canStart && (

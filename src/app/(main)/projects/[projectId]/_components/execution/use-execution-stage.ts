@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { type ExecutionRun, fetchExecution } from "@/lib/api/services/fetch-execution";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 
+import { isOpenLink } from "../../workspaces/_components/data-studio/handoff-link";
 import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
 import { readyLinks } from "./execution-model";
 import { useHandedDesigns } from "./use-handed-designs";
@@ -47,10 +48,8 @@ export function useExecutionStage({
 
   return {
     ready: enabled && links.data ? readyLinks(all, runs as ExecutionRun[], workspaceId) : [],
-    /** Handed on to this stage and not answered yet. */
-    waiting: all.filter(
-      (l) => (l.status === "submitted" || l.status === "approved") && l.target?.workspace_id === workspaceId,
-    ).length,
+    /** Handed off to this stage and not accepted yet. */
+    waiting: all.filter((l) => isOpenLink(l) && l.target?.workspace_id === workspaceId),
     isPending: enabled && links.isPending,
     of: (run: StageRun) => {
       const i = shown.findIndex((r) => r.id === run.id);

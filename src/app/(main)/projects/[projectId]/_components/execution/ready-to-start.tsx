@@ -19,7 +19,7 @@ import { familyTitle, handedMembers, keptAsideRows, shortText, wholeTitle } from
 import { type HandedDesign, useHandedDesigns } from "./use-handed-designs";
 
 /** The title of the family's main design, whole: from the design itself once it is read. */
-function titleOf(link: WorkspaceLinkRecord, handed: HandedDesign) {
+export function handedTitle(link: WorkspaceLinkRecord, handed: HandedDesign) {
   const members = handedMembers(link);
   const main = members.find((m) => m.primary !== false) ?? members[0];
   return handed.designs.find((d) => d.lockHash === main?.lock_hash)?.title ?? wholeTitle(familyTitle(members));
@@ -87,11 +87,16 @@ export function ReadyToStart({
             className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card p-4"
           >
             <div className="min-w-0 flex-1 basis-64">
-              <h3 className="font-medium text-sm">{titleOf(link, design)}</h3>
+              <h3 className="font-medium text-sm">{handedTitle(link, design)}</h3>
               <p className="mt-0.5 text-muted-foreground text-xs">{facts.join(" · ")}</p>
             </div>
             {canStart && (
-              <Button size="sm" disabled={starting !== null} onClick={() => void start(link, titleOf(link, design))}>
+              <Button
+                size="sm"
+                className="max-sm:ml-auto"
+                disabled={starting !== null}
+                onClick={() => void start(link, handedTitle(link, design))}
+              >
                 {starting === link.id ? <Spinner data-icon="inline-start" /> : <Play data-icon="inline-start" />}
                 Start run
               </Button>
