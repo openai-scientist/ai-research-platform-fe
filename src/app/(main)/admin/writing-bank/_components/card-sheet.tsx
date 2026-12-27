@@ -321,7 +321,7 @@ export function CardSheet({
 
   return (
     <Sheet open={Boolean(card)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full gap-0 data-[side=right]:sm:max-w-4xl">
+      <SheetContent className="data-[side=right]:w-full gap-0 data-[side=right]:sm:max-w-4xl">
         <SheetHeader className="gap-3 border-b pr-12">
           <div className="flex flex-wrap items-center gap-2">
             {kind && <CardKindBadge kind={kind} />}

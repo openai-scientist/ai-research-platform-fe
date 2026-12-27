@@ -7,6 +7,7 @@ import { getServerApiBaseUrl } from "@/lib/api/server-config";
 import {
   AUTH_COOKIE_NAME,
   type AuthUser,
+  LOGIN_PATH,
   ONBOARDING_PATH,
   REQUEST_PATH_HEADER,
   SESSION_INVALID_CODES,
@@ -15,6 +16,10 @@ import {
 import type { CurrentUser } from "@/lib/auth/types";
 import { ApiError, type ApiResponse } from "@/types/api";
 
+/**
+ * Null only when nobody is signed in. A server that does not answer throws instead, so a restart shows the error
+ * page and does not send a signed-in person to the sign-in form.
+ */
 export const getCurrentSession = cache(async (): Promise<CurrentUser | null> => {
   const session = (await cookies()).get(AUTH_COOKIE_NAME)?.value;
   if (!session) return null;
@@ -35,10 +40,15 @@ export const getCurrentSession = cache(async (): Promise<CurrentUser | null> => 
     return body.data;
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    console.warn("Unable to reach auth service or validate session:", error);
-    return null;
+    throw new Error("The session could not be checked: the server did not answer.", { cause: error });
   }
 });
+
+/** The sign-in form, which brings the person back to the page they opened. */
+export async function loginAddress(): Promise<string> {
+  const next = (await headers()).get(REQUEST_PATH_HEADER);
+  return next ? `${LOGIN_PATH}?${new URLSearchParams({ next })}` : LOGIN_PATH;
+}
 
 export async function getAuthenticatedUser(projectId?: string): Promise<AuthUser | null> {
   const current = await getCurrentSession();

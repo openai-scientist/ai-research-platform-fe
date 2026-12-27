@@ -25,7 +25,7 @@ export function GoogleSignInFeedback() {
 
     // Consume first so Strict Mode, reloads and browser history cannot replay the toast.
     url.searchParams.delete("error");
-    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
     toast.error(getErrorMessage(error));
   }, []);
 

@@ -4,10 +4,15 @@ import { agentMarkdown, isKnownRoute, KNOWN_ROUTE_SEGMENTS, notFoundMarkdown, pr
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-// The first URL segments src/app can serve: route groups are transparent; private folders and slots are not routes.
+const holdsFiles = (dir: string) =>
+  readdirSync(dir, { recursive: true, withFileTypes: true }).some((entry) => entry.isFile());
+
+// The first URL segments src/app can serve: route groups are transparent; private folders, slots and folders left empty are not routes.
+// `dsw-fixture` is a development page: its layout answers 404 in production.
 function routeSegments(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith("_") && !entry.name.startsWith("@"))
+    .filter((entry) => entry.name !== "dsw-fixture" && holdsFiles(`${dir}/${entry.name}`))
     .flatMap((entry) => (entry.name.startsWith("(") ? routeSegments(`${dir}/${entry.name}`) : [entry.name]));
 }
 

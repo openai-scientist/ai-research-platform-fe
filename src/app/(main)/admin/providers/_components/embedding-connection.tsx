@@ -269,7 +269,7 @@ function KeyField({
         {provider.key_configured && provider.key_updated_at && (
           <span className="font-normal text-muted-foreground">
             {" "}
-            · saved {new Date(provider.key_updated_at).toLocaleDateString()}
+            · saved {new Date(provider.key_updated_at).toLocaleDateString("en-US", { dateStyle: "medium" })}
           </span>
         )}
       </label>

@@ -99,6 +99,8 @@ export interface ProjectFileItem {
   id: string;
   project_id: string;
   filename: string;
+  /** The name it was uploaded under, once the AI gave it a name from its content. */
+  uploaded_filename?: string | null;
   kind: ProjectFileKind;
   content_type: string;
   size_bytes: number;

@@ -699,6 +699,8 @@ export interface HandoffDraft {
     look: string | null;
     prediction: string | null;
     refuted_if: string | null;
+    /** True for an explanation the main hypothesis is tested against. */
+    rival?: boolean;
     /** The columns the hypothesis predicts with, and those of them it takes as already known. */
     predictors?: string[];
     baseline?: string[];

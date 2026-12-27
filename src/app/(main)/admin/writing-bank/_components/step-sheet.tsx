@@ -357,7 +357,7 @@ export function StepSheet({
 }) {
   return (
     <Sheet open={Boolean(section && step)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full gap-0 data-[side=right]:sm:max-w-xl">
+      <SheetContent className="data-[side=right]:w-full gap-0 data-[side=right]:sm:max-w-xl">
         {section && step && (
           <StepDetail
             section={section}

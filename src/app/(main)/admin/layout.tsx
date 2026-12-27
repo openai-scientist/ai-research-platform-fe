@@ -10,7 +10,7 @@ import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { APP_CONFIG } from "@/config/app-config";
 import { getRoleHomePath } from "@/lib/auth/auth-config";
-import { getAuthenticatedUser } from "@/server/auth";
+import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 import { getPreference } from "@/server/server-actions";
 import { PlatformRole } from "@/types/enums";
 
@@ -30,7 +30,7 @@ export default async function Layout({ children }: Readonly<{ children: ReactNod
   ]);
 
   if (!authenticatedUser) {
-    redirect("/auth/login");
+    redirect(await loginAddress());
   }
 
   if (authenticatedUser.platform_role !== PlatformRole.PlatformAdmin) {

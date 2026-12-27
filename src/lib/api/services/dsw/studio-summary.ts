@@ -289,9 +289,15 @@ export function isActionableDiagnoseFinding(finding: StudioSummaryDiagnoseFindin
   return !NON_PROBLEM_KINDS.has(finding.kind ?? "") && finding.source !== "rejected";
 }
 
-export function formatReadinessLevelLabel(level: string | null | undefined, assessed: boolean): string {
+/** `keptWasRead`: a test already read the rows kept aside, so they can confirm nothing new. */
+export function formatReadinessLevelLabel(
+  level: string | null | undefined,
+  assessed: boolean,
+  keptWasRead = false,
+): string {
   if (!assessed || !level) return "Not assessed";
   const normalized = level.toLowerCase();
+  if (keptWasRead && normalized !== "preparing") return "Ready for exploration";
   if (normalized === "confirmation" || normalized === "confirmatory") return "Ready for confirmation";
   if (normalized === "analysis") return "Ready for analysis";
   if (normalized === "exploration" || normalized === "exploratory") return "Exploration only";

@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleUser, EllipsisVertical, LogOut, MessageSquareDot } from "lucide-react";
+import { CircleUser, EllipsisVertical, LogOut } from "lucide-react";
 
 import { AccountSecurityDialog } from "@/components/auth/account-security-dialog";
 import { useAccountMenu } from "@/components/auth/use-account-menu";
@@ -93,10 +93,6 @@ export function NavUser({
                 <DropdownMenuItem onSelect={() => setSecurityOpen(true)}>
                   <CircleUser />
                   Account
-                </DropdownMenuItem>
-                <DropdownMenuItem>
-                  <MessageSquareDot />
-                  Notifications
                 </DropdownMenuItem>
               </DropdownMenuGroup>
               <DropdownMenuSeparator />

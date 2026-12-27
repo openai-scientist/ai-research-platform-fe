@@ -39,7 +39,7 @@ export function NotificationRow({ notification, pending, disabled, onRead, onOpe
           <Icon aria-hidden="true" className="size-4" />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className={cn("line-clamp-2 break-words text-sm/5", unread && "font-medium")} title={text}>
+          <span className={cn("line-clamp-4 break-words text-sm/5", unread && "font-medium")} title={text}>
             {text}
           </span>
           <time dateTime={notification.created_at} title={new Date(notification.created_at).toLocaleString("en-US")}>

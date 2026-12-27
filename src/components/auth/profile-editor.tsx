@@ -88,7 +88,7 @@ export function ProfileEditor({
         Click your picture to upload a PNG, JPEG, or WebP image up to 4 MiB. Pictures are cropped to a square and saved
         immediately.
       </FieldDescription>
-      <Button type="submit" disabled={busy || !form.formState.isDirty}>
+      <Button type="submit" className="self-end" disabled={busy || !form.formState.isDirty}>
         {mutations.update.isPending ? "Saving..." : "Save profile"}
       </Button>
     </form>

@@ -91,7 +91,7 @@ function CellSheet({
   const here = cell?.max && cap ? weaker(cell.max, cap.max) : (cell?.max ?? null);
   return (
     <Sheet open={Boolean(cell)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full gap-0 data-[side=right]:sm:max-w-xl">
+      <SheetContent className="data-[side=right]:w-full gap-0 data-[side=right]:sm:max-w-xl">
         {cell && (
           <>
             <SheetHeader className="gap-2 border-b pr-12">

@@ -5,8 +5,32 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { PUBLIC_AUTH_PATHS } from "@/lib/auth/auth-config";
 import { ApiError } from "@/types/api";
 
-import { ApiService } from "./core";
+import { ApiService, validationMessage } from "./core";
 import { failure, respond, success } from "./test-utils";
+
+describe("validationMessage", () => {
+  it.each([
+    [
+      "body.postgres.config.host",
+      "Value error, host must be a DNS name or an IP address",
+      "Host must be a DNS name or an IP address.",
+    ],
+    [
+      "body.display_name",
+      "String should have at least 2 characters",
+      "Display name should have at least 2 characters.",
+    ],
+    ["body.tags.0", "Field required", "Tags is required."],
+    ["query.limit", "Extra inputs are not permitted", "Limit: Extra inputs are not permitted."],
+  ])("names the field of %s", (field, message, expected) => {
+    expect(validationMessage([{ field, message }])).toBe(expected);
+  });
+
+  it("leaves details that do not come from the request form alone", () => {
+    expect(validationMessage([{ field: "holdout", message: "sealed" }])).toBeNull();
+    expect(validationMessage([])).toBeNull();
+  });
+});
 
 describe("session API client", () => {
   const adapter = vi.fn<(config: InternalAxiosRequestConfig) => Promise<ReturnType<typeof respond>>>();

@@ -71,6 +71,19 @@ export function createNoResponseApiError(options: {
   return new ApiError(0, "NETWORK_ERROR", "Unable to connect to the server. Please try again.");
 }
 
+/** Names the first field a form got wrong. The API's own summary, "Request validation failed", says nothing of it. */
+export function validationMessage(details: ApiFailure["error"]["details"]): string | null {
+  const detail = details.find(({ field }) => /^(body|query|path)\b/.test(field));
+  if (!detail) return null;
+  // The last part that is a name: a list item is addressed by its number.
+  const words = (detail.field.split(".").findLast((part) => !/^\d+$/.test(part)) ?? "").replaceAll("_", " ");
+  const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1).replace(/\.$/, "")}.`;
+  if (detail.message === "Field required") return sentence(`${words} is required`);
+  const message = detail.message.replace(/^Value error, /, "").replace(/^(String|Input|Value|List) should /, "should ");
+  if (message.toLowerCase().startsWith(words.toLowerCase())) return sentence(message);
+  return sentence(message.startsWith("should ") ? `${words} ${message}` : `${words}: ${message}`);
+}
+
 function extractResponseErrorFields(
   status: number,
   rawBody: unknown,
@@ -93,7 +106,11 @@ function extractResponseErrorFields(
 
   return {
     code: body?.error?.code ?? fallbackCode,
-    message: bodyMessage ?? detailText ?? fallbackMessage,
+    message:
+      (body?.error?.code === "VALIDATION_ERROR" ? validationMessage(body.error.details ?? []) : null) ??
+      bodyMessage ??
+      detailText ??
+      fallbackMessage,
     details: body?.error?.details ?? [],
     requestId: body?.meta?.request_id ?? null,
     reason: body?.error?.reason ?? null,

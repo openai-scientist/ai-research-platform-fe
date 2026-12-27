@@ -23,7 +23,7 @@ describe("waitingProjects", () => {
     ]);
     expect(found).toEqual([
       { id: "a", slug: "slug-a", name: "Project a", note: "2 things wait for you", count: 2 },
-      { id: "b", slug: "slug-b", name: "Project b", note: "Hours help", count: 1 },
+      { id: "b", slug: "slug-b", name: "Project b", note: "Design to review: Hours help", count: 1 },
     ]);
   });
 });

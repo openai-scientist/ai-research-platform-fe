@@ -24,6 +24,9 @@ export interface WaitingProject {
   count: number;
 }
 
+/** A design is titled by its research question alone, so its stage is said first. */
+const noteOf = ({ kind, title }: PlatformInboxItem) => (kind === "design" ? `Design to review: ${title}` : title);
+
 /** What waits, by project, the project with the newest item first. Invitations have their own row. */
 export function waitingProjects(items: readonly PlatformInboxItem[]): WaitingProject[] {
   const found = new Map<string, PlatformInboxItem[]>();
@@ -35,7 +38,7 @@ export function waitingProjects(items: readonly PlatformInboxItem[]): WaitingPro
     id,
     slug: waiting[0].data.project_slug ?? null,
     name: waiting[0].project_name ?? "Project",
-    note: waiting.length === 1 ? waiting[0].title : `${waiting.length} things wait for you`,
+    note: waiting.length === 1 ? noteOf(waiting[0]) : `${waiting.length} things wait for you`,
     count: waiting.length,
   }));
 }

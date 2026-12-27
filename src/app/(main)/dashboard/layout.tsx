@@ -8,7 +8,7 @@ import { cn } from "cn";
 import { AppSidebar } from "@/app/(main)/dashboard/_components/sidebar/app-sidebar";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
-import { getAuthenticatedUser } from "@/server/auth";
+import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 import { getPreference } from "@/server/server-actions";
 
 import { NotificationBell } from "../_components/notifications/notification-bell";
@@ -27,7 +27,7 @@ export default async function Layout({ children }: Readonly<{ children: ReactNod
   ]);
 
   if (!authenticatedUser) {
-    redirect("/auth/login");
+    redirect(await loginAddress());
   }
 
   return (

@@ -132,6 +132,8 @@ interface DatasetVersionFields {
   row_count: number;
   storage?: "platform" | "local";
   column_names: string[];
+  /** What the file holds that a plain table would not: renamed columns, short rows, an unusual encoding. */
+  exceptions?: Record<string, unknown>;
   /** A file's size, or a package's resource files summed (`size_bytes` of a package is its descriptor's). */
   data_bytes?: number;
   /** A file's columns, or a package's combined table when it combines. */

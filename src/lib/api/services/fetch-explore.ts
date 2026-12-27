@@ -272,6 +272,7 @@ export interface ExploreReportMarkdownBlock {
 export const exploreReportChartBlockSchema = z.object({
   type: z.literal("chart"),
   verification: exploreVerificationSchema.nullable().optional(),
+  evidence: z.record(z.string(), z.unknown()).nullable().optional(),
   chart_id: z.string(),
   title: z.string().optional().default(""),
   chart: z.record(z.string(), z.unknown()).nullable().optional().default(null),
@@ -287,6 +288,7 @@ export const exploreReportChartBlockSchema = z.object({
 export interface ExploreReportChartBlock {
   type: "chart";
   verification?: ExploreVerification | null;
+  evidence?: Record<string, unknown> | null;
   chart_id: string;
   title: string;
   chart: ExploreChartSpec | null;

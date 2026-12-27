@@ -32,7 +32,7 @@ function refused(error: unknown) {
 function takeToken(): string | null {
   const token = new URLSearchParams(window.location.hash.slice(1)).get("token");
   if (window.location.hash) {
-    window.history.replaceState(window.history.state, "", `${window.location.pathname}${window.location.search}`);
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}`);
   }
   return token;
 }

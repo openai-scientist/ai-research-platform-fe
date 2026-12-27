@@ -41,7 +41,7 @@ export function AuditDetailsSheet({
 }) {
   return (
     <Sheet open={event !== null} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full gap-0 sm:max-w-lg">
+      <SheetContent className="data-[side=right]:w-full gap-0 data-[side=right]:sm:max-w-lg">
         {event && <AuditDetailsBody event={event} />}
         <SheetFooter className="flex-row items-center justify-between border-t">
           <Button type="button" variant="outline" size="sm" disabled={!onPrevious} onClick={onPrevious}>

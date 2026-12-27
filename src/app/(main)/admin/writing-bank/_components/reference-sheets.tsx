@@ -280,7 +280,7 @@ export function ReferenceSheet({
 }) {
   return (
     <Sheet open={Boolean(open)} onOpenChange={(value) => !value && onClose()}>
-      <SheetContent className="w-full gap-0 data-[side=right]:sm:max-w-2xl">
+      <SheetContent className="data-[side=right]:w-full gap-0 data-[side=right]:sm:max-w-2xl">
         {open?.kind === "threat" && <ThreatBody id={open.id} reference={reference} places={places} />}
         {open?.kind === "standard" && (
           <StandardBody id={open.id} askedBy={open.askedBy} reference={reference} places={places} />

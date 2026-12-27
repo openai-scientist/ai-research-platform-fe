@@ -135,7 +135,7 @@ export function NotificationBell() {
                 aria-hidden={tab !== value}
                 className={cn("col-start-1 row-start-1 mt-0 min-w-0", tab !== value && "pointer-events-none invisible")}
               >
-                <ScrollArea className="[&_[data-slot=scroll-area-viewport]]:max-h-[min(24rem,calc(100dvh-14rem))]">
+                <ScrollArea className="[&_[data-slot=scroll-area-viewport]]:max-h-[min(32rem,calc(100dvh-14rem))]">
                   {renderList(value)}
                 </ScrollArea>
               </TabsContent>
