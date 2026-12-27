@@ -40,6 +40,7 @@ import type {
 } from "@/lib/api/services/fetch-design";
 
 import { SplitBoard } from "./design-boards";
+import { openedBefore } from "./design-brief";
 import {
   AvailabilityFigure,
   EstimandFigure,
@@ -487,7 +488,7 @@ export function RowsScene({ design, protocol }: { design: Design; protocol: Prot
         n="3a"
         title="The flow of rows, from the data version to the analysis."
         caption={`Answered on ${PART[s.part]}. ${
-          design.data.sealed_spent
+          openedBefore(design)
             ? "The rows kept aside were opened before, so they give no new confirmation."
             : "The rows kept aside are not read before the plan is locked."
         }`}

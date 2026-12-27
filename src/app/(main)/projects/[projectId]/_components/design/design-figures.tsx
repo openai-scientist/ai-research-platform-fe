@@ -254,7 +254,11 @@ export function RowFlowFigure({ design, protocol }: { design: Design; protocol: 
               tone={fromSealed ? "exposure" : "muted"}
               title="Rows kept aside"
               value={fmt(sealed)}
-              body={sealedLine(design.data.sealed_spent)}
+              body={
+                design.data.sealed_opened_here
+                  ? "opened once, by this plan's own run"
+                  : sealedLine(design.data.sealed_spent)
+              }
               index={3}
               className={cn(fromSealed && "ring-2")}
             />

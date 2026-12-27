@@ -46,6 +46,12 @@ describe("designBrief", () => {
     expect(got.facts.join(" ")).not.toMatch(/nobody has looked/);
   });
 
+  it("keeps the promise once the plan's own run has opened the rows", () => {
+    const got = designBrief(design({}, { sealed_spent: true, sealed_opened_here: true }));
+    expect(got.weak.join(" ")).not.toContain("earlier run");
+    expect(got.facts.join(" ")).toContain("Tested once on 96 rows");
+  });
+
   it("tells the assistant's own words from the researcher's", () => {
     const drafts = { promise: { resolution: "limit" as const, text: "I accept that this is\n exploratory.", seq: 1 } };
     const of = (reason: string | null) => draftedReason({ drafts }, { id: "promise", reason });

@@ -404,11 +404,16 @@ export function DraftHead({
         { label: "Parts built", value: parts },
         { label: "Columns used, besides the outcome", value: used },
         { label: "Rows the test reads", value: rows.toLocaleString("en-US") },
-        {
-          label: others ? "Wait for a decision" : "Wait for you",
-          value: waiting,
-          tone: waiting ? "text-amber-700 dark:text-amber-300" : undefined,
-        },
+        // no zero here: a decision that belongs to no part can still be open
+        ...(waiting
+          ? [
+              {
+                label: others ? "Wait for a decision" : "Wait for you",
+                value: waiting,
+                tone: "text-amber-700 dark:text-amber-300",
+              },
+            ]
+          : []),
       ]}
     />
   );
@@ -466,7 +471,7 @@ export function CheckHead({ protocol, running }: { protocol: Protocol; running: 
       counts={[
         { label: "Dry run", value: status, tone },
         { label: "Configurations that ran", value: dry ? `${ok}/${dry.configs.length}` : "–" },
-        { label: "Time", value: dry ? minutes(seconds) : "–" },
+        { label: "Time to fit the models", value: dry ? minutes(seconds) : "–" },
         {
           label: "Power at the margin",
           value: powerText(power, Boolean(dry)),

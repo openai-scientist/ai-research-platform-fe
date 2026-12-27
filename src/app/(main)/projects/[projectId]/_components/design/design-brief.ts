@@ -15,12 +15,17 @@ function namesSize(text: string, size: number): boolean {
   return namesNumber(text, size) || (Boolean(word) && new RegExp(`\\b(?:than|least) ${word}\\b`, "i").test(text));
 }
 
+/** The rows kept aside were looked at before this plan could test on them; its own run opening them is the plan. */
+export function openedBefore(design: Design): boolean {
+  return design.data.sealed_spent === true && !design.data.sealed_opened_here;
+}
+
 /** What is weak in one plan, worst first. */
 export function designWeakness(design: Design): string[] {
   const protocol = design.protocol;
   if (!protocol) return [];
   const weak: string[] = [];
-  if (design.data.sealed_spent)
+  if (openedBefore(design))
     weak.push("The rows kept aside were already opened by an earlier run, so the result can only be a lead.");
   else if (protocol.level !== "confirmation") weak.push("The result can only be a lead, not a confirmed result.");
   weak.push(...weakness({ diagnosis: protocol.diagnosis, sample_size: protocol.sample_size }));
@@ -101,7 +106,7 @@ export function designBrief(design: Design): DecisionBrief & {
   const facts: string[] = [];
   if (protocol?.dry_run?.status === "passed") facts.push("The whole plan ran once on a practice copy of the data.");
   const sealed = design.data.sealed_rows;
-  if (protocol?.level === "confirmation" && sealed && !design.data.sealed_spent)
+  if (protocol?.level === "confirmation" && sealed && !openedBefore(design))
     facts.push(`Tested once on ${count(sealed)} rows nobody has looked at.`);
   return {
     approves: design.question.text || design.title,

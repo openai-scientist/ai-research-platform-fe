@@ -228,6 +228,14 @@ function shown(value: unknown): string {
   return words(String(value));
 }
 
+/** The value filled in is the one proposed for the field, whatever the order of a list. */
+function proposes(design: Design, field: string, value: unknown): boolean {
+  if (value == null) return false;
+  const key = (v: unknown) => (Array.isArray(v) ? v.map(String).sort().join("|") : String(v));
+  const s = design.suggestions.find((x) => x.field === field);
+  return s !== undefined && key(s.value) === key(value);
+}
+
 /** The assistant's proposal for a field: it waits for the researcher's "Use" (BR-ED-15). */
 function Suggestion({
   design,
@@ -416,7 +424,13 @@ export function DecisionsStep({
           </div>
         </div>
       ))}
-      <Suggestion design={design} field="arms" editable={editable} onUse={use} />
+      <Suggestion
+        design={design}
+        field="arms"
+        editable={editable}
+        used={proposes(design, "arms", d.arms)}
+        onUse={use}
+      />
     </FieldSet>
   );
   const components = Object.entries(standard?.ablation?.components ?? {});
@@ -491,7 +505,13 @@ export function DecisionsStep({
           </NativeSelectOption>
         ))}
       </NativeSelect>
-      <Suggestion design={design} field="primary_metric" editable={editable} onUse={use} />
+      <Suggestion
+        design={design}
+        field="primary_metric"
+        editable={editable}
+        used={proposes(design, "primary_metric", d.primary_metric)}
+        onUse={use}
+      />
       {metrics.locked.length > 0 && (
         <details className="text-muted-foreground text-sm">
           <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
@@ -542,7 +562,7 @@ export function DecisionsStep({
         design={design}
         field="sesoi"
         editable={editable && !d.sesoi_unknown}
-        used={d.sesoi != null && design.suggestions.some((s) => s.field === "sesoi" && s.value === d.sesoi)}
+        used={proposes(design, "sesoi", d.sesoi)}
         onUse={use}
       />
     </Field>

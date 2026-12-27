@@ -596,6 +596,8 @@ export interface Design {
     sealed_rows: number | null;
     /** The sealed rows were opened before, for this or an earlier design; null when that is not known. */
     sealed_spent?: boolean | null;
+    /** They were opened by the Execution run of this very design: unseen when its test read them. */
+    sealed_opened_here?: boolean;
     constraints: { kind: string; columns: string[] }[];
     columns: ColumnFact[];
   };

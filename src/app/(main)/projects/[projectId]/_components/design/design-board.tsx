@@ -9,6 +9,7 @@ import { motion, useReducedMotion } from "motion/react";
 import type { Design, Protocol } from "@/lib/api/services/fetch-design";
 
 import { AnimatedNumber } from "../run-studio/animated-number";
+import { openedBefore } from "./design-brief";
 import {
   gapStep,
   hypothesisBadge,
@@ -135,13 +136,15 @@ export function RowsCard({ design, protocol }: { design: Design; protocol: Proto
   const sealed = design.data.sealed_rows ?? 0;
   const explore = s.rows_total - sealed;
   const onSealed = s.part === "sealed_part";
-  const opened = design.data.sealed_spent === true;
+  const opened = openedBefore(design);
+  const read = design.data.sealed_opened_here === true;
+  const unseen = read ? "Kept aside, opened by its own run" : "Sealed";
   const parts = [
     { label: "Exploration", value: explore, tone: onSealed ? "bg-sky-500/30" : "bg-sky-500", on: !onSealed },
     ...(sealed > 0
       ? [
           {
-            label: opened ? "Kept aside, opened before" : "Sealed",
+            label: opened ? "Kept aside, opened before" : unseen,
             value: sealed,
             tone: onSealed ? "bg-emerald-600" : "bg-foreground/25",
             on: onSealed,
@@ -155,7 +158,7 @@ export function RowsCard({ design, protocol }: { design: Design; protocol: Proto
         <h3 className="font-semibold text-sm">Which rows the test reads</h3>
         <span className="text-muted-foreground text-xs">
           {onSealed
-            ? "Read once, after the lock. No result on them has been opened."
+            ? `Read once, after the lock. ${read ? "Execution opened them for this plan." : "No result on them has been opened."}`
             : `The exploration rows: the result stays a hint until ${opened ? "new " : ""}rows nobody looked at confirm it.`}
         </span>
       </div>

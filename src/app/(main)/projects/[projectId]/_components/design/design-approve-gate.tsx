@@ -3,6 +3,7 @@
 import { ArrowRight, Lock, Undo2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { DecisionSummary } from "../../workspaces/_components/decision-summary";
@@ -12,7 +13,7 @@ import { statementSource } from "./design-sign";
 
 export const APPROVE_TITLE_ID = "design-approve-title";
 
-/** The body of the sheet on which a Project Manager locks a plan or returns it. */
+/** The body of the gate on which a Project Manager locks a plan or returns it. */
 export function DesignApproveBody({
   design,
   records,
@@ -125,7 +126,7 @@ export function DesignApproveBody({
           Return with a reason
         </Button>
         <Button disabled={approving} onClick={onApprove}>
-          <Lock data-icon="inline-start" />
+          {approving ? <Spinner data-icon="inline-start" /> : <Lock data-icon="inline-start" />}
           Approve and lock
         </Button>
       </div>
