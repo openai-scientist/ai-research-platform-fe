@@ -1127,7 +1127,7 @@ function HswHandoffDetailDialogBody({
 
   const brief = hypothesisBrief({
     hypotheses,
-    objections: critiqueObjections.map((o) => ({ outcome: o.answer?.outcome })),
+    objections: critiqueObjections.map((o) => ({ outcome: o.answer?.outcome, dropped: Boolean(o.rejected_why) })),
     reviewStale: activeCritique?.state?.toLowerCase() === "stale",
     limitations: carriedLimits.length,
   });
@@ -1217,7 +1217,9 @@ function HswHandoffDetailDialogBody({
               </span>
               <span>{(progress?.questions ?? []).length} questions</span>
               <span aria-hidden>·</span>
-              <span>{hypotheses.length} hypotheses</span>
+              <span>
+                {hypotheses.length} {hypotheses.length === 1 ? "hypothesis" : "hypotheses"}
+              </span>
               <span aria-hidden>·</span>
               <span>{verifiedSourcesCount} verified sources</span>
               {sealedRows !== null && sealedRows > 0 && (

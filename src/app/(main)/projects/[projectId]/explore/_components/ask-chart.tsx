@@ -120,8 +120,14 @@ const unusualWords = (count: number) => {
   return `${numberText.format(count)} ${count === 1 ? "value lies" : "values lie"} unusually far from ${count === 1 ? "its" : "their"} box (more than 1.5 box heights).`;
 };
 
+/** A column as a sentence names it: "study hours", not "study_hours". */
+export function columnWords(column: string, names?: Record<string, string>): string {
+  const said = names?.[column]?.trim() || column.replaceAll("_", " ");
+  return /^[A-Z][a-z]/.test(said) ? said.charAt(0).toLowerCase() + said.slice(1) : said;
+}
+
 /** How to read the drawing, or what its trend line says, in one sentence. */
-function chartNote(plan: ChartPlan, rowsBehind?: number): string | null {
+function chartNote(plan: ChartPlan, rowsBehind?: number, names?: Record<string, string>): string | null {
   if (plan.kind === "box") {
     const counted = plan.data.filter((row) => typeof row.unusual === "number");
     const unusual = counted.reduce((sum, row) => sum + Number(row.unusual), 0);
@@ -130,7 +136,7 @@ function chartNote(plan: ChartPlan, rowsBehind?: number): string | null {
   }
   if (plan.kind === "hist") return "Each bar counts the rows whose value falls in that range.";
   if (plan.kind !== "scatter") return null;
-  const trend = trendWords(plan.xKey, plan.yKey, plan.trends ?? []);
+  const trend = trendWords(columnWords(plan.xKey, names), columnWords(plan.yKey, names), plan.trends ?? []);
   const drawn = plan.data.length;
   const lineRows = plan.trends?.reduce((sum, { fit }) => sum + fit.count, 0) ?? 0;
   let points: string | null = null;
@@ -161,7 +167,7 @@ export function AskChart({
   const many = plan.series.length > 1;
   const xAxisTitle = names?.[plan.xKey] ?? plan.xKey;
   const yAxisTitle = names?.[plan.yKey] ?? plan.yLabel ?? plan.yKey;
-  const note = chartNote(plan, rowsBehind);
+  const note = chartNote(plan, rowsBehind, names);
   // Points and boxes say where values lie, so their axes fit the values; bars grow from zero.
   const fitted = plan.kind === "scatter" || plan.kind === "box";
   const axes = (

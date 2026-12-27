@@ -40,7 +40,7 @@ import { dataSteps, StudioStepPage } from "../../studio-steps";
 import { addedColumns } from "../card-schema";
 import { dswTone } from "../studio-tone";
 import type { LiveThinkingStep, TimelineActor, TimelineItem } from "../timeline-reducer";
-import { versionLabel } from "../workflow/phase-5-treat/treat-model";
+import { stepProposer, versionLabel } from "../workflow/phase-5-treat/treat-model";
 import type { DerivedPhaseState, WorkflowPhaseKey } from "../workflow/types";
 import { type DswCollectionPart, shortPartName } from "./collection-provenance";
 import { ColumnReview } from "./column-review";
@@ -1544,7 +1544,8 @@ export function DataSheetCanvas({
                                     variant="outline"
                                     className={step?.state === "proposed" ? dswTone.attention : dswTone.complete}
                                   >
-                                    {step?.state === "proposed" ? "Proposed" : "+ "} {step?.proposed_by ?? "Agent"}
+                                    {step?.state === "proposed" ? "Proposed" : "Added"} by{" "}
+                                    {stepProposer(step?.proposed_by)}
                                   </Badge>
                                 )}
                                 {h.highlight === "forbidden" && (

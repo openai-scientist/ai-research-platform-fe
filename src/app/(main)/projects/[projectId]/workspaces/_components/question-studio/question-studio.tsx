@@ -1271,6 +1271,7 @@ export function QuestionStudio({
                       <HandoffScene
                         finished={runCompleted}
                         handed={handedOn}
+                        asked={openApprovals.some((approval) => approval.tool === "question_request_handoff")}
                         storyScope={currentRun.id}
                         summary={studioSummaryQuery.data}
                         canvas={canvasQuery.data}

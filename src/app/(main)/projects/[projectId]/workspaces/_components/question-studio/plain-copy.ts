@@ -18,27 +18,32 @@ const sentence = (text: string) => text.replace(/^[a-z]/, (c) => c.toUpperCase()
 
 /** What the agents and the platform wrote for the record, with every internal id and field name said in words. */
 export function reviewCopy(text: string): string {
-  return stripInternalIdsFromCopy(
-    text
-      // an id in brackets only points at a record, the sentence reads without it
-      .replace(/\s*\((?:[a-z]+-[a-f0-9]{8,}(?:@\d+)?(?:,\s*)?)+\)/gi, "")
-      .replace(
-        /\b(run|question|hypothesis|protocol|sourcecard|decision|challengecheck|analysis|pattern|finding|claim|card|job|step)-[a-f0-9]{8,}(?:@\d+)?\b/gi,
-        (_, type: string) => RECORD_NAMES[type.toLowerCase()] ?? "the record",
-      ),
-  )
-    .replace(/\bthe the\b/gi, "the")
-    .replace(
-      /\bthe challenge scored no (\d+) of what it was on\b/gi,
-      "the independent challenge gave no score to $1 of the items it reviewed",
+  return (
+    stripInternalIdsFromCopy(
+      text
+        // an id in brackets only points at a record, the sentence reads without it
+        .replace(/\s*\((?:[a-z]+-[a-f0-9]{8,}(?:@\d+)?(?:,\s*)?)+\)/gi, "")
+        .replace(
+          /\b(run|question|hypothesis|protocol|sourcecard|decision|challengecheck|analysis|pattern|finding|claim|card|job|step)-[a-f0-9]{8,}(?:@\d+)?\b/gi,
+          (_, type: string) => RECORD_NAMES[type.toLowerCase()] ?? "the record",
+        ),
     )
-    .replace(/\bthe record and the record\b/gi, "the records")
-    .replace(/\brefuted_if\b/g, "refutation")
-    .replace(/\b(in|ex)clude_(\d+)\b/g, "$1clusion rule $2")
-    .replace(/([.!?]):(?=\s)/g, "$1")
-    .replace(/\bsesoi is null\b/gi, "no minimum effect was set")
-    .replace(/\bprediction(?: is)?\s*!=\s*0\b(?!\.\d)/gi, "prediction is nonzero")
-    .replace(/([.!?;]\s+)the (source|review|run|record|decision|finding|pattern)\b/g, "$1The $2");
+      .replace(/\bthe the\b/gi, "the")
+      .replace(
+        /\bthe challenge scored no (\d+) of what it was on\b/gi,
+        "the independent challenge gave no score to $1 of the items it reviewed",
+      )
+      .replace(/\bthe record and the record\b/gi, "the records")
+      // the name of a stop only points the agent at its question
+      .replace(/\s*\(stop [a-z_]+\)/g, "")
+      .replace(/\bis not handed on yet\b/gi, "has not been handed off yet")
+      .replace(/\brefuted_if\b/g, "refutation")
+      .replace(/\b(in|ex)clude_(\d+)\b/g, "$1clusion rule $2")
+      .replace(/([.!?]):(?=\s)/g, "$1")
+      .replace(/\bsesoi is null\b/gi, "no minimum effect was set")
+      .replace(/\bprediction(?: is)?\s*!=\s*0\b(?!\.\d)/gi, "prediction is nonzero")
+      .replace(/([.!?;]\s+)the (source|review|run|record|decision|finding|pattern)\b/g, "$1The $2")
+  );
 }
 
 const OPEN_CHECKS: Record<string, string> = {

@@ -1136,6 +1136,7 @@ export function CritiqueScene({
 export function HandoffScene({
   finished = false,
   handed = false,
+  asked = false,
   storyScope,
   summary,
   canvas,
@@ -1151,6 +1152,8 @@ export function HandoffScene({
   finished?: boolean;
   /** Its request to Design was sent: before that, a completed run is only ready to be handed on. */
   handed?: boolean;
+  /** The agent asks to hand off now: what is open goes along, so nothing here may say to stop. */
+  asked?: boolean;
   storyScope?: string;
   summary: HswStudioSummary | null | undefined;
   canvas?: QuestionCanvasResponse | null;
@@ -1443,6 +1446,11 @@ export function HandoffScene({
                 <strong className="font-semibold">Some answers came after the review.</strong> The fixes made since then
                 are part of what was handed off, but the reviewer has not read them.
               </>
+            ) : asked ? (
+              <>
+                <strong className="font-semibold">The study changed after its review.</strong> You can approve the
+                handoff: the package will say so. To have the changes reviewed first, reject it and run Critique again.
+              </>
             ) : (
               <>
                 <strong className="font-semibold">Review out of date.</strong>{" "}
@@ -1456,11 +1464,13 @@ export function HandoffScene({
             )}
           </HswNotice>
         )}
-        {!finished && review?.readiness && (
+        {!finished && !publishedReadiness && review?.readiness && (
           <p role="status" className="text-sm text-muted-foreground">
             {handoffReadiness(review.readiness).label === "Ready for Design"
               ? "The study is ready for Design. Open checks do not stop it; they go along as known limits."
-              : "The study is not ready for Design yet. The open checks below say what is missing."}
+              : asked
+                ? "Some checks are still open. If you approve, they go along as known limits."
+                : "The study is not ready for Design yet. The open checks below say what is missing."}
           </p>
         )}
         {!finished && !review?.provenance.data_handoff && (
@@ -1678,7 +1688,7 @@ export function HandoffScene({
                         />
                         <span className="min-w-0 [overflow-wrap:anywhere]">
                           {item.step && <span className="font-medium text-foreground">{item.step}: </span>}
-                          {item.text}
+                          {reviewCopy(item.text)}
                         </span>
                       </li>
                     ))}

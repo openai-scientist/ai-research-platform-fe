@@ -274,6 +274,9 @@ export function LiteratureScene({
     });
   }, [sources, filter, search]);
 
+  // The searches are counted with the first papers taken in: until then a zero would say they found nothing.
+  const beforeFirst = sources.length === 0 && !identified;
+
   const foundNote =
     [
       typeof flow.duplicates === "number" && flow.duplicates > 0
@@ -314,23 +317,23 @@ export function LiteratureScene({
       {/* 1. PRISMA Screening Flow KPI Band */}
       <div className="grid grid-cols-2 gap-2.5 @2xl:grid-cols-4">
         {[
-          { label: "Found by the searches", value: identified, sub: foundNote },
+          { label: "Found by the searches", value: beforeFirst ? null : identified, sub: foundNote },
           {
             label: isTitleAbstractOnly ? "Screened (title/abstract)" : "Screened",
-            value: screened,
+            value: beforeFirst ? null : screened,
             sub:
               fullTextAssessed !== null && screened !== null && fullTextAssessed !== screened
                 ? `${formatMaybeInt(fullTextAssessed)} full-text assessed`
                 : null,
           },
-          { label: "Included & verified", value: verifiedLit.length || includedCount, sub: null },
+          { label: "Included & verified", value: beforeFirst ? null : verifiedLit.length || includedCount, sub: null },
           filterCounts.unread > 0
             ? {
                 label: "Could not be read",
                 value: filterCounts.unread,
                 sub: `${formatMaybeInt(excludedCount)} excluded`,
               }
-            : { label: "Excluded", value: excludedCount, sub: null },
+            : { label: "Excluded", value: beforeFirst ? null : excludedCount, sub: null },
         ].map((tile) => (
           <div
             key={tile.label}
@@ -366,7 +369,7 @@ export function LiteratureScene({
         subtitle={
           sources.length > 0
             ? `${sources.length} recorded ${sources.length === 1 ? "source" : "sources"} in this run`
-            : "No sources recorded yet."
+            : "The counts start with the first papers added."
         }
         bodyClassName="p-0"
         action={
@@ -449,7 +452,9 @@ export function LiteratureScene({
         </StoryNarratorBar>
         {filteredSources.length === 0 && !(liveAgent?.working && sources.length === 0) ? (
           <div className="px-4 py-8 text-center text-muted-foreground text-xs">
-            {sources.length === 0 ? "No literature sources recorded yet." : "No papers match the current filter."}
+            {sources.length === 0
+              ? "Papers appear here once you approve them for the review."
+              : "No papers match the current filter."}
           </div>
         ) : (
           <div className="overflow-x-auto">

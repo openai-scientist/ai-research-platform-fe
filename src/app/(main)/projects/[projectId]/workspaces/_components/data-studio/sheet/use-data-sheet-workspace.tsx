@@ -73,6 +73,7 @@ import {
   parsePreview,
   sortSteps,
   stepKindLabel,
+  stepProposer,
   withLatestRevision,
 } from "../workflow/phase-5-treat/treat-model";
 import { useTreatStepsQuery, useTreatVersionsQuery } from "../workflow/phase-5-treat/treat-queries";
@@ -1881,7 +1882,7 @@ export function useDataSheetWorkspace({
         metrics,
         impact: imp,
         impactMeta: previewInfo ? { part: previewInfo.part, locality: previewInfo.locality } : undefined,
-        governance: { changeTier: activeTreatStep.step_class, actor: activeTreatStep.proposed_by },
+        governance: { changeTier: activeTreatStep.step_class, actor: stepProposer(activeTreatStep.proposed_by) },
         evidence: allFindings
           .filter((item) => activeTreatStep.findings.includes(item.id))
           .map((item) => ({ id: item.id, label: item.kind, summary: item.reason || item.check, source: item.source })),

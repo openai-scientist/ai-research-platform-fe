@@ -9,6 +9,7 @@ import { parseAskOptions } from "@/lib/api/services/dsw";
 
 import { type ProposedPaper, parseProposedPapers } from "./proposed-papers";
 import type { ComposerReason, StudioPhase } from "./studio-model";
+import { stepKindLabel } from "./workflow/phase-5-treat/treat-model";
 import { plainVerdict } from "./workflow/phase-7-verify/verify-model";
 import {
   defaultWorkflowPhase,
@@ -80,7 +81,18 @@ export interface QuestionChoicePreview {
   reason?: string;
 }
 
+/** One cleaning step of an approval, with its measured effect. */
+export interface ApprovalStep {
+  id: string;
+  kind: string | null;
+  columns: string | null;
+  rowsChanged: number;
+  rowsDropped: number;
+  cellsChanged: number;
+}
+
 export interface ApprovalPreviewInfo {
+  steps?: ApprovalStep[];
   metrics: ApprovalPreviewMetric[];
   fromPhase?: string;
   toPhase?: string;
@@ -664,7 +676,8 @@ export function describeToolCall(
     subtitle = `${count} ${count === 1 ? "column" : "columns"}`;
   } else if (tool === "data_propose_step" && asString(args?.kind)) {
     const cols = Array.isArray(args?.columns) ? args.columns.filter((c): c is string => typeof c === "string") : [];
-    subtitle = cols.length > 0 ? `${asString(args?.kind)} on ${cols.join(", ")}` : (asString(args?.kind) ?? "");
+    const shown = cols.length > 3 ? `${cols.slice(0, 2).join(", ")} and ${cols.length - 2} more` : cols.join(", ");
+    subtitle = [stepKindLabel(asString(args?.kind) ?? ""), shown].filter(Boolean).join(" · ");
   } else if (tool === "data_seal" && asString(args?.method)) {
     const pct = typeof args?.fraction === "number" ? ` · ${Math.round(args.fraction * 100)}%` : "";
     subtitle = `method: ${asString(args?.method)}${pct}`;
@@ -964,6 +977,25 @@ function parseQuestionChoicePreview(obj: Record<string, unknown>): QuestionChoic
 }
 
 /** Normalises backend `approval.requested.preview` payloads (cleaning impact, phase transition, or question choice). */
+function parseApprovalSteps(raw: unknown): ApprovalStep[] {
+  return Object.entries(asRecord(raw) ?? {}).flatMap(([id, value]) => {
+    const step = asRecord(value);
+    if (!step) return [];
+    const cell = asRecord(step.rows_changed);
+    const count = (key: string) => Number(readMetricCell(step[key]) ?? 0) || 0;
+    return [
+      {
+        id,
+        kind: asString(cell?.label) ?? asString(step.label) ?? null,
+        columns: asString(cell?.column) ?? asString(step.column) ?? null,
+        rowsChanged: count("rows_changed"),
+        rowsDropped: count("rows_dropped"),
+        cellsChanged: count("cells_changed"),
+      },
+    ];
+  });
+}
+
 export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
   const obj = asRecord(raw);
   if (!obj) return null;
@@ -979,6 +1011,7 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
     : undefined;
   const questionChoice = parseQuestionChoicePreview(obj) ?? undefined;
   const papers = parseProposedPapers(obj.papers);
+  const steps = parseApprovalSteps(obj.steps);
   const current = asRecord(obj.current) ?? asString(obj.current);
   const proposed = asRecord(obj.proposed) ?? asString(obj.proposed);
   const questionCorrection = current && proposed ? { current, proposed } : undefined;
@@ -988,6 +1021,7 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
     if (isHiddenPreviewKey(key)) continue;
     if (questionChoice && key === "reason") continue;
     if (papers.length > 0 && key === "papers") continue;
+    if (key === "steps") continue;
     const cell = readMetricCell(value);
     if (cell === null) continue;
     if (typeof cell === "string" && isOpaqueIdValue(cell)) continue;
@@ -1012,7 +1046,8 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
     (!openExits || openExits.length === 0) &&
     !questionChoice &&
     !questionCorrection &&
-    papers.length === 0
+    papers.length === 0 &&
+    steps.length === 0
   ) {
     return null;
   }
@@ -1026,6 +1061,7 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
     questionChoice,
     questionCorrection,
     ...(papers.length > 0 ? { papers } : {}),
+    ...(steps.length > 0 ? { steps } : {}),
   };
 }
 
@@ -1891,7 +1927,8 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
         });
         if (timing.length) approvalTitle = "Confirm availability at prediction time for " + timing.join(", ") + "?";
       } else if (tool === "data_approve_step") {
-        approvalTitle = "Apply this cleaning step?";
+        const count = 1 + (Array.isArray(args?.also) ? args.also.length : 0);
+        approvalTitle = count > 1 ? `Apply these ${count} cleaning steps?` : "Apply this cleaning step?";
       }
       const doneList = Array.isArray(p.done)
         ? p.done.filter((entry): entry is string => typeof entry === "string")
@@ -1909,7 +1946,11 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
           tool,
           stepId: tool === "data_approve_step" ? asString(args?.step_id) : null,
           title: approvalTitle,
-          why: asString(args?.reason) ?? asString(p.why),
+          // for a cleaning step the agent's own words name what changes; its reason only defends it
+          why:
+            tool === "data_approve_step"
+              ? (asString(p.why) ?? asString(args?.reason))
+              : (asString(args?.reason) ?? asString(p.why)),
           reason: asString(p.reason) ?? "approval",
           preview,
           doneList,

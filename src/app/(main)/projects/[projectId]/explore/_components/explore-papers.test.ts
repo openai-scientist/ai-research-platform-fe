@@ -1235,7 +1235,6 @@ describe("not_found rendering and Papers tab visibility", () => {
       createElement(ExploreSourcesDialog, {
         open: false,
         onOpenChange: () => undefined,
-        isMobile: false,
         projectId: "proj-1",
         papersEnabled: true,
         loadedTableCount: 1,

@@ -232,7 +232,7 @@ export function ContextScene({
               <>
                 <strong>{isPinned ? "Data of this run" : "Dataset source"}</strong>:{" "}
                 {totalRows !== null ? `${formatMaybeInt(totalRows)} rows` : isPinned ? "Pinned" : "Not pinned"}
-                {fields.length > 0 ? ` · ${fields.length} columns` : ""}
+                {fields.length > 0 ? ` · ${fields.length} columns in use` : ""}
               </>
             ))}
           {contextStory.activeIndex === 1 &&
@@ -299,7 +299,7 @@ export function ContextScene({
               !b0.settled && "opacity-40",
             )}
           >
-            {[fields.length > 0 ? `${fields.length} columns` : null, outcomeCol ? `Target: ${outcomeCol}` : null]
+            {[fields.length > 0 ? `${fields.length} columns in use` : null, outcomeCol ? `Target: ${outcomeCol}` : null]
               .filter(Boolean)
               .join(" · ") || "Choose a Data Card to bring its columns and rules"}
           </span>

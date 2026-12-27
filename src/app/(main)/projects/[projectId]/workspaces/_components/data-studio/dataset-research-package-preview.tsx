@@ -48,7 +48,7 @@ import type { DataSheetWorkspaceController } from "./sheet/use-data-sheet-worksp
 import { summarizeBindingConstraints } from "./steward-context";
 import { dswTone } from "./studio-tone";
 import type { TimelineItem } from "./timeline-reducer";
-import { STEP_CLASS_LABELS, stepKindLabel } from "./workflow/phase-5-treat/treat-model";
+import { STEP_CLASS_LABELS, stepKindLabel, stepProposer } from "./workflow/phase-5-treat/treat-model";
 import { formatConstraintValue } from "./workflow/phase-8-handoff/handoff-helpers";
 
 const numFmt = new Intl.NumberFormat("en-US");
@@ -607,7 +607,7 @@ export function DatasetResearchPackageContent({
                           <StateIcon data-icon="inline-start" />
                           {s.state}
                         </Badge>
-                        <span className="text-muted-foreground">by {s.proposed_by}</span>
+                        <span className="text-muted-foreground">by {stepProposer(s.proposed_by)}</span>
                       </div>
                       {s.reason && <p className="text-foreground/85 leading-relaxed">{s.reason}</p>}
                       {s.reviewer && (

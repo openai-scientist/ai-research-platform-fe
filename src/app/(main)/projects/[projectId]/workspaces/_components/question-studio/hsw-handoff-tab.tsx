@@ -481,7 +481,9 @@ export function HswHandoffTab({
               </div>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 {objections.length > 0
-                  ? objectionCount(objections.map((o) => ({ outcome: o.answer?.outcome }))).text
+                  ? objectionCount(
+                      objections.map((o) => ({ outcome: o.answer?.outcome, dropped: Boolean(o.rejected_why) })),
+                    ).text
                   : "No objections raised yet."}
                 {isStale ? " Workspace changed since last critique." : ""}
               </p>

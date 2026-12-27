@@ -325,6 +325,7 @@ export interface QuestionHandoffResponse {
       check?: string;
       text?: string;
       clear_when?: string;
+      rejected_why?: string | null;
       severity?: string;
       blocking?: boolean;
       answer?: {

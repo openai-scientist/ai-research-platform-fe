@@ -18,8 +18,10 @@ import { useMembersQuery } from "@/hooks/use-members-query";
 import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { workspaceLinksApi } from "@/lib/api/services/hsw";
+import { stageRunUrl, stageUrl } from "@/lib/projects/project-url";
 
-import { useNextStage } from "../../../_components/run-trail/use-trail";
+import { nextRunOf } from "../../../_components/run-trail/trail-model";
+import { useNextStage, useTrail } from "../../../_components/run-trail/use-trail";
 import { focusTargetId, HANDOFF_STATE, HANDOFF_TONE_CLASS, handoffLabel, handoffView, shownLink } from "./handoff-link";
 import { type HandoffTurn, handoffTurns } from "./handoff-next";
 import {
@@ -74,6 +76,20 @@ function AcceptedNext({ project, kind, runId }: { project: ProjectItem; kind: "d
     <Button asChild size="sm">
       <Link href={next.href}>
         {next.label}
+        <ArrowRight data-icon="inline-end" />
+      </Link>
+    </Button>
+  );
+}
+
+/** An accepted design leads to Execution: its first page has the design ready to start. */
+function AcceptedDesign({ project, runId }: { project: ProjectItem; runId: string }) {
+  const { trail } = useTrail(project.id, "design", runId);
+  const run = nextRunOf(trail, "design");
+  return (
+    <Button asChild size="sm">
+      <Link href={run ? stageRunUrl(project, run) : stageUrl(project, "execution")}>
+        {run ? `Open Execution #${String(run.number).padStart(3, "0")}` : "Go to Execution"}
         <ArrowRight data-icon="inline-end" />
       </Link>
     </Button>
@@ -381,6 +397,9 @@ export function HandoffPanel({
         <HandoffActionBar start={start} onClose={onClose}>
           {!past && view.state === "accepted" && (sourceKind === "data" || sourceKind === "question") && project && (
             <AcceptedNext project={project} kind={sourceKind} runId={runId} />
+          )}
+          {!past && view.state === "accepted" && sourceKind === "design" && project && (
+            <AcceptedDesign project={project} runId={runId} />
           )}
         </HandoffActionBar>
       ) : (
