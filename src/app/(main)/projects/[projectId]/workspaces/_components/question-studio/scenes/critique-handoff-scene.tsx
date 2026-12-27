@@ -740,6 +740,13 @@ export function CritiqueScene({
   const ringTitle = isStale ? "Reviewed, then changed" : checksText;
   const settledCount = objCounts.answered - objCounts.unsettled;
 
+  // the checks can all pass with objections left: say why both are true
+  const optionalLeft =
+    settledCount < objections.length &&
+    preflightCounts.applicable > 0 &&
+    preflightCounts.pending === 0 &&
+    !critique?.blockers.length;
+
   const ringSubtitle = [
     isStale
       ? repaired
@@ -748,6 +755,7 @@ export function CritiqueScene({
       : null,
     isStale ? checksText : null,
     objections.length > 0 ? `${settledCount} of ${objections.length} objections settled` : "No objections recorded yet",
+    optionalLeft ? "the others do not block the handoff" : null,
     (critique?.blockers.length ?? 0) > 0 ? `${critique?.blockers.length} open blockers` : null,
   ]
     .filter(Boolean)
@@ -1211,7 +1219,7 @@ export function HandoffScene({
 
   const latestHandoff = review?.handoff.latest ?? null;
   let handoffAge = latestHandoff?.current ? "Current" : "Outdated";
-  if (finished) handoffAge = handed ? "Handed on" : "Ready to hand on";
+  if (finished) handoffAge = handed ? "Handed off" : "Ready to hand off";
   const publishedReadiness = latestHandoff?.current ? latestHandoff.published_readiness : null;
   const publishedWithRepairs =
     publishedReadiness?.level === "handoff" && latestHandoff?.published_critique_state === "repaired";
@@ -1433,7 +1441,7 @@ export function HandoffScene({
             {publishedWithRepairs ? (
               <>
                 <strong className="font-semibold">Some answers came after the review.</strong> The fixes made since then
-                are part of what was handed on, but the reviewer has not read them.
+                are part of what was handed off, but the reviewer has not read them.
               </>
             ) : (
               <>

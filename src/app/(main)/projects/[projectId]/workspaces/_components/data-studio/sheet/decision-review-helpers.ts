@@ -101,7 +101,7 @@ export function deriveMetricConsequenceCallouts(
       out.push({
         id: "rows-dropped",
         tone: "attention",
-        text: `Drops ${metric.value.trim()} ${count === 1 ? "row" : "rows"} from the working revision.`,
+        text: `Drops ${metric.value.trim()} ${count === 1 ? "row" : "rows"} from the data you can see. Any rows kept aside go through the same step, so the final count can be higher.`,
       });
     } else if (
       labelLower.includes("learns from data") &&

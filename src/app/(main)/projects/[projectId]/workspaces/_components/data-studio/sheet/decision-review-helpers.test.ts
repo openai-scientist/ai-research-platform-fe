@@ -178,7 +178,7 @@ describe("SheetDecisionPanel and SheetGateBody cleaning review rendering", () =>
     );
 
     expect(gateHtml).toContain("Only the person who started this run or a Project Manager can confirm this decision.");
-    expect(gateHtml).toContain("Drops 5 rows from the working revision.");
+    expect(gateHtml).toContain("Drops 5 rows from the data you can see.");
     expect(gateHtml).not.toContain("Evidence");
 
     const panelHtml = renderToStaticMarkup(

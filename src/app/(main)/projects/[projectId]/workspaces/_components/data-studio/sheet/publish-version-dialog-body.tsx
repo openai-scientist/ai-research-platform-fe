@@ -51,19 +51,19 @@ const SILENT_CODES = [
 ] as const;
 
 const CONDITION_LABELS: Record<string, string> = {
-  data_version: "Source dataset verified",
-  outcome_named: "Outcome column selected",
-  verified_clean: "Clean version validated",
-  outcome_checked: "Outcome checked after seal",
-  outcome_declared_first: "Outcome set before running code",
-  leakage_checked: "Leakage check completed",
-  phase_exits_met: "All step gates satisfied",
-  timing_answered: "Column timing rules answered",
-  confirmatory_seal: "Holdout test set sealed",
-  seal_before_looks: "Sealed before looking at outcome",
-  unit_known: "Row unit defined",
-  seal_fits_time_order: "Time order preserved in split",
-  units_kept_together: "Groups kept together in split",
+  data_version: "Source dataset",
+  outcome_named: "Outcome column",
+  verified_clean: "Check of the clean version",
+  outcome_checked: "Check of the outcome",
+  outcome_declared_first: "Outcome set before the code runs",
+  leakage_checked: "Leakage check",
+  phase_exits_met: "Checks of each step",
+  timing_answered: "When each column is known",
+  confirmatory_seal: "Rows kept aside",
+  seal_before_looks: "Rows set aside before the outcome was read",
+  unit_known: "What one row stands for",
+  seal_fits_time_order: "Time order in the split",
+  units_kept_together: "Groups in the split",
 };
 
 const LIMITATION_LABELS: Record<string, string> = {
