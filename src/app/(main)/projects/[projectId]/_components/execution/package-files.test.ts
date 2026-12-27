@@ -108,20 +108,20 @@ describe("a table of the package", () => {
 
 describe("the report", () => {
   const markdown =
-    "# Research package\n\n## 1. Handed on\n\nText\n\n## 2. Plan\n\n### hypothesis-aa11: Sleep helps\n\n- hypothesis-aa11: a limit\n\n| hypothesis-aa11 | x |\n";
+    "# Research package\n\n## 1. Handed off\n\nText\n\n## 2. Plan\n\n### hypothesis-aa11: Sleep helps\n\n- hypothesis-aa11: a limit\n\n| hypothesis-aa11 | x |\n";
 
   it("is split in its numbered sections", () => {
     expect(reportSections(markdown).map((s) => [s.id, s.title])).toEqual([
-      ["report-1", "Handed on"],
+      ["report-1", "Handed off"],
       ["report-2", "Plan"],
     ]);
   });
 
   it("leaves out hashes, the platform's field names and the checksum instructions", () => {
     const text =
-      "## 1. Handed on\n\n| Stage | Kind | sha256 |\n|---|---|---|\n| data | data.version | `872a` |\n\n## 8. How to check it\n\nx";
+      "## 1. Handed off\n\n| Stage | Kind | sha256 |\n|---|---|---|\n| data | data.version | `872a` |\n\n## 8. How to check it\n\nx";
     expect(reportSections(readableReport(text, [], []))).toEqual([
-      { id: "report-1", title: "Handed on", body: "| Stage |\n|---|\n| Data |" },
+      { id: "report-1", title: "Handed off", body: "| Stage |\n|---|\n| Data |" },
     ]);
   });
 

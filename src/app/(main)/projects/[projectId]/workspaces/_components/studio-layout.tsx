@@ -259,7 +259,7 @@ export function StudioStepHeader({
           aria-hidden
           className="font-semibold text-3xl text-foreground/15 tabular-nums leading-none tracking-tighter sm:text-4xl"
         >
-          {number.padStart(2, "0")}
+          {/^\d+$/.test(number) ? number.padStart(2, "0") : number}
         </span>
         <div className="min-w-0 flex-1 basis-56">
           <div className="truncate text-[11px] text-muted-foreground leading-tight">{stage}</div>

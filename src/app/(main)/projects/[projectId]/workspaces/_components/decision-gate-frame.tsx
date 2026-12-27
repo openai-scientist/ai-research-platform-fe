@@ -29,6 +29,7 @@ export function DecisionGateFrame({
   open,
   onOpenChange,
   waitingFor,
+  waitingLabel = "Waiting for you:",
   action = "Review decision",
   count,
   focusId,
@@ -42,6 +43,8 @@ export function DecisionGateFrame({
   onOpenChange(open: boolean): void;
   /** What the pill says is waited for. */
   waitingFor: ReactNode;
+  /** What stands before it on the pill. */
+  waitingLabel?: string;
   /** The pill's button. */
   action?: string;
   /** Where this one stands when several wait, e.g. "1 of 3". */
@@ -88,7 +91,7 @@ export function DecisionGateFrame({
           >
             <PulsingDot />
             <span className="truncate">
-              <b className="font-semibold">Waiting for you:</b> {waitingFor}
+              <b className="font-semibold">{waitingLabel}</b> {waitingFor}
             </span>
             <Button ref={reopen} size="sm" className="rounded-full" onClick={() => onOpenChange(true)}>
               <ChevronUp data-icon="inline-start" />

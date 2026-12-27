@@ -226,7 +226,7 @@ export function HandOnPanel({
         });
         toast.success("Sent to the Project Manager", { description: asked.title });
       } else {
-        toast.success("Design handed on", { description: wholeTitle(design.title, design.question.text) });
+        toast.success("Design handed off", { description: wholeTitle(design.title, design.question.text) });
       }
       setOpen(false);
     } catch (error) {
@@ -250,7 +250,7 @@ export function HandOnPanel({
   return (
     <section
       id={HAND_ON_ID}
-      aria-label="Hand on to Execution"
+      aria-label="Hand off to Execution"
       className="flex flex-col gap-3 rounded-2xl bg-card p-4 ring-1 ring-foreground/10"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -260,14 +260,14 @@ export function HandOnPanel({
             {runOpen
               ? "Hand this locked plan on so that Execution can run it."
               : mine?.handed
-                ? "This plan was handed on from a finished run."
+                ? "This plan was handed off from a finished run."
                 : "The run finished without handing this design on, so it cannot be run."}
           </p>
         </div>
         {canHandOn && (
           <Button onClick={() => setOpen(true)} disabled={busy}>
             <Send data-icon="inline-start" />
-            Hand on to Execution
+            Hand off to Execution
           </Button>
         )}
         {accepted && (
@@ -287,7 +287,7 @@ export function HandOnPanel({
       </div>
       {runOpen && mine && !mine.ready && (
         <div className="flex flex-col gap-1 text-sm">
-          <p>This group is handed on together, once every design in it is locked. Still missing:</p>
+          <p>This group is handed off together, once every design in it is locked. Still missing:</p>
           <ul className="flex list-disc flex-col gap-1 pl-5 text-muted-foreground">
             {unlocked.map((d) => (
               <li key={d.id}>
@@ -359,16 +359,16 @@ export function HandOnPanel({
       <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
         <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>Hand on to Execution?</DialogTitle>
+            <DialogTitle>Hand off to Execution?</DialogTitle>
             <DialogDescription>
               {runLabel(run)} will be finished and read-only afterwards. The Project Manager is then asked to approve.
             </DialogDescription>
           </DialogHeader>
           {several && (
             <FieldSet>
-              <FieldLegend variant="label">Groups of designs to hand on</FieldLegend>
+              <FieldLegend variant="label">Groups of designs to hand off</FieldLegend>
               <p className="text-muted-foreground text-sm">
-                Several groups are sent to the Project Manager one after another. A group left out cannot be handed on
+                Several groups are sent to the Project Manager one after another. A group left out cannot be handed off
                 later.
               </p>
               <RadioGroup value={plan.request?.key ?? ""} onValueChange={setFirst}>
@@ -423,7 +423,7 @@ export function HandOnPanel({
             </Button>
             <Button disabled={busy || !plan.finish} onClick={() => void perform(plan)}>
               {busy && <Spinner data-icon="inline-start" />}
-              Hand on and finish the run
+              Hand off and finish the run
             </Button>
           </DialogFooter>
         </DialogContent>

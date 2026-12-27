@@ -506,6 +506,8 @@ export function ExecutionGate({
       present={decision !== null}
       open={open}
       onOpenChange={(next) => decision && gate.setOpen(decision.key, next)}
+      // a second round is a choice: nothing waits for it
+      waitingLabel={decision?.kind === "round" ? "Your choice:" : undefined}
       waitingFor={decision && WAITING[decision.kind]}
       count={count}
       focusId={TITLE_ID}

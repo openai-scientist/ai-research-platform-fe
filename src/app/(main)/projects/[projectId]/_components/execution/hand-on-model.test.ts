@@ -47,7 +47,7 @@ const plan = (
 describe("one family", () => {
   const designs = [design("a", "2026-12-24T01:00:00Z")];
 
-  it("hands on, finishes and asks, in one go", () => {
+  it("hands off, finishes and asks, in one go", () => {
     const next = plan(designs, [], [], true);
     expect(next.handOn.map((f) => f.key)).toEqual(["a"]);
     expect(next.finish).toBe(true);
@@ -81,7 +81,7 @@ describe("one family", () => {
     expect(plan(designs, handed, [link("o1", "rejected")], false).request?.key).toBe("a");
   });
 
-  it("hands on again a plan locked anew, and cannot after the run finished", () => {
+  it("hands off again a plan locked anew, and cannot after the run finished", () => {
     const handed = handedRecords([record("a", "o1", 1, 9)]);
     expect(plan(designs, handed, [], true).handOn.map((f) => f.key)).toEqual(["a"]);
     expect(plan(designs, handed, [], false)).toMatchObject({ handOn: [], request: null });

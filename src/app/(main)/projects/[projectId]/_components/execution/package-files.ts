@@ -375,6 +375,11 @@ export function readableReport(
       );
   }
   text = findingWords(text);
+  // a report that names the comparison itself, with the platform's names of the models in it
+  text = text.replace(
+    /^Evidence \((.*features:.*)\)(?=: )/gm,
+    (_, item: string) => `Evidence (${itemText(item, designs)})`,
+  );
   return text.replace(/^\|.*features:.*\|$/gm, (line) =>
     line
       .split("|")

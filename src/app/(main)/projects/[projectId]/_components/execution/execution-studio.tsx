@@ -344,7 +344,7 @@ export function ExecutionStudio({
                 <Panel title={data ? "This run has nothing to carry out" : "This run could not be loaded"}>
                   <p className="text-muted-foreground text-sm">
                     {data
-                      ? "An Execution run starts from a locked design that was handed on and accepted. No design was handed to this one."
+                      ? "An Execution run starts from a locked design that was handed off and accepted. No design was handed to this one."
                       : "Go back to Execution and open the run again."}
                   </p>
                   <Button asChild variant="outline" className="self-start">

@@ -348,7 +348,7 @@ export const STEP_COPY: Record<PhaseKey, { label: string; stage: string; note: s
   package: {
     label: "Package",
     stage: "Conclude",
-    note: "Files to hand on",
+    note: "Files to hand off",
     purpose: "Everything needed to check or repeat this work, in one download.",
   },
 };

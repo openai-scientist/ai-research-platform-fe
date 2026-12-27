@@ -9,7 +9,7 @@ import { projectRefOf } from "@/lib/projects/project-ref";
 import { stageUrl } from "@/lib/projects/project-url";
 
 import { roundKey } from "../execution-gate-queue";
-import { hypothesisTag, memberTitle } from "../execution-model";
+import { hypothesisTag, memberTitle, missingConclusions } from "../execution-model";
 import { type DraftedAnswer, draftedRounds, undecidedRounds } from "../round-two";
 import { RoundTwoReasons } from "../round-two-reasons";
 import { Chip, Panel } from "../step-parts";
@@ -33,6 +33,8 @@ function RoundRow({
   const saidNote = state.rounds[answer.member]?.note;
   const newData = draft.rows === "new_data_needed";
   const project = projectRefOf(projectId);
+  // the conclusions come first: until they are written there is no second round to decide
+  const early = missingConclusions(state).length > 0;
   return (
     <li className="flex flex-col gap-4 px-4 py-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -53,7 +55,11 @@ function RoundRow({
 
       <RoundTwoReasons answer={answer} />
 
-      {!approved && canWrite && (
+      {!approved && canWrite && early && (
+        <p className="text-muted-foreground text-sm">Write your conclusion first. You can decide on this after it.</p>
+      )}
+
+      {!approved && canWrite && !early && (
         <Button size="sm" variant="outline" className="self-end" onClick={() => onReview(roundKey(answer.member))}>
           Review decision
         </Button>
