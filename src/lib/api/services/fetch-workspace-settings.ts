@@ -86,6 +86,18 @@ export interface SpendingUsage {
     tokens: number | null;
   }[];
 }
+/** This month's tokens against the project's limit, for every member. The numbers are null where they are not known. */
+export interface TokenAllowance {
+  month: string;
+  resets_at: string;
+  tokens_used: number | null;
+  token_limit: number | null;
+  remaining: number | null;
+  used_percent: number | null;
+  status: "within_budget" | "warning" | "exceeded" | "uncapped" | "unknown";
+  /** Whether the agents stop at the limit. */
+  stops: boolean;
+}
 export type NotificationEventKey = "review" | "finished" | "comments" | "members" | "budget" | "integrations";
 export type NotificationChannels = { in_app: boolean; email: boolean };
 type Capability = { supported: boolean; reason_code: string | null };
@@ -138,6 +150,12 @@ export const fetchWorkspaceSettings = {
     );
     return response.data;
   },
+  allowance: async (projectId: string, signal?: AbortSignal) =>
+    (
+      await apiService.get<ApiResult<TokenAllowance>>(`${projectPath(projectId)}/spending/allowance`, undefined, {
+        signal,
+      })
+    ).data.data,
   /** Asks the Project Managers for a higher monthly token limit; the message is optional. */
   requestTokens: async (projectId: string, message: string) => {
     const response = await apiService.post<ApiResult<null>>(`${projectPath(projectId)}/spending/requests`, { message });

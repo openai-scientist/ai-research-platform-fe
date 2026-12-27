@@ -33,6 +33,7 @@ import type {
 import { fetchAdmin } from "@/lib/api/services/fetch-admin";
 
 import { AdminPageHeader } from "../../_components/admin-primitives";
+import { ScreenErrors } from "./screen-errors";
 import { SystemHealthChart } from "./system-health-chart";
 
 const REFRESH_MS = 30_000;
@@ -497,6 +498,8 @@ export function SystemHealth() {
           </Card>
         </div>
       </div>
+
+      <ScreenErrors />
 
       <Card>
         <CardHeader className="border-b">

@@ -11,6 +11,7 @@ import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { getInitials } from "@/lib/utils";
 
 import { formatCompactTokens, formatJoinedDate, formatTokens } from "../../_components/admin-api-utils";
+import { ProjectDetailsDialog } from "./project-details-dialog";
 
 /** Who runs the project: the first manager, and "+N" with the others in a tooltip. "No manager" when there is none. */
 function Managers({ managers }: { managers?: ProjectManagerRef[] }) {
@@ -43,7 +44,7 @@ function Managers({ managers }: { managers?: ProjectManagerRef[] }) {
   );
 }
 
-/** One project as the platform sees it: usage metadata only, so the card is not a link and has no actions. */
+/** One project as the platform sees it: usage metadata only, so the card is not a link. Its details say how it is run. */
 export function ProjectCard({ project }: { project: ProjectUsageItem }) {
   const used = formatCompactTokens(project.tokens_used);
 
@@ -71,6 +72,9 @@ export function ProjectCard({ project }: { project: ProjectUsageItem }) {
           {used} tokens used
         </CardDescription>
       </CardHeader>
+      <CardContent className="mt-auto">
+        <ProjectDetailsDialog project={project} />
+      </CardContent>
     </Card>
   );
 }

@@ -17,6 +17,7 @@ import type { NavMainLinkItem } from "@/navigation/sidebar/sidebar-items";
 
 import { NeedsYouNavItem } from "../workspaces/_components/workspace-modules";
 import { ProjectSwitcher } from "./project-switcher";
+import { TokenAllowance } from "./token-allowance";
 
 function ProjectSidebarFooter({ items }: { readonly items: readonly NavMainLinkItem[] }) {
   const pathname = usePathname();
@@ -93,7 +94,12 @@ export function ProjectSidebar({
       groupMenuAfter={{
         1: <NeedsYouNavItem projectId={activeProject.id} />,
       }}
-      footer={<ProjectSidebarFooter items={footerItems} />}
+      footer={
+        <>
+          <TokenAllowance projectId={activeProject.id} />
+          <ProjectSidebarFooter items={footerItems} />
+        </>
+      }
       showQuickCreate={false}
       user={{ ...user, avatar: "" }}
       variant={variant}

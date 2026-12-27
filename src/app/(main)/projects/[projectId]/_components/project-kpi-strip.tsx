@@ -261,7 +261,9 @@ export function ProjectKpiStrip({
                   ? "Loading…"
                   : tokens === null
                     ? "Usage is not available yet."
-                    : "No monthly limit is set."}
+                    : budget?.token_limit
+                      ? "This month is only partly counted."
+                      : "No monthly limit is set."}
               </p>
             )}
           </KpiCell>

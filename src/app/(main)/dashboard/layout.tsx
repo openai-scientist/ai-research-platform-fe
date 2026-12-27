@@ -8,6 +8,7 @@ import { cn } from "cn";
 import { AppSidebar } from "@/app/(main)/dashboard/_components/sidebar/app-sidebar";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
+import { hideInProduction } from "@/lib/template-demo";
 import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 import { getPreference } from "@/server/server-actions";
 
@@ -18,6 +19,7 @@ import { SearchDialog } from "./_components/header/search-dialog";
 import { ThemeSwitcher } from "./_components/header/theme-switcher";
 
 export default async function Layout({ children }: Readonly<{ children: ReactNode }>) {
+  hideInProduction();
   const cookieStore = await cookies();
   const defaultOpen = cookieStore.get("sidebar_state")?.value !== "false";
   const [authenticatedUser, variant, collapsible] = await Promise.all([

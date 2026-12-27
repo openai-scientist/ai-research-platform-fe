@@ -20,7 +20,7 @@ import { NotificationKind } from "@/types/enums";
 /** The note reads "approved", "changes requested: why" or "rejected: why". */
 function handoffDecision(note: string | null | undefined) {
   // an approval goes on with what is left to do: "approved: reason. Accept it so Hypothesis can use it"
-  const [, said, next] = /^([\s\S]*?)(?:\. (Accept it so [\s\S]+))?$/.exec(note ?? "") ?? [];
+  const [, said, next] = /^([\s\S]*?)(?:\. (Accept it so [\s\S]+|[^.]+ has it now))?$/.exec(note ?? "") ?? [];
   const [state, ...rest] = (said ?? "").split(": ");
   const outcome = {
     approved: "was approved",
@@ -234,8 +234,10 @@ export function getNotificationContent(notification: NotificationItem) {
     case NotificationKind.RunCommented:
       return {
         icon: MessageSquare,
-        text: actor ? `${actor} commented on a run in ${project}.` : `A run in ${project} has a new comment.`,
-        href: projectHref,
+        text: actor ? `${actor} commented on a report in ${project}.` : `A report in ${project} has a new comment.`,
+        href: notification.subject_id
+          ? `${projectHref}/report/${encodeURIComponent(notification.subject_id)}#comments`
+          : `${projectHref}/report`,
       };
   }
 }

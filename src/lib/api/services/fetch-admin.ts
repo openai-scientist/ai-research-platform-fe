@@ -4,6 +4,7 @@ import type { UserStatus } from "@/types/enums";
 
 import apiService from "../core";
 import type { ListParams, TimeRangeParams } from "../types";
+import type { TokenAllowance } from "./fetch-workspace-settings";
 
 export { UserStatus } from "@/types/enums";
 
@@ -49,6 +50,23 @@ export interface ProjectManagerRef {
   user_id: string;
   display_name: string;
   avatar_url: string | null;
+}
+
+/** How one project is run, in counts and dates: never its research. */
+export interface AdminProjectDetails {
+  project_id: string;
+  project_name: string;
+  status: string;
+  created_at: string;
+  last_activity_at: string | null;
+  owner: ProjectManagerRef & { email: string; /** False when the account is suspended or deleted. */ active: boolean };
+  managers: number;
+  researchers: number;
+  invited: number;
+  datasets: number;
+  runs: number;
+  storage_bytes: number;
+  tokens: TokenAllowance;
 }
 
 /** `q` searches project names; `from` and `to` choose which usage is counted. */
@@ -399,6 +417,14 @@ export const fetchAdmin = {
   saveSettings: async (data: PlatformSettings): Promise<ApiResult<PlatformSettings>> => {
     const response = await apiService.put<ApiResult<PlatformSettings>>("/admin/settings", data);
     return response.data;
+  },
+  getProjectDetails: async (projectId: string, signal?: AbortSignal): Promise<AdminProjectDetails> => {
+    const path = `/admin/projects/${encodeURIComponent(projectId)}`;
+    return (await apiService.get<ApiResult<AdminProjectDetails>>(path, undefined, { signal })).data.data;
+  },
+  /** For a project whose owner left. The admin still cannot open the project. */
+  giveProjectOwner: async (projectId: string, userId: string): Promise<void> => {
+    await apiService.post<ApiResult<null>>(`/admin/projects/${encodeURIComponent(projectId)}/owner`, { user_id: userId });
   },
   getProjectUsage: async (params?: ProjectUsageParams, signal?: AbortSignal): Promise<ProjectUsageListResponse> => {
     const response = await apiService.get<ProjectUsageListResponse>("/admin/usage/projects", params, { signal });

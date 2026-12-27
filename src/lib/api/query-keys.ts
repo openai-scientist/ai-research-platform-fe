@@ -14,6 +14,8 @@ export const connectionKeys = {
 export const studyKeys = {
   list: (projectId: string) => ["project-studies", projectId] as const,
   report: (projectId: string, study: string, line: string) => ["project-research", projectId, study, line] as const,
+  comments: (projectId: string, study: string) => ["report-comments", projectId, study] as const,
+  approvals: (projectId: string) => ["report-approvals", projectId] as const,
 };
 export const inboxKeys = { all: ["inbox"] as const };
 export const invitationKeys = {
@@ -24,6 +26,7 @@ export const workspaceKeys = {
   preferenceLists: (id: string) => ["projects", "detail", id, "notification-preferences"] as const,
   activity: (id: string) => ["projects", "detail", id, "activity"] as const,
   spending: (id: string) => ["projects", "detail", id, "spending"] as const,
+  allowance: (id: string) => ["projects", "detail", id, "spending", "allowance"] as const,
   usage: (id: string, month?: string) => ["projects", "detail", id, "spending", "usage", month] as const,
   preferences: (id: string, userId: string) => ["projects", "detail", id, "notification-preferences", userId] as const,
 };
@@ -61,6 +64,7 @@ export const adminKeys = {
   usageLists: () => ["admin", "usage"] as const,
   users: (params?: UserListParams) => ["admin", "users", params] as const,
   audit: (params?: AuditListParams) => ["admin", "audit", params] as const,
+  project: (id: string) => ["admin", "project", id] as const,
   usage: (params?: TimeRangeParams & { q?: string }) => ["admin", "usage", params] as const,
   models: () => ["admin", "models"] as const,
   modelCredentials: (role: string) => ["admin", "models", role, "credentials"] as const,

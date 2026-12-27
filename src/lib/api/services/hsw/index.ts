@@ -714,6 +714,8 @@ export const workspaceLinksApi = {
       comments?: string | null;
       approved?: Array<{ object_id: string; version: number }>;
       conditions?: string[];
+      /** With an approval: the next stage receives it at once, without the requester accepting it first. */
+      pass_on?: boolean;
     },
   ): Promise<ApiResult<WorkspaceLinkRecord>> => {
     const res = await apiService.post<ApiResult<WorkspaceLinkRecord>>(

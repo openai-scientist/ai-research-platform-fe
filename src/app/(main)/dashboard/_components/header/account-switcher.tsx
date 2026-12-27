@@ -2,6 +2,7 @@
 
 import { BadgeCheck, LogOut } from "lucide-react";
 
+import { AccountHelpItems } from "@/components/auth/account-help-items";
 import { AccountSecurityDialog } from "@/components/auth/account-security-dialog";
 import { useAccountMenu } from "@/components/auth/use-account-menu";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -85,6 +86,8 @@ export function AccountSwitcher({
               Account
             </DropdownMenuItem>
           </DropdownMenuGroup>
+          <DropdownMenuSeparator />
+          <AccountHelpItems />
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuItem onSelect={() => void handleLogout()} disabled={loggingOut}>

@@ -14,6 +14,7 @@ import { fetchInvitations } from "./fetch-invitations";
 import { fetchMembers } from "./fetch-members";
 import { fetchNotifications } from "./fetch-notifications";
 import { fetchProject } from "./fetch-project";
+import { fetchReportFeedback } from "./fetch-report-feedback";
 import { fetchRuns } from "./fetch-runs";
 import { fetchWorkspaceSettings } from "./fetch-workspace-settings";
 
@@ -36,6 +37,29 @@ interface Contract {
   params?: unknown;
   signal?: AbortSignal;
 }
+// These give back the data itself, or nothing.
+const unwrapped: Contract[] = [
+  {
+    name: "give a project a new owner",
+    method: "post",
+    url: "/admin/projects/project%20%2F1/owner",
+    call: () => fetchAdmin.giveProjectOwner(p, "u"),
+    body: { user_id: "u" },
+  },
+  {
+    name: "comment on a report",
+    method: "post",
+    url: `${project}/research/comments?study=s`,
+    call: () => fetchReportFeedback.addComment(p, "s", "Why?"),
+    body: { body: "Why?" },
+  },
+  {
+    name: "withdraw the approval of a report",
+    method: "delete",
+    url: `${project}/research/approval?study=s&line=l`,
+    call: () => fetchReportFeedback.withdrawApproval(p, "s", "l"),
+  },
+];
 const contracts: Contract[] = [
   {
     name: "invite candidates",
@@ -420,6 +444,20 @@ describe("API service contracts", () => {
       expect(adapter.mock.calls[0][0].params).not.toHaveProperty("email");
     },
   );
+
+  it("deletes the signed-in person's own account", async () => {
+    await fetchAuth.deleteAccount();
+    expect(adapter).toHaveBeenCalledTimes(1);
+    expect(adapter.mock.calls[0][0]).toMatchObject({ method: "delete", url: "/auth/me" });
+  });
+
+  it.each(unwrapped)("$name", async ({ method, url, call, body, params }) => {
+    await call();
+    const config = adapter.mock.calls[0][0];
+    expect(config).toMatchObject({ method, url });
+    expect(config.params).toEqual(params);
+    expect(config.data ? JSON.parse(config.data) : undefined).toEqual(body);
+  });
 
   it.each(contracts)(
     "$name preserves the backend contract",

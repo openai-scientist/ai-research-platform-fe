@@ -49,6 +49,19 @@ export function useMonitoringEvents(params: MonitoringEventsParams, enabled: boo
     queryOptions(enabled),
   );
 }
+/** Errors on people's screens in the last day, read again every minute. */
+export function useScreenErrors() {
+  return useApiQuery(
+    monitoringKeys.events({ event_type: "web.error" }),
+    (signal) => {
+      const to = new Date();
+      const from = new Date(to.getTime() - 24 * 3600 * 1000);
+      const window = { from: from.toISOString(), to: to.toISOString() };
+      return fetchAdminMonitoring.events({ event_type: "web.error", limit: 100, ...window }, signal);
+    },
+    { ...queryOptions(true), refetchInterval: 60_000 },
+  );
+}
 export function useMonitoringMetrics(
   id: string,
   params: MonitoringMetricsParams,

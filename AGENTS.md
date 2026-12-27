@@ -2,7 +2,7 @@
 
 ## Project overview
 
-BeyondAI Scientist is the web app of an AI research platform: projects, datasets, data connections, research runs and their review. It is built with Next.js 16, React 19, TypeScript, Tailwind CSS v4, and shadcn/ui, starting from the Studio Admin template; routes under `src/app/(main)/dashboard/` are template demos.
+BeyondAI Scientist is the web app of an AI research platform: projects, datasets, data connections, research runs and their review. It is built with Next.js 16, React 19, TypeScript, Tailwind CSS v4, and shadcn/ui, starting from the Studio Admin template; routes under `src/app/(main)/dashboard/` are template demos, and so are `/chat` and `/mail`. They answer 404 in production.
 
 This repository uses the shadcn `radix-nova` style. The shadcn CLI reports `base: "radix"`, which refers to Radix UI. Always inspect the local components in `src/components/ui/` because individual wrappers may use different primitives.
 
