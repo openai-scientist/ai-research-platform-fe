@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
 
 import { SidebarProvider } from "@/components/ui/sidebar";
+import { hideInProduction } from "@/lib/template-demo";
 
 import { ChatHeader } from "./_components/chat-header";
 import { ChatSidebar } from "./_components/chat-sidebar";
 
 export default async function Layout({ children }: Readonly<{ children: ReactNode }>) {
+  hideInProduction();
   return (
     <div className="[--header-height:calc(--spacing(14))]">
       <SidebarProvider className="flex flex-col">

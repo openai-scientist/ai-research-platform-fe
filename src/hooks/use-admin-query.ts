@@ -1,6 +1,7 @@
 "use client";
 
 import { adminKeys, authKeys, projectKeys } from "@/lib/api/query-keys";
+import { setAdminAccess } from "@/lib/api/services/admin-access";
 import {
   type AuditItem,
   type AuditListParams,
@@ -79,7 +80,7 @@ export function useRevokeUserSessionsMutation() {
 }
 export function useUpdatePlatformRoleMutation() {
   return useApiMutation(
-    (data: { userId: string; role: PlatformRole }) => fetchAdmin.updatePlatformRole(data.userId, { role: data.role }),
+    (data: { userId: string; role: PlatformRole }) => setAdminAccess(data.userId, data.role),
     [adminKeys.all, authKeys.me, projectKeys.all],
   );
 }

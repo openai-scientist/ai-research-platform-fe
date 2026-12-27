@@ -64,8 +64,8 @@ export function AdminUserActions({
     ? "This user will lose access to the platform."
     : "This user will be able to sign in again.";
   const roleDescription = admin
-    ? "This user will lose platform-wide administrator access."
-    : "This user will gain platform-wide administrator access.";
+    ? "This user will lose access to the admin area and can no longer manage users."
+    : "This user will be able to open the admin area and manage users.";
   const who = user.display_name?.trim() || user.email;
   const sessionsDescription = `Every session of ${who} ends and they must sign in again. This does not suspend the account.`;
   const copy = {
@@ -93,19 +93,28 @@ export function AdminUserActions({
     // Ending your own sessions ends this one too: the auth provider sends you to sign in.
     if (self) window.dispatchEvent(new Event("auth:expired"));
   };
-  const confirm = () => {
-    if (action === "sessions")
-      sessionsMutation.mutate(user.id, { onSuccess: (response) => onSessionsRevoked(response.data.sessions) });
-    if (action === "status")
-      statusMutation.mutate(
-        { userId: user.id, status: active ? UserStatus.Suspended : UserStatus.Active },
-        { onSuccess },
-      );
-    if (action === "role")
-      roleMutation.mutate(
-        { userId: user.id, role: admin ? PlatformRole.User : PlatformRole.PlatformAdmin },
-        { onSuccess },
-      );
+  // The list reloads before a change settles, which can replace this row. Awaiting keeps the toast; the
+  // callbacks of mutate() are dropped with the row. Failures are already shown by the mutation.
+  const confirm = async () => {
+    try {
+      if (action === "sessions") onSessionsRevoked((await sessionsMutation.mutateAsync(user.id)).data.sessions);
+      if (action === "status") {
+        await statusMutation.mutateAsync({
+          userId: user.id,
+          status: active ? UserStatus.Suspended : UserStatus.Active,
+        });
+        onSuccess();
+      }
+      if (action === "role") {
+        await roleMutation.mutateAsync({
+          userId: user.id,
+          role: admin ? PlatformRole.User : PlatformRole.PlatformAdmin,
+        });
+        onSuccess();
+      }
+    } catch {
+      // Shown as a toast by the mutation.
+    }
   };
   return (
     <>
@@ -195,7 +204,7 @@ export function AdminUserActions({
               disabled={!enabled || busy}
               onClick={(event) => {
                 event.preventDefault();
-                confirm();
+                void confirm();
               }}
             >
               {busy ? "Saving..." : copy.confirm}
