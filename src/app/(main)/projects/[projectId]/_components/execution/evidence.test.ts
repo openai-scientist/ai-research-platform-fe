@@ -132,6 +132,7 @@ describe("the limits of a result", () => {
         { source: "question", text: "data stage found clear on age" },
         { source: "question", text: "data stage found outcome_profile on age" },
         { source: "question", text: "data stage found exact_duplicates on age, sleep" },
+        { source: "question", text: "data stage found columns on very different scales on the table (age, sleep)" },
         { source: "question", text: "24 leads opened no question:, #age=(1, 2], #age=(3, 4]" },
         { source: "question", text: "Synthesis: every study is appraised (fail: some studies are not appraised)" },
         { source: "review", text: "A point." },
@@ -148,7 +149,14 @@ describe("the limits of a result", () => {
           "Too few rows: the plan needs 237 and has 64.",
         ],
       ],
-      ["data", ["4 rows look the same.", "Found in the data: exact duplicates (age, sleep)."]],
+      [
+        "data",
+        [
+          "4 rows look the same.",
+          "Found in the data: exact duplicates (age, sleep).",
+          "Found in the data: columns on very different scales (age, sleep).",
+        ],
+      ],
       ["question", ["24 leads opened no question.", "Some studies are not appraised"]],
     ]);
   });

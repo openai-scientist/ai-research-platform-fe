@@ -102,6 +102,9 @@ const TOOK: Record<string, string> = {
 const shortOf = ({ point }: Raised, designs: readonly ExecutionDesign[]) =>
   point.short ?? firstSentences(itemText(wordsOf(point), designs));
 
+/** Where a warning about open points leads. */
+export const REVIEWER_ID = "reviewer-points";
+
 export function ReviewerPanel({ state, contents }: Evidence) {
   const designs = contents?.designs ?? [];
   const points = raised(state.reviews);
@@ -110,63 +113,65 @@ export function ReviewerPanel({ state, contents }: Evidence) {
   // what nobody has answered comes first
   const ordered = [...points].sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)));
   return (
-    <Panel
-      title={
-        <span className="flex flex-wrap items-center gap-2">
-          <ActorAvatar actor="critic" size="sm" />
-          Reviewer's points
-          <Chip tone={open ? "amber" : "emerald"}>{open ? `${open} open` : "All answered"}</Chip>
-        </span>
-      }
-      aside={
-        <DetailsDialog
-          title="What the reviewer raised"
-          description="A second, independent AI read the work. Weigh each open point yourself."
-        >
-          <ol className="flex flex-col divide-y divide-border/70">
-            {ordered.map((one) => (
-              <li key={one.point.id} className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 py-4 first:pt-0 last:pb-0">
-                <ActorAvatar actor="critic" size="md" />
-                <div className="flex min-w-0 flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold text-foreground text-xs">Critic</span>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {isOpen(one) ? (
-                        <Chip tone="amber">Open</Chip>
-                      ) : (
-                        [...new Set(one.point.taken_up_by.map((t) => TOOK[t.kind] ?? "Taken up"))].map((label) => (
-                          <Chip key={label} tone="emerald">
-                            {label}
-                          </Chip>
-                        ))
-                      )}
+    <div id={REVIEWER_ID} className="scroll-mt-4">
+      <Panel
+        title={
+          <span className="flex flex-wrap items-center gap-2">
+            <ActorAvatar actor="critic" size="sm" />
+            Reviewer's points
+            <Chip tone={open ? "amber" : "emerald"}>{open ? `${open} open` : "All answered"}</Chip>
+          </span>
+        }
+        aside={
+          <DetailsDialog
+            title="What the reviewer raised"
+            description="A second, independent AI read the work. Weigh each open point yourself."
+          >
+            <ol className="flex flex-col divide-y divide-border/70">
+              {ordered.map((one) => (
+                <li key={one.point.id} className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 py-4 first:pt-0 last:pb-0">
+                  <ActorAvatar actor="critic" size="md" />
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-foreground text-xs">Critic</span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {isOpen(one) ? (
+                          <Chip tone="amber">Open</Chip>
+                        ) : (
+                          [...new Set(one.point.taken_up_by.map((t) => TOOK[t.kind] ?? "Taken up"))].map((label) => (
+                            <Chip key={label} tone="emerald">
+                              {label}
+                            </Chip>
+                          ))
+                        )}
+                      </div>
                     </div>
+                    {one.point.short && (
+                      <p className="font-medium text-foreground text-sm leading-snug">{one.point.short}</p>
+                    )}
+                    <p className="text-foreground/90 text-sm leading-relaxed [overflow-wrap:anywhere]">
+                      {itemText(wordsOf(one.point), designs)}
+                    </p>
+                    {one.times !== null && one.times > 1 && (
+                      <p className="text-muted-foreground text-xs">Raised in {one.times} reviews</p>
+                    )}
                   </div>
-                  {one.point.short && (
-                    <p className="font-medium text-foreground text-sm leading-snug">{one.point.short}</p>
-                  )}
-                  <p className="text-foreground/90 text-sm leading-relaxed [overflow-wrap:anywhere]">
-                    {itemText(wordsOf(one.point), designs)}
-                  </p>
-                  {one.times !== null && one.times > 1 && (
-                    <p className="text-muted-foreground text-xs">Raised in {one.times} reviews</p>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ol>
-        </DetailsDialog>
-      }
-      bodyClassName="p-0"
-    >
-      <ul className={lines}>
-        {ordered.map((one) => (
-          <li key={one.point.id} className={line}>
-            {shortOf(one, designs)}
-          </li>
-        ))}
-      </ul>
-    </Panel>
+                </li>
+              ))}
+            </ol>
+          </DetailsDialog>
+        }
+        bodyClassName="p-0"
+      >
+        <ul className={lines}>
+          {ordered.map((one) => (
+            <li key={one.point.id} className={line}>
+              {shortOf(one, designs)}
+            </li>
+          ))}
+        </ul>
+      </Panel>
+    </div>
   );
 }
 

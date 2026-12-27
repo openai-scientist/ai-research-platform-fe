@@ -82,7 +82,7 @@ describe("the files of a package", () => {
     expect(named.map((n) => [n.group, n.tag, n.label])).toEqual([
       ["figures", "H1", "Figure 1. The rows"],
       ["tables", "H1", "Table 1"],
-      ["tables", null, "Extra analysis 53, table 1"],
+      ["tables", null, "Extra analysis 1, table 1"],
     ]);
   });
 });

@@ -5,6 +5,7 @@ import type {
   HypothesisAnswer,
 } from "@/lib/api/services/fetch-execution";
 
+import { findingWords } from "../finding-words";
 import { type LimitGroup, limitGroups } from "./evidence";
 import { itemText } from "./execution-model";
 import { caveats } from "./plan-words";
@@ -60,7 +61,9 @@ export function limitsOf(
     ...caveats(state, designs),
     ...[...reasons].map(([text, tags]) => {
       const said =
-        text === LEAD ? "This is a lead, not proof: the design was locked as an exploration." : itemText(text, designs);
+        text === LEAD
+          ? "This is a lead, not proof: the design was locked as an exploration."
+          : itemText(findingWords(text), designs).replace(/^[a-z](?=[a-z]* )/, (c) => c.toUpperCase());
       return tags.length === answers.length ? said : `${tags.join(", ")}: ${said}`;
     }),
     ...sizeLine(answers, designs),

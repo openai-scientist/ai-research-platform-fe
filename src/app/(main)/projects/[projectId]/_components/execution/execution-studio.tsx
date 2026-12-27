@@ -48,6 +48,7 @@ import { awaitResult } from "./live";
 import { changedSincePackage } from "./round-two";
 import { ExecutionContextStrip, Panel } from "./step-parts";
 import { ConfirmStep } from "./steps/confirm-step";
+import { REVIEWER_ID } from "./steps/evidence-panels";
 import { PackageStep } from "./steps/package-step";
 import { ReadStep } from "./steps/read-step";
 import { ReceiveStep } from "./steps/receive-step";
@@ -62,6 +63,16 @@ const RUN_DOT: Record<string, string> = {
 };
 
 /** The studio of one Execution Run: a locked plan carried out, step by step, up to the research package. */
+/** Scrolls to the reviewer's points once the step that holds them is on the page, which takes a moment. */
+function toReviewer(tries = 20) {
+  window.setTimeout(() => {
+    const points = document.getElementById(REVIEWER_ID);
+    if (!points && tries > 0) toReviewer(tries - 1);
+    // the step first scrolls to its own top
+    if (points) window.setTimeout(() => points.scrollIntoView({ block: "start" }), 250);
+  }, 100);
+}
+
 export function ExecutionStudio({
   project,
   userId,
@@ -334,7 +345,10 @@ export function ExecutionStudio({
                   refreshRun={refreshRun}
                   reviewing={reviewing}
                   changed={changed}
-                  onRead={() => show("read")}
+                  onRead={() => {
+                    show("read");
+                    toReviewer();
+                  }}
                 />
               )}
             </StudioStepPage>

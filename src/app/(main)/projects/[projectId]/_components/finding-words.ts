@@ -59,6 +59,26 @@ export function findingWords(text: string): string {
         (_, unit: string) =>
           `rows with the same ${unit} are both in the rows kept aside and in the others; to confirm, keep aside every row of a ${unit} together`,
       )
+      // a check of a step that was not met: what is missing says it, the rule itself does not
+      .replace(
+        /^(?!Open when)[A-Z][^:]{2,60}: [\s\S]+ \((?:not met|not known yet): ([^()]+)\)$/,
+        (_, missing: string) => missing.charAt(0).toUpperCase() + missing.slice(1),
+      )
+      .replace(/ \(not met when the study moved to [^()]+\)$/, "")
+      // the same finding more than once
+      .replace(/\) x(\d+)(?=[,.;]|$)/g, ", $1 times)")
+      // the name of a stop only points the agent at its question
+      .replace(/\s*\(stop [a-z_]+\)/g, "")
+      // what a step was left with when the run went on
+      .replace(/\bopen when the study moved on \(\d+\): /gi, "Left open when the run moved on: ")
+      .replace(
+        /\ba seal over rows that change along the file keeps their order, or says why(?: \(not known yet: not settled: ([^)]*)\))?/gi,
+        (_, column?: string) =>
+          `nobody settled whether the rows kept aside should follow the order of the file${column ? ` (${column} changes along it)` : ""}`,
+      )
+      // which step it was left at adds nothing
+      .replace(/^[A-Z][a-z]+: (?=nobody settled )/, "")
+      .replace(/ \(not known yet: not settled: ([^)]*)\)/g, " (not settled for $1)")
       .replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (code) => FINDING_WORDS[code] ?? code)
   );
 }

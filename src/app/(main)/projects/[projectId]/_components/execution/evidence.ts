@@ -126,7 +126,8 @@ const GROUP_OF: Record<string, LimitGroup["key"]> = {
 const JUDGED =
   /^([a-z_]+)(?: \([^)]*\))?: decided by the assistant, not by the researcher: (['"])([\s\S]+?)\2, because ([\s\S]+)$/;
 
-const FOUND = /^data stage found (.+?) (?:on|in) (.+)$/;
+/** The columns come last: the finding itself can hold an "on" ("columns on very different scales on age"). */
+const FOUND = /^data stage found (.+) (?:on|in) (.+)$/;
 
 /** One limit as a sentence for a reader; null when it says nothing they can use. */
 export function limitText(l: Limitation, designs: readonly ExecutionDesign[]): string | null {
@@ -154,7 +155,8 @@ export function limitText(l: Limitation, designs: readonly ExecutionDesign[]): s
   const found = raw.match(FOUND);
   if (found) {
     if (NON_PROBLEM_KINDS.has(found[1].replaceAll(" ", "_"))) return null;
-    return `Found in the data: ${found[1].replaceAll("_", " ")} (${found[2]}).`;
+    const where = found[2].replace(/^the table \((.+)\)$/, "$1");
+    return `Found in the data: ${found[1].replaceAll("_", " ")} (${where}).`;
   }
   const text = itemText(findingWords(raw), designs)
     // a rule of an earlier stage, then what was not met: only the second is a limit

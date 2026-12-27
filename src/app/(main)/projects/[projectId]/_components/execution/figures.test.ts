@@ -88,6 +88,22 @@ describe("the figures of a run", () => {
     ]);
   });
 
+  it("names a choice once when two limits led to it", () => {
+    const run = (key: string, estimate: number) => ({
+      analysis: key,
+      name: "without absences",
+      part: "sealed",
+      result: "D/sealed/C2-C1",
+      estimate,
+      low: 0.1,
+      high: 0.9,
+    });
+    const labels = (a: number, b: number) =>
+      otherAnalyses(figure([run("limit:a", a), run("limit:b", b)]), design)[0].rows.length;
+    expect(labels(0.5, 0.5)).toBe(1);
+    expect(labels(0.5, 0.6)).toBe(2);
+  });
+
   it("reads the fit on the rows kept aside once they were scored", () => {
     const at = (part: string) => ({ part, config: "C1", predicted: 45, observed: 44, n: 20, low: null, high: null });
     expect(fitPanels(figure([at("development"), at("sealed")]), design)).toMatchObject({ part: "sealed" });

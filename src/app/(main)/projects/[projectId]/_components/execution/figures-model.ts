@@ -213,14 +213,18 @@ export function otherAnalyses(figure: ExecutionFigure, design: ExecutionDesign |
     const group = groups.get(key) ?? { key, label: `${compared} against ${inSentence(reference)}`, rows: [] };
     const main = r.analysis === "main";
     const name = main ? "Main analysis" : plain(String(r.name ?? r.analysis).replaceAll("_", " "));
-    group.rows.push({
+    const row = {
       label: `${name.replace(/^\w/, (c) => c.toUpperCase())} · ${r.part === "sealed" ? "rows kept aside" : "development rows"}`,
       estimate,
       low: num(r.low),
       high: num(r.high),
       main,
       part: String(r.part),
-    });
+    };
+    // two limits of the data can lead to the same choice: it is one line, not the same line twice
+    const same = (x: typeof row) =>
+      x.label === row.label && x.estimate === row.estimate && x.low === row.low && x.high === row.high;
+    if (!group.rows.some(same)) group.rows.push(row);
     groups.set(key, group);
   }
   return (

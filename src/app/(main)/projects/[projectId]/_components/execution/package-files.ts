@@ -214,16 +214,23 @@ export function promisedNames(csv: string): Map<string, string> {
   return new Map(lines.filter((l) => l[where] && l[name]).map((l) => [`${l[where]}.csv`, l[name]]));
 }
 
+/** A table of an extra analysis. The first number is its place in the run's record, which says nothing to a reader. */
+const ANALYSIS = /^analyses\/(\d+)(?:-(\d+))?\.csv$/;
+
 /** Null for a file only a program reads: code, raw outputs, checksums, metadata. */
-function nameOf(path: string, promised: ReadonlyMap<string, string>): [FileGroupKey, string] | null {
+function nameOf(
+  path: string,
+  promised: ReadonlyMap<string, string>,
+  analyses: readonly string[],
+): [FileGroupKey, string] | null {
   const item = path.match(/^(tables|figures)\/.+\/[TF](\d+)\.csv$/);
   if (item) {
     const group = item[1] === "tables" ? "tables" : "figures";
     const name = promised.get(path);
     return [group, `${group === "tables" ? "Table" : "Figure"} ${item[2]}${name ? `. ${figureText(name)}` : ""}`];
   }
-  const analysis = path.match(/^analyses\/(\d+)(?:-(\d+))?\.csv$/);
-  if (analysis) return ["tables", `Extra analysis ${analysis[1]}, table ${analysis[2] ?? 1}`];
+  const analysis = path.match(ANALYSIS);
+  if (analysis) return ["tables", `Extra analysis ${analyses.indexOf(analysis[1]) + 1}, table ${analysis[2] ?? 1}`];
   return null;
 }
 
@@ -233,9 +240,12 @@ export function namedFiles(
   promised: ReadonlyMap<string, string>,
   tagOf: (design: string) => string | null,
 ): NamedFile[] {
+  const analyses = [...new Set(files.flatMap((file) => file.path.match(ANALYSIS)?.[1] ?? []))].sort(
+    (a, b) => Number(a) - Number(b),
+  );
   return files
     .flatMap((file) => {
-      const named = nameOf(file.path, promised);
+      const named = nameOf(file.path, promised, analyses);
       const design = file.path.match(new RegExp(UUID))?.[0];
       return named ? [{ file, group: named[0], label: named[1], tag: design ? tagOf(design) : null }] : [];
     })
