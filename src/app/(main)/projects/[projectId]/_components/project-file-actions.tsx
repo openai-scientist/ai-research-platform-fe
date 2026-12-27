@@ -37,8 +37,8 @@ import { perform } from "./workspace-ui";
 
 function getRetryMenuLabel(state: DocumentPaperStatusState): string {
   if (state === "profile-failed") return "Retry profile";
-  if (state === "awaiting") return "Queue indexing";
-  return "Retry indexing";
+  if (state === "awaiting") return "Read it now";
+  return "Read again";
 }
 
 export function ProjectFileActions({
@@ -137,7 +137,7 @@ export function ProjectFileActions({
             )}
             {canWrite && papersEnabled && !paper && !indexable && (
               <DropdownMenuItem disabled>
-                {tabular ? "Table too large; use a Dataset" : "File type cannot be indexed"}
+                {tabular ? "Table too large; use a Dataset" : "This file type cannot be searched"}
               </DropdownMenuItem>
             )}
             {tabular && paper?.status === "failed" && (
@@ -152,11 +152,7 @@ export function ProjectFileActions({
                 onSelect={() => void onRetryIndexing?.()}
               >
                 <RotateCcw />
-                {paper
-                  ? paperStatusMeta
-                    ? getRetryMenuLabel(paperStatusMeta.state)
-                    : "Retry indexing"
-                  : "Index document"}
+                {paper ? (paperStatusMeta ? getRetryMenuLabel(paperStatusMeta.state) : "Read again") : "Index document"}
               </DropdownMenuItem>
             )}
             <DropdownMenuItem

@@ -581,7 +581,11 @@ export function ExploreStudio({
     suggestionsSourceKey,
     canReadDatasets && Boolean(activeSessionId) && (hasLoadedData || hasCheckablePapers),
   );
-  const sessionSuggestions = suggestionsQuery.data ?? [];
+  // A question this session has asked already is no longer a suggestion.
+  const sessionSuggestions = useMemo(() => {
+    const asked = new Set(sessionSteps.map((step) => step.question.trim().toLowerCase()));
+    return (suggestionsQuery.data ?? []).filter((suggestion) => !asked.has(suggestion.text.trim().toLowerCase()));
+  }, [suggestionsQuery.data, sessionSteps]);
 
   const activePaperFileIdForProfile =
     panel.open && (panel.tab === "paper" || panel.tab === "profile")
@@ -952,7 +956,7 @@ export function ExploreStudio({
       const cleaned = stripExploreBootstrapQuery(window.location.href);
       const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
       if (cleaned !== current) {
-        window.history.replaceState(window.history.state, "", cleaned);
+        window.history.replaceState(null, "", cleaned);
       }
     }
     if (!canAsk || !access.context || sourcesQuery.isPending || bootstrapVersionRef.current === initialVersionId)
@@ -1015,15 +1019,23 @@ export function ExploreStudio({
       initialVersionId ||
       !access.context ||
       papersQuery.isPending ||
+      sessionsQuery.isPending ||
       bootstrapPaperRef.current === initialPaperId
     )
       return;
     bootstrapPaperRef.current = initialPaperId;
     const cleaned = stripExploreBootstrapQuery(window.location.href);
-    window.history.replaceState(window.history.state, "", cleaned);
+    // `null`, not the current state: with it Next.js keeps the old address and puts `?paper=` back later.
+    window.history.replaceState(null, "", cleaned);
     const paper = papersByFileId.get(initialPaperId);
     if (!canAsk || !papersEnabled || !paper || !isPaperSelectable(paper)) {
       toast.error("This paper is not available in Explore.");
+      return;
+    }
+    const unused = blankSession(sessionList, userId, initialPaperId);
+    if (unused) {
+      setCreatingNewSession(false);
+      setSessionId(unused.id);
       return;
     }
     setBusy(true);
@@ -1060,6 +1072,9 @@ export function ExploreStudio({
     papersQuery.isPending,
     projectId,
     queryClient,
+    sessionList,
+    sessionsQuery.isPending,
+    userId,
   ]);
 
   const followUpStep = useMemo(() => {
@@ -2033,7 +2048,7 @@ export function ExploreStudio({
     setBusyPaperId(file.id);
     try {
       await fetchPapers.index(projectId, { project_file_id: file.id });
-      toast.success("Document indexing queued", { description: file.filename });
+      toast.success("Document will be read for search", { description: file.filename });
       void queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
     } catch (error) {
       toast.error(error instanceof Error && error.message ? error.message : "Could not index document.");
@@ -2054,13 +2069,13 @@ export function ExploreStudio({
           items: current.items.map((item) => (item.project_file_id === updated.project_file_id ? updated : item)),
         };
       });
-      toast.success("Re-indexing started", { description: getPaperDisplayTitle(paper) });
+      toast.success("Reading the document again", { description: getPaperDisplayTitle(paper) });
       void queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
     } catch (error) {
       if (isPapersDisabledError(error)) {
         setPapersForceDisabled(true);
       }
-      toast.error(error instanceof Error && error.message ? error.message : "Could not retry indexing.");
+      toast.error(error instanceof Error && error.message ? error.message : "Could not start reading again.");
     } finally {
       setBusyPaperId(null);
     }
@@ -2385,7 +2400,7 @@ export function ExploreStudio({
     appendEntryTurn({
       userPrompt: "What can I ask?",
       kind: "help",
-      assistantText: "Project Explore lets you explore datasets from this project in an interactive session:",
+      assistantText: "You can ask about this project's own data, in plain words:",
     });
   }, [appendEntryTurn]);
 
@@ -2405,7 +2420,7 @@ export function ExploreStudio({
         appendEntryTurn({
           userPrompt: trimmed,
           kind: "help",
-          assistantText: "Project Explore lets you explore datasets from this project in an interactive session:",
+          assistantText: "You can ask about this project's own data, in plain words:",
         });
         return;
       }
@@ -4301,7 +4316,7 @@ export function ExploreStudio({
         <SheetContent
           side="right"
           showCloseButton={false}
-          className="inset-0 flex h-dvh w-screen max-w-none flex-col gap-0 border-l-0 p-0 sm:max-w-none"
+          className="inset-0 flex h-dvh data-[side=right]:w-screen max-w-none flex-col gap-0 border-l-0 p-0 data-[side=right]:sm:max-w-none"
         >
           <SheetTitle className="sr-only">Explore detail panel</SheetTitle>
           <SheetDescription className="sr-only">

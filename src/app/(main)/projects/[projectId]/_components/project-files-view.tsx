@@ -23,7 +23,7 @@ import { DocumentCardThumbnail } from "./document-card-thumbnail";
 import { DocumentClassificationPopover } from "./document-classification-control";
 import { DocumentPaperStatusButton, getDocumentPaperStatusMeta } from "./document-paper-profile-status";
 import { RoleBadge } from "./member-badges";
-import { documentDisplayName, duplicateFileIds } from "./project-document-library";
+import { documentDisplayName, duplicateFileIds, uploadedName } from "./project-document-library";
 import { ProjectFileActions } from "./project-file-actions";
 
 const FILE_TYPES = {
@@ -162,9 +162,9 @@ export function ProjectFilesView({
                     >
                       {displayName}
                     </button>
-                    {displayName !== file.filename && (
-                      <span className="truncate text-muted-foreground text-xs" title={file.filename}>
-                        {file.filename}
+                    {displayName !== uploadedName(file) && (
+                      <span className="truncate text-muted-foreground text-xs" title={uploadedName(file)}>
+                        {uploadedName(file)}
                       </span>
                     )}
                     {duplicates.has(file.id) && (
@@ -195,7 +195,10 @@ export function ProjectFilesView({
                   </div>
                 </div>
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                  <p className="min-w-0 flex-1 truncate text-muted-foreground text-xs" title={uploaderTitle}>
+                  <p
+                    className="min-w-0 max-w-full flex-auto truncate text-muted-foreground text-xs"
+                    title={uploaderTitle}
+                  >
                     <span>{name ?? "Unknown member"}</span>
                     <span aria-hidden="true"> · </span>
                     <time dateTime={file.created_at}>{formattedDate}</time>
@@ -282,9 +285,9 @@ export function ProjectFilesView({
                       >
                         {displayName}
                       </button>
-                      {displayName !== file.filename && (
-                        <span className="truncate text-muted-foreground text-xs" title={file.filename}>
-                          {file.filename}
+                      {displayName !== uploadedName(file) && (
+                        <span className="truncate text-muted-foreground text-xs" title={uploadedName(file)}>
+                          {uploadedName(file)}
                         </span>
                       )}
                       {duplicates.has(file.id) && (

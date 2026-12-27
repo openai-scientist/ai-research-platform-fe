@@ -51,6 +51,7 @@ import type { DocumentClassificationType, ProjectFileItem } from "@/lib/api/serv
 import { displayFilename } from "@/lib/display-filename";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { projectUrl } from "@/lib/projects/project-url";
+import { workspaceLabel } from "@/lib/projects/stage-name";
 
 import { PackageBadge, ResourceRoleBadge } from "../../_components/dataset-package-badge";
 import { useDatasetVersionPreview } from "../../_components/dataset-sheet-utils";
@@ -220,8 +221,8 @@ function TablePreviewSample({
         <p className="text-[11px] text-muted-foreground leading-snug">
           Columns only
           {sealInfo.kind === "sealed_one"
-            ? ` · sealed in ${sealInfo.workspace.workspace_name} (only exploration rows are read when asking).`
-            : sealInfo.kind === "unsealed" && " · open this version in a data workspace to view rows."}
+            ? ` · sealed in ${workspaceLabel("data", sealInfo.workspace.workspace_name)} (only exploration rows are read when asking).`
+            : sealInfo.kind === "unsealed" && " · open it in Data preparation to see its rows."}
         </p>
       </div>
     );
@@ -1420,7 +1421,7 @@ function PaperCheckboxRow({
       {paper.status === "failed" && (
         <div className="mt-0.5 flex flex-wrap items-center gap-2 pl-9.5">
           <p className="min-w-0 flex-1 text-[11px] text-destructive leading-snug">
-            {paper.error?.trim() || "Indexing failed."}
+            {paper.error?.trim() || "This document could not be read."}
           </p>
           {isTableReference(filename) && (
             <p className="basis-full text-[11px] text-muted-foreground">{TABLE_INDEX_FAILURE_GUIDANCE}</p>
@@ -1432,7 +1433,7 @@ function PaperCheckboxRow({
               size="xs"
               disabled={busy || isItemBusy}
               onClick={() => void onReindexPaper(paper)}
-              aria-label={`Retry indexing ${title}`}
+              aria-label={`Read ${title} again`}
               className="h-6 shrink-0 whitespace-nowrap px-2 text-[11px]"
             >
               {isItemBusy ? <Spinner data-icon="inline-start" /> : <RotateCcw data-icon="inline-start" />}
@@ -1868,7 +1869,7 @@ export function ExploreSourcePicker({
                       variant="ghost"
                       disabled={busy}
                       aria-pressed={selectAllState === true}
-                      aria-label="Select all indexed documents"
+                      aria-label="Select all searchable documents"
                       onClick={() => handleSelectAllChange(selectAllState !== true)}
                       className="h-6 whitespace-nowrap rounded-md px-1.5 font-medium text-[11px] text-foreground/75 hover:bg-muted hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
                     >
@@ -2103,7 +2104,7 @@ export function ExploreSourcePicker({
                 <FileText className="size-3.5 shrink-0" aria-hidden="true" />
                 <span>Documents</span>
                 <Badge variant="outline" className="h-4 px-1 font-normal text-[10px] text-muted-foreground">
-                  Indexing offline
+                  Reading paused
                 </Badge>
               </FieldLegend>
               <Link

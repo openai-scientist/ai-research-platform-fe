@@ -31,6 +31,7 @@ import {
   filterBboxesForPage,
   getCitationPositionedBboxes,
   type PdfViewportMetrics,
+  readableQuote,
   scalePdfBboxes,
 } from "./explore-papers";
 import { pdfLoadFailure } from "./explore-pdf-error";
@@ -435,7 +436,7 @@ function ExplorePdfViewerClientInner({
               </div>
               {target.quote.trim() && (
                 <p className="line-clamp-2 text-foreground/85 text-xs italic leading-snug">
-                  &ldquo;{target.quote.trim()}&rdquo;
+                  &ldquo;{readableQuote(target.quote)}&rdquo;
                 </p>
               )}
             </div>

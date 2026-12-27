@@ -20,7 +20,7 @@ import {
   useDraftText,
   useSmoothText,
 } from "./explore-draft-stream";
-import { explanationDraftMarkdown } from "./explore-explanation-stream";
+import { detailAfter, parsePartialJson } from "./explore-explanation-stream";
 import { rehypeFadeWords } from "./explore-fade-words";
 import { normalizeCollapsedGfmTables } from "./explore-markdown-tables";
 import { latexDelimitersToMath } from "./explore-math";
@@ -320,7 +320,7 @@ export function ExploreDraftAnswer({
 }) {
   const answer = useDraftText(stream);
   const explanationJson = useDraftText(explanation ?? EMPTY_STREAM);
-  const text = [answer.trim(), explanationDraftMarkdown(explanationJson)].filter(Boolean).join("\n\n");
+  const text = [answer.trim(), detailAfter(answer, parsePartialJson(explanationJson))].filter(Boolean).join("\n\n");
   return text ? <DraftAnswerText text={text} writing={writing} /> : null;
 }
 

@@ -82,6 +82,17 @@ function getDtypeBadgeTone(dtype: string): string {
   if (BOOL_DTYPE_RE.test(dtype)) return "text-emerald-700 dark:text-emerald-300";
   return "text-muted-foreground";
 }
+
+/** A column's type in a reader's words: "Int64" says nothing to someone who does not write code. */
+function dtypeWords(dtype: string): string {
+  if (BOOL_DTYPE_RE.test(dtype)) return "yes / no";
+  if (/int/i.test(dtype)) return "whole number";
+  if (NUMERIC_DTYPE_RE.test(dtype)) return "number";
+  if (DATE_DTYPE_RE.test(dtype)) return "date";
+  if (/(string|object|str|categor|utf8)/i.test(dtype)) return "text";
+  return dtype;
+}
+
 const KNOWN_PACKAGE_ROLES = new Set<string>(PACKAGE_RESOURCE_ROLES);
 
 function isKnownPackageRole(role: string | null | undefined): role is PackageResourceRole {
@@ -287,7 +298,7 @@ function SessionDataTableView({
                       <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-muted-foreground text-xs ring-1 ring-border">
                         <Lock className="size-3 shrink-0" aria-hidden="true" />
                         <span className="font-mono">{col.name}</span>
-                        {col.dtype && <span className="font-mono text-[10px] opacity-80">{col.dtype}</span>}
+                        {col.dtype && <span className="text-[10px] opacity-80">{dtypeWords(col.dtype)}</span>}
                         <span className="sr-only">(locked outcome column)</span>
                       </span>
                     </TooltipTrigger>
@@ -302,7 +313,7 @@ function SessionDataTableView({
                   >
                     <span className="font-mono">{col.name}</span>
                     {col.dtype && (
-                      <span className={cn("font-mono text-[10px]", getDtypeBadgeTone(col.dtype))}>{col.dtype}</span>
+                      <span className={cn("text-[10px]", getDtypeBadgeTone(col.dtype))}>{dtypeWords(col.dtype)}</span>
                     )}
                   </span>
                 ),
@@ -332,9 +343,6 @@ function SessionDataTableView({
                       >
                         <span className={cn("inline-flex items-baseline gap-1.5", right && "flex-row-reverse")}>
                           <span>{col.name}</span>
-                          {col.dtype && (
-                            <span className="font-mono font-normal text-[10px] text-muted-foreground">{col.dtype}</span>
-                          )}
                         </span>
                       </th>
                     );
@@ -1048,7 +1056,7 @@ export function ExploreDetailPanel({
           className={cn("min-h-0 min-w-0 flex-1 flex-col overflow-hidden", activeTab === "paper" ? "flex" : "hidden")}
         >
           {paperTarget && isNonPdf ? (
-            <ExploreDocumentPreview target={paperTarget} />
+            <ExploreDocumentPreview projectId={projectId} target={paperTarget} />
           ) : keepPdfMounted || !paperTarget ? (
             <ExplorePdfViewer
               projectId={projectId}

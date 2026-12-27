@@ -366,13 +366,10 @@ function DocumentClassificationDialogBody({
 
   const isUnchanged = selectedType !== null && selectedType === confirmedType;
   const confirmLabel = confirmedType !== null ? "Save change" : "Confirm type";
-  const provenanceLine = [
-    activeClassification?.input_scope ? `Scope: ${activeClassification.input_scope}` : null,
-    activeClassification?.model,
-    activeClassification?.prompt_version ? `v${activeClassification.prompt_version}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const pagesRead = activeClassification?.input_scope?.match(/first_(\d+)_pages/)?.[1];
+  const provenanceLine = activeClassification?.input_scope
+    ? `The AI read only the ${pagesRead ? `first ${pagesRead} pages` : "beginning"} to suggest this. You decide.`
+    : null;
 
   const options: Array<{
     type: DocumentClassificationType;
@@ -383,13 +380,15 @@ function DocumentClassificationDialogBody({
     {
       type: "paper",
       title: "Research paper",
-      description: "Index for Explore paper Q&A and generate a structured Research Profile.",
+      description:
+        "The AI reads all of it and sums up its question, method and findings, so you can ask about it in Explore.",
       icon: BookOpen,
     },
     {
       type: "other",
       title: "Other document",
-      description: "Keep in Documents as a project reference without paper indexing.",
+      description:
+        "Notes, a data dictionary, a policy. It stays here as a reference that Explore can look things up in.",
       icon: FileText,
     },
   ];

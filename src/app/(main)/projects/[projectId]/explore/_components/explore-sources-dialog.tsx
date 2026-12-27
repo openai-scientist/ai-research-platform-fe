@@ -13,6 +13,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import type { DocumentClassificationType, ProjectFileItem } from "@/lib/api/services/fetch-project-files";
+import { workspaceLabel } from "@/lib/projects/stage-name";
 
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
@@ -338,7 +339,7 @@ export function ExploreSourcesPanelBody({
               variant="ghost"
               disabled={busy}
               aria-pressed={selectAllState === true}
-              aria-label="Select all indexed documents"
+              aria-label="Select all searchable documents"
               onClick={() => handleSelectAllChange(selectAllState !== true)}
               className="h-7 whitespace-nowrap rounded-full px-2 font-medium text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
             >
@@ -716,7 +717,7 @@ export function ExploreSourcesPanelBody({
                         <p className="font-medium text-foreground">Sealed in</p>
                         {preview.source.sealed_in.map((workspace) => (
                           <p className="break-words" key={workspace.workspace_id}>
-                            {workspace.workspace_name}
+                            {workspaceLabel("data", workspace.workspace_name)}
                           </p>
                         ))}
                       </div>

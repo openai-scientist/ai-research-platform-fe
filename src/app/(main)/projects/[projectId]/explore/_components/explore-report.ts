@@ -219,7 +219,9 @@ export function reportChartBlockToStep(reportStep: ExploreStep, block: ExploreRe
     explanation_status: block.explanation_status ?? null,
     explanation_detail: block.explanation_detail ?? null,
     insight: block.insight ?? null,
-    refined_goal: block.title ? { title: block.title } : reportStep.refined_goal,
+    refined_goal: block.title
+      ? { title: block.title, field_display_names: columnNames(block.evidence?.refined_goal) }
+      : reportStep.refined_goal,
     report: null,
     progress: [],
   };
@@ -231,6 +233,36 @@ export interface ReportBlocksSummary {
   markdownCount: number;
   firstChartBlock: ExploreReportChartBlock | null;
   firstChartPlan: ChartPlan | null;
+}
+
+const OPENING_HEADING = /^\s*#{1,2}[ \t]+(.+?)[ \t]*#*[ \t]*(?:\r?\n|$)/;
+
+const plainHeading = (text: string) => text.replace(/\*\*|__|`/g, "").trim();
+
+/** The heading the report wrote for itself. Its `title` is only the request ("Write a report …"). */
+export function reportHeading(report: Pick<ExploreReport, "title" | "blocks">, question: string): string {
+  const opening = report.blocks[0];
+  const written = opening?.type === "markdown" ? opening.text.match(OPENING_HEADING)?.[1] : null;
+  const title = report.title.trim();
+  if (title && title.toLowerCase() !== question.trim().toLowerCase()) return title;
+  return (written && plainHeading(written)) || title || question;
+}
+
+/** The first block without the heading and the paragraph already shown at the top of the report. */
+export function withoutRepeatedOpening(text: string, title: string, summary: string): string {
+  const heading = text.match(OPENING_HEADING);
+  const body = (heading && plainHeading(heading[1]) === title ? text.slice(heading[0].length) : text).trimStart();
+  const shown = summary.trim();
+  return shown && body.startsWith(shown) ? body.slice(shown.length).trimStart() : body;
+}
+
+/** Readable column names given with an answer's chart, if any. */
+export function columnNames(goal: unknown): Record<string, string> | undefined {
+  const names = goal && typeof goal === "object" ? (goal as Record<string, unknown>).field_display_names : null;
+  if (!names || typeof names !== "object") return undefined;
+  return Object.fromEntries(
+    Object.entries(names).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== ""),
+  );
 }
 
 /** Summarizes a report's blocks for the chat artifact card and resolves the first plannable chart for its thumbnail. */

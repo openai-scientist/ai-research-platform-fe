@@ -9,6 +9,7 @@ import type {
   ExploreStep,
 } from "@/lib/api/services/fetch-explore";
 import type { ExploreAskScope } from "@/lib/api/services/fetch-papers";
+import { workspaceLabel } from "@/lib/projects/stage-name";
 import { ApiError } from "@/types/api";
 
 import {
@@ -325,11 +326,11 @@ export function getSourceSealInfo(source: Pick<ExploreSource, "sealed_in">): Sou
     return {
       kind: "sealed_one",
       workspace,
-      badge: `Sealed in ${workspace.workspace_name}`,
-      explanation: `Only its exploration rows are read, and each answer is recorded as a look in ${workspace.workspace_name}.`,
+      badge: `Sealed in ${workspaceLabel("data", workspace.workspace_name)}`,
+      explanation: `Only its exploration rows are read, and each answer is recorded as a look in ${workspaceLabel("data", workspace.workspace_name)}.`,
     };
   }
-  const names = seals.map((item) => item.workspace_name).join(", ");
+  const names = seals.map((item) => workspaceLabel("data", item.workspace_name)).join(", ");
   return {
     kind: "sealed_several",
     workspaces: seals,
@@ -664,8 +665,8 @@ export function buildExploreStarterQuestions(chosen: readonly StarterDatasetInpu
     const [{ datasetName, columns }] = normalized;
     if (columns.length === 0) {
       return [
-        `Summarize all columns and row counts in ${datasetName}`,
-        `Check which columns have missing values in ${datasetName}`,
+        "Summarize all columns and row counts",
+        "Check which columns have missing values",
         `Show the top categories and summary statistics in ${datasetName}`,
       ];
     }
@@ -762,10 +763,7 @@ export function buildExploreStarterPrompts(
       : [
           { text: "Give me an overview of this dataset", mode: "report" },
           {
-            text:
-              normalized.length === 1 && normalized[0].datasetName !== "dataset"
-                ? `Explore key patterns and distributions in ${normalized[0].datasetName}`
-                : "Explore key patterns and distributions across columns",
+            text: "Explore key patterns and distributions across columns",
             mode: "report",
           },
         ];
@@ -824,7 +822,9 @@ export function stepTitle(
   const chartTitle = step.chart?.config?.title;
   if (typeof chartTitle === "string" && chartTitle.trim()) return clip(chartTitle.trim());
   const x = encodedField(step.chart?.encodings?.x);
-  const y = encodedField(step.chart?.encodings?.y);
+  // A box plot summed up by the server names its middle values on y; what it measures is in its config.
+  const measure = step.chart?.config?.measure;
+  const y = typeof measure === "string" ? measure : encodedField(step.chart?.encodings?.y);
   if (x && y) return clip(`${y} by ${x}`);
   if (step.columns.length > 0) {
     const shown = step.columns.slice(0, 3).join(", ");
@@ -996,7 +996,7 @@ export function deriveExploreComposerReason(input: {
     const hasData = input.selectedCount > 0;
     const hasReadyPapers = (input.readyPaperCount ?? 0) > 0 && !input.papersUnavailable;
     if (!hasData && (input.selectedPaperCount ?? 0) === 0) {
-      return { text: "Select a dataset or document in Sources to ask.", tone: "muted" };
+      return { text: "Add a dataset or document first, then ask your question.", tone: "muted" };
     }
     if (!hasData && !hasReadyPapers) {
       if (input.papersUnavailable) {
@@ -1025,7 +1025,7 @@ export function deriveExploreComposerReason(input: {
       return { text: "Document search is not available on this server.", tone: "error" };
     }
     if ((input.selectedPaperCount ?? 0) === 0) {
-      return { text: "Select at least one indexed paper to start asking.", tone: "muted" };
+      return { text: "Add a document with “Sources”, then ask about it.", tone: "muted" };
     }
     if ((input.readyPaperCount ?? 0) === 0) {
       return { text: "Wait for a selected document to finish indexing before asking.", tone: "muted" };
@@ -1166,15 +1166,24 @@ export function usedSessions<T extends SessionUse>(sessions: readonly T[], openI
   return sessions.filter((s) => s.step_count > 0 || s.id === openId);
 }
 
-/** An analysis this person started and never used: opened again rather than making one more. */
-export function blankSession(sessions: readonly ExploreSession[], userId: string): ExploreSession | undefined {
-  return sessions.find(
-    (s) =>
+/**
+ * An analysis this person started and never used, opened again rather than making one more: one without sources, or
+ * the one that holds only the given document.
+ */
+export function blankSession(
+  sessions: readonly ExploreSession[],
+  userId: string,
+  paperId?: string,
+): ExploreSession | undefined {
+  return sessions.find((s) => {
+    const papers = s.paper_file_ids ?? [];
+    return (
       s.created_by === userId &&
       s.step_count === 0 &&
       s.dataset_version_ids.length === 0 &&
-      (s.paper_file_ids ?? []).length === 0,
-  );
+      (paperId ? papers.length === 1 && papers[0] === paperId : papers.length === 0)
+    );
+  });
 }
 
 /** Filters sessions by title, first question, or dataset names (including lookup via `sourcesByVersion`). */

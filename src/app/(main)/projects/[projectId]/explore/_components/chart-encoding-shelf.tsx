@@ -86,7 +86,17 @@ function ColumnSelectItem({
   );
 }
 
-function ShelfControl({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+function ShelfControl({
+  label,
+  hidden = false,
+  children,
+}: {
+  readonly label: string;
+  /** The chosen chart has no use for this control. */
+  readonly hidden?: boolean;
+  readonly children: ReactNode;
+}) {
+  if (hidden) return null;
   return (
     <div className="flex items-center gap-1.5">
       <span className="select-none font-medium text-[11px] text-muted-foreground">{label}</span>
@@ -117,6 +127,7 @@ export function ChartEncodingShelf({
   readonly onReset: () => void;
 }) {
   const aggregateReason = disabled ? ROWS_HIDDEN_REASON : getAggregateDisabledReason(encoding, rows);
+  const aggregateFixed = encoding.kind === "scatter" || encoding.kind === "hist" || encoding.kind === "box";
   const sortReason = disabled ? ROWS_HIDDEN_REASON : getSortDisabledReason(encoding);
 
   const handleKindChange = (value: string) => {
@@ -130,6 +141,8 @@ export function ChartEncodingShelf({
       ...encoding,
       kind: nextKind,
       stacked,
+      color: nextKind === "hist" || nextKind === "box" ? null : encoding.color,
+      aggregate: nextKind === "scatter" || nextKind === "hist" || nextKind === "box" ? "none" : encoding.aggregate,
     });
   };
 
@@ -225,7 +238,7 @@ export function ChartEncodingShelf({
           </MaybeTooltip>
         </ShelfControl>
 
-        <ShelfControl label="Y">
+        <ShelfControl label="Y" hidden={encoding.kind === "hist"}>
           <MaybeTooltip reason={disabled ? ROWS_HIDDEN_REASON : null}>
             <Select value={encoding.y} onValueChange={handleYChange} disabled={disabled}>
               <SelectTrigger size="sm" aria-label="Y axis column" className="max-w-40 bg-background text-xs">
@@ -251,7 +264,7 @@ export function ChartEncodingShelf({
           </MaybeTooltip>
         </ShelfControl>
 
-        <ShelfControl label="Agg">
+        <ShelfControl label="Agg" hidden={aggregateFixed}>
           <MaybeTooltip reason={aggregateReason}>
             <Select
               value={encoding.aggregate}
@@ -274,7 +287,7 @@ export function ChartEncodingShelf({
           </MaybeTooltip>
         </ShelfControl>
 
-        <ShelfControl label="Color">
+        <ShelfControl label="Color" hidden={encoding.kind === "hist" || encoding.kind === "box"}>
           <MaybeTooltip reason={disabled ? ROWS_HIDDEN_REASON : null}>
             <Select value={encoding.color ?? NONE_VALUE} onValueChange={handleColorChange} disabled={disabled}>
               <SelectTrigger size="sm" aria-label="Color column" className="max-w-36 bg-background text-xs">
@@ -307,7 +320,7 @@ export function ChartEncodingShelf({
           </MaybeTooltip>
         </ShelfControl>
 
-        <ShelfControl label="Sort">
+        <ShelfControl label="Sort" hidden={encoding.kind === "scatter" || encoding.kind === "hist"}>
           <MaybeTooltip reason={sortReason}>
             <Select
               value={encoding.sort}

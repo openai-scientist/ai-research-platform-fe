@@ -56,6 +56,7 @@ import {
   getPaperAnswerPayload,
   hasStepSourcesChanged,
   parseCitationTokens,
+  readableQuote,
 } from "./explore-papers";
 import { ExploreProgressTimeline } from "./explore-progress-timeline";
 import { useRevealedText } from "./explore-reveal";
@@ -194,7 +195,7 @@ function CitationChip({
 
           {citation.quote.trim() && (
             <blockquote className="line-clamp-4 border-primary/40 border-l-2 pl-2 text-muted-foreground text-xs italic leading-relaxed">
-              &ldquo;{citation.quote.trim()}&rdquo;
+              &ldquo;{readableQuote(citation.quote)}&rdquo;
             </blockquote>
           )}
 

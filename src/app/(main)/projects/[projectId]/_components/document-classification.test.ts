@@ -336,7 +336,7 @@ describe("ExploreSourcePicker document confirmation & legacy compatibility", () 
 
     expect(html).not.toContain('data-sources-group="papers"');
     expect(html).toContain('data-sources-group="documents-offline"');
-    expect(html).toContain("Indexing offline");
+    expect(html).toContain("Reading paused");
     expect(html).toContain("queued-paper.pdf");
     expect(html).toContain("Confirm paper");
   });
@@ -712,7 +712,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
     const offline = getDocumentPaperStatusMeta({ confirmedType: "paper", paper: null, papersEnabled: false });
     expect(offline).toMatchObject({
       state: "offline",
-      badgeLabel: "Indexing offline",
+      badgeLabel: "Reading paused",
       canRetry: false,
       canEditProfile: false,
     });
@@ -726,7 +726,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
     });
     expect(awaiting).toMatchObject({
       state: "awaiting",
-      badgeLabel: "Queued for index",
+      badgeLabel: "Not read yet",
       canRetry: true,
       canEditProfile: false,
     });
@@ -746,7 +746,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
         paper: makePaper({ status: "parsing", progress: 0.62 }),
         papersEnabled: true,
       }),
-    ).toMatchObject({ state: "parsing", badgeLabel: "Parsing 62%", inProgress: true, canEditProfile: false });
+    ).toMatchObject({ state: "parsing", badgeLabel: "Reading 62%", inProgress: true, canEditProfile: false });
 
     for (const status of ["parsing", "embedding"] as const) {
       expect(
@@ -771,7 +771,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
         paper: makePaper({ status: "embedding", progress: null }),
         papersEnabled: true,
       }),
-    ).toMatchObject({ state: "embedding", badgeLabel: "Embedding…", inProgress: true, canEditProfile: false });
+    ).toMatchObject({ state: "embedding", badgeLabel: "Preparing…", inProgress: true, canEditProfile: false });
 
     expect(
       getDocumentPaperStatusMeta({
@@ -779,7 +779,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
         paper: makePaper({ status: "embedding", progress: 0.65 }),
         papersEnabled: true,
       }),
-    ).toMatchObject({ state: "embedding", badgeLabel: "Embedding 65%", inProgress: true, canEditProfile: false });
+    ).toMatchObject({ state: "embedding", badgeLabel: "Preparing 65%", inProgress: true, canEditProfile: false });
 
     expect(
       getDocumentPaperStatusMeta({
@@ -787,7 +787,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
         paper: makePaper({ status: "searchable" }),
         papersEnabled: true,
       }),
-    ).toMatchObject({ state: "searchable", badgeLabel: "Profile pending", inProgress: true, canEditProfile: true });
+    ).toMatchObject({ state: "searchable", badgeLabel: "Summary pending", inProgress: true, canEditProfile: true });
 
     expect(
       getDocumentPaperStatusMeta({
@@ -795,7 +795,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
         paper: makePaper({ status: "profiling" }),
         papersEnabled: true,
       }),
-    ).toMatchObject({ state: "profiling", badgeLabel: "Profiling…", inProgress: true, canEditProfile: true });
+    ).toMatchObject({ state: "profiling", badgeLabel: "Writing summary…", inProgress: true, canEditProfile: true });
 
     expect(
       getDocumentPaperStatusMeta({
@@ -803,7 +803,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
         paper: makePaper({ status: "searchable", profile_error: "LLM timeout" }),
         papersEnabled: true,
       }),
-    ).toMatchObject({ state: "profile-failed", badgeLabel: "Profile failed", canRetry: true, canEditProfile: true });
+    ).toMatchObject({ state: "profile-failed", badgeLabel: "Summary failed", canRetry: true, canEditProfile: true });
 
     expect(
       getDocumentPaperStatusMeta({ confirmedType: "paper", paper: readyPaper, papersEnabled: true }),
@@ -817,7 +817,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
       }),
     ).toMatchObject({
       state: "failed",
-      badgeLabel: "Index failed",
+      badgeLabel: "Could not be read",
       canRetry: true,
       canEditProfile: false,
       detailMessage: "Encrypted PDF cannot be parsed",
@@ -859,7 +859,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
       }),
     );
     expect(parsingHtml).toContain('data-doc-paper-status="parsing"');
-    expect(parsingHtml).toContain("Parsing 45%");
+    expect(parsingHtml).toContain("Reading 45%");
   });
 
   it("renders honest indexing/failure states, permission gating, and full Research Profile in ExplorePaperGuide", () => {
@@ -877,7 +877,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
       }),
     );
     expect(parsingHtml).toContain('data-paper-guide-status="parsing"');
-    expect(parsingHtml).toContain("Parsing paper (40%)");
+    expect(parsingHtml).toContain("Reading the paper (40%)");
     expect(parsingHtml).toContain("Open PDF");
     expect(parsingHtml).not.toContain(">Edit<");
     expect(parsingHtml).not.toContain("No source guide yet");
@@ -898,7 +898,7 @@ describe("truthful document upload toast & composer Sources popover body", () =>
     );
     expect(failedEditableHtml).toContain('data-paper-guide-status="failed"');
     expect(failedEditableHtml).toContain("PDF stream corrupted");
-    expect(failedEditableHtml).toContain("Retry indexing");
+    expect(failedEditableHtml).toContain("Read again");
 
     const failedReadOnlyHtml = renderToStaticMarkup(
       createElement(ExplorePaperGuide, {
@@ -912,8 +912,8 @@ describe("truthful document upload toast & composer Sources popover body", () =>
         onRetryIndexing: () => undefined,
       }),
     );
-    expect(failedReadOnlyHtml).not.toContain("Retry indexing");
-    expect(failedReadOnlyHtml).toContain("You need edit access to retry paper indexing.");
+    expect(failedReadOnlyHtml).not.toContain("Read again");
+    expect(failedReadOnlyHtml).toContain("You need edit access to have this paper read again.");
 
     // 3. Ready profile: shows structured Research Profile, clickable page link, Edit button, and Open PDF
     const readyHtml = renderToStaticMarkup(
@@ -1005,9 +1005,9 @@ describe("truthful document upload toast & composer Sources popover body", () =>
 
   it("renders honest DocumentPaperPipelineStrip stages and indeterminate vs measured embedding bars", () => {
     expect(getPaperPipelineStages({ status: "embedding", profile_error: null })).toEqual([
-      { id: "parse", label: "Parse", state: "done" },
-      { id: "embed", label: "Embed", state: "active" },
-      { id: "profile", label: "Profile", state: "pending" },
+      { id: "parse", label: "Read", state: "done" },
+      { id: "embed", label: "Make searchable", state: "active" },
+      { id: "profile", label: "Sum up", state: "pending" },
       { id: "ready", label: "Ready", state: "pending" },
     ]);
 

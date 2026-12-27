@@ -79,7 +79,7 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
         toast.error(`${name} could not be indexed`, {
           description: item.error?.trim() || undefined,
         });
-      } else toast.success("Document indexed", { description: name });
+      } else toast.success("Document ready to search", { description: name });
     }
   }, [papersByFileId]);
 
@@ -94,7 +94,7 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
         await papersQuery.refetch();
       }
       retriedRef.current.add(file.id);
-      toast.success("Document indexing queued", { description: file.filename });
+      toast.success("Document will be read for search", { description: file.filename });
     } catch (error) {
       if (!papersByFileId.has(file.id)) {
         toast.error(error instanceof Error && error.message ? error.message : "Could not index document.");

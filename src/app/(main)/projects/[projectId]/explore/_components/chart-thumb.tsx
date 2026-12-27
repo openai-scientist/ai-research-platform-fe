@@ -44,7 +44,7 @@ export function thumbShapes(plan: ChartPlan): ThumbShape[] {
   }
 
   const step = innerW / Math.max(rows.length, 1);
-  if (plan.kind === "bar") {
+  if (plan.kind === "bar" || plan.kind === "hist") {
     const barW = Math.min(12, step * 0.7);
     return ys.flatMap((value, index) => {
       if (value === null) return [];
@@ -63,7 +63,7 @@ export function thumbShapes(plan: ChartPlan): ThumbShape[] {
 
   const at = (index: number) => (rows.length === 1 ? WIDTH / 2 : PAD + (index / (rows.length - 1)) * innerW);
   const coords = ys.flatMap((value, index) => (value === null ? [] : [[at(index), yAt(value)] as const]));
-  if (plan.kind === "dot") return coords.map(([x, y]) => ({ kind: "dot" as const, x, y }));
+  if (plan.kind === "dot" || plan.kind === "box") return coords.map(([x, y]) => ({ kind: "dot" as const, x, y }));
   const points = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`);
   if (plan.kind === "area" && coords.length > 1) {
     const first = coords[0][0].toFixed(1);

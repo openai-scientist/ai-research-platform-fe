@@ -429,7 +429,7 @@ describe("starter questions built from chosen datasets' column names", () => {
 
     const noCols = buildExploreStarterQuestions([{ datasetName: "Mystery", columns: [] }]);
     expect(noCols).toHaveLength(3);
-    expect(noCols[0]).toContain("Mystery");
+    expect(noCols[0]).toContain("row counts");
 
     const none = buildExploreStarterQuestions([]);
     expect(none).toHaveLength(3);
@@ -1035,10 +1035,10 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     expect(pickerHtml).toContain("Clinical Bundle");
     expect(pickerHtml).toContain("Package · 2 files");
     expect(pickerHtml).toContain("patients");
-    expect(pickerHtml).toContain("Primary");
+    expect(pickerHtml).toContain("Main table");
     expect(pickerHtml).toContain("420 rows");
     expect(pickerHtml).toContain("clinics");
-    expect(pickerHtml).toContain("Lookup");
+    expect(pickerHtml).toContain("Extra details");
     expect(pickerHtml).toContain("15 rows");
     expect(pickerHtml).toContain("Load package");
     // Unreadable package shows reason and Upload again link, never a Load button for it
@@ -1140,7 +1140,7 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     expect(dataTabHtml).toContain("Package · 2 files");
     expect(dataTabHtml).toContain("patients");
     expect(dataTabHtml).toContain("clinics");
-    expect(dataTabHtml).toContain("Lookup");
+    expect(dataTabHtml).toContain("Extra details");
     expect(dataTabHtml).toContain("clinic_id");
     // Sources tab badge counts tables (2 + 1 = 3), not versions (2)
     expect(dataTabHtml).toContain(">3<");
@@ -1394,7 +1394,7 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     );
     expect(dataPanelHtml).toContain("UCI Wine");
     expect(dataPanelHtml).toContain("Exploration part");
-    expect(dataPanelHtml).toContain("float64");
+    expect(dataPanelHtml).toContain(">number<");
     expect(dataPanelHtml).toContain("target");
     expect(dataPanelHtml).toContain("1 hidden outcome");
     expect(dataPanelHtml).toContain("13.74");

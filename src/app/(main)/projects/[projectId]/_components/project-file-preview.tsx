@@ -25,13 +25,22 @@ import { projectRefOf } from "@/lib/projects/project-ref";
 
 import { ExplorePaperGuide } from "../explore/_components/explore-paper-guide";
 import { explorePaperUrl } from "../explore/_components/explore-url";
+import { formatSize } from "./dataset-format";
 import { DocumentClassificationPopover } from "./document-classification-control";
 import { getDocumentPaperStatusMeta } from "./document-paper-profile-status";
 import { PdfPreview } from "./pdf-preview";
-import { documentDisplayName } from "./project-document-library";
+import { documentDisplayName, uploadedName } from "./project-document-library";
 import { saveProjectFile } from "./project-file-download";
 import { ProjectFilePreviewTable } from "./project-file-preview-table";
 import { useProjectFilePreview } from "./use-project-file-preview";
+
+/** What the AI made of the document's name, in words a reader can use. */
+function nameNote({ status, name }: { status: string; name?: string | null }) {
+  if (status === "pending" || status === "running") return "The AI is reading the document to suggest a name.";
+  if (status === "suggested" && name) return `Name suggested by the AI: ${name}`;
+  if (status === "uncertain") return "The AI found too little in the document to suggest a name.";
+  return "The AI could not suggest a name this time.";
+}
 
 export default function ProjectFilePreview({
   projectId,
@@ -235,12 +244,8 @@ export default function ProjectFilePreview({
             {documentDisplayName(file, paper)}
           </DialogTitle>
           <DialogDescription className="break-words">
-            {previewDescription} · {file.filename} · {file.kind.toUpperCase()} ·{" "}
-            {file.size_bytes.toLocaleString("en-US")} bytes
+            {previewDescription} · {uploadedName(file)} · {formatSize(file.size_bytes)}
           </DialogDescription>
-          {paper?.profile_preview?.summary && (
-            <p className="line-clamp-2 text-muted-foreground text-sm">{paper.profile_preview.summary}</p>
-          )}
         </DialogHeader>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -349,17 +354,17 @@ export default function ProjectFilePreview({
             <dl className="mt-5 grid gap-3 text-sm sm:grid-cols-2">
               <div>
                 <dt className="text-muted-foreground">Original filename</dt>
-                <dd className="break-all">{file.filename}</dd>
+                <dd className="break-all">{uploadedName(file)}</dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">File type and size</dt>
                 <dd>
-                  {file.kind.toUpperCase()} · {file.size_bytes.toLocaleString("en-US")} bytes
+                  {file.kind.toUpperCase()} · {formatSize(file.size_bytes)}
                 </dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">Uploaded</dt>
-                <dd>{new Date(file.created_at).toLocaleDateString("en-US")}</dd>
+                <dd>{new Date(file.created_at).toLocaleDateString("en-US", { dateStyle: "medium" })}</dd>
               </div>
               {paper?.profile_preview?.authors.length ? (
                 <div>
@@ -392,12 +397,12 @@ export default function ProjectFilePreview({
                   }
                 }}
               >
-                {naming ? "Requesting…" : "Refresh name suggestion"}
+                {naming ? "Requesting…" : "Suggest another name"}
               </Button>
             )}
-            {paper?.name_suggestion?.status && (
+            {paper?.name_suggestion && (
               <p className="mt-2 text-muted-foreground text-xs" role="status">
-                Name suggestion status: {paper.name_suggestion.status}
+                {nameNote(paper.name_suggestion)}
               </p>
             )}
           </div>

@@ -38,6 +38,7 @@ import {
   lastReferences,
   PAPER_AI_NOTICE,
   parseCitationTokens,
+  readableQuote,
   scalePdfBbox,
   scalePdfBboxes,
   shouldShowScopeSelector,
@@ -201,7 +202,7 @@ describe("explore-papers scope inference and availability", () => {
     expect(isPaperSelectable(makePaper({ status: "ready" }))).toBe(true);
 
     expect(getPaperStatusMeta(makePaper({ status: "searchable" }))).toMatchObject({
-      label: "Profile pending",
+      label: "Summary pending",
       checkable: true,
       profilePending: true,
       profileFailed: false,
@@ -725,10 +726,10 @@ describe("not_found rendering and Papers tab visibility", () => {
     expect(enabledHtml).toContain("Attention Is All You Need");
     expect(enabledHtml).toContain("attention.pdf");
     expect(enabledHtml.indexOf("Attention Is All You Need")).toBeLessThan(enabledHtml.indexOf("attention.pdf"));
-    expect(enabledHtml).toContain("Parsing 62%");
+    expect(enabledHtml).toContain("Reading 62%");
     expect(enabledHtml).toContain("Queued");
-    expect(enabledHtml).toContain("Embedding");
-    expect(enabledHtml).toContain("Profile pending");
+    expect(enabledHtml).toContain("Preparing");
+    expect(enabledHtml).toContain("Summary pending");
     expect(enabledHtml).toContain("Profile unavailable");
     expect(enabledHtml).toContain("Timeout generating profile");
     expect(enabledHtml).toContain("Encrypted PDF");
@@ -737,7 +738,7 @@ describe("not_found rendering and Papers tab visibility", () => {
 
   it("renders composer checked-count placeholder, disabled state when empty, F2 routing control, and suggestions row", () => {
     expect(formatCheckedSourcesPlaceholder({ datasetCount: 0, paperCount: 0 })).toBe(
-      "Select a dataset or document in Sources to ask…",
+      "Add a dataset or document first, then ask your question…",
     );
     expect(formatCheckedSourcesPlaceholder({ datasetCount: 1, paperCount: 2 })).toBe(
       "Ask about 1 dataset and 2 documents…",
@@ -756,7 +757,7 @@ describe("not_found rendering and Papers tab visibility", () => {
       readyPaperCount: 0,
       papersUnavailable: false,
     });
-    expect(emptyReason?.text).toContain("Select a dataset or document");
+    expect(emptyReason?.text).toContain("Add a dataset or document");
 
     const disabledComposerHtml = renderToStaticMarkup(
       createElement(ExploreComposer, {
@@ -1036,7 +1037,7 @@ describe("not_found rendering and Papers tab visibility", () => {
         onOpenPdf: () => undefined,
       }),
     );
-    expect(pendingGuideHtml).toContain("Profile pending");
+    expect(pendingGuideHtml).toContain("Summary pending");
 
     const errorGuideHtml = renderToStaticMarkup(
       createElement(ExplorePaperGuide, {
@@ -1049,8 +1050,8 @@ describe("not_found rendering and Papers tab visibility", () => {
         onOpenPdf: () => undefined,
       }),
     );
-    expect(errorGuideHtml).toContain("Profile generation failed: Model rate limit");
-    expect(errorGuideHtml).toContain("The paper remains searchable");
+    expect(errorGuideHtml).toContain("The summary could not be written");
+    expect(errorGuideHtml).toContain("You can still ask about");
   });
 
   it("renders labeled Stop control, source-overflow +N more collapse, and real Recent sessions strip", () => {
@@ -1537,5 +1538,19 @@ describe("references of a data question", () => {
   it("may be a text document whose index failed, not a PDF", () => {
     expect(isReferenceSelectable(makePaper({ status: "failed", filename: "dictionary.md" }))).toBe(true);
     expect(isReferenceSelectable(makePaper({ status: "failed", filename: "paper.pdf" }))).toBe(false);
+  });
+});
+
+describe("readableQuote", () => {
+  it("reads the rows of a table as text, without the bars and rules Markdown draws them with", () => {
+    expect(
+      readableQuote(
+        "The difference was 6.2 ms. | Predictor | Effect (ms) | |-----------|-------| | Sleep (per hour) | -9.4 | |---|---| | Age | 14.8 |",
+      ),
+    ).toBe("The difference was 6.2 ms. · Predictor · Effect (ms); Sleep (per hour) · -9.4; Age · 14.8");
+  });
+
+  it("leaves a plain sentence as it is", () => {
+    expect(readableQuote("  Sleep matters;\n it does. ")).toBe("Sleep matters; it does.");
   });
 });
