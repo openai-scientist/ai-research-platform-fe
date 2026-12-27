@@ -567,11 +567,15 @@ export function StartRunDialog({
       const asked =
         acceptedDataLinkItems.find(({ link }) => link.source?.run_id === initialSourceRunId) ??
         acceptedDataLinkItems.find((item) => isAbout(item, initialDatasetId));
-      setSelectedLinkId((asked ?? acceptedDataLinkItems[0]).link.id);
+      const picked = asked ?? acceptedDataLinkItems[0];
+      setSelectedLinkId(picked.link.id);
+      // a name to start from, as a Data run takes the name of its dataset; the person may change it
+      if (!initialFinding) setTitle((typed) => (typed.trim() ? typed : picked.meta.title.slice(0, 120)));
     }
   }, [
     acceptedDataLinkItems,
     initialDatasetId,
+    initialFinding,
     initialSourceRunId,
     isQuestion,
     linksQuery.isPending,
