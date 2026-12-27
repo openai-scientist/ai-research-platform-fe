@@ -3,7 +3,15 @@ import { describe, expect, it } from "vitest";
 import type { StudyRecordItem } from "@/lib/api/services/fetch-design";
 import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
 
-import { type Handed, handedRecords, handFamilies, handOnPlan, isRequested, type RunDesign } from "./hand-on-model";
+import {
+  type Handed,
+  handedRecords,
+  handFamilies,
+  handOnPlan,
+  isRequested,
+  type RunDesign,
+  requestForDesign,
+} from "./hand-on-model";
 
 // the record of design run #001 of the test project
 const record = (familyKey: string, objectId: string, version = 1, designVersion = 10) =>
@@ -76,6 +84,13 @@ describe("one family", () => {
     expect(isRequested(family)).toBe(true);
   });
 
+  it("stays with Execution when a later request for the same plan was withdrawn", () => {
+    const handed = handedRecords([record("a", "o1")]);
+    const links = [link("o1", "withdrawn", "2026-12-27T01:00:00Z"), link("o1", "accepted")];
+    expect(handFamilies(designs, handed, links)[0].link?.status).toBe("accepted");
+    expect(plan(designs, handed, links, false).request).toBeNull();
+  });
+
   it("asks again after a rejection", () => {
     const handed = handedRecords([record("a", "o1")]);
     expect(plan(designs, handed, [link("o1", "rejected")], false).request?.key).toBe("a");
@@ -115,5 +130,28 @@ describe("several families", () => {
 
   it("asks for the next once the open one is accepted", () => {
     expect(plan(designs, handed, [link("o1", "accepted")], false).request?.key).toBe("late");
+  });
+});
+
+describe("the request of one design in the list", () => {
+  const sent = (status: string, hash: string, requested_at: string) =>
+    ({
+      id: `${status}-${hash}`,
+      status,
+      requested_at,
+      source: { run_id: "run" },
+      items: [{ object_id: hash, version: 1, preview: { members: [{ lock_hash: hash }] } }],
+    }) as unknown as WorkspaceLinkRecord;
+  const links = [
+    sent("withdrawn", "a", "2026-12-27T03:00:00Z"),
+    sent("accepted", "a", "2026-12-26T03:00:00Z"),
+    sent("withdrawn", "b", "2026-12-27T04:00:00Z"),
+  ];
+
+  it("is the accepted one, whatever was withdrawn later or for another design", () => {
+    expect(requestForDesign("run", "a", links)?.status).toBe("accepted");
+    expect(requestForDesign("run", "b", links)?.status).toBe("withdrawn");
+    expect(requestForDesign("run", "c", links)).toBeNull();
+    expect(requestForDesign("other", "a", links)).toBeNull();
   });
 });

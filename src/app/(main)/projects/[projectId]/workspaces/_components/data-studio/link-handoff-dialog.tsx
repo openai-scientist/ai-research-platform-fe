@@ -52,7 +52,8 @@ export function LinkHandoffDialog({
           label={label}
           canWrite={canWrite}
           linkId={link.id}
-          items={items}
+          // a design run may hand on several groups: a new request names the one this was about
+          items={items ?? (sourceKind === "design" ? link.items : undefined)}
           messageShown
           onClose={onClose}
         />

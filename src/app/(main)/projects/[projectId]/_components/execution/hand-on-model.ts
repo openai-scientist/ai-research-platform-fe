@@ -1,6 +1,9 @@
 import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
 
+import { standingLink } from "../../workspaces/_components/data-studio/handoff-link";
+import { handedMembers } from "./execution-model";
+
 /* Handing a locked design to Execution: hand it on, finish the design run, ask the Project Manager.
    Every part is read from the server, so a failed or reloaded attempt goes on where it stopped. */
 
@@ -64,12 +67,22 @@ export interface HandFamily {
   lockedAt: string;
 }
 
-/** The latest request that carries what was handed on; null when none does. */
+/** The request that says where one locked design of a run stands; null when none carries it. */
+export function requestForDesign(runId: string, lockedHash: string | null, links: readonly WorkspaceLinkRecord[]) {
+  const carries = (link: WorkspaceLinkRecord) => {
+    const members = handedMembers(link);
+    // a request that does not name its designs speaks for the whole run
+    return members.length === 0 || members.some((m) => m.lock_hash === lockedHash);
+  };
+  return standingLink(links.filter((l) => l.source?.run_id === runId && carries(l))) ?? null;
+}
+
+/** The request that says where what was handed on stands; null when none carries it. */
 export function requestOf(handed: Pick<Handed, "objectId" | "version">, links: readonly WorkspaceLinkRecord[]) {
   return (
-    links
-      .filter((l) => l.items?.some((i) => i.object_id === handed.objectId && i.version === handed.version))
-      .sort((a, b) => (b.requested_at ?? "").localeCompare(a.requested_at ?? ""))[0] ?? null
+    standingLink(
+      links.filter((l) => l.items?.some((i) => i.object_id === handed.objectId && i.version === handed.version)),
+    ) ?? null
   );
 }
 

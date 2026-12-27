@@ -60,10 +60,21 @@ export const HANDOFF_TONE_CLASS = {
 export const isOpenLink = (link: Pick<WorkspaceLinkRecord, "status">) =>
   link.status === "submitted" || link.status === "changes_requested" || link.status === "approved";
 
-/** The link that says where one run stands with one target: the open one, else the accepted one, else the latest. */
+/**
+ * Of the requests for one thing, the one that says where it stands: the open one, else the accepted one, else the
+ * latest. A request withdrawn after another was accepted takes nothing back.
+ */
+export function standingLink(links: readonly WorkspaceLinkRecord[]): WorkspaceLinkRecord | undefined {
+  return (
+    links.find(isOpenLink) ??
+    links.find((link) => link.status === "accepted") ??
+    [...links].sort((a, b) => (b.requested_at ?? "").localeCompare(a.requested_at ?? ""))[0]
+  );
+}
+
+/** Where one run stands with one target. */
 export function linkForTarget(links: readonly WorkspaceLinkRecord[], runId: string, targetId: string) {
-  const found = links.filter((link) => link.source?.run_id === runId && link.target?.workspace_id === targetId);
-  return found.find(isOpenLink) ?? found.find((link) => link.status === "accepted") ?? found[0];
+  return standingLink(links.filter((link) => link.source?.run_id === runId && link.target?.workspace_id === targetId));
 }
 
 /**
@@ -76,9 +87,21 @@ export function shownLink(
   targetId: string,
   linkId?: string,
 ): { link: WorkspaceLinkRecord | undefined; past: boolean } {
-  const current = linkForTarget(links, runId, targetId);
   const named = linkId ? links.find((link) => link.id === linkId && link.target?.workspace_id === targetId) : undefined;
-  return { link: named ?? current, past: Boolean(named && named.id !== current?.id) };
+  if (!named) return { link: linkForTarget(links, runId, targetId), past: false };
+  // one run may hand on several things: only a request for the same one, or one still open, takes its place
+  const carried = (link: WorkspaceLinkRecord) => new Set(link.items?.map((item) => item.object_id));
+  const own = carried(named);
+  const same = (link: WorkspaceLinkRecord) => {
+    const items = carried(link);
+    return items.size === own.size && [...items].every((id) => own.has(id));
+  };
+  const current = linkForTarget(
+    links.filter((link) => isOpenLink(link) || same(link)),
+    runId,
+    targetId,
+  );
+  return { link: named, past: named.id !== current?.id };
 }
 
 /** The target to show first: one with an open request, else the default (first) workspace. */

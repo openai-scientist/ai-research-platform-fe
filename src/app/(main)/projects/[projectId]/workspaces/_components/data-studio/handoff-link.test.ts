@@ -140,6 +140,17 @@ describe("shownLink", () => {
     expect(runLink(links, "run", ["h1"], "rejected")?.status).toBe("rejected");
   });
 
+  it("keeps a turned down request open to ask again when another plan of the run was accepted", () => {
+    const of = (status: WorkspaceLinkStatus, object: string) => ({
+      ...link(status),
+      items: [{ object_id: object, version: 1 }],
+    });
+    const two = [of("withdrawn", "b"), of("accepted", "a")];
+    expect(shownLink(two, "run", "h1", "withdrawn").past).toBe(false);
+    expect(shownLink([of("withdrawn", "a"), of("accepted", "a")], "run", "h1", "withdrawn").past).toBe(true);
+    expect(shownLink([...two, of("submitted", "c")], "run", "h1", "withdrawn").past).toBe(true);
+  });
+
   it("shows where the run stands when no request, the current one or an unknown one is named", () => {
     for (const id of [undefined, "accepted", "gone"]) {
       expect(shownLink(links, "run", "h1", id)).toEqual({ link: links[1], past: false });
