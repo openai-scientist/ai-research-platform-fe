@@ -24,6 +24,10 @@ function words(text: string): string {
       .replace(/\b(better_meaningful|better_size_unclear|worse|equivalent|inconclusive)\b/g, (code) =>
         verdictMeta(code).label.toLowerCase(),
       )
+      .replace(
+        /\bPower to find ([\d.]+): ([\d.]+)%(?: \([^)]*\))?, against a target of ([\d.]+)%: the design is (?:not )?adequate; the smallest effect it finds [\d.]+% of the time is (\d+(?:\.\d+)?)/g,
+        "The test finds a difference of $1 about $2 times in 100; the aim was $3. Only a difference of about $4 or more is found that often",
+      )
       .replace(/\bunder the corrected_resampled_t with\b/g, "under a t-test corrected for the reused rows, with")
       .replace(/\bcorrected_resampled_t\b/g, "a t-test corrected for the reused rows")
       .replace(/\bsealed rows\b/g, "rows kept aside")
@@ -86,12 +90,40 @@ export function once(
   });
 }
 
+/** How exact the results came out beside the plan: one line of the backend for each comparison. */
+const MEASURED =
+  /^((?:H\d+: [^:]{1,120}: )?)The plan expected a standard error of [\d.]+ and power ([\d.]+)% at ([\d.]+); the results measured a standard error of [\d.]+ and power ([\d.]+)%/;
+
+/** Those lines as one per plan, in chances: the standard errors stay in the package. */
+export function chancesOnce<T extends { text: string }>(items: readonly T[]): T[] {
+  const read = items.map((item) => item.text.match(MEASURED));
+  const first = new Map<string, number>();
+  return items.flatMap((item, at) => {
+    const found = read[at];
+    if (!found) return [item];
+    const key = found.slice(1, 4).join("|");
+    if (first.has(key)) return [];
+    first.set(key, at);
+    const [, tag, planned, size] = found;
+    const measured = read.flatMap((m) => (m?.slice(1, 4).join("|") === key ? [Math.round(Number(m[4]))] : []));
+    const [low, high] = [Math.min(...measured), Math.max(...measured)];
+    const chance = low === high ? `${low} in 100` : `${low} to ${high} in 100, depending on the comparison`;
+    return [
+      {
+        ...item,
+        text: `${tag}The chance to find a difference of ${size}, worked out again from the results, is about ${chance}. The plan expected ${Math.round(Number(planned))}.`,
+      },
+    ];
+  });
+}
+
 /** What to check before relying on the answer; what a handover lost has a place of its own. */
-export const warnings = (report: ResearchReport) => once(report.breaks.filter((b) => b.kind !== "handover"));
+export const warnings = (report: ResearchReport) =>
+  once(chancesOnce(report.breaks.filter((b) => b.kind !== "handover")));
 
 /** The lines of the draft; what a handover lost is told in its own tab. */
 export const draftLines = (section: ReportSection) =>
-  once(section.sentences.filter((s) => !/^(Dataset|Question|Design) → /.test(s.text)));
+  once(chancesOnce(section.sentences.filter((s) => !/^(Dataset|Question|Design) → /.test(s.text))));
 
 /* ---- between the stages ---- */
 
@@ -223,7 +255,7 @@ export function stageUse(
 ): { label: string; tone: ChipTone } | null {
   if (open) return { label: "In progress", tone: "sky" };
   if (!use) return null;
-  if (use.startsWith("not ready")) return { label: "Handed off as a draft", tone: "amber" };
+  if (use.startsWith("not ready")) return { label: "Handed off with open points", tone: "amber" };
   if (kind === "execution") return USES[use] ?? null;
   return { label: "Done", tone: "emerald" };
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { HandoverRow, ResearchReport } from "@/lib/api/services/fetch-research";
 
-import { changes, executionUse, limitsByTheme, once, say, stageUse } from "./report-model";
+import { chancesOnce, changes, executionUse, limitsByTheme, once, say, stageUse } from "./report-model";
 
 describe("the words of the report", () => {
   it("leaves out codes and names of fields", () => {
@@ -22,6 +22,23 @@ describe("the words of the report", () => {
     expect(say("2 papers rest on their abstract (p-1e291fb031ac, p-302f0b581358): read them.")).toBe(
       "2 papers rest on their abstract: read them.",
     );
+  });
+
+  it("gives the chance to find a difference in plain words, once", () => {
+    expect(
+      say(
+        "Power to find 1: 18% (11% if the sealed rows are noisier), against a target of 80%: the design is not adequate; the smallest effect it finds 80% of the time is 2.18.",
+      ),
+    ).toBe(
+      "The test finds a difference of 1 about 18 times in 100; the aim was 80. Only a difference of about 2.18 or more is found that often.",
+    );
+    const line = (power: number) => ({
+      text: `The plan expected a standard error of 0.6739 and power 18% at 1; the results measured a standard error of 0.5 and power ${power}% (normal approximation); a result that passed would exaggerate the size 1.4 times (normal approximation).`,
+    });
+    expect(chancesOnce([line(64.1), { text: "Other." }, line(42)]).map((x) => x.text)).toEqual([
+      "The chance to find a difference of 1, worked out again from the results, is about 42 to 64 in 100, depending on the comparison. The plan expected 18.",
+      "Other.",
+    ]);
   });
 
   it("says once what two designs share, under both tags", () => {
