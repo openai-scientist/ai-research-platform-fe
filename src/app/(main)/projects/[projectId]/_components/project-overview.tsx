@@ -15,7 +15,7 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 import { getProjectAccess } from "@/lib/auth/project-access";
-import { projectUrl, stageUrl } from "@/lib/projects/project-url";
+import { projectUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
 import { ProjectStatus } from "@/types/enums";
 
 import { ProjectStatusBadge } from "../../_components/project-status-badge";
@@ -95,7 +95,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
         )}
         {canWrite && !completed && (
           <Button asChild>
-            <Link prefetch={false} href={stageUrl(project, "question")}>
+            <Link prefetch={false} href={withStageQuery(stageUrl(project, "question"), { new: "1" })}>
               <MessageCircleQuestionMark data-icon="inline-start" />
               New research question
             </Link>
@@ -143,8 +143,27 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
   const dashboard = toManagerDashboard(project, {
     runs: history.data.data,
     waiting: waitingRuns(inbox.items, history.data.data, nameOf),
+    inbox: inbox.items,
   });
   const runsHref = dashboard.runsHref ?? stageUrl(project, "question");
+  const recentActivity = access.canViewActivity ? (
+    <RecentActivityCard
+      projectId={project.id}
+      canOpenAll
+      allHref={access.canAccessSettings ? `${baseUrl}/settings?tab=activity` : `${baseUrl}/activity`}
+    />
+  ) : null;
+
+  // Before the first run every figure below would be a zero, so the page shows only the way to that run.
+  if (history.data.data.length === 0) {
+    return (
+      <div className="flex flex-col gap-6">
+        {header}
+        <GettingStartedCard projectId={project.id} datasetCount={datasetSummary?.total ?? null} canWrite={canWrite} />
+        {recentActivity}
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -176,15 +195,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
             checking={inbox.isPending && !inbox.isError}
             warnings={dashboard.warnings}
           />
-          {access.canViewActivity && (
-            <div className="flex-1">
-              <RecentActivityCard
-                projectId={project.id}
-                canOpenAll
-                allHref={access.canAccessSettings ? `${baseUrl}/settings?tab=activity` : `${baseUrl}/activity`}
-              />
-            </div>
-          )}
+          {recentActivity && <div className="flex-1">{recentActivity}</div>}
         </div>
       </div>
     </div>

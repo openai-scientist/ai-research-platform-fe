@@ -156,7 +156,9 @@ export function WarningsCard({
           </span>
           <div className="min-w-0">
             <p className="font-medium text-sm">All runs are on track</p>
-            <p className="text-muted-foreground text-xs">No run waits for someone, and the latest one did not fail.</p>
+            <p className="text-muted-foreground text-xs">
+              No run or handoff waits for someone, and the latest run did not fail.
+            </p>
           </div>
         </div>
       ) : (

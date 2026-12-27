@@ -60,7 +60,7 @@ const GROUPS: { label: string; tabs: { id: string; label: string }[] }[] = [
     tabs: [{ id: "data", label: "Data & storage" }],
   },
   {
-    label: "Workspace",
+    label: "Usage",
     tabs: [
       { id: "spending", label: "Spending" },
       { id: "notifications", label: "Notifications" },
@@ -374,8 +374,8 @@ function SettingsContent({ workspace }: { workspace: WorkspaceProps }) {
               <SettingsHeading title={tab === "models" ? "AI agents" : "Literature & questions"} />
               <p className="-mt-2 text-muted-foreground text-sm">
                 {tab === "models"
-                  ? "How the agents of every workspace in this project work. A workspace can set its own value; an open run keeps what it started with."
-                  : "How the Hypothesis stage searches and reads the literature. A workspace can set its own value; an open run keeps what it started with."}
+                  ? "How the agents of every stage in this project work. An open run keeps what it started with."
+                  : "How the Hypothesis stage searches and reads the literature. An open run keeps what it started with."}
               </p>
               <WorkspaceConfigSettings
                 projectId={project.id}

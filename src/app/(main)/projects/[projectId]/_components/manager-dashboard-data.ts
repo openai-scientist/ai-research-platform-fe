@@ -1,7 +1,7 @@
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { stageRunUrl, stageUrl, workspaceUrl } from "@/lib/projects/project-url";
+import { stageRunUrl, stageUrl } from "@/lib/projects/project-url";
 import { waitingLabel } from "@/lib/runs/waiting-label";
 import { RunStatus } from "@/types/enums";
 
@@ -24,6 +24,8 @@ export interface WaitingRun {
 export interface StageResearch {
   runs: readonly StageRun[];
   waiting: ReadonlyMap<string, WaitingRun>;
+  /** What the project's inbox holds; the handoffs in it are listed beside the runs. */
+  inbox?: readonly InboxItem[];
 }
 
 /** The runs that wait for a person: a run of the agents, or a design to approve or to revise. */
@@ -40,8 +42,10 @@ export function waitingRuns(
     const starter = nameOf(runs.find((run) => run.id === item.runId)?.started_by);
     // a design to approve waits for a Project Manager, not for who started the run
     const named = item.statusLabel === "Ready to finish" || item.statusLabel === "Waiting for Project Manager";
+    const returned = design && item.mine && item.statusLabel === "Returned";
     waiting.set(item.runId, {
-      label: named && !(design && item.mine) ? String(item.statusLabel) : waitingLabel(item.mine, starter),
+      label:
+        returned || (named && !(design && item.mine)) ? String(item.statusLabel) : waitingLabel(item.mine, starter),
       mine: item.mine,
       stopped: item.stopped,
     });
@@ -124,7 +128,11 @@ function nextStageMove(projectId: string, run: OverviewRun): { label: string; hr
   switch (run.status) {
     case RunStatus.AwaitingReview:
       if (!run.waiting?.mine) return { label: "Open the run", href: run.href };
-      if (run.kind === "design") return { label: "Open the waiting design", href: run.href };
+      if (run.kind === "design")
+        return {
+          label: run.waiting.label === "Returned" ? "Read why it was returned" : "Open the waiting design",
+          href: run.href,
+        };
       if (run.waiting.label === "Ready to finish") return { label: "Finish the run", href: run.href };
       return { label: run.waiting.stopped ? "Continue the run" : "Answer the agent", href: run.href };
     case RunStatus.Failed:
@@ -156,6 +164,30 @@ function currentRun(runs: readonly OverviewRun[]) {
   return runs.find((run) => OPEN_STATUSES.includes(run.status)) ?? runs.at(0);
 }
 
+const isOpen = (item: InboxItem) => item.state === "open" || item.state === "pending";
+
+/** The next move is the handoff of the run while that is not settled: nothing after it can start. */
+function handoffMove(inbox: readonly InboxItem[], runId: string): { label: string; href: string } | null {
+  const item = inbox.find((entry) => entry.kind === "approval" && entry.runId === runId && isOpen(entry));
+  if (!item) return null;
+  if (item.linkId) return { label: item.mine ? item.title : (item.statusLabel ?? item.title), href: item.href };
+  return item.mine ? { label: `Hand on to ${item.targetWorkspaceName}`, href: item.href } : null;
+}
+
+/** Handoffs that wait for an answer: the reader's own first in line, as in "Needs you". */
+function handoffAttention(inbox: readonly InboxItem[]): ProjectDashboard["warnings"] {
+  return inbox
+    .filter((item) => item.kind === "approval" && item.linkId && isOpen(item))
+    .map((item) => ({
+      title: item.statusLabel ?? "Waiting",
+      detail: item.title,
+      source: `${item.workspaceName} ${item.runTag}`.trim(),
+      section: "experiments",
+      href: item.href,
+      severity: item.mine ? "Warning" : "Info",
+    }));
+}
+
 /** Runs someone should look at: those that wait for a person, and the newest run when it failed. */
 function attentionItems(runs: readonly OverviewRun[]): ProjectDashboard["warnings"] {
   const items: ProjectDashboard["warnings"] = [];
@@ -167,7 +199,7 @@ function attentionItems(runs: readonly OverviewRun[]): ProjectDashboard["warning
       items.push({ ...row, title: "Latest run failed", severity: "Blocking" });
     }
   });
-  return items.slice(0, MAX_ATTENTION_ITEMS);
+  return items;
 }
 
 export function toManagerDashboard(project: ProjectItem, stages: StageResearch): ProjectDashboard {
@@ -175,8 +207,9 @@ export function toManagerDashboard(project: ProjectItem, stages: StageResearch):
     .map((run) => fromStageRun(project.id, run, stages.waiting.get(run.id)))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const latest = currentRun(runs);
+  const inbox = stages.inbox ?? [];
   const next = latest
-    ? nextStageMove(project.id, latest)
+    ? (handoffMove(inbox, latest.id) ?? nextStageMove(project.id, latest))
     : { label: "Start a research run", href: stageUrl(project, "question") };
   const count = (status: RunStatus) => runs.filter((run) => run.status === status).length;
   const activity = new Map<string, Required<ProjectDashboard["experimentActivity"][number]>>();
@@ -252,10 +285,10 @@ export function toManagerDashboard(project: ProjectItem, stages: StageResearch):
       method: run.name,
       state: run.waiting?.label ?? STATE_NAMES[run.status] ?? run.status,
       waits: run.waiting !== undefined,
-      updatedAt: run.updatedAt ? new Date(run.updatedAt).toLocaleDateString("en-US") : "",
+      updatedAt: run.updatedAt ? new Date(run.updatedAt).toLocaleDateString("en-US", { dateStyle: "medium" }) : "",
       href: run.href,
     })),
-    warnings: attentionItems(runs),
+    warnings: [...handoffAttention(inbox), ...attentionItems(runs)].slice(0, MAX_ATTENTION_ITEMS),
     report: {
       status: "Not started",
       detail: "Report progress is not available yet.",

@@ -81,9 +81,15 @@ export function SettingsAccess({
           field="domains"
           label="Allowed email domains"
           htmlFor="access-domains"
-          hint="Leave empty to invite anyone with an account."
+          hint="Only addresses of these domains can be invited. Leave empty to allow any address."
         >
-          <TagInput id="access-domains" value={v.domains} onChange={set("domains")} disabled={readOnly} />
+          <TagInput
+            id="access-domains"
+            value={v.domains}
+            onChange={set("domains")}
+            disabled={readOnly}
+            placeholder="For example, university.edu"
+          />
         </SettingsRow>
       </SettingsGroup>
       <SettingsGroup title="Invite link">

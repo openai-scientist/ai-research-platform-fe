@@ -64,6 +64,7 @@ describe("the runs that wait for a person", () => {
     expect(label(approve)).toBe("Waiting for Project Manager");
     expect(label({ ...approve, mine: true })).toBe("Waiting for you");
     expect(label(item({ ...design, statusLabel: "Returned" }))).toBe("Waiting for Linh");
+    expect(label(item({ ...design, statusLabel: "Returned", mine: true }))).toBe("Returned");
   });
 
   it("puts what waits for the reader first, and leaves out assigned questions and handoffs", () => {
@@ -108,6 +109,8 @@ describe("manager dashboard with stage runs", () => {
     expect(result.recentExperiments.map((item) => item.id)).toEqual(["s4", "s3", "s1"]);
     const waiting = toManagerDashboard(project, { ...stages, waiting: waits("s3") });
     expect(waiting.nextMove).toBe("Open the waiting design");
+    const returned = toManagerDashboard(project, { ...stages, waiting: waits("s3", { label: "Returned" }) });
+    expect(returned.nextMove).toBe("Read why it was returned");
   });
 
   it("calls an open Execution run what the other screens call it, and opens the run itself", () => {
@@ -207,5 +210,49 @@ describe("manager dashboard with stage runs", () => {
       severity: "Blocking",
       detail: "Out of memory",
     });
+  });
+});
+
+describe("handoffs on the overview", () => {
+  const run = stageRun("d", "data", "completed", "2026-12-01T08:00:00Z");
+  const handoff = (fields: Partial<InboxItem>) =>
+    ({
+      id: "approval:l",
+      kind: "approval",
+      linkId: "l",
+      runId: "d",
+      runTag: "#001",
+      workspaceName: "Data preparation",
+      targetWorkspaceName: "Hypothesis",
+      title: "Approve the handoff to Hypothesis",
+      statusLabel: "Waiting for you",
+      state: "pending",
+      href: "/handoffs",
+      mine: true,
+      ...fields,
+    }) as InboxItem;
+  const shown = (...inbox: InboxItem[]) => toManagerDashboard(project, { runs: [run], waiting: nobody, inbox });
+
+  it("asks the reader to approve it", () => {
+    const result = shown(handoff({}));
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toMatchObject({ title: "Waiting for you", severity: "Warning", href: "/handoffs" });
+    expect(result.nextMove).toBe("Approve the handoff to Hypothesis");
+  });
+
+  it("tells the others who it waits for", () => {
+    const result = shown(handoff({ mine: false, statusLabel: "Waiting for Project Manager" }));
+    expect(result.warnings[0].severity).toBe("Info");
+    expect(result.nextMove).toBe("Waiting for Project Manager");
+  });
+
+  it("offers the handoff of a finished run without counting it as a problem", () => {
+    const result = shown(handoff({ linkId: undefined, title: "reaction_time v1" }));
+    expect(result.warnings).toHaveLength(0);
+    expect(result.nextMove).toBe("Hand on to Hypothesis");
+  });
+
+  it("moves on once it is accepted", () => {
+    expect(shown(handoff({ state: "approved" })).nextMove).toBe("Ask a research question");
   });
 });

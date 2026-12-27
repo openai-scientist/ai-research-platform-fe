@@ -15,7 +15,7 @@ import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-setti
 import { SettingsSpending } from "./settings-system";
 import { BudgetMeter } from "./spending-charts";
 import { WorkspaceMonthPicker } from "./workspace-month-picker";
-import { workspaceMonth } from "./workspace-settings-format";
+import { timeZoneLabel, workspaceMonth } from "./workspace-settings-format";
 import { WorkspaceSettingsLoading, WorkspaceSettingsReload } from "./workspace-settings-state";
 
 const BUDGET_LABELS = {
@@ -53,7 +53,9 @@ export function WorkspaceSpending({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
             <h2 className="font-semibold text-lg">Usage overview</h2>
-            <p className="text-muted-foreground text-sm">Model usage in tokens · {usage?.timezone ?? timezone}</p>
+            <p className="text-muted-foreground text-sm">
+              AI tokens used by this project · times in {timeZoneLabel(usage?.timezone ?? timezone)}
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <WorkspaceMonthPicker
@@ -123,9 +125,7 @@ export function WorkspaceSpending({
             <Card>
               <CardHeader>
                 <CardTitle>Usage by model</CardTitle>
-                <CardDescription>
-                  Tokens recorded for {usage.month}. Missing counts are shown as unavailable.
-                </CardDescription>
+                <CardDescription>Which AI models used the tokens in this month.</CardDescription>
               </CardHeader>
               <CardContent>
                 {usage.by_model.length === 0 ? (

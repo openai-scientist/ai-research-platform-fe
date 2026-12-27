@@ -74,6 +74,9 @@ export function RecentActivityCard({
           {events.map((event) => {
             const href = resourceHref(event);
             const what = ACTIONS[event.action] ?? event.summary;
+            // "Linh joined the project · Linh" says the same name twice.
+            const subject =
+              event.resource.display_name === event.actor.display_name ? null : event.resource.display_name;
             return (
               <li key={event.id} className="flex items-start gap-3 py-2.5 first:pt-0 last:pb-0">
                 <Avatar className="size-8 shrink-0">
@@ -92,15 +95,15 @@ export function RecentActivityCard({
                     <span className="shrink-0">
                       {formatDistanceToNow(new Date(event.created_at), { addSuffix: true })}
                     </span>
-                    {event.resource.available && event.resource.display_name && (
+                    {event.resource.available && subject && (
                       <>
                         <span aria-hidden="true">·</span>
                         {href ? (
                           <Link prefetch={false} href={href} className="truncate underline-offset-2 hover:underline">
-                            {event.resource.display_name}
+                            {subject}
                           </Link>
                         ) : (
-                          <span className="truncate">{event.resource.display_name}</span>
+                          <span className="truncate">{subject}</span>
                         )}
                       </>
                     )}

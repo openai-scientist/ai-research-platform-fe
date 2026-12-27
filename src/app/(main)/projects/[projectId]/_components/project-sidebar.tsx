@@ -72,7 +72,9 @@ export function ProjectSidebar({
 }) {
   const access = useProjectAccess(activeProject.id);
   const projectQuery = useProjectDetailQuery(activeProject.id);
-  const currentRole = projectQuery.isError ? null : (projectQuery.data?.data ?? activeProject).my_role;
+  // Read again after an upload or a run, so the name and status here change with the page.
+  const current = projectQuery.data?.data ?? activeProject;
+  const currentRole = projectQuery.isError ? null : current.my_role;
   const items = getProjectSidebarItems(activeProject.id).map((group) => ({
     ...group,
     items: group.items.filter(
@@ -86,7 +88,7 @@ export function ProjectSidebar({
 
   return (
     <AppSidebar
-      header={<ProjectSwitcher activeProject={activeProject} canCreate={canCreate} projects={projects} />}
+      header={<ProjectSwitcher activeProject={current} canCreate={canCreate} projects={projects} />}
       items={items}
       groupMenuAfter={{
         1: <NeedsYouNavItem projectId={activeProject.id} />,

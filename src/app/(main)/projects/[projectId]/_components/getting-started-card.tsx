@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { projectUrl, stageUrl } from "@/lib/projects/project-url";
+import { projectUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
 
 type Step = {
   title: string;
@@ -55,14 +55,14 @@ export function GettingStartedCard({
       title: "Prepare a Data Card",
       text: "A Data run checks and cleans the data with the agent, then publishes a Data Card.",
       done: dataCardReady,
-      href: stageUrl(projectRefOf(projectId), "data"),
+      href: withStageQuery(stageUrl(projectRefOf(projectId), "data"), { new: "1" }),
       action: "Start a Data run",
     },
     {
       title: "Ask a research question",
       text: "A Hypothesis run turns the Data Card and the literature into a question and hypotheses.",
       done: questionStarted,
-      href: stageUrl(projectRefOf(projectId), "question"),
+      href: withStageQuery(stageUrl(projectRefOf(projectId), "question"), { new: "1" }),
       action: "Start a Hypothesis run",
     },
   ];

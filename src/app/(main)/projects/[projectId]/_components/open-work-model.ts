@@ -1,8 +1,8 @@
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import type { ProjectRef } from "@/lib/projects/project-url";
 import { projectUrl, stageRunUrl } from "@/lib/projects/project-url";
+import { STAGE_NAME } from "@/lib/projects/stage-name";
 
-import { STAGE_NAME } from "../report/_components/report-model";
 import type { InboxItem } from "../workspaces/_components/data-studio/use-project-inbox";
 
 export interface OpenWorkRow {

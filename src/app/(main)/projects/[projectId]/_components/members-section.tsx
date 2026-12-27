@@ -299,8 +299,8 @@ export function MembersSection({
           ) ?? (
             <>
               <p className="text-muted-foreground text-xs">
-                People join with the role shown once they accept. Each invitation shows its expiry below. The project
-                expiry policy is capped by the platform maximum.
+                People join with the role shown once they accept. To send an invitation again, cancel it and invite the
+                person once more.
               </p>
               <div className="hidden @3xl/members:block">
                 <MembersTable

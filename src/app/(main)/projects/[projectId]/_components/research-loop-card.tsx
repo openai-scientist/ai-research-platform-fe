@@ -9,7 +9,7 @@ import { SectionCard } from "../../../admin/_components/admin-primitives";
 import type { ProjectDashboard } from "./project-dashboard-data";
 
 function formatDate(value: string) {
-  return value ? new Date(value).toLocaleDateString("en-US") : "";
+  return value ? new Date(value).toLocaleDateString("en-US", { dateStyle: "medium" }) : "";
 }
 
 export function ResearchLoopCard({ dashboard }: { readonly dashboard: ProjectDashboard }) {

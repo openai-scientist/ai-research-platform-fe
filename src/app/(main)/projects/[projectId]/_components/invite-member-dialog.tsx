@@ -28,7 +28,7 @@ import { formatLifetime } from "@/lib/format-lifetime";
 import { ApiError } from "@/types/api";
 import type { ProjectRole } from "@/types/enums";
 
-import { InviteCandidatePicker } from "./invite-candidate-picker";
+import { FULL_EMAIL, InviteCandidatePicker, newPerson } from "./invite-candidate-picker";
 import { InviteRoleList } from "./invite-role-list";
 
 /** The shortest text the Platform searches for. */
@@ -63,6 +63,7 @@ export function InviteMemberDialog({
   // The Platform searches from three characters and refuses less (422): shorter text only filters the loaded list.
   const term = search.trim();
   const wanted = term.length >= MIN_SEARCH ? term : "";
+  const typedEmail = FULL_EMAIL.test(term);
   const changing = wanted !== q;
   useEffect(() => {
     if (wanted === q) return;
@@ -71,7 +72,15 @@ export function InviteMemberDialog({
   }, [wanted, q]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || !allowed || invite.isPending || candidates.ended) return;
+    if (!selected) {
+      // A full email is typed: go on with that person, and show the role to choose.
+      if (typedEmail)
+        setSelected(
+          candidates.users.find((user) => user.email.toLowerCase() === term.toLowerCase()) ?? newPerson(term),
+        );
+      return;
+    }
+    if (!allowed || invite.isPending || candidates.ended) return;
     try {
       const response = await invite.mutateAsync({ email: selected.email, role });
       toast.success(`Invited as ${PROJECT_ROLE_LABELS[role]}`, { description: selected.email });
@@ -157,8 +166,12 @@ export function InviteMemberDialog({
                   Cancel
                 </Button>
               </DialogClose>
-              <Button type="submit" disabled={!selected || !allowed || invite.isPending || candidates.ended}>
-                {invite.isPending ? "Sending…" : "Send invitation"}
+              <Button
+                type="submit"
+                disabled={(selected ? !allowed : !typedEmail) || invite.isPending || candidates.ended}
+              >
+                {invite.isPending && "Sending…"}
+                {!invite.isPending && (selected ? "Send invitation" : "Continue")}
               </Button>
             </div>
           </DialogFooter>

@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 
 import { APP_CONFIG } from "@/config/app-config";
-import { getAuthenticatedUser } from "@/server/auth";
+import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 
 import { ProjectOverview } from "./_components/project-overview";
@@ -18,7 +18,7 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
   const user = await getAuthenticatedUser(projectId);
 
   if (!user) {
-    redirect("/auth/login");
+    redirect(await loginAddress());
   }
 
   const project = await getWorkspaceProject(projectId);

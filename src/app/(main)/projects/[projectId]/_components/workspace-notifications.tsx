@@ -86,7 +86,9 @@ export function WorkspaceNotifications({
           <Card>
             <CardHeader>
               <CardTitle>Project updates</CardTitle>
-              <CardDescription>Invitations and notices about losing project access always arrive.</CardDescription>
+              <CardDescription>
+                You always get invitations and notices about losing access, whatever you choose here.
+              </CardDescription>
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-[minmax(0,1fr)_3rem_4rem] gap-3 border-b pb-3 text-muted-foreground text-xs sm:grid-cols-[minmax(0,1fr)_5rem_6rem]">

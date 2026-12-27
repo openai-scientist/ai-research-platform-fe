@@ -145,11 +145,13 @@ export function TagInput({
   value,
   onChange,
   disabled,
+  placeholder = "Add a tag",
 }: {
   id: string;
   value: string[];
   onChange: (tags: string[]) => void;
   disabled?: boolean;
+  placeholder?: string;
 }) {
   const [draft, setDraft] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -213,7 +215,7 @@ export function TagInput({
         value={draft}
         disabled={disabled}
         aria-describedby={hintId}
-        placeholder={value.length ? "" : "Add a tag"}
+        placeholder={value.length ? "" : placeholder}
         onChange={(event) => {
           const next = event.target.value;
           if (next.includes(",")) add(next);

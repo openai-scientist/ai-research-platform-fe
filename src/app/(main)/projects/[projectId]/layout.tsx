@@ -9,7 +9,7 @@ import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { canCreateProject } from "@/lib/auth/auth-config";
 import { RememberProjectRefs } from "@/lib/projects/remember-project-refs";
-import { getAuthenticatedUser } from "@/server/auth";
+import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 import { getWorkspaceProject, getWorkspaceProjects } from "@/server/projects";
 import { getPreference } from "@/server/server-actions";
 
@@ -35,7 +35,7 @@ export default async function Layout({
   ]);
 
   if (!user) {
-    redirect("/auth/login");
+    redirect(await loginAddress());
   }
 
   const [project, projects] = await Promise.all([getWorkspaceProject(projectId), getWorkspaceProjects()]);

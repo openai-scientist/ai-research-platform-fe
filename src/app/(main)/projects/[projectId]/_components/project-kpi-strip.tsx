@@ -86,7 +86,7 @@ function KpiCell({
           className="absolute inset-0 z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
         />
       )}
-      <CardHeader className="rounded-none">
+      <CardHeader className="min-h-7 items-center rounded-none">
         <CardTitle className="flex items-center gap-2 font-normal text-muted-foreground text-sm">
           <span className={cn("flex size-6 shrink-0 items-center justify-center rounded-md", tone)}>
             <Icon className="size-3.5" aria-hidden="true" />
@@ -227,7 +227,7 @@ export function ProjectKpiStrip({
         >
           <SegmentBar
             segments={[
-              { label: "latest failed", value: warningCount("Blocking"), className: "bg-red-500", emphasize: true },
+              { label: "failed", value: warningCount("Blocking"), className: "bg-red-500", emphasize: true },
               { label: "for you", value: warningCount("Warning"), className: "bg-amber-500" },
               { label: "for others", value: warningCount("Info"), className: "bg-amber-300" },
             ]}

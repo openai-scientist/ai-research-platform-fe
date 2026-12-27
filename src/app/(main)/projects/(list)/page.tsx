@@ -4,7 +4,7 @@ import type { Metadata } from "next";
 
 import { APP_CONFIG } from "@/config/app-config";
 import { canCreateProject } from "@/lib/auth/auth-config";
-import { getAuthenticatedUser } from "@/server/auth";
+import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 
 import { TopBarShell } from "../../_components/top-bar-shell";
 import { GoogleConnectionFeedback } from "../_components/google-connection-feedback";
@@ -20,7 +20,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
   const user = await getAuthenticatedUser();
 
   if (!user) {
-    redirect("/auth/login");
+    redirect(await loginAddress());
   }
 
   return (

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { getProjectAccess } from "@/lib/auth/project-access";
 import { projectUrl } from "@/lib/projects/project-url";
-import { getAuthenticatedUser } from "@/server/auth";
+import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 
 import { WorkspaceSection } from "../_components/workspace-section";
@@ -18,7 +18,7 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
   const user = await getAuthenticatedUser(projectId);
 
   if (!user) {
-    redirect("/auth/login");
+    redirect(await loginAddress());
   }
 
   const project = await getWorkspaceProject(projectId);

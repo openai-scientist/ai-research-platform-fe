@@ -37,7 +37,7 @@ export function SettingsSpending({ readOnly }: { readOnly: boolean }) {
           id="spending-cap"
           field="capped"
           label="Limit monthly spending"
-          hint="A soft limit on recorded model tokens. Resets on the 1st in the project's timezone; work already dispatched may still incur costs."
+          hint="How many AI tokens this project may use in a month. It starts again on the 1st. A step already running can go slightly over."
           checked={v.capped}
           onChange={set("capped")}
           disabled={unsupported("capped")}
@@ -49,6 +49,7 @@ export function SettingsSpending({ readOnly }: { readOnly: boolean }) {
               field="tokenLimit"
               label="Limit"
               unit="tokens per month"
+              hint={Number(v.tokenLimit) > 0 ? `${Number(v.tokenLimit).toLocaleString("en-US")} tokens` : undefined}
               value={String(v.tokenLimit)}
               onChange={set("tokenLimit")}
               disabled={unsupported("token_limit")}
@@ -75,7 +76,7 @@ export function SettingsSpending({ readOnly }: { readOnly: boolean }) {
               hint={
                 v.atLimit === "pause"
                   ? "The saved pause policy currently acts as stop. Select a supported option to replace it."
-                  : "Stop blocks supported start and continuation actions at the limit; it does not cancel engine work already dispatched."
+                  : "No new run or step can start until next month or a higher limit. A step already running finishes."
               }
               wide
               options={[

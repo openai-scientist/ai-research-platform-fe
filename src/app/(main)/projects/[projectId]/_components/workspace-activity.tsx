@@ -174,7 +174,7 @@ export function WorkspaceActivity({
   const exportCsv = useApiMutation(() => fetchWorkspaceSettings.exportActivity(projectId, filters));
   const filtered = Object.keys(filters).length > 0;
   // An event is about two lines of text; the heading, the filters and the page bar come on top of the rows.
-  const fit = useFitPageSize({ rowHeight: 110, chrome: 320 });
+  const fit = useFitPageSize({ rowHeight: 110, chrome: 320, min: 8 });
   const { paged, query } = useServerPages<ProjectActivity>({
     queryKey: [...workspaceKeys.activity(projectId), filters],
     fetchPage: (page, signal) => fetchWorkspaceSettings.activity(projectId, { ...filters, ...page }, signal),
@@ -201,12 +201,12 @@ export function WorkspaceActivity({
     <section ref={fit.ref} className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         {hideTitle ? (
-          <p className="text-muted-foreground text-sm">Recorded activity in this project · {timeZoneLabel(timezone)}</p>
+          <p className="text-muted-foreground text-sm">Times are in {timeZoneLabel(timezone)}</p>
         ) : (
           <div className="flex flex-col gap-2">
             <h2 className="font-semibold text-lg">Activity</h2>
             <p className="text-muted-foreground text-sm">
-              Recorded activity in this project · {timeZoneLabel(timezone)}
+              Everything recorded in this project, newest first. Times are in {timeZoneLabel(timezone)}.
             </p>
           </div>
         )}
@@ -343,7 +343,9 @@ export function WorkspaceActivity({
                             {event.resource.display_name}
                           </Link>
                         ) : (
-                          <p className="break-words text-sm">{event.resource.display_name}</p>
+                          event.resource.display_name !== event.actor.display_name && (
+                            <p className="break-words text-sm">{event.resource.display_name}</p>
+                          )
                         )}
                         {event.changes.length > 0 && (
                           <ul className="flex flex-col gap-1 pt-1 text-muted-foreground text-xs">

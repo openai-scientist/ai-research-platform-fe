@@ -39,7 +39,7 @@ export const WORKSPACE_SECTIONS: Record<
   },
   members: {
     title: "Members",
-    description: "See who has access to this workspace and what role they play.",
+    description: "See who has access to this project and what role they play.",
   },
   settings: {
     title: "Settings",
