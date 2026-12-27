@@ -53,6 +53,7 @@ import {
   type ExploreLoadConfirmation,
   formatStepRailSummary,
   type PendingExploreStep,
+  readableTitle,
   summarizeStepTables,
   type ThreadChainItem,
 } from "./explore-model";
@@ -732,7 +733,10 @@ function ReportChatBlock({
 
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="truncate font-medium text-foreground text-sm">
-                  {stripProgressLabelMarkdown(summary.firstChartBlock?.title.trim() || reportTitle)}
+                  {readableTitle(
+                    stripProgressLabelMarkdown(summary.firstChartBlock?.title.trim() || reportTitle),
+                    summary.firstChartBlock?.evidence?.refined_goal,
+                  )}
                 </span>
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
                   <span className="tabular-nums">{cancelled ? `Partial · ${countsLabel}` : countsLabel}</span>
@@ -888,6 +892,7 @@ export function ExploreChat({
   explanationStream = null,
   steps,
   stepsLoading,
+  onReloadSteps,
   openedStepId,
   openedReportStepId = null,
   activeCitationKey = null,
@@ -938,6 +943,8 @@ export function ExploreChat({
   userId?: string;
   steps: readonly ExploreStep[];
   stepsLoading: boolean;
+  /** Given when the conversation could not be read. */
+  onReloadSteps?: () => void;
   openedStepId: string | null;
   openedReportStepId?: string | null;
   activeCitationKey?: string | null;
@@ -1090,6 +1097,15 @@ export function ExploreChat({
                 <Skeleton className="ml-auto h-9 w-2/3 rounded-2xl" />
                 <Skeleton className="h-24 w-full rounded-xl" />
                 <Skeleton className="h-4 w-5/6 rounded" />
+              </div>
+            )}
+
+            {onReloadSteps && steps.length === 0 && (
+              <div className="flex flex-col items-center gap-3 py-10 text-center">
+                <p className="text-muted-foreground text-sm">This analysis is saved, but it did not load.</p>
+                <Button size="sm" variant="outline" onClick={onReloadSteps}>
+                  <RotateCw data-icon="inline-start" /> Load again
+                </Button>
               </div>
             )}
 

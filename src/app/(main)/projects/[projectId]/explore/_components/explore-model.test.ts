@@ -49,6 +49,7 @@ import {
   isUncombinedCollectionSource,
   MAX_EXPLORE_TABLES,
   openingSession,
+  readableTitle,
   resolveAutoSelectedCollectionResource,
   resolveExploreLayoutState,
   resolveInitialGroupVersionId,
@@ -456,6 +457,16 @@ describe("step helpers, thread chain, and composer reasons", () => {
     expect(chain[1].narration).toBeNull();
     expect(stepExplanation(steps[1])).toBe("Class 1 averages 13.7% alcohol.");
     expect(stepTitle(makeStep("c", null))).toBe("avg by cls");
+    expect(readableTitle("reaction_ms by office")).toBe("Reaction (ms) by office");
+    expect(readableTitle("sleep_hours, age")).toBe("Sleep hours, age");
+    expect(readableTitle("Mean reaction_ms by office", { field_display_names: { reaction_ms: "Reaction time" } })).toBe(
+      "Mean reaction time by office",
+    );
+    const noted = { field_display_names: { reaction_ms: "Reaction time (ms; lower is faster)" } };
+    expect(readableTitle("How does reaction_ms differ by office?", noted)).toBe(
+      "How does reaction time differ by office?",
+    );
+    expect(readableTitle("reaction_ms by office", noted)).toBe("Reaction time (ms) by office");
     expect(stepTitle(makeStep("d", null, { chart: null, columns: ["cls", "avg"] }))).toBe("Table · cls, avg");
 
     const multi = summarizeStepTables({

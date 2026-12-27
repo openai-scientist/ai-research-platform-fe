@@ -12,7 +12,7 @@ import type { ExploreReportChartBlock, ExploreReportTableBlock, ExploreStep } fr
 import { AskChart } from "./ask-chart";
 import { ChartInsightSection } from "./explore-chart-insight";
 import { type ColumnPercentMode, formatResultCell, inferColumnPercentMode } from "./explore-format";
-import { summarizeStepTables } from "./explore-model";
+import { readableTitle, summarizeStepTables } from "./explore-model";
 import { stripProgressLabelMarkdown } from "./explore-progress-timeline";
 import {
   columnNames,
@@ -117,7 +117,10 @@ function ReportChartCard({
   onExplain: () => void;
 }) {
   const plan = useMemo(() => planReportChartBlock(block), [block]);
-  const title = stripProgressLabelMarkdown(block.title.trim() || block.insight?.title.trim() || `Chart ${chartIndex}`);
+  const title = readableTitle(
+    stripProgressLabelMarkdown(block.title.trim() || block.insight?.title.trim() || `Chart ${chartIndex}`),
+    block.evidence?.refined_goal,
+  );
 
   return (
     <figure className={`flex min-w-0 flex-col gap-3 p-4 ${CARD}`}>
@@ -196,7 +199,9 @@ function ReportTableCard({ block }: { block: ExploreReportTableBlock }) {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/25 px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <Table2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <h3 className="truncate font-semibold text-foreground text-xs">{block.title.trim() || "Table"}</h3>
+          <h3 className="truncate font-semibold text-foreground text-xs">
+            {readableTitle(block.title.trim() || "Table", block.evidence?.refined_goal)}
+          </h3>
         </div>
         <span className="text-[11px] text-muted-foreground tabular-nums">
           {countFormat.format(totalRows)} {totalRows === 1 ? "row" : "rows"}

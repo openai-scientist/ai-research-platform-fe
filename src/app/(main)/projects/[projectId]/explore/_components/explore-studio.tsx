@@ -426,6 +426,12 @@ export function ExploreStudio({
     sessionDetailQuery.data?.session ?? sessionList.find((item) => item.id === activeSessionId) ?? null;
 
   const stepsLoading = activeSessionId !== null && sessionDetailQuery.isPending;
+  // the server could not be reached: the analysis is still there, so the empty start screen would mislead
+  const detailError = sessionDetailQuery.data ? null : sessionDetailQuery.error;
+  const stepsFailed =
+    activeSessionId !== null &&
+    detailError !== null &&
+    !(detailError instanceof ApiError && detailError.status >= 400 && detailError.status < 500);
 
   const { sessionSteps, stepsById, chainById } = useMemo(() => {
     const steps = activeSessionId ? (sessionDetailQuery.data?.steps ?? []) : [];
@@ -3421,7 +3427,12 @@ export function ExploreStudio({
     ((Boolean(followUpStep) && !followHidden) || (ideasOpen && sessionSuggestions.length === 0));
 
   const showConversation =
-    sessionSteps.length > 0 || pending !== null || stoppedTurn !== null || loadedAskFailure !== null || stepsLoading;
+    sessionSteps.length > 0 ||
+    pending !== null ||
+    stoppedTurn !== null ||
+    loadedAskFailure !== null ||
+    stepsLoading ||
+    stepsFailed;
 
   const currentDatasetNames = useMemo(
     () =>
@@ -4076,6 +4087,7 @@ export function ExploreStudio({
               userId={userId}
               steps={sessionSteps}
               stepsLoading={stepsLoading}
+              onReloadSteps={stepsFailed ? () => void sessionDetailQuery.refetch() : undefined}
               openedStepId={panel.tab === "result" && !panel.reportChartId ? panel.stepId : null}
               openedReportStepId={panel.tab === "report" ? (panelReportStep?.id ?? panel.reportStepId) : null}
               activeCitationKey={activeCitationKey}

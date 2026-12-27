@@ -57,6 +57,7 @@ import {
   isSourceSelectable,
   isUncombinedCollectionSource,
   type ResolvedThreadSource,
+  readableTitle,
   resolveAutoSelectedCollectionResource,
 } from "./explore-model";
 import { formatCheckedSourcesPlaceholder, getPaperDisplayTitle, isPaperSelectable } from "./explore-papers";
@@ -115,7 +116,7 @@ function QuestionSuggestions({
               )}
             >
               <ArrowRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span className="min-w-0 break-words">{suggestion}</span>
+              <span className="min-w-0 break-words">{readableTitle(suggestion)}</span>
             </button>
           </li>
         ))}

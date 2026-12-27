@@ -791,6 +791,31 @@ export function stepTakeaway(step: Pick<ExploreStep, "explanation" | "refined_go
   return null;
 }
 
+const UNITS = new Set(["ms", "kg", "mg", "cm", "mm", "km", "usd", "bpm", "hz"]);
+
+/**
+ * A title with the columns in it as a reader says them: the name the answer gave the column, else its words
+ * ("reaction_ms by office" is "Reaction (ms) by office").
+ */
+export function readableTitle(title: string, goal?: unknown): string {
+  const given = goal && typeof goal === "object" ? (goal as Record<string, unknown>).field_display_names : null;
+  const names: Record<string, unknown> = given && typeof given === "object" ? { ...given } : {};
+  // a unit in the middle of a question breaks its sentence: the axis and the table say it
+  const question = title.trim().endsWith("?");
+  const said = title.replace(/\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b/g, (code) => {
+    const name = names[code];
+    if (typeof name === "string" && name.trim()) {
+      // "Reaction time" inside a sentence; "BMI" keeps its capitals
+      const plain = question ? name.replace(/\s*\([^)]*\)/g, "").trim() || name : name.replace(/;[^)]*\)/, ")");
+      return /^[A-Z][a-z]/.test(plain) ? plain.charAt(0).toLowerCase() + plain.slice(1) : plain;
+    }
+    const words = code.split("_");
+    const unit = words.length > 1 && UNITS.has(words[words.length - 1].toLowerCase()) ? words.pop() : null;
+    return `${words.join(" ")}${unit && !question ? ` (${unit})` : ""}`;
+  });
+  return said === title ? title : said.charAt(0).toUpperCase() + said.slice(1);
+}
+
 const MAX_TITLE = 52;
 const clip = (text: string): string => (text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE - 1)}…` : text);
 
@@ -816,19 +841,19 @@ export function stepTitle(
   if (goal && typeof goal === "object") {
     for (const key of ["title", "short_title", "display_title"]) {
       const value = goal[key];
-      if (typeof value === "string" && value.trim()) return clip(value.trim());
+      if (typeof value === "string" && value.trim()) return clip(readableTitle(value.trim(), goal));
     }
   }
   const chartTitle = step.chart?.config?.title;
-  if (typeof chartTitle === "string" && chartTitle.trim()) return clip(chartTitle.trim());
+  if (typeof chartTitle === "string" && chartTitle.trim()) return clip(readableTitle(chartTitle.trim(), goal));
   const x = encodedField(step.chart?.encodings?.x);
   // A box plot summed up by the server names its middle values on y; what it measures is in its config.
   const measure = step.chart?.config?.measure;
   const y = typeof measure === "string" ? measure : encodedField(step.chart?.encodings?.y);
-  if (x && y) return clip(`${y} by ${x}`);
+  if (x && y) return clip(readableTitle(`${y} by ${x}`, goal));
   if (step.columns.length > 0) {
     const shown = step.columns.slice(0, 3).join(", ");
-    return clip(`Table · ${shown}${step.columns.length > 3 ? "…" : ""}`);
+    return clip(readableTitle(`Table · ${shown}${step.columns.length > 3 ? "…" : ""}`, goal));
   }
   return "Result table";
 }
