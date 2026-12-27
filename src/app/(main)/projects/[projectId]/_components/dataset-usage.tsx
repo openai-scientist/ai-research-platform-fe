@@ -12,8 +12,8 @@ import { shouldRetryApiQuery } from "@/hooks/use-api";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 import { stageRunUrl } from "@/lib/projects/project-url";
+import { STAGE_NAME } from "@/lib/projects/stage-name";
 
-import { STAGE_NAME } from "../report/_components/report-model";
 import { runNumber, studyUrl } from "../report/_components/study-model";
 import { trailOf } from "./run-trail/trail-model";
 import { useStudies } from "./run-trail/use-trail";

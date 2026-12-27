@@ -303,6 +303,9 @@ export function DatasetDetails({
     );
   }
 
+  const shownName = dataset
+    ? dataset.display_name?.trim() || displayDatasetName(dataset.name, dataset.latest_version?.original_filename)
+    : "Dataset";
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <Breadcrumb>
@@ -324,8 +327,8 @@ export function DatasetDetails({
           </BreadcrumbItem>
           <BreadcrumbSeparator />
           <BreadcrumbItem className="min-w-0">
-            <BreadcrumbPage className="max-w-48 truncate" title={dataset?.name}>
-              {dataset?.name ?? "Dataset"}
+            <BreadcrumbPage className="max-w-72 truncate" title={shownName}>
+              {shownName}
             </BreadcrumbPage>
           </BreadcrumbItem>
         </BreadcrumbList>
@@ -345,8 +348,7 @@ export function DatasetDetails({
               <div className="flex min-w-0 flex-1 basis-80 items-start gap-2.5">
                 <DatasetSourceIcon dataset={dataset} version={shown} large />
                 <h1 className="min-w-0 break-words pt-0.5 font-heading font-semibold text-xl" title={dataset.name}>
-                  {dataset.display_name?.trim() ||
-                    displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
+                  {shownName}
                   {!dataset.name_edited && dataset.display_name && dataset.display_name !== dataset.name && (
                     <span className="mt-0.5 block font-normal font-sans text-muted-foreground text-xs">
                       Suggested name. Runs call it {dataset.name}.

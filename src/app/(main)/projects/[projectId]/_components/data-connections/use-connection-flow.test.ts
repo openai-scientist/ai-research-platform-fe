@@ -149,7 +149,7 @@ describe("connecting a source and importing from it", () => {
         port: 4497,
         database: "Rfam",
         username: "rfamro",
-        ssl: "disable",
+        ssl: "require",
       },
       secret: { password: "" },
     });

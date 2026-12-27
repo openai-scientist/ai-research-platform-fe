@@ -130,7 +130,9 @@ export function TimeSeriesSampleChart({
                     className="max-w-[calc(100vw-4rem)]"
                     labelFormatter={(_label, payload) => {
                       const point = payload[0]?.payload as { time?: number } | undefined;
-                      return point?.time !== undefined ? new Date(point.time).toLocaleString() : "";
+                      return point?.time !== undefined
+                        ? new Date(point.time).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })
+                        : "";
                     }}
                     formatter={(value, name, item) => {
                       const point = item.payload as { time?: number } | undefined;

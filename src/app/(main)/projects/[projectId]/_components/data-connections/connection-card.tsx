@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "cn";
-import { Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,7 @@ export function ConnectionCard({
   revoked,
   disabled,
   onOpen,
+  onImport,
   onRemove,
 }: {
   connection: ConnectionItem;
@@ -37,6 +38,8 @@ export function ConnectionCard({
   revoked: boolean;
   disabled: boolean;
   onOpen: () => void;
+  /** Chooses more data from it, once something was imported. */
+  onImport: () => void;
   onRemove: () => void;
 }) {
   const failed = Boolean(connection.last_error_code) || revoked;
@@ -110,6 +113,18 @@ export function ConnectionCard({
         >
           {status}
         </Badge>
+        {!revoked && canImport && Boolean(datasetCount) && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="relative ml-auto"
+            disabled={disabled}
+            onClick={onImport}
+            aria-label={`Import more from ${connection.name}`}
+          >
+            <Plus data-icon="inline-start" /> Import more
+          </Button>
+        )}
         {revoked && canImport && (
           <div className="relative ml-auto">
             <GoogleReconnectButton

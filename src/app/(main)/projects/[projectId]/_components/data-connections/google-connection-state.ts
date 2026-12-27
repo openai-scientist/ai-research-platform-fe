@@ -75,7 +75,7 @@ export function consumeGoogleConnectionCallback(): { grantId: string | null; err
   if (grantId === null && error === null) return null;
   url.searchParams.delete("google_grant");
   url.searchParams.delete("error");
-  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+  window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   return { grantId: grantId && z.string().uuid().safeParse(grantId).success ? grantId : null, error };
 }
 

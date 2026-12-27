@@ -50,14 +50,14 @@ describe("Google connection handoff", () => {
     expect(takeGoogleConnectionIntent("p", "u")).toEqual(intent);
   });
 
-  it("consumes callback parameters once and preserves unrelated query parameters, hash and history state", () => {
+  it("consumes callback parameters once and preserves unrelated query parameters and hash", () => {
     const grant = "b923cabc-0754-4384-88d5-151c9af46788";
     window.location.href = `https://app.example.com/projects/p/connections?google_grant=${grant}&view=all#sources`;
     replaceState.mockImplementation((_state: unknown, _title: string, path: string) => {
       window.location.href = new URL(path, "https://app.example.com").href;
     });
     expect(consumeGoogleConnectionCallback()).toEqual({ grantId: grant, error: null });
-    expect(replaceState).toHaveBeenCalledWith({ key: "existing" }, "", "/projects/p/connections?view=all#sources");
+    expect(replaceState).toHaveBeenCalledWith(null, "", "/projects/p/connections?view=all#sources");
     expect(consumeGoogleConnectionCallback()).toBeNull();
   });
 
@@ -82,7 +82,7 @@ describe("Google connection handoff", () => {
   it("rejects malformed grants and handles error callbacks without a grant", () => {
     window.location.href = "https://app.example.com/projects?google_grant=invalid&error=GOOGLE_ACCESS_NOT_GRANTED";
     expect(consumeGoogleConnectionCallback()).toEqual({ grantId: null, error: "GOOGLE_ACCESS_NOT_GRANTED" });
-    expect(replaceState).toHaveBeenCalledWith({ key: "existing" }, "", "/projects");
+    expect(replaceState).toHaveBeenCalledWith(null, "", "/projects");
   });
 
   it("stops before navigation when session storage is unavailable", () => {

@@ -31,6 +31,12 @@ export const DATABASE_ENGINES: { value: DatabaseEngine; label: string }[] = [
   { value: "mysql", label: "MySQL or MariaDB" },
 ];
 
+const ENCRYPTION_OPTIONS: { value: ConnectionSsl; label: string }[] = [
+  { value: "require", label: "On" },
+  { value: "verify-full", label: "On, and check the server's certificate" },
+  { value: "disable", label: "Off" },
+];
+
 export interface ConnectionDraft {
   name: string;
   engine: DatabaseEngine;
@@ -55,7 +61,7 @@ export const EMPTY_CONNECTION_DRAFT: ConnectionDraft = {
   database: "",
   username: "",
   password: "",
-  ssl: "disable",
+  ssl: "require",
   projectId: "",
   location: "",
   serviceAccountJson: "",
@@ -168,20 +174,21 @@ export function ConnectionGuidance({
       ) : (
         <p>
           {ssl === "disable"
-            ? "Passwords and data will travel without encryption. Only use this when the server does not support TLS."
+            ? "Encryption is off: the password and the data can be read on the way. Turn it off only when the server does not support TLS."
             : ssl === "require"
-              ? "The connection is encrypted, but the server certificate is not verified. Use verify-full for a publicly trusted certificate."
-              : "The connection is encrypted and the server certificate is verified."}
+              ? "The connection is encrypted. To also check that it is the right server, choose the option that checks its certificate; the certificate must be publicly trusted."
+              : "The connection is encrypted and the server's certificate is checked."}
         </p>
       )}
       <p>
-        Use a read-only database account. Project Managers and Researchers can run any SELECT query allowed by this
-        account.
+        Use an account that can only read. Everyone who can import data in this project can read all that this account
+        can read.
       </p>
       <p>
-        The server has no fixed outbound IP. Databases requiring a firewall IP allowlist cannot currently be connected.
+        We connect from an address that can change, so a database that only accepts a fixed list of addresses cannot be
+        connected yet.
       </p>
-      <p>Credentials are never returned by the API. Only the connection name can be edited after saving.</p>
+      <p>The password is never shown again. After saving, only the connection name can be changed.</p>
       {kind !== "bigquery" && (
         <Collapsible>
           <CollapsibleTrigger asChild>
@@ -190,7 +197,7 @@ export function ConnectionGuidance({
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent className="pt-2">
-            <p>Run these commands as your database administrator. Replace mydb and the password first.</p>
+            <p>Ask the database administrator to run these commands. Replace mydb and the password first.</p>
             <pre className="mt-2 max-w-full overflow-auto rounded-lg bg-muted p-3 font-mono text-xs">
               <code>
                 {engine === "postgres"
@@ -218,6 +225,10 @@ export function ConnectionForm({
 }) {
   const update = (key: keyof ConnectionDraft, value: string) => setDraft((previous) => ({ ...previous, [key]: value }));
   const maxNameLength = isTimeSeriesConnection(kind) ? 160 : 120;
+  const examples: Partial<Record<keyof ConnectionDraft, string>> =
+    kind === "database"
+      ? { name: "Study database", host: "db.example.com", port: draft.engine === "mysql" ? "3306" : "5432" }
+      : {};
   const input = (key: keyof ConnectionDraft, label: string, required = false, type = "text") => {
     const Control = type === "password" ? PasswordInput : Input;
     return (
@@ -233,6 +244,7 @@ export function ConnectionForm({
           maxLength={key === "name" ? maxNameLength : undefined}
           disabled={disabled}
           aria-required={required}
+          placeholder={examples[key]}
           autoComplete={key === "password" ? "new-password" : "off"}
           className={CONNECTION_INPUT_CLASSNAME}
           onChange={(event) => update(key, event.target.value)}
@@ -326,7 +338,14 @@ export function ConnectionForm({
                 if (value === "postgres" || value === "mysql") update("engine", value);
               }}
             >
-              <SelectTrigger id="connection-engine" className={cn("w-full", CONNECTION_INPUT_CLASSNAME)}>
+              <SelectTrigger
+                id="connection-engine"
+                className={cn(
+                  "w-full",
+                  CONNECTION_INPUT_CLASSNAME,
+                  "data-[size=default]:h-11 md:data-[size=default]:h-10",
+                )}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -346,7 +365,7 @@ export function ConnectionForm({
           {input("username", "Username", true)}
           {input("password", "Password", false, "password")}
           <Field className="md:col-span-2 md:max-w-sm">
-            <FieldLabel htmlFor="connection-ssl">TLS mode</FieldLabel>
+            <FieldLabel htmlFor="connection-ssl">Encryption (TLS)</FieldLabel>
             <Select
               value={draft.ssl}
               disabled={disabled}
@@ -354,14 +373,21 @@ export function ConnectionForm({
                 if (value === "require" || value === "verify-full" || value === "disable") update("ssl", value);
               }}
             >
-              <SelectTrigger id="connection-ssl" className={cn("w-full", CONNECTION_INPUT_CLASSNAME)}>
+              <SelectTrigger
+                id="connection-ssl"
+                className={cn(
+                  "w-full",
+                  CONNECTION_INPUT_CLASSNAME,
+                  "data-[size=default]:h-11 md:data-[size=default]:h-10",
+                )}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  {["require", "verify-full", "disable"].map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {value}
+                  {ENCRYPTION_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -372,8 +398,8 @@ export function ConnectionForm({
       )}
       <FieldDescription className={cn(kind !== "bigquery" && "md:col-span-2")}>
         {!isTimeSeriesConnection(kind) && kind !== "bigquery"
-          ? "Enter the port your server listens on — usually 5432 for PostgreSQL and 3306 for MySQL. Connecting tests these credentials and saves the connection only when successful."
-          : "Connecting tests these credentials and saves the connection only when successful."}
+          ? "The port is usually 5432 for PostgreSQL and 3306 for MySQL. We test the connection first and save it only when it works."
+          : "We test the connection first and save it only when it works."}
       </FieldDescription>
     </FieldGroup>
   );

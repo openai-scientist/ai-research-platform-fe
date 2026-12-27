@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { Eye, EyeOff, Package } from "lucide-react";
+import { Eye, EyeOff, Package, TriangleAlert } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -16,6 +16,7 @@ import { versionColumnCount, versionDataBytes } from "@/lib/dataset-version-size
 
 import { CsvFileInput } from "./csv-file-input";
 import { DatasetCsvPreview } from "./dataset-csv-preview";
+import { fileReadingNotes } from "./dataset-file-notes";
 import { formatSize, timeAgo } from "./dataset-format";
 import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
 import { useDatasetProfile } from "./dataset-profile";
@@ -157,6 +158,7 @@ export function DatasetPreview({
     table && countOf(table.personal_columns.length, "personal data column"),
     version.row_count > 100 && "preview of the first 100 rows",
   ].filter(Boolean);
+  const notes = fileReadingNotes(version);
   return (
     <section aria-label={`Preview of version ${version.version_number}`} className="flex min-w-0 flex-col gap-2">
       {older && (
@@ -196,6 +198,20 @@ export function DatasetPreview({
             </Button>
           )}
         </div>
+        {notes.length > 0 && (
+          <div className="flex gap-2.5 rounded-lg bg-amber-500/10 px-3 py-2.5 text-amber-900 text-sm dark:text-amber-200">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <div className="flex min-w-0 flex-col gap-1">
+              <p className="font-medium">Check how this file was read</p>
+              <ul className="flex flex-col gap-0.5">
+                {notes.map((note) => (
+                  <li key={note}>{note}</li>
+                ))}
+              </ul>
+              <p className="text-xs opacity-80">To correct it, fix the file and choose “Upload new version”.</p>
+            </div>
+          </div>
+        )}
         <DatasetCsvPreview
           key={version.id}
           projectId={projectId}

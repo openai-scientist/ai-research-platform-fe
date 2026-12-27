@@ -238,16 +238,17 @@ export function FileUploadQueue({
                   {displayFilename(item.name)}
                 </span>
                 <span className="shrink-0 text-muted-foreground text-xs tabular-nums">({formatSize(item.size)})</span>
+                {item.status === "failed" && statusCopy && (
+                  <span className="basis-full text-destructive text-xs">{statusCopy}</span>
+                )}
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
-                {statusCopy && (
+                {statusCopy && item.status !== "failed" && (
                   <span
                     className={cn(
                       "max-w-44 truncate text-xs tabular-nums",
-                      item.status === "failed" && "text-destructive",
-                      item.status === "done" && "text-emerald-700 dark:text-emerald-400",
-                      item.status !== "failed" && item.status !== "done" && "text-muted-foreground",
+                      item.status === "done" ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground",
                     )}
                     title={statusCopy}
                   >

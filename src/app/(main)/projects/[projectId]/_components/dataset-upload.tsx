@@ -115,10 +115,11 @@ export function DatasetUpload({
     const timer = setTimeout(() => setHighlight(false), 1600);
     return () => clearTimeout(timer);
   }, []);
-  const finished = useRef<Record<DatasetUploadOutcome, number>>({
-    created_dataset: 0,
-    created_version: 0,
-    created_copy: 0,
+  /** The names of the datasets added since the last toast, by what the upload did. */
+  const finished = useRef<Record<DatasetUploadOutcome, string[]>>({
+    created_dataset: [],
+    created_version: [],
+    created_copy: [],
   });
 
   const patch = useCallback(
@@ -133,14 +134,15 @@ export function DatasetUpload({
     const next = uploads.find((item) => item.status === "queued");
     if (!next) {
       if (!uploads.some((item) => item.status === "uploading")) {
-        const counts = finished.current;
-        if (counts.created_dataset)
-          toast.success(`${counts.created_dataset} dataset${counts.created_dataset === 1 ? "" : "s"} uploaded.`);
-        if (counts.created_version)
-          toast.success(`${counts.created_version} new version${counts.created_version === 1 ? "" : "s"} added.`);
-        if (counts.created_copy)
-          toast.success(`${counts.created_copy} separate dataset${counts.created_copy === 1 ? "" : "s"} created.`);
-        finished.current = { created_dataset: 0, created_version: 0, created_copy: 0 };
+        const names = finished.current;
+        const announce = (done: readonly string[], one: string, many: string) => {
+          if (done.length === 1) toast.success(one, { description: done[0] });
+          else if (done.length) toast.success(`${done.length} ${many}`);
+        };
+        announce(names.created_dataset, "Dataset uploaded", "datasets uploaded.");
+        announce(names.created_version, "New version added", "new versions added.");
+        announce(names.created_copy, "Separate dataset created", "separate datasets created.");
+        finished.current = { created_dataset: [], created_version: [], created_copy: [] };
       }
       return;
     }
@@ -168,7 +170,7 @@ export function DatasetUpload({
           void requestContentName(projectId, "dataset", meta.upload.version_id, dataset.id).then((ok) => {
             if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
           });
-        finished.current[meta.upload.outcome] += 1;
+        finished.current[meta.upload.outcome].push(dataset.name);
         await Promise.all(
           [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all].map((queryKey) =>
             queryClient.invalidateQueries({ queryKey }),
@@ -502,7 +504,7 @@ export function DatasetUpload({
               <span className="text-muted-foreground text-xs">
                 {acceptedTypesLabel} files · up to 50 MiB each
                 {packageAvailable
-                  ? " · drop several files to upload as one multi-table dataset (up to 256 MiB together)"
+                  ? " · several files or a .zip become one multi-table dataset (up to 256 MiB together)"
                   : " · existing names follow the project's version/copy policy"}
               </span>
             </span>

@@ -359,7 +359,7 @@ export function ConnectionFlow({
               <ArrowLeft data-icon="inline-start" />
               {backLabel}
             </Button>
-            <Separator orientation="vertical" className="hidden h-5 sm:block" />
+            <Separator orientation="vertical" className="hidden h-5 data-vertical:self-center sm:block" />
             <span className="hidden min-w-0 truncate text-sm sm:block">
               <span className="font-medium">{flowName(flow)}</span>
               <span className="hidden text-muted-foreground md:inline"> · {project.name}</span>

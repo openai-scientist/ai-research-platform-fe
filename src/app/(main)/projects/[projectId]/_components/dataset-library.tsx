@@ -189,6 +189,8 @@ export function DatasetLibrary({
   const allShownPicked = rows.length > 0 && rows.every((dataset) => selected.has(dataset.id));
   const somePicked = rows.some((dataset) => selected.has(dataset.id));
   const busy = deleting || downloading.size > 0;
+  // Nothing to search, sort or pick yet: only the way to the first dataset is shown.
+  const empty = !pending && !rows.length && !term && !onlyPending && waitingCount === 0;
 
   const toggle = (id: string, on: boolean) =>
     setSelected((current) => {
@@ -347,7 +349,7 @@ export function DatasetLibrary({
 
   return (
     <section ref={fitRef} aria-label="Dataset library" className="flex min-w-0 flex-col rounded-xl border bg-card">
-      <div className="flex flex-wrap items-center gap-2 p-4">
+      <div className={cn("flex flex-wrap items-center gap-2 p-4", empty && "hidden")}>
         <InputGroup className="min-w-48 flex-1">
           <InputGroupAddon align="inline-start">
             <Search aria-hidden="true" />
@@ -369,14 +371,16 @@ export function DatasetLibrary({
             Needs approval ({waitingCount})
           </Button>
         )}
-        <Button variant="outline" disabled={!picked.length || busy} onClick={() => void download(picked)}>
-          {downloading.size > 0 ? <Spinner data-icon="inline-start" /> : <CloudDownload data-icon="inline-start" />}
-          Download ({picked.length})
-        </Button>
-        {canWrite && datasets.some(canDelete) && (
+        {picked.length > 0 && (
+          <Button variant="outline" disabled={busy} onClick={() => void download(picked)}>
+            {downloading.size > 0 ? <Spinner data-icon="inline-start" /> : <CloudDownload data-icon="inline-start" />}
+            Download ({picked.length})
+          </Button>
+        )}
+        {picked.length > 0 && canWrite && datasets.some(canDelete) && (
           <Button
             variant="outline"
-            disabled={!picked.length || busy || picked.some((dataset) => !canDelete(dataset))}
+            disabled={busy || picked.some((dataset) => !canDelete(dataset))}
             title={
               picked.some((dataset) => !canDelete(dataset))
                 ? "You can delete only the datasets you uploaded."
@@ -390,7 +394,7 @@ export function DatasetLibrary({
         )}
       </div>
       <Table className="[&_td]:px-3 [&_th]:px-3">
-        <TableHeader>
+        <TableHeader className={cn(empty && "hidden")}>
           <TableRow className="hover:bg-transparent">
             <TableHead className="w-12">
               <Checkbox
@@ -442,7 +446,7 @@ export function DatasetLibrary({
                   ) : (
                     <p className="max-w-sm text-pretty">
                       No datasets yet.
-                      {canWrite && " Drop a CSV file above or import one from a data connection to get started."}
+                      {canWrite && " Drop a file above or import one from a data connection to get started."}
                     </p>
                   )}
                 </div>
@@ -501,7 +505,7 @@ export function DatasetLibrary({
                         <Link
                           prefetch={false}
                           href={details}
-                          className="truncate font-medium underline-offset-4 hover:underline"
+                          className="line-clamp-2 whitespace-normal break-words font-medium underline-offset-4 hover:underline"
                           title={dataset.name}
                         >
                           {dataset.display_name?.trim() ||

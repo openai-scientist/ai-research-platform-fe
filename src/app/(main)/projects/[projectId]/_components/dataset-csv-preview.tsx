@@ -139,7 +139,10 @@ export function DatasetCsvPreview({
   );
   useDatasetAccessRefresh(projectId, query.error);
   const preview = !query.isError && canRead && !isPackage ? query.data?.data : undefined;
-  const maskingAvailable = Boolean(preview?.masking_available);
+  // Nothing hidden, nothing to show: the switch is offered only where the table holds personal data.
+  const maskingAvailable = Boolean(
+    preview?.masking_available && (revealed || preview.masked_cells > 0 || preview.detection_status !== "ready"),
+  );
   useEffect(() => {
     onMaskingAvailable?.(maskingAvailable);
   }, [maskingAvailable, onMaskingAvailable]);
@@ -301,7 +304,7 @@ export function DatasetCsvPreview({
         title="CSV rows"
         retry={query.refetch}
       />
-      {ownsSwitch && preview?.masking_available && (
+      {ownsSwitch && maskingAvailable && (
         <div className="flex items-center justify-between gap-3">
           <p className="text-muted-foreground text-xs">
             {revealed

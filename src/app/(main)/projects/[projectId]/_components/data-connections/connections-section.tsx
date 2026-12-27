@@ -226,6 +226,7 @@ export function ConnectionsSection({
                   revoked={isRevoked(connection)}
                   disabled={disabled}
                   onOpen={() => open(connection)}
+                  onImport={() => setImporting(connection)}
                   onRemove={() => setRemove(connection)}
                 />
               </li>

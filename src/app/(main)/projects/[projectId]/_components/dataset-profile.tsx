@@ -354,7 +354,7 @@ function ColumnRow({ column, rows, marked }: { column: ProfileColumn; rows: numb
           <span className="truncate font-medium font-mono text-sm" title={column.name}>
             {column.name}
           </span>
-          <span className="shrink-0 text-muted-foreground text-xs">{column.type}</span>
+          <span className="shrink-0 text-muted-foreground text-xs">{TYPE_WORDS[column.type] ?? column.type}</span>
         </div>
         <ColumnShape column={column} />
       </div>
@@ -539,7 +539,7 @@ function columnNotes(column: ProfileColumn, rows: number): { tone: "privacy" | "
   if (column.mismatched > 0) {
     notes.push({
       tone: "warning",
-      text: `${number.format(column.mismatched)} cells do not read as ${column.type}. They are kept as written.`,
+      text: `${number.format(column.mismatched)} cells do not read as a ${TYPE_WORDS[column.type] ?? column.type}. They are kept as written.`,
     });
   }
   if (column.valid > 0 && column.unique === 1) {
@@ -550,6 +550,15 @@ function columnNotes(column: ProfileColumn, rows: number): { tone: "privacy" | "
   }
   return notes;
 }
+
+/** Column types in words a researcher uses. */
+const TYPE_WORDS: Record<string, string> = {
+  integer: "whole number",
+  float: "number",
+  categorical: "category",
+  datetime: "date",
+  boolean: "yes / no",
+};
 
 /** Checks that read the same thing another way are shown as one issue. */
 const SAME_ISSUE: Record<string, string> = { isolation_forest: "unusual_rows", mcd: "unusual_rows" };
@@ -625,33 +634,41 @@ function issueDetail(issue: Issue): string | null {
   switch (issue.key) {
     case "exact_duplicates": {
       const n = count(first, "n_duplicates");
-      return n === undefined ? null : `${plural(n, "row")} repeat another row exactly.`;
+      return n === undefined ? null : `${plural(n, "row repeats", "rows repeat")} another row exactly.`;
     }
     case "label_variants": {
       const n = count(first, "n_in_variants");
-      return n === undefined ? null : `${plural(n, "cell")} spell a label another way, such as a different case.`;
+      return n === undefined
+        ? null
+        : `${plural(n, "cell spells", "cells spell")} a label another way, such as a different case.`;
     }
     case "unusual_rows": {
       const flagged = issue.findings.map((f) => count(f, "n_flagged") ?? 0);
       const most = Math.max(...flagged);
       const methods = issue.findings.length;
-      return `Up to ${plural(most, "row")} stand apart from the rest${methods > 1 ? `, flagged by ${methods} methods` : ""}.`;
+      return `Up to ${plural(most, "row stands", "rows stand")} apart from the rest${methods > 1 ? `, flagged by ${methods} methods` : ""}.`;
+    }
+    case "intake_cells": {
+      const n = issue.findings.reduce((sum, finding) => sum + (count(finding, "n_minority") ?? 0), 0);
+      return n === 0
+        ? null
+        : `${plural(n, "cell does", "cells do")} not fit the rest of the column, such as a word among numbers. Runs read ${n === 1 ? "it" : "them"} as empty; your file is unchanged.`;
     }
     case "end_codes": {
       const value = first.statistics?.value;
       const n = count(first, "n_rows");
       return value !== undefined && n !== undefined
-        ? `${plural(n, "cell")} hold ${String(value).replace(/\.0$/, "")}, which may mean a missing value.`
+        ? `${plural(n, "cell holds", "cells hold")} ${String(value).replace(/\.0$/, "")}, which may mean a missing value.`
         : null;
     }
     case "floor_ceiling": {
       const n = count(first, "n_at_end");
-      return n === undefined ? null : `${plural(n, "row")} sit at the lowest or highest value.`;
+      return n === undefined ? null : `${plural(n, "row sits", "rows sit")} at the lowest or highest value.`;
     }
     case "zero_inflation": {
       const n = count(first, "n_zero");
       const rows = count(first, "n_rows");
-      return n === undefined || !rows ? null : `${plural(n, "row")} are 0 (${share(n, rows)}).`;
+      return n === undefined || !rows ? null : `${plural(n, "row is", "rows are")} 0 (${share(n, rows)}).`;
     }
     case "sparse_levels": {
       const n = count(first, "n_in_sparse");
