@@ -10,11 +10,14 @@ export type StreamState = "connecting" | "live" | "reconnecting";
 /** The history comes one event per record: records are shown together at this pace, not one render each. */
 const HISTORY_MS = 200;
 const LIVE_MS = 16;
+/** How long to wait before each new try once the browser has given the stream up. */
+const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 
 /**
  * The Workspace's Study Record as it happens: every record once (by ``seq``), and the live text of
- * the answer being written. EventSource reconnects by itself with ``Last-Event-ID``, so nothing is
- * missed and nothing is shown twice.
+ * the answer being written. EventSource reconnects by itself with ``Last-Event-ID`` when the line drops,
+ * but gives up for good when the server answers with an error (a restart behind the proxy does): the
+ * stream is then opened again here. Its history comes again and ``seen`` drops what is already shown.
  */
 export function useWorkspaceStream(path: string | null, onRecord?: (record: StudyRecordItem) => void) {
   const [records, setRecords] = useState<StudyRecordItem[]>([]);
@@ -32,6 +35,9 @@ export function useWorkspaceStream(path: string | null, onRecord?: (record: Stud
     let arrived: StudyRecordItem[] = [];
     let timer: number | null = null;
     let caughtUp = false;
+    let source: EventSource | null = null;
+    let retry: number | null = null;
+    let tries = 0;
 
     const show = () => {
       if (timer !== null) window.clearTimeout(timer);
@@ -52,32 +58,46 @@ export function useWorkspaceStream(path: string | null, onRecord?: (record: Stud
       for (const record of batch) callback.current?.(record);
     };
 
-    const source = new EventSource(`${getApiBaseUrl()}${path}`, { withCredentials: true });
-    source.onopen = () => setState("live");
-    source.onerror = () => setState(source.readyState === EventSource.CLOSED ? "connecting" : "reconnecting");
-    source.addEventListener("record", (event) => {
-      const record = JSON.parse((event as MessageEvent<string>).data) as StudyRecordItem;
-      if (seen.current.has(record.seq)) return;
-      seen.current.add(record.seq);
-      arrived.push(record);
-      timer ??= window.setTimeout(show, caughtUp ? LIVE_MS : HISTORY_MS);
-    });
-    source.addEventListener("caught-up", () => {
-      caughtUp = true;
-      show();
-    });
-    source.addEventListener("delta", (event) => {
-      const delta = JSON.parse((event as MessageEvent<string>).data) as StreamDelta;
-      // a delta that follows a record must not be cleared by it
-      show();
-      setLive((map) => ({
-        ...map,
-        [delta.turn_id]: { ...delta, full: (map[delta.turn_id]?.full ?? "") + delta.text },
-      }));
-    });
+    const connect = () => {
+      const stream = new EventSource(`${getApiBaseUrl()}${path}`, { withCredentials: true });
+      source = stream;
+      stream.onopen = () => {
+        tries = 0;
+        setState("live");
+      };
+      stream.onerror = () => {
+        setState("reconnecting");
+        if (stream.readyState !== EventSource.CLOSED) return;
+        stream.close();
+        retry = window.setTimeout(connect, RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]);
+        tries += 1;
+      };
+      stream.addEventListener("record", (event) => {
+        const record = JSON.parse((event as MessageEvent<string>).data) as StudyRecordItem;
+        if (seen.current.has(record.seq)) return;
+        seen.current.add(record.seq);
+        arrived.push(record);
+        timer ??= window.setTimeout(show, caughtUp ? LIVE_MS : HISTORY_MS);
+      });
+      stream.addEventListener("caught-up", () => {
+        caughtUp = true;
+        show();
+      });
+      stream.addEventListener("delta", (event) => {
+        const delta = JSON.parse((event as MessageEvent<string>).data) as StreamDelta;
+        // a delta that follows a record must not be cleared by it
+        show();
+        setLive((map) => ({
+          ...map,
+          [delta.turn_id]: { ...delta, full: (map[delta.turn_id]?.full ?? "") + delta.text },
+        }));
+      });
+    };
+    connect();
     return () => {
       if (timer !== null) window.clearTimeout(timer);
-      source.close();
+      if (retry !== null) window.clearTimeout(retry);
+      source?.close();
     };
   }, [path]);
 
