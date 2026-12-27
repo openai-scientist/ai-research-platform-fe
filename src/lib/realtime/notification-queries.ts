@@ -1,8 +1,40 @@
 import type { QueryFilters } from "@tanstack/react-query";
 
-import { adminKeys, authKeys, invitationKeys, projectKeys, workspaceKeys } from "@/lib/api/query-keys";
+import {
+  adminKeys,
+  authKeys,
+  inboxKeys,
+  invitationKeys,
+  projectKeys,
+  studyKeys,
+  workspaceKeys,
+} from "@/lib/api/query-keys";
 import type { NotificationItem } from "@/lib/api/services/fetch-notifications";
 import { NotificationKind } from "@/types/enums";
+
+/** What shows where the work of a project stands: its status, what waits for whom, its handoffs, designs and runs. */
+export function getProjectWorkFilters(projectId: string): QueryFilters[] {
+  return [
+    { queryKey: inboxKeys.all },
+    { queryKey: projectKeys.lists() },
+    { queryKey: projectKeys.detail(projectId), exact: true },
+    { queryKey: ["project-links", projectId] },
+    { queryKey: ["project-link", projectId] },
+    { queryKey: ["stage-history", projectId] },
+    { queryKey: studyKeys.list(projectId) },
+    { queryKey: ["projects", "detail", projectId, "design"] },
+    { queryKey: workspaceKeys.activity(projectId) },
+  ];
+}
+
+/** The same of every project on screen, for when what happened meanwhile is not known. */
+export const ANY_PROJECT_WORK: QueryFilters = {
+  predicate: ({ queryKey: [first, second, , fourth] }) =>
+    ["inbox", "project-links", "project-link", "stage-history", "project-studies"].includes(String(first)) ||
+    (first === "projects" &&
+      (second === "list" ||
+        (second === "detail" && (fourth === undefined || fourth === "design" || fourth === "activity")))),
+};
 
 export function getNotificationQueryFilters(notification: NotificationItem): QueryFilters[] {
   const projectId = notification.project_id;
@@ -37,9 +69,7 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
     case NotificationKind.RunFinished:
       return [
         { queryKey: workspaceKeys.spending(projectId) },
-        project,
-        lists,
-        research,
+        ...getProjectWorkFilters(projectId),
         { queryKey: ["project-inbox-sessions", projectId] },
         { queryKey: ["workspace-sessions", projectId] },
         review,
@@ -55,11 +85,10 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
     case NotificationKind.LinkDecided:
     case NotificationKind.LinkAnswered:
     case NotificationKind.StudyFinished:
-      return [{ queryKey: ["project-links", projectId] }, { queryKey: ["stage-history", projectId] }, ...audit];
     case NotificationKind.DesignSubmitted:
     case NotificationKind.DesignDecided:
     case NotificationKind.DesignAssigned:
-      return [{ queryKey: ["projects", "detail", projectId, "design"] }, ...audit];
+      return [...getProjectWorkFilters(projectId), ...audit];
     case NotificationKind.ApprovalRequested:
       return audit;
     case NotificationKind.ReleaseShared:

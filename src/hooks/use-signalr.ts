@@ -4,13 +4,18 @@ import { createElement, useEffect, useState } from "react";
 
 import { useRouter } from "next/navigation";
 
-import { matchQuery, useQueryClient } from "@tanstack/react-query";
+import { matchQuery, type QueryFilters, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { NotificationToastLink } from "@/components/notification-toast-link";
 import type { NotificationItem, NotificationSnapshot } from "@/lib/api/services/fetch-notifications";
 import { getNotificationContent } from "@/lib/notification-content";
-import { getNotificationQueryFilters, notificationChangesMembership } from "@/lib/realtime/notification-queries";
+import {
+  ANY_PROJECT_WORK,
+  getNotificationQueryFilters,
+  getProjectWorkFilters,
+  notificationChangesMembership,
+} from "@/lib/realtime/notification-queries";
 import { type NotificationConnectionStatus, subscribeNotifications } from "@/lib/realtime/signalr";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { restoreSession, selectAuth } from "@/lib/redux/slices/auth-slice";
@@ -112,6 +117,14 @@ export function useSignalR() {
         });
       }
     };
+    const readAgain = (filters: QueryFilters[]) => {
+      if (filters.length === 0) return;
+      // Match each cached query once, even when a snapshot contains a burst.
+      void queryClient.invalidateQueries(
+        { predicate: (query) => filters.some((filter) => matchQuery(filter, query)), refetchType: "active" },
+        { cancelRefetch: false },
+      );
+    };
     const unsubscribe = subscribeNotifications(userId, {
       onSnapshot: (snapshot) => {
         if (!active) return;
@@ -143,14 +156,7 @@ export function useSignalR() {
           persistToasted = false;
           saveToastedIds(userId, toastedIds);
         }
-        const filters = newNotifications.flatMap(getNotificationQueryFilters);
-        if (filters.length > 0) {
-          // Match each cached query once, even when a snapshot contains a burst.
-          void queryClient.invalidateQueries(
-            { predicate: (query) => filters.some((filter) => matchQuery(filter, query)), refetchType: "active" },
-            { cancelRefetch: false },
-          );
-        }
+        readAgain(newNotifications.flatMap(getNotificationQueryFilters));
         if (newNotifications.some(notificationChangesMembership)) {
           void dispatch(restoreSession()).then((action) => {
             if (active && restoreSession.fulfilled.match(action)) router.refresh();
@@ -174,6 +180,9 @@ export function useSignalR() {
         showPendingNotifications();
         setState({ sessionKey, snapshot, status: "connected" });
         toast.dismiss("notification-stream");
+      },
+      onProjectsChanged: (projectIds) => {
+        if (active) readAgain(projectIds?.flatMap(getProjectWorkFilters) ?? [ANY_PROJECT_WORK]);
       },
       onStatus: (status) => {
         if (!active) return;
