@@ -72,7 +72,7 @@ export function SceneSectionBox({
     >
       {(title || action) && (
         <header className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3.5">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-48 flex-1">
             {title && <h3 className="font-heading font-semibold text-foreground text-sm leading-snug">{title}</h3>}
             {subtitle && <p className="mt-0.5 text-muted-foreground text-xs leading-relaxed">{subtitle}</p>}
           </div>

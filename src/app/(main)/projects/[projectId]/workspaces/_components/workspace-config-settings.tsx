@@ -138,7 +138,7 @@ const EXPECTATION_ROWS: readonly {
     placeholder: "Auto",
     describe: (val) =>
       val === null
-        ? { before: "Currently ", highlight: "agent decides", after: " how many candidate directions to explore." }
+        ? { before: "The ", highlight: "agent decides", after: " how many kinds of question to look at." }
         : {
             before: "Expect the study to open around ",
             highlight: `${val} ${val === 1 ? "direction" : "directions"}`,
@@ -147,16 +147,16 @@ const EXPECTATION_ROWS: readonly {
   },
   {
     key: "question.full_texts",
-    label: "Kept studies to read in full",
+    label: "Papers to read in full",
     unit: "papers",
     placeholder: "Auto",
     describe: (val) =>
       val === null
-        ? { before: "Currently ", highlight: "agent decides", after: " how many kept papers to read beyond abstracts." }
+        ? { before: "The ", highlight: "agent decides", after: " how many papers to read past the abstract." }
         : {
-            before: "Expect deep full-text reading of ",
+            before: "Expect the agent to read ",
             highlight: `${val} ${val === 1 ? "study" : "studies"}`,
-            after: " beyond title and abstract screening.",
+            after: " in full, not only the abstract.",
           },
   },
   {
@@ -166,21 +166,34 @@ const EXPECTATION_ROWS: readonly {
     placeholder: "Auto",
     describe: (val) =>
       val === null
-        ? { before: "Currently ", highlight: "agent decides", after: " how many disconfirming searches to run." }
+        ? { before: "The ", highlight: "agent decides", after: " how often to look for results that disagree." }
         : {
             before: "Expect ",
             highlight: `${val} contrary ${val === 1 ? "search" : "searches"}`,
-            after: " specifically looking for null, mixed, or opposing results.",
+            after: " for results that disagree, are mixed or show no effect.",
           },
   },
 ];
 
+/** How the page names a setting and explains it, where the server's wording is too technical. */
+const SETTING_WORDS: Record<string, { title?: string; help?: string }> = {
+  "question.full_texts": { title: "Papers to read in full" },
+  "literature.sources": { help: "The agent and its reviewer search only the sources ticked here." },
+  "literature.recent_years": { title: "How recent papers must be" },
+  "agent.model": { help: "The AI model that does the work. With Platform default, the platform chooses it." },
+  "agent.effort": { help: "More effort gives more careful answers, takes longer and uses more tokens." },
+  "critic.model": {
+    help: "The AI model that checks the agent's work. Choose a different one from the agent's, so the check is independent.",
+  },
+  "critic.effort": { help: "More effort finds more problems, takes longer and uses more tokens." },
+};
+
 const SETTING_TITLE_FALLBACK: Record<string, string> = {
   "question.directions": "Directions to open",
-  "question.full_texts": "Kept studies to read in full",
+  "question.full_texts": "Papers to read in full",
   "question.counterevidence": "Searches for contrary evidence",
   "literature.sources": "Literature sources",
-  "literature.recent_years": "Only papers of the last years",
+  "literature.recent_years": "How recent papers must be",
   "agent.explanation": "Explanation detail",
   "agent.model": "Agent model",
   "agent.effort": "Agent reasoning effort",
@@ -240,7 +253,7 @@ export function WorkspaceConfigSettings({
   const [expectationsOpen, setExpectationsOpen] = useState(false);
   const {
     configQuery,
-    settingsByKey,
+    settingsByKey: givenSettings,
     drafts,
     setDrafts,
     textDrafts,
@@ -258,6 +271,11 @@ export function WorkspaceConfigSettings({
     rollingBackVersion,
     versions,
   } = useConfigDrafts({ projectId, workspaceId, includes, canWrite });
+  // The server's own titles also go to the agents, so plainer words for the page live here.
+  const settingsByKey = useMemo(
+    () => new Map([...givenSettings].map(([key, setting]) => [key, { ...setting, ...SETTING_WORDS[key] }])),
+    [givenSettings],
+  );
   let place = "project";
   if (!projectId) place = "platform";
   else if (workspaceId) place = "workspace";
@@ -395,12 +413,12 @@ export function WorkspaceConfigSettings({
         {section === "research" && hasExpectations && (
           <>
             {/* Tier 1: Research Depth Presets */}
-            <section aria-label="Research depth profile" className="flex flex-col gap-2.5">
+            <section aria-label="How deep the search goes" className="flex flex-col gap-2.5">
               {(!compactHeader || activeResearchPresetId === null) && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   {!compactHeader && (
                     <div>
-                      <h3 className="font-semibold text-foreground text-sm">Research depth profile</h3>
+                      <h3 className="font-semibold text-foreground text-sm">How deep the search goes</h3>
                       <p className="text-muted-foreground text-xs">
                         Set how broadly and deeply the agent investigates questions and literature. Most studies keep
                         Standard.
@@ -486,7 +504,7 @@ export function WorkspaceConfigSettings({
                     Research expectations
                   </h3>
                   <span className="text-muted-foreground text-xs">
-                    Guidance for the agent, not hard stops · Leave blank to let the agent decide.
+                    A guide for the agent, not a limit. Leave a box empty to let the agent decide.
                   </span>
                 </div>
               )}
@@ -582,7 +600,7 @@ export function WorkspaceConfigSettings({
                 Literature search scope
               </h3>
               <span className="text-muted-foreground text-xs">
-                Controls which open indexes and publication window the agent &amp; reviewer query.
+                Where the agent and its reviewer look for papers, and how old the papers may be.
               </span>
             </div>
 
@@ -808,7 +826,7 @@ export function WorkspaceConfigSettings({
                     Models &amp; reasoning effort
                   </h3>
                   <span className="text-muted-foreground text-xs">
-                    The reviewer model must differ from the agent model to keep critique independent.
+                    Use a different model for the reviewer, so its check is independent.
                   </span>
                 </div>
 

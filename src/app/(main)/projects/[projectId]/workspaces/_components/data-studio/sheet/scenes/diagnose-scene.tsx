@@ -567,7 +567,7 @@ export function DiagnoseScene({
                           onClick={() => setExpandedReason((v) => !v)}
                           className="mt-1 cursor-pointer font-medium text-[11px] text-teal-700 hover:underline dark:text-teal-300"
                         >
-                          {expandedReason ? "Show excerpt" : "Read full rationale"}
+                          {expandedReason ? "Show less" : "Read the whole reason"}
                         </button>
                       )}
                     </div>

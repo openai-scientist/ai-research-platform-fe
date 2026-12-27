@@ -12,6 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ColumnRole } from "@/lib/api/services/dsw";
 
+import { plainDomain } from "../../question-studio/plain-copy";
 import { WorkspaceAskButton } from "../../workspace-ask";
 import { AgentSpotlightBadge, type LiveAgentChoreography, useChangedKeys } from "./live-agent-choreography";
 import { type GuidedStoryController, StoryNarratorBar, StoryReplayButton, useGuidedStory } from "./result-story";
@@ -268,7 +269,7 @@ export function ColumnReview({
   const approvedSteps = sortedSteps.filter((s) => s.state === "approved").length;
 
   const brief = studioSummary?.brief ?? null;
-  const briefDomain = brief?.domain ?? context?.domain ?? null;
+  const briefDomain = plainDomain(brief?.domain ?? context?.domain);
   const briefCertainty = brief?.certainty ?? context?.certainty ?? null;
   const briefDatasheet = (brief?.datasheet ?? context?.datasheet) as
     | {
@@ -367,7 +368,9 @@ export function ColumnReview({
             </span>
           )}
           {briefCertainty === "uncertain" && (
-            <span className="shrink-0 font-mono text-[11px] text-amber-700 dark:text-amber-300">· uncertain</span>
+            <span className="shrink-0 font-mono text-[11px] text-amber-700 dark:text-amber-300">
+              · the agent is not sure of this
+            </span>
           )}
           {isDocsStage && liveAgent && <AgentSpotlightBadge actor={liveAgent.actor} compact />}
         </div>
@@ -442,7 +445,7 @@ export function ColumnReview({
                 onClick={() => setOnlyUnconfirmed((v) => !v)}
                 className="h-7 text-xs"
               >
-                Not confirmed by you ({counts.unconfirmed})
+                Described by the agent only ({counts.unconfirmed})
               </Button>
             )}
             {needsDefinitions && canWrite && (

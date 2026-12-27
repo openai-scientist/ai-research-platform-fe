@@ -578,7 +578,7 @@ function HypothesisCard({
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
-                  Anchored question
+                  The question it answers
                 </span>
                 <RevisionBadge phase={clauseRev.question ?? "idle"} />
               </div>
@@ -882,7 +882,7 @@ function GhostHypothesisCard({ index, reducedMotion }: { index: number; reducedM
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <span className="font-mono text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
-              Anchored question
+              The question it answers
             </span>
             <div className="rounded-r-md border-amber-500/50 border-l-2 bg-amber-500/[0.06] px-2.5 py-2 dark:border-amber-400/50">
               <Skeleton className="h-3.5 w-5/6 rounded" />
@@ -1137,12 +1137,18 @@ export function HswHypothesesTab({
                 />
               );
             })}
-            {choreography?.working && hypotheses.length < 4 && (
-              <GhostHypothesisCard
-                key={`ghost-h-${hypotheses.length}`}
-                index={hypotheses.length}
-                reducedMotion={reducedMotion}
-              />
+            {choreography?.working && hypotheses.length === 0 && (
+              <GhostHypothesisCard key="ghost-h" index={0} reducedMotion={reducedMotion} />
+            )}
+            {/* With a hypothesis on the page the agent may as well be changing it, so no new one is promised. */}
+            {choreography?.working && hypotheses.length > 0 && (
+              <div className="flex items-center gap-2 rounded-xl border border-sky-500/30 bg-sky-500/[0.04] px-4 py-3 text-muted-foreground text-xs">
+                <span
+                  className={cn("size-1.5 shrink-0 rounded-full bg-sky-500", !reducedMotion && "animate-pulse")}
+                  aria-hidden
+                />
+                The agent is still working on the hypotheses. They can change, and more can be added.
+              </div>
             )}
           </div>
         </>

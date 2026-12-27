@@ -100,6 +100,8 @@ interface DswHandoffEntry {
   /** The version the run published, whose columns the review lists. */
   publishedVersionId: string | null;
   rows: number | null;
+  /** The rows of the version the run opened, before its cleaning. */
+  rowsBefore: number | null;
   columns: number | null;
   readinessLabel: string;
   packageHref: string;
@@ -172,6 +174,7 @@ function buildDswHandoffEntries(
       publishedVersionId: publishedVersionOf(run),
       // what is handed on is the version the run published, not the one it opened
       rows: publishedDatasetOf(run)?.rows ?? primary?.rows ?? null,
+      rowsBefore: primary?.rows ?? null,
       columns: null,
       readinessLabel: "Published",
       packageHref: `${workspaceUrl(projectRefOf(projectId), run.workspace_id)}?runId=${encodeURIComponent(run.id)}&phase=handoff`,
@@ -195,6 +198,7 @@ function buildDswHandoffEntries(
       versionId: summary.versionId,
       publishedVersionId: null,
       rows: summary.rows,
+      rowsBefore: null,
       columns: summary.columns,
       readinessLabel: run.progress?.readiness ? deriveReadinessView(run.progress.readiness).label : "Published",
       packageHref: `${runUrl(base, run, summary.home.id)}${run.legacy ? "&" : "?"}phase=handoff`,
@@ -208,7 +212,6 @@ function buildDswHandoffEntries(
 export function HandoffsView({
   projectId,
   summary,
-  dataset,
   stageRunsList,
   canWrite,
   approveId,
@@ -218,7 +221,6 @@ export function HandoffsView({
 }: {
   projectId: string;
   summary: WorkspaceSummary;
-  dataset?: ReturnType<typeof useWorkspaceDataset>;
   stageRunsList?: readonly StageRun[];
   canWrite: boolean;
   approveId: string | null;
@@ -252,7 +254,6 @@ export function HandoffsView({
   );
   const pendingCount = entries.filter((entry) => handoffState(entry.id) === "submitted").length;
   const activeRun = summary.runs.find((run) => run.state === "waiting" || run.state === "active");
-  const datasetName = dataset?.info?.datasetName ?? null;
 
   useEffect(() => {
     if (approveId && entries.some((entry) => entry.id === approveId)) {
@@ -266,20 +267,8 @@ export function HandoffsView({
       <section aria-label="Handoffs overview" className="flex flex-col gap-1.5 border-b border-border/70 pb-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-              <span className="font-sans font-medium uppercase tracking-wider">Research transfer</span>
-              {datasetName && (
-                <>
-                  <span aria-hidden>·</span>
-                  <span className="text-foreground/80">{datasetName}</span>
-                </>
-              )}
-              <Badge
-                variant="outline"
-                className="ml-0.5 h-4.5 border-border bg-secondary/75 px-1.5 font-mono font-normal text-[10px] tabular-nums"
-              >
-                {entries.length} published
-              </Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-heading font-semibold text-2xl text-foreground tracking-tight">Handoffs</h2>
               {pendingCount > 0 && (
                 <Badge
                   variant="outline"
@@ -289,10 +278,9 @@ export function HandoffsView({
                 </Badge>
               )}
             </div>
-            <h2 className="font-heading font-semibold text-2xl text-foreground tracking-tight">Handoffs</h2>
             <p className="text-muted-foreground text-[13px] leading-relaxed">
-              Click any published dataset package to inspect its datasheet, column blueprint, guardrails, and
-              limitations, then hand it on to the next stage.
+              The prepared data of each finished run. Open one to see what it holds and its weak points, and to hand it
+              on to Hypothesis.
             </p>
           </div>
           {onNewRun && (
@@ -313,10 +301,9 @@ export function HandoffsView({
             <Send aria-hidden className="size-4.5" />
           </span>
           <div className="flex max-w-md flex-col gap-1">
-            <h3 className="font-semibold text-foreground text-sm">No handoffs published yet</h3>
+            <h3 className="font-semibold text-foreground text-sm">Nothing to hand on yet</h3>
             <p className="text-muted-foreground text-xs leading-relaxed">
-              When a preparation run finishes Step 9 (Handoff), its verified clean package appears here for review and
-              downstream transfer.
+              When a run finishes its last step, its prepared data appears here, ready to hand on to Hypothesis.
             </p>
           </div>
           {activeRun && (
@@ -354,9 +341,6 @@ export function HandoffsView({
                 </TableHead>
                 <TableHead className="h-9 px-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
                   Destination
-                </TableHead>
-                <TableHead className="h-9 px-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
-                  Readiness
                 </TableHead>
                 <TableHead className="h-9 px-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
                   Status
@@ -403,7 +387,7 @@ export function HandoffsView({
                             <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
                               {entry.columns !== null
                                 ? `${formatCount(entry.rows)} × ${entry.columns}`
-                                : `from ${formatCount(entry.rows)} rows`}
+                                : `${formatCount(entry.rows)} rows`}
                             </span>
                           </>
                         )}
@@ -413,14 +397,7 @@ export function HandoffsView({
                     <TableCell className="px-4 py-3 text-xs text-foreground">
                       <span className="inline-flex items-center gap-1.5 font-medium">
                         <Send className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-                        Hypothesis &amp; Design
-                      </span>
-                    </TableCell>
-
-                    <TableCell className="px-4 py-3 font-mono text-[11px] text-foreground/90">
-                      <span className="inline-flex items-center gap-1.5">
-                        <ShieldCheck className="size-3 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
-                        {entry.readinessLabel}
+                        Hypothesis
                       </span>
                     </TableCell>
 
@@ -599,7 +576,9 @@ export function HandoffDetailDialog({
   // the split was drawn on the rows as they came in, not on the cleaned ones
   // the run's own input is what the split was drawn on; the summary may already count the cleaned rows
   const publishedSplit = publishedSplitOf(schemaQuery.data);
-  const split = publishedSplit ?? deriveHoldoutSplit(selectedEntry?.rows ?? summary.rows ?? null, counts, summary.runs);
+  const split =
+    publishedSplit ??
+    deriveHoldoutSplit(selectedEntry?.rowsBefore ?? selectedEntry?.rows ?? summary.rows ?? null, counts, summary.runs);
 
   const liveProgress = progressQuery.data ?? selectedEntry?.legacyRun?.progress;
   const handoffDoc = currentHandoffForVersion(handoffQuery.data, liveProgress?.clean_version);
@@ -735,7 +714,6 @@ export function HandoffDetailDialog({
   const pubLabel = selectedEntry.pubLabel;
   const packageHref = selectedEntry.packageHref;
   const datasetName = selectedEntry.datasetName ?? dataset.info?.filename ?? dataset.info?.datasetName ?? summary.name;
-  const cleanNum = handoffDoc?.clean_version?.number ?? null;
   const verification = liveProgress?.verification ?? handoffDoc?.verification;
   const verificationDetail =
     verification?.label?.trim() || liveProgress?.label?.trim() || "Verified clean dataset revision.";
@@ -750,9 +728,9 @@ export function HandoffDetailDialog({
     blueprintColumns[0] ??
     null;
   const brief = dataBrief({
-    name: `${datasetName}${cleanNum !== null ? `, clean version ${cleanNum}` : ""}`,
+    name: datasetName,
     rows: totalRows,
-    rowsBefore: selectedEntry.runId ? selectedEntry.rows : null,
+    rowsBefore: selectedEntry.rowsBefore,
     columns: totalCols,
     outcome: outcomeName,
     noFinalCheck: noHoldout || !summary.sealed,
@@ -785,13 +763,12 @@ export function HandoffDetailDialog({
               <div className="flex flex-wrap items-center gap-1.5">
                 <DialogTitle className="font-(family-name:--font-lora) font-normal text-[19px] text-foreground leading-snug">
                   {datasetName}
-                  {cleanNum !== null ? ` · Clean v${cleanNum}` : ""}
                 </DialogTitle>
                 <Badge
                   variant="outline"
                   className="h-5 border-teal-700/30 bg-teal-500/10 px-1.5 text-[10.5px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
                 >
-                  {pubLabel}
+                  {selectedEntry.runId ? `Cleaned from ${pubLabel}` : pubLabel}
                 </Badge>
                 <Badge
                   variant="outline"

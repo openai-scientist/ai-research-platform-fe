@@ -133,9 +133,11 @@ function buildGuardrailGroups(
   if (forbidden) {
     groups.push({
       key: "forbidden",
-      title: forbidden.cols.length > 0 ? `Blocked leakage (${forbidden.cols.length})` : "Blocked leakage",
+      title: forbidden.cols.length > 0 ? `Not used to predict (${forbidden.cols.length})` : "Not used to predict",
       columns: forbidden.cols,
-      note: "Known only after the outcome",
+      note: forbidden.rules.some((rule) => !/names the case/i.test(rule))
+        ? "Known only after the outcome"
+        : "Only names the case a row belongs to",
       tone: "rose",
     });
   }
@@ -168,7 +170,7 @@ function buildGuardrailGroups(
       key: "sealed_part",
       title: "Confirmatory holdout",
       columns: [],
-      note: "Sealed rows are read once for confirmation",
+      note: "Rows kept aside are read once for confirmation",
       tone: "amber",
     });
   }
@@ -287,7 +289,7 @@ export function WorkspaceContractAside({
             </span>
             <div className="min-w-0 flex-1">
               <div className="truncate font-semibold text-sm text-foreground">
-                {dataset.info?.datasetName ?? "Workspace dataset"}
+                {dataset.info?.datasetName ?? "Dataset"}
               </div>
               <div className="flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground tabular-nums">
                 <span>{formatCount(rows)} rows</span>
@@ -471,7 +473,7 @@ export function IdentityCard({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-            <span className="font-sans font-medium uppercase tracking-wider">Data workspace</span>
+            <span className="font-sans font-medium uppercase tracking-wider">Data preparation</span>
             {datasetName && (
               <>
                 <span aria-hidden>·</span>

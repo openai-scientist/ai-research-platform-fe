@@ -150,7 +150,7 @@ export function IntakeDialog({
 
             <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-4">
               <div className="flex flex-col gap-0.5">
-                <span className="font-medium text-xs text-foreground">Decision stakes (optional)</span>
+                <span className="font-medium text-xs text-foreground">How the findings will be used (optional)</span>
                 <span className="text-[11.5px] text-muted-foreground">
                   Specify how two different findings (Answer A vs Answer B) lead to different actions.
                 </span>

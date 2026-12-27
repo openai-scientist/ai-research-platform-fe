@@ -10,6 +10,7 @@ import { fetchDesign } from "@/lib/api/services/fetch-design";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { designUrl, stageRunUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
+import { workspaceLabel } from "@/lib/projects/stage-name";
 import { waitingLabel } from "@/lib/runs/waiting-label";
 import { ApiError } from "@/types/api";
 
@@ -59,15 +60,6 @@ export interface InboxItem {
 function asIsoString(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
-
-const STAGE_NAMES = {
-  data: "Data",
-  question: "Hypothesis",
-  design: "Design",
-  execution: "Execution",
-  explore: "Explore",
-  other: "Data",
-};
 
 function normalizeWorkspaceKind(kind: string | null | undefined): NonNullable<InboxItem["workspaceKind"]> {
   if (kind === "data" || kind === "question" || kind === "design" || kind === "explore") return kind;
@@ -157,7 +149,7 @@ export function useProjectInbox(projectId: string) {
     const href = stageRunUrl(projectRefOf(projectId), run);
     const runTag = `#${String(run.number).padStart(3, "0")}`;
     const workspaceKind = normalizeWorkspaceKind(run.workspace.kind);
-    const workspaceName = run.workspace.name ?? (workspaceKind === "question" ? "Hypothesis" : "Data");
+    const workspaceName = workspaceLabel(run.workspace.kind, run.workspace.name);
     items.push({
       id: `decision:${run.id}`,
       kind: "decision",
@@ -188,7 +180,7 @@ export function useProjectInbox(projectId: string) {
       id: `decision:${run.id}`,
       kind: "decision",
       workspaceId: run.workspace.id,
-      workspaceName: run.workspace.name ?? STAGE_NAMES.execution,
+      workspaceName: workspaceLabel("execution", run.workspace.name),
       workspaceKind: "execution",
       runId: run.id,
       runTag,
@@ -212,19 +204,21 @@ export function useProjectInbox(projectId: string) {
     const runTag = source.run_number != null ? `#${String(source.run_number).padStart(3, "0")}` : "";
     const state = link.status === "accepted" ? "approved" : isOpenLink(link) ? "pending" : "rejected";
     const sourceKind = normalizeWorkspaceKind(source.kind);
-    const sourceName = source.workspace_name ?? STAGE_NAMES[sourceKind];
-    const targetName = link.target?.workspace_name ?? "destination";
+    const sourceName = workspaceLabel(source.kind, source.workspace_name);
+    const targetName = workspaceLabel(link.target?.kind, link.target?.workspace_name);
+    const mine = isMyLink(link, viewer);
     const title = {
-      submitted: "Review workspace handoff",
+      submitted: mine ? `Approve the handoff to ${targetName}` : `Handoff to ${targetName} requested`,
       changes_requested: "Changes requested on a handoff",
-      approved: "Accept approved handoff",
+      approved: mine ? `Accept the handoff to ${targetName}` : "Handoff approved",
       accepted: "Handoff accepted",
       rejected: "Handoff rejected",
       declined: "Handoff declined",
       withdrawn: "Handoff withdrawn",
     }[link.status];
 
-    const mine = isMyLink(link, viewer);
+    // what is handed on, by the title of the run that made it
+    const made = (history.data?.data ?? []).find((run) => run.id === source.run_id)?.title?.trim();
     items.push({
       id: `approval:${link.id}`,
       kind: "approval",
@@ -236,7 +230,7 @@ export function useProjectInbox(projectId: string) {
       linkId: link.id,
       runTag,
       title,
-      detail: `${sourceName} → ${targetName}`,
+      detail: made || `${sourceName} → ${targetName}`,
       statusLabel: handoffLabel(link.status, link, viewer),
       itemsCount: Array.isArray(link.items) ? link.items.length : null,
       updatedAt: asIsoString(link.decision?.at) ?? asIsoString(link.requested_at),
@@ -253,7 +247,7 @@ export function useProjectInbox(projectId: string) {
     if (workspaceKind !== "data" && workspaceKind !== "question") continue;
 
     const runTag = `#${String(run.number).padStart(3, "0")}`;
-    const workspaceName = run.workspace.name ?? (workspaceKind === "question" ? "Hypothesis" : "Data");
+    const workspaceName = workspaceLabel(run.workspace.kind, run.workspace.name);
     const primary = (run.datasets ?? []).find((d) => d.role === "primary") ?? run.datasets?.[0] ?? null;
     const title =
       workspaceKind === "data"

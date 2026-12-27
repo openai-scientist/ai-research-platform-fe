@@ -38,7 +38,6 @@ import {
 } from "@/lib/api/services/hsw";
 import { ApiError } from "@/types/api";
 
-import { AgentAvatar } from "../../../../_components/run-studio/run-bits";
 import { objectionCount } from "../../data-studio/handoff-brief";
 import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-choreography";
 import { StoryNarratorBar, StoryReplayButton, useGuidedStory } from "../../data-studio/sheet/result-story";
@@ -73,6 +72,40 @@ const STEP_LABELS: Record<string, string> = {
   critique: "Critique",
   handoff: "Handoff",
 };
+
+/** The two sides of the review, with the same letters and colours as in the panel on the right. */
+function DebateAvatar({
+  who,
+  size = "md",
+  className,
+}: {
+  who: "critic" | "agent";
+  size?: "sm" | "md";
+  className?: string;
+}) {
+  return (
+    <span
+      title={who === "critic" ? "Critic" : "Hypothesis agent"}
+      className={cn(
+        "relative inline-grid shrink-0 place-items-center rounded-full font-semibold ring-1 ring-inset",
+        who === "critic"
+          ? "bg-violet-500/12 text-violet-700 ring-violet-500/25 dark:text-violet-300"
+          : "bg-sky-500/12 text-sky-700 ring-sky-500/25 dark:text-sky-300",
+        size === "sm" ? "size-5 text-[9px]" : "size-7 text-[10.5px]",
+        className,
+      )}
+    >
+      {who === "critic" ? "Cr" : "Ha"}
+    </span>
+  );
+}
+
+/** Two wordings of one point, compared without case and closing marks. */
+const sameText = (text: string) =>
+  text
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?]+$/, "");
 
 function countApplicableChecks(checks: readonly HswStudioExitCheck[]) {
   let passed = 0;
@@ -131,7 +164,7 @@ function objectionOutcomeBadge(item: HswStudioCritiqueObjection): { label: strin
   }
   if ((item.status ?? "").toLowerCase() === "rejected") {
     return {
-      label: "Rejected",
+      label: "Set aside",
       className: "border-border bg-muted/50 text-muted-foreground",
     };
   }
@@ -175,18 +208,29 @@ function formatObjectionBody(item: HswStudioCritiqueObjection): { main: string; 
     .replace(/\s*\(doi[:\s]+10\.[^)]+\)/gi, "")
     .replace(/\s*\(\.\.\.\s*$/, "")
     .replace(/\s*\(…\s*$/, "")
+    .replace(/\.?\);\s*no search of the review found it\.?$/i, "). No search of this review found it.")
     .trim();
 
   // Turn "The reviewer expects <Paper> in this review (<note>)" into a crisp title + optional reason note.
-  const missedMatch = /^The reviewer expects (.+?)\s+in this review(?:\s*\((.+?)\)?)?\.?$/i.exec(cleaned);
+  const missedMatch =
+    /^The reviewer expects (.+?)\s+in this review(?:\s*\((.+?)\)?)?\.?(\s+No search of this review found it\.)?$/i.exec(
+      cleaned,
+    );
   if (missedMatch) {
     const paperTitle = missedMatch[1].trim();
     const rawNote = missedMatch[2]?.replace(/[)….\s]+$/, "").trim() ?? "";
-    const note = rawNote.length > 3 ? (missedMatch[2]?.endsWith("...") ? `${rawNote}…` : rawNote) : null;
+    const said = rawNote.length > 3 ? (missedMatch[2]?.endsWith("...") ? `${rawNote}…` : `${rawNote}.`) : "";
+    const note = `${said}${missedMatch[3] ?? ""}`.trim() || null;
     return { main: paperTitle, note };
   }
 
   return { main: cleaned, note: null };
+}
+
+/** Why an objection was set aside, for a reader who does not know the rule behind it. */
+function plainRejection(why: string): string {
+  if (/cites neither/i.test(why)) return "It points to no study and no result in the data, so nobody has to answer it.";
+  return capitalizeSentence(reviewCopy(why));
 }
 
 /** What still needs a reader comes first; what was fixed or refused by a safeguard comes last. */
@@ -285,7 +329,7 @@ function HswDebateThreadCard({
   const responseText = item.resolution
     ? reviewCopy(item.resolution.why) || `Marked as ${humanizeHswKey(item.resolution.outcome).toLowerCase()}.`
     : item.rejected_why
-      ? reviewCopy(item.rejected_why)
+      ? plainRejection(item.rejected_why)
       : "";
 
   const showTurn2 = hasReply && (streamPhase === "assistant" || streamPhase === "done");
@@ -299,13 +343,13 @@ function HswDebateThreadCard({
       transition={{ duration: reducedMotion ? 0 : 0.22, ease: [0.16, 1, 0.3, 1] }}
       className={cn(
         "flex flex-col gap-3 px-4 py-3.5 text-xs transition-colors duration-300",
-        isStreaming && (streamPhase === "critic" ? "bg-orange-500/[0.035]" : "bg-violet-500/[0.035]"),
+        isStreaming && (streamPhase === "critic" ? "bg-violet-500/[0.035]" : "bg-sky-500/[0.035]"),
       )}
     >
       {/* Flat Turn 1: Independent Critic */}
       <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3">
         <div className="flex flex-col items-center">
-          <AgentAvatar agent="skeptic" size="md" />
+          <DebateAvatar who="critic" size="md" />
           {showTurn2 && <span className="mt-1.5 w-px flex-1 bg-border/80" aria-hidden />}
         </div>
 
@@ -322,8 +366,8 @@ function HswDebateThreadCard({
                 <span className="font-medium text-[11px] text-rose-700 dark:text-rose-300">· Blocking</span>
               )}
               {streamPhase === "critic" && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/12 px-2 py-0.5 font-medium text-[10px] text-orange-700 dark:text-orange-300">
-                  <span className="size-1.5 animate-pulse rounded-full bg-orange-500" aria-hidden />
+                <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/12 px-2 py-0.5 font-medium text-[10px] text-violet-700 dark:text-violet-300">
+                  <span className="size-1.5 animate-pulse rounded-full bg-violet-500" aria-hidden />
                   Speaking
                 </span>
               )}
@@ -392,7 +436,7 @@ function HswDebateThreadCard({
               <Gavel className="size-3.5" aria-hidden="true" />
             </span>
           ) : (
-            <AgentAvatar agent="theorist" size="md" />
+            <DebateAvatar who="agent" size="md" />
           )}
 
           <div className="flex min-w-0 flex-col gap-1">
@@ -402,8 +446,8 @@ function HswDebateThreadCard({
               </span>
               <span className="text-[11px] text-muted-foreground">replied</span>
               {streamPhase === "assistant" && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-violet-500/12 px-2 py-0.5 font-medium text-[10px] text-violet-700 dark:text-violet-300">
-                  <span className="size-1.5 animate-pulse rounded-full bg-violet-500" aria-hidden />
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/12 px-2 py-0.5 font-medium text-[10px] text-sky-700 dark:text-sky-300">
+                  <span className="size-1.5 animate-pulse rounded-full bg-sky-500" aria-hidden />
                   Replying
                 </span>
               )}
@@ -430,7 +474,7 @@ function HswDebateThreadCard({
             <ShieldAlert className="size-3.5" aria-hidden="true" />
           </span>
           <div className="flex min-w-0 flex-col gap-1">
-            <span className="font-semibold text-foreground text-xs">Rejected by safeguard</span>
+            <span className="font-semibold text-foreground text-xs">Set aside by the platform</span>
             <p className="max-w-3xl text-muted-foreground text-xs leading-relaxed [overflow-wrap:anywhere]">
               <HswStreamedDebateText
                 text={responseText}
@@ -529,7 +573,7 @@ export function CritiqueScene({
     });
   }, [objections, filter]);
 
-  const [handledOpen, setHandledOpen] = useState(false);
+  const [handledOpen, setHandledOpen] = useState(true);
 
   // Live streaming debate playback (Critic -> Hypothesis agent, matching DSW CritiquePanel)
   const [debateCursor, setDebateCursor] = useState<{ index: number; speaker: "critic" | "assistant" } | null>(null);
@@ -780,12 +824,12 @@ export function CritiqueScene({
         </div>
       )}
 
-      {critique && !isStale && (
+      {/* A finished review speaks for itself above; its state is only told when it is another one. */}
+      {critique && !isStale && (runningCritique || critique.state?.toLowerCase() !== "done" || critique.reason) && (
         <p role="status" className="text-sm text-muted-foreground wrap-anywhere">
           {runningCritique
-            ? "Running independent critique…"
+            ? "The independent review is running…"
             : `Review status: ${critique.state ? humanizeHswKey(critique.state) : "Not recorded"}.`}
-          {critique.version != null && ` Review v${critique.version}.`}
           {critique.reason && ` ${critique.reason}`}
         </p>
       )}
@@ -798,13 +842,13 @@ export function CritiqueScene({
           title={
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <div className="flex items-center -space-x-1.5">
-                <AgentAvatar agent="theorist" size="sm" className="ring-2 ring-background" />
-                <AgentAvatar agent="skeptic" size="sm" className="ring-2 ring-background" />
+                <DebateAvatar who="agent" size="sm" className="ring-2 ring-background" />
+                <DebateAvatar who="critic" size="sm" className="ring-2 ring-background" />
               </div>
               <span>Agent debate · Critic vs Hypothesis agent</span>
               {debateCursor && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 font-medium text-[10.5px] text-orange-800 dark:text-orange-200">
-                  <span className="size-1.5 animate-pulse rounded-full bg-orange-500" aria-hidden />
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-500/30 bg-violet-500/10 px-2 py-0.5 font-medium text-[10.5px] text-violet-800 dark:text-violet-200">
+                  <span className="size-1.5 animate-pulse rounded-full bg-violet-500" aria-hidden />
                   <span className="font-mono tabular-nums">
                     #{String(debateCursor.index + 1).padStart(2, "0")}/
                     {String(filteredObjections.length).padStart(2, "0")}
@@ -847,21 +891,21 @@ export function CritiqueScene({
                 {objCounts.open > 0 && (
                   <span className="inline-flex items-center gap-1.5 font-medium text-orange-700 dark:text-orange-300">
                     <Swords className="size-3.5" aria-hidden />
-                    <span className="font-mono tabular-nums">{objCounts.open}</span> without an answer
+                    <span className="font-mono tabular-nums">{objCounts.open}</span> not answered
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1.5 font-medium text-teal-700 dark:text-teal-300">
                   <Handshake className="size-3.5" aria-hidden />
-                  <span className="font-mono tabular-nums">{settledCount}</span> settled
+                  <span className="font-mono tabular-nums">{settledCount}</span> settled by a fix
                 </span>
                 {objCounts.unsettled > 0 && (
                   <span className="font-medium text-amber-800 dark:text-amber-300">
-                    <span className="font-mono tabular-nums">{objCounts.unsettled}</span> answered, not settled
+                    <span className="font-mono tabular-nums">{objCounts.unsettled}</span> answered without a fix
                   </span>
                 )}
                 {objCounts.rejected > 0 && (
                   <span className="text-muted-foreground">
-                    <span className="font-mono tabular-nums">{objCounts.rejected}</span> set aside, no evidence given
+                    <span className="font-mono tabular-nums">{objCounts.rejected}</span> set aside for lack of evidence
                   </span>
                 )}
               </div>
@@ -954,7 +998,7 @@ export function CritiqueScene({
                   className="flex flex-col gap-3 bg-sky-500/[0.03] px-4 py-4"
                 >
                   <div className="flex items-start gap-2.5">
-                    <AgentAvatar agent="skeptic" size="sm" className="mt-0.5 shrink-0" />
+                    <DebateAvatar who="critic" size="sm" className="mt-0.5 shrink-0" />
                     <div className="flex flex-1 flex-col gap-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono font-semibold text-foreground text-xs">
@@ -973,7 +1017,7 @@ export function CritiqueScene({
                     </div>
                   </div>
                   <div className="ml-8 flex items-start gap-2.5 border-border/60 border-l pl-3">
-                    <AgentAvatar agent="theorist" size="sm" className="mt-0.5 shrink-0 opacity-65" />
+                    <DebateAvatar who="agent" size="sm" className="mt-0.5 shrink-0 opacity-65" />
                     <div className="flex flex-1 flex-col gap-1.5">
                       <Skeleton className="h-3 w-3/5 rounded opacity-80" />
                       <Skeleton className="h-3 w-2/5 rounded opacity-60" />
@@ -1110,7 +1154,6 @@ export function HandoffScene({
   reducedMotion?: boolean;
   onNavigate: (phase: QuestionPhaseKey) => void;
 }) {
-  const [viewMode, setViewMode] = useState<"handoff" | "canvas">("handoff");
   const [limitationsDialogOpen, setLimitationsDialogOpen] = useState(false);
   const filledPieces = useMemo(() => countFilledCanvasPieces(canvas), [canvas]);
 
@@ -1190,15 +1233,10 @@ export function HandoffScene({
       ? "Workflow checks not yet evaluated"
       : exitStats.pending === 0
         ? "All workflow checks met"
-        : finished
-          ? `${handed ? "Handed on" : "Ready to hand on,"} with ${exitStats.pending === 1 ? "one open point" : `${exitStats.pending} open points`}`
-          : `${exitStats.pending} ${exitStats.pending === 1 ? "check is" : "checks are"} still open`;
+        : `${exitStats.pending} ${exitStats.pending === 1 ? "check is" : "checks are"} still open`;
 
   const stopped = handed ? "did not" : exitStats.pending === 1 ? "does not" : "do not";
   const ringSubtitle = [
-    finished && exitStats.pending > 0
-      ? `${exitStats.pending === 1 ? "It" : "They"} ${stopped} stop the handoff. Below is what ${exitStats.pending === 1 ? "it means" : "each one means"}`
-      : null,
     `${questions.length} ${questions.length === 1 ? "question" : "questions"}`,
     `${hypotheses.length} ${hypotheses.length === 1 ? "hypothesis" : "hypotheses"}`,
     sealedRows !== null
@@ -1216,6 +1254,7 @@ export function HandoffScene({
       : humanizeHswKey(pinStatus);
 
   const unsolved = critiqueObjections.filter((item) => objectionRank(item) === 2).length;
+  const unanswered = critiqueObjections.filter((item) => objectionRank(item) < 2).length;
   const main = hypotheses.flatMap((h, i) => (h.role === "rival" ? [] : [`H${i + 1}`]));
   const rivals = hypotheses.flatMap((h, i) => (h.role === "rival" ? [`H${i + 1}`] : []));
   const terms = termNotes([primaryQuestion?.question ?? "", ...hypotheses.map((h) => h.claim || h.title)]);
@@ -1238,6 +1277,11 @@ export function HandoffScene({
       ? `It rests on ${formatMaybeInt(verifiedLitCount)} checked ${verifiedLitCount === 1 ? "study" : "studies"} and ${formatMaybeInt(dataEntriesCount)} ${dataEntriesCount === 1 ? "result" : "results"} from the data.`
       : null,
   ].filter((line): line is string => line !== null);
+  // The open points have their own card below, so the summary does not repeat them.
+  const openTexts = new Set(
+    exitStats.openByStep.flatMap((step) => step.open.map((check) => sameText(reviewCopy(check.text)))),
+  );
+  const otherLimits = limitations.filter((item) => !openTexts.has(sameText(item.text)));
   const careful = [
     sealedRows !== null && ctx?.data.holdout.opened
       ? `A test already read the ${formatMaybeInt(sealedRows)} rows kept aside, and they count only once. To confirm something new, bring new rows.`
@@ -1248,7 +1292,13 @@ export function HandoffScene({
     unsolved > 0
       ? `${unsolved} ${unsolved === 1 ? "objection was" : "objections were"} answered without a fix. Read ${unsolved === 1 ? "it" : "them"} in Critique before you design the test.`
       : null,
-    ...limitations.slice(0, 3).map((item) => (/[.!?]$/.test(item.text) ? item.text : `${item.text}.`)),
+    unanswered > 0
+      ? `${unanswered} ${unanswered === 1 ? "objection has" : "objections have"} no answer. Critique says what would settle ${unanswered === 1 ? "it" : "them"}.`
+      : null,
+    critiqueStale && publishedWithRepairs
+      ? "Some fixes were made after the review, and the reviewer has not read them."
+      : null,
+    ...otherLimits.slice(0, 3).map((item) => (/[.!?]$/.test(item.text) ? item.text : `${item.text}.`)),
     ethics?.needed && ethics.open > 0
       ? `${ethics.open} ethics ${ethics.open === 1 ? "question has" : "questions have"} no answer yet.`
       : null,
@@ -1258,18 +1308,18 @@ export function HandoffScene({
     {
       key: "literature",
       label: "Literature",
-      summary: `${formatMaybeInt(verifiedLitCount)} verified ${verifiedLitCount === 1 ? "source" : "sources"}`,
-      content: `${formatMaybeInt(verifiedLitCount)} verified ${verifiedLitCount === 1 ? "source" : "sources"}`,
+      summary: `${formatMaybeInt(verifiedLitCount)} checked ${verifiedLitCount === 1 ? "paper" : "papers"}`,
+      content: `${formatMaybeInt(verifiedLitCount)} checked ${verifiedLitCount === 1 ? "paper" : "papers"}`,
     },
     {
       key: "data",
-      label: "Data evidence",
+      label: "Results from the data",
       summary: `${formatMaybeInt(dataEntriesCount)} ${dataEntriesCount === 1 ? "result" : "results"}`,
       content: `${formatMaybeInt(dataEntriesCount)} ${dataEntriesCount === 1 ? "result" : "results"}`,
     },
     {
       key: "pinned",
-      label: "Pinned data",
+      label: "Data",
       summary: pinned,
       content: `${pinned}${review?.provenance.pin_reason ? ` · ${reviewCopy(review.provenance.pin_reason)}` : ""}`,
     },
@@ -1281,18 +1331,18 @@ export function HandoffScene({
     },
     {
       key: "critique",
-      label: "Critique",
+      label: "Review",
       summary: critiqueObjections.length > 0 ? `${critiqueAnswered}/${critiqueObjections.length} answered` : "Not run",
       content: (
         <>
           {critiqueObjections.length > 0
-            ? objectionCount(critiqueObjections.map((o) => ({ outcome: o.resolution?.outcome }))).text
+            ? `${critiqueAnswered} of ${critiqueObjections.length} objections answered`
             : "Not run"}
           {critiqueStale ? (
             <span className="ml-1.5 font-medium text-amber-800 dark:text-amber-300">
               ·{" "}
               {publishedWithRepairs
-                ? "Published with reviewed repairs"
+                ? "The reviewer has not read the last fixes"
                 : finished
                   ? "Before the last changes"
                   : "Review out of date"}
@@ -1333,64 +1383,9 @@ export function HandoffScene({
         <LiveResultTicker choreography={liveAgent} liveFeed={liveFeed} reducedMotion={reducedMotion} />
       )}
 
-      {canvas && (
-        <div
-          role="tablist"
-          aria-label="Handoff views"
-          className="inline-flex w-fit items-center gap-1 rounded-lg border border-border/80 bg-muted/35 p-1"
-        >
-          {(
-            [
-              { id: "handoff" as const, label: "Handoff package", badge: null as string | null },
-              { id: "canvas" as const, label: "Research canvas", badge: `${filledPieces}/9` },
-            ] as const
-          ).map((tab) => {
-            const active = viewMode === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setViewMode(tab.id)}
-                className={cn(
-                  "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-medium text-xs whitespace-nowrap transition-colors",
-                  active ? "bg-background text-foreground shadow-2xs" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {tab.id === "canvas" && <BookOpenText className="size-3.5 shrink-0" aria-hidden />}
-                <span>{tab.label}</span>
-                {tab.badge && (
-                  <span
-                    className={cn(
-                      "rounded px-1 py-px font-mono text-[10px] tabular-nums",
-                      active ? "bg-teal-500/12 text-teal-800 dark:text-teal-300" : "bg-muted text-muted-foreground",
-                    )}
-                  >
-                    {tab.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {viewMode === "canvas" && canvas ? (
-        <HswResearchCanvasView
-          canvas={canvas}
-          topic={topic}
-          runLabel={runLabel}
-          date={runDate}
-          live={Boolean(liveAgent?.working)}
-        />
-      ) : (
-        <>
-          {finished && (
-            <HandoffSummary can={ready} careful={careful} titles={["What Design gets", "What to keep in mind"]} />
-          )}
-
-          {/* 1. Overall Handoff Readiness Ring */}
+      <>
+        {/* 1. Where the checks stand, while there is still something to do about them */}
+        {!finished && (
           <HswRingCard
             passed={exitStats.passed}
             total={exitStats.applicable}
@@ -1403,16 +1398,14 @@ export function HandoffScene({
                   variant="outline"
                   className={cn(
                     "h-6 px-2.5 text-[11px]",
-                    latestHandoff.current || finished
+                    latestHandoff.current
                       ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
                       : "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
                   )}
                 >
-                  {finished
-                    ? `${handed ? "Handed on" : "Ready to hand on"} v${latestHandoff.version}`
-                    : latestHandoff.current
-                      ? `Current handoff v${latestHandoff.version}`
-                      : `Previous handoff v${latestHandoff.version} (outdated)`}
+                  {latestHandoff.current
+                    ? `Current handoff v${latestHandoff.version}`
+                    : `Previous handoff v${latestHandoff.version} (outdated)`}
                 </Badge>
               ) : (
                 <Badge variant="outline" className="h-6 px-2.5 text-[11px] text-muted-foreground">
@@ -1421,358 +1414,378 @@ export function HandoffScene({
               )
             }
           />
+        )}
 
-          {critiqueStale && (!finished || publishedWithRepairs) && (
-            <HswNotice
+        {critiqueStale && !finished && (
+          <HswNotice
+            action={
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                className="h-7 bg-background"
+                onClick={() => onNavigate("critique")}
+              >
+                Review Critique
+              </Button>
+            }
+          >
+            {publishedWithRepairs ? (
+              <>
+                <strong className="font-semibold">Some answers came after the review.</strong> The fixes made since then
+                are part of what was handed on, but the reviewer has not read them.
+              </>
+            ) : (
+              <>
+                <strong className="font-semibold">Review out of date.</strong>{" "}
+                {review?.critique.rounds && review.critique.rounds.used >= review.critique.rounds.max
+                  ? "No review round is left: complete the run with a summary of fixes from the banner above, or start a new run."
+                  : "Re-run Critique before handing off to Design."}
+              </>
+            )}
+            {!finished && review?.critique.reason && (
+              <span className="block wrap-anywhere">{review.critique.reason}</span>
+            )}
+          </HswNotice>
+        )}
+        {!finished && review?.readiness && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {handoffReadiness(review.readiness).label === "Ready for Design"
+              ? "The study is ready for Design. Open checks do not stop it; they go along as known limits."
+              : "The study is not ready for Design yet. The open checks below say what is missing."}
+          </p>
+        )}
+        {!finished && !review?.provenance.data_handoff && (
+          <p className="text-sm text-muted-foreground">
+            Reading the literature needs no data, but Design does. Open checks may be carried forward as limitations.
+            Use Pin Data Card above, or open Context to select an accepted Data handoff.
+            <Button variant="link" size="xs" onClick={() => onNavigate("context")}>
+              Open Context
+            </Button>
+          </p>
+        )}
+
+        {/* 2. The question and the hypotheses that go to Design */}
+        <HswSection
+          ariaLabel="Research package"
+          title="Research package"
+          bodyClassName="p-0"
+          className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
+          action={
+            <div className="flex items-center gap-1.5">
+              <WorkspaceAskButton
+                focus={{
+                  kind: "brief",
+                  label: primaryQuestion?.question || "Design brief",
+                  detail: `${hypotheses.length} ${hypotheses.length === 1 ? "hypothesis" : "hypotheses"}`,
+                }}
+              />
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                className="h-7 gap-1 text-muted-foreground hover:text-foreground"
+                onClick={() => onNavigate("question")}
+              >
+                Detail
+                <ChevronRight data-icon="inline-end" className="size-3" />
+              </Button>
+            </div>
+          }
+        >
+          {liveAgent?.working && <LiveScanBeam actor={liveAgent.actor} reducedMotion={reducedMotion} />}
+          {/* Primary question highlight */}
+          <div className="border-border/70 border-t bg-teal-500/[0.05] px-4 py-3.5 dark:bg-teal-400/[0.06]">
+            <div className="font-(family-name:--font-lora) font-normal text-[17px] text-foreground leading-snug">
+              {primaryQuestion?.question || "No primary research question selected yet."}
+            </div>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              {formatClaimCeiling(ctx?.claim_ceiling, ctx?.data.readiness)}
+            </p>
+          </div>
+
+          {/* Hypothesis list */}
+          {hypotheses.length > 0 || liveAgent?.working ? (
+            <ul className="divide-y divide-border/60 border-border/70 border-t">
+              {hypotheses.map((h, index) => {
+                const isRival = h.role === "rival";
+                return (
+                  <li key={`${h.detail.id}-v${h.detail.version}`}>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate("hypothesis")}
+                      className="group flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left text-xs transition-colors hover:bg-muted/25"
+                    >
+                      <span className="shrink-0 rounded-md bg-foreground px-1.5 py-0.5 font-mono text-[11px] font-semibold text-background">
+                        H{index + 1}
+                      </span>
+                      <span className="min-w-0 flex-1 font-medium text-foreground leading-snug [overflow-wrap:anywhere]">
+                        {h.claim || h.title}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "h-5 px-2 text-[10.5px]",
+                            isRival
+                              ? "border-border bg-muted/40 text-muted-foreground"
+                              : "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300",
+                          )}
+                        >
+                          {isRival ? "Rival" : "Hypothesis"}
+                        </Badge>
+                        <ChevronRight
+                          className="size-3.5 text-muted-foreground/35 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground/70"
+                          aria-hidden
+                        />
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+              {liveAgent?.working && (
+                <li
+                  key={`ghost-ho-${hypotheses.length}`}
+                  className="flex items-center justify-between gap-3 bg-sky-500/[0.03] px-4 py-2.5"
+                >
+                  <span className="shrink-0 rounded-md bg-foreground/85 px-1.5 py-0.5 font-mono font-semibold text-[11px] text-background">
+                    H{hypotheses.length + 1}
+                  </span>
+                  <Skeleton className="h-3.5 flex-1 rounded" />
+                  <span className="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 font-medium text-[10.5px] text-sky-800 dark:text-sky-300">
+                    <span
+                      className={cn("size-1.5 rounded-full bg-sky-500", !reducedMotion && "animate-pulse")}
+                      aria-hidden
+                    />
+                    Packaging…
+                  </span>
+                </li>
+              )}
+            </ul>
+          ) : (
+            <div className="border-border/70 border-t px-4 py-5 text-muted-foreground text-xs">
+              No hypotheses assembled yet.
+            </div>
+          )}
+          {terms.length > 0 && (
+            <div className="flex flex-col gap-1 border-border/70 border-t bg-muted/20 px-4 py-3 text-[11.5px] text-muted-foreground leading-relaxed">
+              {terms.map((note) => (
+                <p key={note}>{note}</p>
+              ))}
+            </div>
+          )}
+        </HswSection>
+
+        {finished && (
+          <HandoffSummary can={ready} careful={careful} titles={["What Design gets", "What to keep in mind"]} />
+        )}
+
+        {/* 3. What is open, and what the package holds */}
+        <div className="grid grid-cols-1 items-start gap-4 @2xl:grid-cols-2">
+          <div className="flex min-w-0 flex-col gap-4">
+            <HswSection
+              ariaLabel="Workflow checks"
+              title={finished ? "Open points" : "Checks still open"}
+              subtitle={
+                finished && exitStats.pending > 0
+                  ? `${exitStats.pending === 1 ? "It" : "They"} ${stopped} stop the handoff.`
+                  : undefined
+              }
+              bodyClassName="p-0"
               action={
-                finished ? undefined : (
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    className="h-7 bg-background"
-                    onClick={() => onNavigate("critique")}
-                  >
-                    Review Critique
-                  </Button>
-                )
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    "h-5 px-2 text-[10.5px]",
+                    exitStats.pending === 0
+                      ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+                      : "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
+                  )}
+                >
+                  {exitStats.pending} open
+                </Badge>
               }
             >
-              {publishedWithRepairs ? (
-                <>
-                  <strong className="font-semibold">Published handoff includes reviewed repairs.</strong> The live
-                  review predates later changes; the published snapshot records the accepted repairs.
-                </>
+              {exitStats.openByStep.length === 0 ? (
+                <div className="flex items-center gap-2 border-border/70 border-t px-4 py-5 text-teal-800 text-xs dark:text-teal-300">
+                  <Check className="size-4 shrink-0" aria-hidden />
+                  <span>Every check that applies to this run is met.</span>
+                </div>
               ) : (
-                <>
-                  <strong className="font-semibold">Review out of date.</strong>{" "}
-                  {review?.critique.rounds && review.critique.rounds.used >= review.critique.rounds.max
-                    ? "No review round is left: complete the run with a summary of fixes from the banner above, or start a new run."
-                    : "Re-run Critique before handing off to Design."}
-                </>
+                <ul className="divide-y divide-border/60 border-border/70 border-t">
+                  {exitStats.openByStep.map((item) => (
+                    <li key={item.step}>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate(item.step)}
+                        className="group flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left text-xs transition-colors hover:bg-muted/25"
+                      >
+                        <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                          <div className="font-semibold text-foreground">{item.label}</div>
+                          {item.open.map((check) => (
+                            <div key={check.name} className="leading-relaxed">
+                              <p className="text-foreground/90">{capitalizeSentence(reviewCopy(check.text))}.</p>
+                              {check.meaning && <p className="text-muted-foreground">{check.meaning}</p>}
+                            </div>
+                          ))}
+                        </div>
+                        <ChevronRight
+                          className="size-3.5 shrink-0 text-muted-foreground/35 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground/70"
+                          aria-hidden
+                        />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               )}
-              {!finished && review?.critique.reason && (
-                <span className="block wrap-anywhere">{review.critique.reason}</span>
-              )}
-            </HswNotice>
-          )}
-          {!finished && review?.readiness && (
-            <p role="status" className="text-sm text-muted-foreground">
-              {publishedReadiness && <>Published handoff readiness: {handoffReadiness(publishedReadiness).label}. </>}
-              Current research readiness: {handoffReadiness(review.readiness).label}. This does not depend on how many
-              checks are open; open checks can go along as limitations.
-            </p>
-          )}
-          {!finished && !review?.provenance.data_handoff && (
-            <p className="text-sm text-muted-foreground">
-              Literature research can proceed without data. Design handoff requires a pinned Data Card. Open checks may
-              be carried forward as limitations. Use Pin Data Card above, or open Context to select an accepted Data
-              handoff.
-              <Button variant="link" size="xs" onClick={() => onNavigate("context")}>
-                Open Context
-              </Button>
-            </p>
-          )}
+            </HswSection>
 
-          {/* 2. Two-column Research Package + Remaining Requirements */}
-          <div className="grid grid-cols-1 items-start gap-4 @2xl:grid-cols-[1.35fr_1fr]">
-            {/* Left: Assembled Research Package + Package Provenance */}
-            <div className="flex min-w-0 flex-col gap-4">
+            {/* Carried Limitations Card, unless the summary on top already lists them all */}
+            {otherLimits.length > (finished ? 3 : 0) && (
               <HswSection
-                ariaLabel="Research package"
-                title="Research package"
-                bodyClassName="p-0"
-                className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
+                ariaLabel="Carried limitations"
+                title={"Other known limits"}
                 action={
-                  <div className="flex items-center gap-1.5">
-                    <WorkspaceAskButton
-                      focus={{
-                        kind: "brief",
-                        label: primaryQuestion?.question || "Design brief",
-                        detail: `${hypotheses.length} ${hypotheses.length === 1 ? "hypothesis" : "hypotheses"}`,
-                      }}
-                    />
+                  otherLimits.length > 3 ? (
                     <Button
                       type="button"
                       size="xs"
                       variant="ghost"
                       className="h-7 gap-1 text-muted-foreground hover:text-foreground"
-                      onClick={() => onNavigate("question")}
+                      onClick={() => setLimitationsDialogOpen(true)}
                     >
-                      Detail
+                      View all
                       <ChevronRight data-icon="inline-end" className="size-3" />
                     </Button>
-                  </div>
+                  ) : undefined
                 }
               >
-                {liveAgent?.working && <LiveScanBeam actor={liveAgent.actor} reducedMotion={reducedMotion} />}
-                {/* Primary question highlight */}
-                <div className="border-border/70 border-t bg-teal-500/[0.05] px-4 py-3.5 dark:bg-teal-400/[0.06]">
-                  <div className="font-(family-name:--font-lora) font-normal text-[17px] text-foreground leading-snug">
-                    {primaryQuestion?.question || "No primary research question selected yet."}
-                  </div>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    {formatClaimCeiling(ctx?.claim_ceiling, ctx?.data.readiness)}
-                  </p>
-                </div>
-
-                {/* Hypothesis list */}
-                {hypotheses.length > 0 || liveAgent?.working ? (
-                  <ul className="divide-y divide-border/60 border-border/70 border-t">
-                    {hypotheses.map((h, index) => {
-                      const isRival = h.role === "rival";
-                      return (
-                        <li key={`${h.detail.id}-v${h.detail.version}`}>
-                          <button
-                            type="button"
-                            onClick={() => onNavigate("hypothesis")}
-                            className="group flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left text-xs transition-colors hover:bg-muted/25"
-                          >
-                            <span className="shrink-0 rounded-md bg-foreground px-1.5 py-0.5 font-mono text-[11px] font-semibold text-background">
-                              H{index + 1}
-                            </span>
-                            <span className="min-w-0 flex-1 font-medium text-foreground leading-snug [overflow-wrap:anywhere]">
-                              {h.claim || h.title}
-                            </span>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <Badge
-                                variant="outline"
-                                className={cn(
-                                  "h-5 px-2 text-[10.5px]",
-                                  isRival
-                                    ? "border-border bg-muted/40 text-muted-foreground"
-                                    : "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300",
-                                )}
-                              >
-                                {isRival ? "Rival" : "Hypothesis"}
-                              </Badge>
-                              <ChevronRight
-                                className="size-3.5 text-muted-foreground/35 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground/70"
-                                aria-hidden
-                              />
-                            </div>
-                          </button>
-                        </li>
-                      );
-                    })}
-                    {liveAgent?.working && (
-                      <li
-                        key={`ghost-ho-${hypotheses.length}`}
-                        className="flex items-center justify-between gap-3 bg-sky-500/[0.03] px-4 py-2.5"
-                      >
-                        <span className="shrink-0 rounded-md bg-foreground/85 px-1.5 py-0.5 font-mono font-semibold text-[11px] text-background">
-                          H{hypotheses.length + 1}
+                {otherLimits.length > 0 ? (
+                  <ul className="flex flex-col gap-2 text-muted-foreground text-xs leading-relaxed">
+                    {otherLimits.slice(0, 3).map((item) => (
+                      <li key={item.text} className="flex items-start gap-2">
+                        <AlertCircle
+                          className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                          aria-hidden
+                        />
+                        <span className="min-w-0 [overflow-wrap:anywhere]">
+                          {item.step && <span className="font-medium text-foreground">{item.step}: </span>}
+                          {item.text}
                         </span>
-                        <Skeleton className="h-3.5 flex-1 rounded" />
-                        <span className="inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 font-medium text-[10.5px] text-sky-800 dark:text-sky-300">
-                          <span
-                            className={cn("size-1.5 rounded-full bg-sky-500", !reducedMotion && "animate-pulse")}
-                            aria-hidden
-                          />
-                          Packaging…
-                        </span>
-                      </li>
-                    )}
-                  </ul>
-                ) : (
-                  <div className="border-border/70 border-t px-4 py-5 text-muted-foreground text-xs">
-                    No hypotheses assembled yet.
-                  </div>
-                )}
-                {terms.length > 0 && (
-                  <div className="flex flex-col gap-1 border-border/70 border-t bg-muted/20 px-4 py-3 text-[11.5px] text-muted-foreground leading-relaxed">
-                    {terms.map((note) => (
-                      <p key={note}>{note}</p>
-                    ))}
-                  </div>
-                )}
-              </HswSection>
-
-              {/* Package Provenance Table (strictly separates literature vs data entries) */}
-              <HswSection
-                ariaLabel="Package provenance"
-                title="Package provenance"
-                bodyClassName="p-0"
-                action={<StoryReplayButton story={handoffStory} label="Replay assembly" />}
-              >
-                <StoryNarratorBar story={handoffStory}>
-                  {activeProv &&
-                    (handoffStory.beat === 0 ? (
-                      <>
-                        Verifying <strong>{activeProv.label}</strong> provenance…
-                      </>
-                    ) : (
-                      <>
-                        <strong>{activeProv.label}</strong>: {activeProv.summary}
-                      </>
-                    ))}
-                </StoryNarratorBar>
-                <Table className="text-xs">
-                  <TableHeader>
-                    <TableRow className="border-border/70 bg-muted/25 hover:bg-muted/25">
-                      <TableHead className="h-8.5 w-36 pl-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
-                        Record
-                      </TableHead>
-                      <TableHead className="h-8.5 pr-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
-                        Coverage
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {provenanceRows.map((row, idx) => {
-                      const gState = handoffStory.itemState(idx);
-                      const isWaiting = handoffStory.playing && gState === "waiting";
-                      const isActive = handoffStory.playing && gState === "active";
-                      const showValue =
-                        !handoffStory.playing || gState === "done" || (isActive && handoffStory.beat >= 1);
-                      return (
-                        <TableRow
-                          key={row.key}
-                          ref={handoffStory.bindItem(idx)}
-                          className={cn(
-                            "border-border/60 transition-all duration-300",
-                            isWaiting && "opacity-35",
-                            isActive && "bg-sky-500/[0.06] ring-1 ring-inset ring-sky-500/35",
-                          )}
-                        >
-                          <TableCell className="py-2.5 pl-4 font-medium text-foreground">{row.label}</TableCell>
-                          <TableCell className="whitespace-normal py-2.5 pr-4 text-muted-foreground">
-                            {showValue ? (
-                              row.content
-                            ) : (
-                              <span className="font-mono text-[11px] text-sky-700 dark:text-sky-300">
-                                {isActive ? "Verifying…" : "Queued"}
-                              </span>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </HswSection>
-            </div>
-
-            {/* Right: Remaining Requirements by Step + Carried Limitations */}
-            <div className="flex min-w-0 flex-col gap-4">
-              <HswSection
-                ariaLabel="Workflow checks"
-                title={finished ? "Open points" : "Checks still open"}
-                bodyClassName="p-0"
-                action={
-                  <Badge
-                    variant="outline"
-                    className={cn(
-                      "h-5 px-2 text-[10.5px]",
-                      exitStats.pending === 0
-                        ? "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
-                        : "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300",
-                    )}
-                  >
-                    {exitStats.pending} open
-                  </Badge>
-                }
-              >
-                {exitStats.openByStep.length === 0 ? (
-                  <div className="flex items-center gap-2 border-border/70 border-t px-4 py-5 text-teal-800 text-xs dark:text-teal-300">
-                    <Check className="size-4 shrink-0" aria-hidden />
-                    <span>Every check that applies to this run is met.</span>
-                  </div>
-                ) : (
-                  <ul className="divide-y divide-border/60 border-border/70 border-t">
-                    {exitStats.openByStep.map((item) => (
-                      <li key={item.step}>
-                        <button
-                          type="button"
-                          onClick={() => onNavigate(item.step)}
-                          className="group flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left text-xs transition-colors hover:bg-muted/25"
-                        >
-                          <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-                            <div className="font-semibold text-foreground">{item.label}</div>
-                            {item.open.map((check) => (
-                              <div key={check.name} className="leading-relaxed">
-                                <p className="text-foreground/90">{capitalizeSentence(reviewCopy(check.text))}.</p>
-                                {check.meaning && <p className="text-muted-foreground">{check.meaning}</p>}
-                              </div>
-                            ))}
-                          </div>
-                          <ChevronRight
-                            className="size-3.5 shrink-0 text-muted-foreground/35 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground/70"
-                            aria-hidden
-                          />
-                        </button>
                       </li>
                     ))}
                   </ul>
+                ) : (
+                  <p className="text-muted-foreground text-xs">No limitations carried forward.</p>
                 )}
               </HswSection>
-
-              {/* Carried Limitations Card, unless the summary on top already lists them all */}
-              {(!finished || limitations.length > 3) && (
-                <HswSection
-                  ariaLabel="Carried limitations"
-                  title={`${limitations.length} ${limitations.length === 1 ? "limitation" : "limitations"} carried forward`}
-                  action={
-                    limitations.length > 3 ? (
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost"
-                        className="h-7 gap-1 text-muted-foreground hover:text-foreground"
-                        onClick={() => setLimitationsDialogOpen(true)}
-                      >
-                        View all
-                        <ChevronRight data-icon="inline-end" className="size-3" />
-                      </Button>
-                    ) : undefined
-                  }
-                >
-                  {limitations.length > 0 ? (
-                    <ul className="flex flex-col gap-2 text-muted-foreground text-xs leading-relaxed">
-                      {limitations.slice(0, 3).map((item) => (
-                        <li key={item.text} className="flex items-start gap-2">
-                          <AlertCircle
-                            className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
-                            aria-hidden
-                          />
-                          <span className="min-w-0 [overflow-wrap:anywhere]">
-                            {item.step && <span className="font-medium text-foreground">{item.step}: </span>}
-                            {item.text}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="text-muted-foreground text-xs">No limitations carried forward.</p>
-                  )}
-                </HswSection>
-              )}
-            </div>
+            )}
           </div>
-
-          {/* Carried Limitations Full Detail Modal */}
-          <HswDetailDialog
-            open={limitationsDialogOpen}
-            onOpenChange={setLimitationsDialogOpen}
-            title="Limitations carried forward"
-            description="What stays open when this study goes on to Design."
-            footer={
-              <Button type="button" size="sm" variant="outline" onClick={() => setLimitationsDialogOpen(false)}>
-                Close
-              </Button>
-            }
+          {/* Package Provenance Table (strictly separates literature vs data entries) */}
+          <HswSection
+            ariaLabel="What the package holds"
+            title="What the package holds"
+            bodyClassName="p-0"
+            action={<StoryReplayButton story={handoffStory} label="Replay assembly" />}
           >
-            <ul className="divide-y rounded-lg border text-xs">
-              {limitations.map((item) => (
-                <li key={item.text} className="px-3 py-2 text-foreground/90 leading-relaxed">
-                  {item.step && <span className="font-medium text-foreground">{item.step}: </span>}
-                  {item.text}
-                </li>
-              ))}
-            </ul>
-          </HswDetailDialog>
-        </>
-      )}
+            <StoryNarratorBar story={handoffStory}>
+              {activeProv &&
+                (handoffStory.beat === 0 ? (
+                  <>
+                    Verifying <strong>{activeProv.label}</strong> provenance…
+                  </>
+                ) : (
+                  <>
+                    <strong>{activeProv.label}</strong>: {activeProv.summary}
+                  </>
+                ))}
+            </StoryNarratorBar>
+            <Table className="text-xs">
+              <TableHeader>
+                <TableRow className="border-border/70 bg-muted/25 hover:bg-muted/25">
+                  <TableHead className="h-8.5 w-36 pl-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Record
+                  </TableHead>
+                  <TableHead className="h-8.5 pr-4 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    Coverage
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {provenanceRows.map((row, idx) => {
+                  const gState = handoffStory.itemState(idx);
+                  const isWaiting = handoffStory.playing && gState === "waiting";
+                  const isActive = handoffStory.playing && gState === "active";
+                  const showValue = !handoffStory.playing || gState === "done" || (isActive && handoffStory.beat >= 1);
+                  return (
+                    <TableRow
+                      key={row.key}
+                      ref={handoffStory.bindItem(idx)}
+                      className={cn(
+                        "border-border/60 transition-all duration-300",
+                        isWaiting && "opacity-35",
+                        isActive && "bg-sky-500/[0.06] ring-1 ring-inset ring-sky-500/35",
+                      )}
+                    >
+                      <TableCell className="py-2.5 pl-4 font-medium text-foreground">{row.label}</TableCell>
+                      <TableCell className="whitespace-normal py-2.5 pr-4 text-muted-foreground">
+                        {showValue ? (
+                          row.content
+                        ) : (
+                          <span className="font-mono text-[11px] text-sky-700 dark:text-sky-300">
+                            {isActive ? "Verifying…" : "Queued"}
+                          </span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </HswSection>
+        </div>
+
+        {/* 4. The whole study on one page */}
+        {canvas && (
+          <section aria-label="Research canvas" className="flex flex-col gap-3 pt-2">
+            <div>
+              <h3 className="font-semibold text-foreground text-sm">The study on one page</h3>
+              <p className="mt-0.5 text-muted-foreground text-xs">
+                {filledPieces} of 9 pieces are filled. The rest fills in as the study goes on.
+              </p>
+            </div>
+            <HswResearchCanvasView
+              canvas={canvas}
+              topic={topic}
+              runLabel={runLabel}
+              date={runDate}
+              live={Boolean(liveAgent?.working)}
+            />
+          </section>
+        )}
+
+        {/* Carried Limitations Full Detail Modal */}
+        <HswDetailDialog
+          open={limitationsDialogOpen}
+          onOpenChange={setLimitationsDialogOpen}
+          title="Limitations carried forward"
+          description="What stays open when this study goes on to Design."
+          footer={
+            <Button type="button" size="sm" variant="outline" onClick={() => setLimitationsDialogOpen(false)}>
+              Close
+            </Button>
+          }
+        >
+          <ul className="divide-y rounded-lg border text-xs">
+            {limitations.map((item) => (
+              <li key={item.text} className="px-3 py-2 text-foreground/90 leading-relaxed">
+                {item.step && <span className="font-medium text-foreground">{item.step}: </span>}
+                {item.text}
+              </li>
+            ))}
+          </ul>
+        </HswDetailDialog>
+      </>
     </div>
   );
 }

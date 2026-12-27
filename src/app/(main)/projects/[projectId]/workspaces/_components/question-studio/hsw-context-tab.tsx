@@ -52,6 +52,8 @@ import {
 } from "./hsw-live-effects";
 import { DiscourseFlowGraph } from "./hsw-visuals";
 import { PinDataCardDialog } from "./pin-data-card-dialog";
+import { plainDomain } from "./plain-copy";
+import { claimSentence } from "./scenes/scene-shared";
 
 const CLAIM_CEILING_BY_FAMILY: Record<string, string> = {
   describe: "Descriptive",
@@ -174,7 +176,7 @@ export function HswContextTab({
     const raw = linkedData?.domain?.trim();
     if (!raw) return null;
     if (raw.toLowerCase() === "confirmed") return "Domain confirmed";
-    return raw;
+    return plainDomain(raw);
   }, [linkedData?.domain]);
 
   const [intakeOpen, setIntakeOpen] = useState(false);
@@ -429,11 +431,11 @@ export function HswContextTab({
                 )}
               >
                 <span className="font-mono text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
-                  Holdout protection
+                  Kept for the final test
                 </span>
                 <div className="flex items-baseline gap-1.5 font-mono tabular-nums">
                   <span className="font-semibold text-base text-foreground">
-                    {holdoutStats ? `${holdoutStats.sealed.toLocaleString("en-US")} sealed` : "Not sealed"}
+                    {holdoutStats ? `${holdoutStats.sealed.toLocaleString("en-US")} rows` : "None"}
                   </span>
                   {holdoutStats?.sealedPct != null && (
                     <span className="text-muted-foreground text-xs">({holdoutStats.sealedPct}%)</span>
@@ -448,7 +450,7 @@ export function HswContextTab({
                     <span className="rounded-r-full bg-amber-500" style={{ width: `${holdoutStats.sealedPct}%` }} />
                   </div>
                 ) : (
-                  <span className="text-[11px] text-muted-foreground">Confirmation holdout status</span>
+                  <span className="text-[11px] text-muted-foreground">No rows are kept aside</span>
                 )}
               </button>
 
@@ -504,7 +506,7 @@ export function HswContextTab({
                 )}
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[10px] font-medium text-muted-foreground uppercase tracking-wider">
-                    Governance
+                    Ethics
                   </span>
                   {choreography?.working && liveStage === "ethics" && (
                     <AgentSpotlightBadge actor={choreography.actor} code={choreography.actorCode} compact />
@@ -512,7 +514,7 @@ export function HswContextTab({
                 </div>
                 <div className="flex flex-wrap items-baseline gap-1.5 font-mono tabular-nums">
                   <span className="font-semibold text-base text-foreground">
-                    {addressedEthicsCount}/{ethicsItems.length || 5} ethics
+                    {addressedEthicsCount}/{ethicsItems.length || 5} answered
                   </span>
                   {parsedWarnings.length > 0 && (
                     <span className="text-amber-800 text-xs dark:text-amber-300">
@@ -522,7 +524,7 @@ export function HswContextTab({
                 </div>
                 <span className="truncate text-[11px] text-muted-foreground">
                   {parsedWarnings.length > 0
-                    ? `Highest uniqueness: ${parsedWarnings[0].column ?? "quasi-id"}`
+                    ? `${parsedWarnings[0].column ?? "A column"} can point to a person`
                     : ethicsItems.length > 0
                       ? "All ethics checks addressed"
                       : "Ethics review status"}
@@ -534,12 +536,16 @@ export function HswContextTab({
           {/* Vertical Editorial Sections: Decision Stakes -> Inherited Data Contract -> Ethics & Privacy */}
           <div className="flex flex-col gap-7">
             {/* SECTION 01: Decision Stakes / Fork */}
-            <section id="ctx-fork" aria-label="Decision stakes" className="flex scroll-mt-4 flex-col gap-3">
+            <section
+              id="ctx-fork"
+              aria-label="How the findings will be used"
+              className="flex scroll-mt-4 flex-col gap-3"
+            >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2">
                 <div className="flex items-center gap-2">
                   <GitFork className="size-3.5 text-muted-foreground" aria-hidden />
                   <h3 className="font-mono text-[11px] font-semibold text-foreground uppercase tracking-wider">
-                    01 · Decision stakes
+                    01 · How the findings will be used
                   </h3>
                 </div>
                 {purpose?.users ? (
@@ -664,17 +670,17 @@ export function HswContextTab({
             </section>
 
             {/* SECTION 02: Inherited Data Contract (Holdout Split + Schema Roles) */}
-            <section id="ctx-contract" aria-label="Inherited data contract" className="flex scroll-mt-4 flex-col gap-3">
+            <section id="ctx-contract" aria-label="Columns and their roles" className="flex scroll-mt-4 flex-col gap-3">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2">
                 <div className="flex items-center gap-2">
                   <Database className="size-3.5 text-muted-foreground" aria-hidden />
                   <h3 className="font-mono text-[11px] font-semibold text-foreground uppercase tracking-wider">
-                    02 · Inherited data contract
+                    02 · Columns and their roles
                   </h3>
                 </div>
                 {roleGroups.total > 0 && (
                   <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                    {roleGroups.total} columns{holdoutStats ? ` · ${holdoutStats.sealed} sealed` : ""}
+                    {roleGroups.total} columns{holdoutStats ? ` · ${holdoutStats.sealed} rows kept aside` : ""}
                   </span>
                 )}
               </div>
@@ -694,10 +700,7 @@ export function HswContextTab({
                   </div>
                   <p className="font-medium text-foreground text-sm">{domainDisplay ?? "Domain not confirmed yet"}</p>
                   <p className="text-muted-foreground text-xs">
-                    Claim ceiling:{" "}
-                    <span className="font-medium text-foreground capitalize">
-                      {linkedData?.readiness ?? "Exploratory"}
-                    </span>
+                    {claimSentence(null, linkedData?.readiness ?? "exploration")}
                   </p>
                 </div>
 
@@ -1064,7 +1067,7 @@ export function HswContextTab({
                       stages: ["draft", "compare"],
                       value:
                         roleGroups.total > 0
-                          ? `${roleGroups.total} cols${roleGroups.outcome[0] ? ` · target ${roleGroups.outcome[0]}` : ""}${holdoutStats ? ` · ${holdoutStats.sealed} sealed` : ""}`
+                          ? `${roleGroups.total} cols${roleGroups.outcome[0] ? ` · target ${roleGroups.outcome[0]}` : ""}${holdoutStats ? ` · ${holdoutStats.sealed} rows kept aside` : ""}`
                           : null,
                     },
                     {

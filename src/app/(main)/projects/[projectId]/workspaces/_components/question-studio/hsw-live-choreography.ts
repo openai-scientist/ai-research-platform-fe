@@ -5,6 +5,7 @@ import type {
   LiveAgentChoreography,
   LivePipelineStage,
 } from "../data-studio/sheet/live-agent-choreography";
+import { pipelineStates } from "../data-studio/sheet/pipeline-states";
 import type { LiveThinkingStep, TimelineActor } from "../data-studio/timeline-reducer";
 
 interface StageBlueprint {
@@ -17,56 +18,64 @@ const HSW_PHASE_PIPELINES: Record<QuestionPhaseKey, readonly StageBlueprint[]> =
   context: [
     {
       id: "data_card",
-      label: "Read Data Card",
+      label: "Read the data",
       match: /context\s*index|read_input|data\s*card|pin|contract|schema|role|holdout|dataset|handoff/i,
     },
-    { id: "problem", label: "Frame problem", match: /intake|problem|scope|charter/i },
-    { id: "purpose", label: "Decision stakes", match: /purpose|decision|stakes|if_a|if_b|fork/i },
+    { id: "problem", label: "Set the goal", match: /intake|problem|scope|charter/i },
+    { id: "purpose", label: "Use of the findings", match: /purpose|decision|stakes|if_a|if_b|fork/i },
     { id: "ethics", label: "Ethics & privacy", match: /ethic|privacy|warning|consent|bias|fair|sensitive/i },
   ],
   question: [
     {
       id: "leads",
-      label: "Read data leads",
+      label: "Read the data",
       match: /read_input|data_handoff|lead|analyse_data|exploration|pattern|finding|column/i,
     },
-    { id: "draft", label: "Open directions", match: /draft|propos|question|candidat|formulat|withdraw|take\s*back/i },
-    { id: "grounds", label: "Ground with refs", match: /ref|ground|source|document|evidence|replaces|revise/i },
-    { id: "threats", label: "Map threats", match: /threat|rival|confound|leak|ceiling|claim|done_when/i },
+    { id: "draft", label: "Propose questions", match: /draft|propos|question|candidat|formulat|withdraw|take\s*back/i },
+    { id: "grounds", label: "Link to sources", match: /ref|ground|source|document|evidence|replaces|revise/i },
+    { id: "threats", label: "Find weak points", match: /threat|rival|confound|leak|ceiling|claim|done_when/i },
   ],
   literature: [
-    { id: "protocol", label: "Set protocol", match: /protocol|criteri|query|plan|review/i },
+    { id: "protocol", label: "Plan the review", match: /protocol|criteri|query|plan|review/i },
     { id: "search", label: "Search sources", match: /search|arxiv|semantic|openalex|pubmed|fetch|retriev|paper/i },
     { id: "screen", label: "Screen papers", match: /screen|includ|exclud|triage|abstract|full[- ]text/i },
     { id: "verify", label: "Verify quotes", match: /verif|quote|extract|evidence|card/i },
   ],
   synthesis: [
     { id: "collect", label: "Gather evidence", match: /evidence|source|entry|study|data|matrix|compar/i },
-    { id: "gaps", label: "Identify gaps", match: /gap|missing|open|unexplored|tension|contradict|theor|mechanism/i },
+    {
+      id: "gaps",
+      label: "Find what is missing",
+      match: /gap|missing|open|unexplored|tension|contradict|theor|mechanism/i,
+    },
     {
       id: "challenge",
-      label: "Challenge questions",
+      label: "Question each one",
       match: /challenge|score|review|withdraw|take\s*back|revis|propos/i,
     },
-    { id: "choose", label: "Choose primary", match: /choos|select|primary|main\s*question|lock|confirm/i },
+    { id: "choose", label: "Choose the main one", match: /choos|select|primary|main\s*question|lock|confirm/i },
   ],
   hypothesis: [
-    { id: "claim", label: "Draft claims", match: /hypothes|claim|statement|propos|write/i },
-    { id: "variables", label: "Map columns", match: /column|variable|predictor|outcome|feature|data/i },
-    { id: "falsify", label: "Falsification bar", match: /falsif|refut|threshold|test|bar|metric|auc|effect|sesoi/i },
-    { id: "rivals", label: "Rival explanations", match: /rival|alternat|null|control|robust/i },
+    { id: "claim", label: "Write claims", match: /hypothes|claim|statement|propos|write/i },
+    { id: "variables", label: "Pick columns", match: /column|variable|predictor|outcome|feature|data/i },
+    {
+      id: "falsify",
+      label: "Set what proves it wrong",
+      match: /falsif|refut|threshold|test|bar|metric|auc|effect|sesoi/i,
+    },
+    { id: "rivals", label: "Other explanations", match: /rival|alternat|null|control|robust/i },
   ],
   critique: [
-    { id: "audit", label: "Run audit", match: /critique|audit|check|evaluat|feasib/i },
-    { id: "objections", label: "Raise objections", match: /objection|challenge|skeptic|weak|risk|flaw/i },
-    { id: "resolve", label: "Answer & fix", match: /answer|resolv|fix|revis|address|limitation/i },
-    { id: "verdict", label: "Readiness verdict", match: /readi|exit|verdict|pass|sign/i },
+    { id: "audit", label: "Check the work", match: /critique|audit|check|evaluat|feasib/i },
+    { id: "objections", label: "Find weak points", match: /objection|challenge|skeptic|weak|risk|flaw/i },
+    { id: "resolve", label: "Answer and fix", match: /answer|resolv|fix|revis|address|limitation/i },
+    { id: "verdict", label: "Say if it is ready", match: /readi|exit|verdict|pass|sign/i },
   ],
   handoff: [
-    { id: "exits", label: "Verify exits", match: /exit|gate|check|blocker|readi/i },
-    { id: "limits", label: "Carry limitations", match: /limitation|constraint|warning|carry/i },
-    { id: "brief", label: "Assemble brief", match: /brief|handoff|package|design|summary/i },
-    { id: "deliver", label: "Finalize handoff", match: /hand\s*off|publish|deliver|complete|done/i },
+    { id: "exits", label: "Last checks", match: /exit|gate|check|blocker|readi/i },
+    { id: "limits", label: "Note the limits", match: /limitation|constraint|warning|carry/i },
+    { id: "brief", label: "Write the brief", match: /brief|handoff|package|design|summary/i },
+    { id: "deliver", label: "Hand off", match: /hand\s*off|publish|deliver|complete|done/i },
   ],
 };
 
@@ -149,6 +158,7 @@ export function deriveHswLiveChoreography({
   activePhase,
   working,
   activeLiveStep,
+  liveSteps,
   activeActor,
   fallbackAction,
   columns = [],
@@ -156,6 +166,7 @@ export function deriveHswLiveChoreography({
   activePhase: QuestionPhaseKey;
   working: boolean;
   activeLiveStep: LiveThinkingStep | null | undefined;
+  liveSteps?: readonly LiveThinkingStep[];
   activeActor?: TimelineActor | null;
   fallbackAction: string;
   columns?: readonly string[];
@@ -184,11 +195,7 @@ export function deriveHswLiveChoreography({
     }
   }
 
-  const stages: LivePipelineStage[] = blueprint.map((step, index) => ({
-    id: step.id,
-    label: step.label,
-    state: !working ? "pending" : index < activeIndex ? "done" : index === activeIndex ? "active" : "pending",
-  }));
+  const stages = pipelineStates(blueprint, activeIndex, liveSteps);
 
   return {
     working,

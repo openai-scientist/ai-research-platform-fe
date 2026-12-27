@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, ChevronLeft, Flag, Lightbulb, Lock } from "lucide-react";
 import { useReducedMotion } from "motion/react";
 import { toast } from "sonner";
@@ -69,6 +69,7 @@ import {
   HswSettingsView,
 } from "./hsw-workspace-views";
 import { PinDataCardDialog } from "./pin-data-card-dialog";
+import { plainDomain } from "./plain-copy";
 import { lastPublicationDeclined, PUBLISH_AGAIN_PROMPT } from "./publication-request";
 import { ContextScene, QuestionScene } from "./scenes/context-question-scene";
 import { CritiqueScene, HandoffScene } from "./scenes/critique-handoff-scene";
@@ -98,29 +99,29 @@ const PHASE_ORDER: Array<{
     key: "context",
     label: "Context",
     group: "context",
-    headline: "Frame the problem & research context",
-    subtitle: "Define the decision this study informs, pin its data card, and record research questions.",
+    headline: "Set the goal and the data",
+    subtitle: "What the study should help decide, and the data it uses.",
   },
   {
     key: "question",
     label: "Question",
     group: "context",
-    headline: "Define & select the primary research question",
-    subtitle: "Propose candidate questions, name threats and rivals, and choose the primary question.",
+    headline: "Choose the main research question",
+    subtitle: "The agent proposes questions, checks what could go wrong with each, and you choose one.",
   },
   {
     key: "literature",
     label: "Literature",
     group: "literature",
-    headline: "Survey prior work & screen evidence",
-    subtitle: "Record the review protocol, search runs, screening decisions, and verified source quotes.",
+    headline: "Read earlier studies",
+    subtitle: "What was searched, which papers were kept and why, with quotes checked against the source.",
   },
   {
     key: "synthesis",
     label: "Synthesis",
     group: "literature",
-    headline: "Synthesize evidence & identify gaps",
-    subtitle: "Connect verified source cards into research gaps, theory candidates, and conceptual links.",
+    headline: "See what is known and what is missing",
+    subtitle: "The kept papers put together: what they agree on, and what no one has answered yet.",
   },
   {
     key: "hypothesis",
@@ -133,15 +134,15 @@ const PHASE_ORDER: Array<{
     key: "critique",
     label: "Critique",
     group: "handoff",
-    headline: "Independent critique & readiness review",
-    subtitle: "Audit exit conditions, answer objections, and carry remaining limitations transparently.",
+    headline: "Independent review",
+    subtitle: "A second agent looks for weak points. Answer them, or carry them on as known limits.",
   },
   {
     key: "handoff",
     label: "Handoff",
     group: "handoff",
     headline: "Review the Design brief",
-    subtitle: "Review the assembled research question, hypotheses, and constraints before handing off.",
+    subtitle: "Read the question, the hypotheses and the limits once more before they go to Design.",
   },
 ];
 
@@ -212,7 +213,7 @@ export function QuestionStudio({
     const err = studioSummaryQuery.error;
     if (!(err instanceof ApiError)) return;
     if (err.code === "RUN_MISMATCH" || err.code === "RUN_ID_REQUIRED") {
-      toast.error(err.message || "Select an active run to view this workspace.", {
+      toast.error(err.message || "Choose a run to open.", {
         id: err.code === "RUN_MISMATCH" ? "hsw-run-mismatch" : "hsw-run-required",
       });
       void queryClient.invalidateQueries({ queryKey: ["stage-history", project.id] });
@@ -607,6 +608,7 @@ export function QuestionStudio({
         activePhase: serverCurrentPhase,
         working: turnRunning,
         activeLiveStep,
+        liveSteps: agent.timeline.liveSteps,
         activeActor: agent.timeline.activeActor,
         fallbackAction: `Working on ${workingPhaseMeta.label.toLowerCase()}`,
         columns: linkedColumns,
@@ -615,6 +617,7 @@ export function QuestionStudio({
       serverCurrentPhase,
       turnRunning,
       activeLiveStep,
+      agent.timeline.liveSteps,
       agent.timeline.activeActor,
       workingPhaseMeta.label,
       linkedColumns,
@@ -662,6 +665,13 @@ export function QuestionStudio({
   const missingQueries = activeQueries.filter((query) => query.isError && !query.data);
   const galleryHref = stageUrl(project, "question");
   const pinnedData = progressQuery.data?.data;
+  // the run's own record does not name its data, the stage history does
+  const history = useQuery({
+    queryKey: ["stage-history", project.id],
+    queryFn: ({ signal }) => stageRuns.history(project.id, signal),
+  });
+  const runDatasets = history.data?.data.find((item) => item.id === currentRun.id)?.datasets;
+  const runData = runDatasets?.find((item) => item.role === "primary") ?? runDatasets?.[0];
 
   const renderComposer = (mode: string) => {
     if (!isRunWritable && !(mode === "ask" && canAsk)) {
@@ -788,7 +798,7 @@ export function QuestionStudio({
                   <span className="flex min-w-0 flex-1 flex-col">
                     <b className="truncate font-semibold text-[13px] leading-tight">{workspace.name}</b>
                     <span className="truncate text-[11px] text-muted-foreground">
-                      {pinnedData?.domain ?? "Hypothesis workspace"}
+                      {plainDomain(pinnedData?.domain) ?? "Hypothesis run"}
                     </span>
                   </span>
                   {pinnedData?.workspace_id && (
@@ -860,7 +870,7 @@ export function QuestionStudio({
                 >
                   <Link href={galleryHref}>
                     <ChevronLeft data-icon="inline-start" className="size-3.5" />
-                    <span className="max-sm:sr-only">Hypothesis workspaces</span>
+                    <span className="max-sm:sr-only">Hypothesis</span>
                   </Link>
                 </Button>
                 <span aria-hidden className="text-muted-foreground/60 text-xs">
@@ -914,15 +924,20 @@ export function QuestionStudio({
                 composer={openApproval && !openAsk ? null : renderComposer(nowMode)}
                 askComposer={renderComposer("ask")}
                 context={{
-                  version: pinnedData?.readiness ? `Data Card · ${pinnedData.readiness}` : null,
+                  version: runData?.dataset_name
+                    ? `${runData.dataset_name} v${runData.number}`
+                    : pinnedData?.readiness
+                      ? "The data card this run started from"
+                      : null,
                   sealed: (pinnedData?.held_out?.rows ?? 0) > 0,
+                  keptWasRead: Boolean(studioSummaryQuery.data?.context.data.holdout?.opened),
                   locks: [],
                   pending: Number(Boolean(openAsk)) + openApprovals.length,
                 }}
                 runResult={hypothesisRunResult(studioSummaryQuery.data, nextStage.next)}
                 completedCopy="All seven hypothesis phases are complete. Review the handoff brief for Design."
                 readyCopy={{
-                  title: "Workspace ready for the Hypothesis agent",
+                  title: "Ready for the Hypothesis agent",
                   description: "The agent works through all 7 phases and stops whenever a decision is yours.",
                   cta: "Start the Hypothesis agent",
                 }}
@@ -1145,7 +1160,7 @@ export function QuestionStudio({
                       for (const query of missingQueries) void query.refetch();
                     }}
                   >
-                    Reload workspace data
+                    Reload
                   </Button>
                 ) : (
                   <div className="flex flex-col gap-4">

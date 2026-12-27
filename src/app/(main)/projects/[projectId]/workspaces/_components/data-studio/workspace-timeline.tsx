@@ -1022,7 +1022,7 @@ export function WorkspaceTimeline({
     if (studioPhase === "empty") return "Choose a dataset to begin.";
     if (!canStart) return "Ready for the next task.";
     if (!canWrite) return "Only the person who started this run or a Project Manager can start the agent.";
-    return readyCopy?.description ?? "Start the agent to work through this workspace.";
+    return readyCopy?.description ?? "Start the agent to work through this run.";
   }
   const shownResult = allPhasesDone && !runTerminalStatus && !hasOpenDockDecision && !isWorking ? runResult : null;
   const contextMenu = (
@@ -1041,11 +1041,11 @@ export function WorkspaceTimeline({
               }
             >
               <Info data-icon={setupChat ? undefined : "inline-start"} />
-              {!setupChat && "Workspace context"}
+              {!setupChat && "Context"}
             </Button>
           </PopoverTrigger>
         </TooltipTrigger>
-        <TooltipContent>Workspace context</TooltipContent>
+        <TooltipContent>Context</TooltipContent>
       </Tooltip>
       <PopoverContent
         align="end"
@@ -1055,7 +1055,7 @@ export function WorkspaceTimeline({
         className="max-h-[min(70dvh,var(--radix-popover-content-available-height))] w-[min(22rem,calc(100vw-2rem))] gap-0 overflow-y-auto overscroll-contain p-0"
       >
         <div className="sticky top-0 z-10 border-b bg-popover/95 px-3.5 py-2.5 backdrop-blur">
-          <PopoverTitle className="font-semibold text-sm">Workspace context</PopoverTitle>
+          <PopoverTitle className="font-semibold text-sm">Context</PopoverTitle>
         </div>
         {contextNode ?? <StewardContextTab context={context} />}
       </PopoverContent>
@@ -1486,7 +1486,10 @@ export function WorkspaceTimeline({
                       );
                     })()}
 
-                  <Collapsible className="group overflow-hidden rounded-xl border border-border/70 bg-background shadow-2xs">
+                  <Collapsible
+                    defaultOpen
+                    className="group overflow-hidden rounded-xl border border-border/70 bg-background shadow-2xs"
+                  >
                     <CollapsibleTrigger asChild>
                       <button
                         type="button"
@@ -1494,7 +1497,7 @@ export function WorkspaceTimeline({
                       >
                         <span className="flex min-w-0 items-center gap-2">
                           <Info className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                          <span className="truncate">Workspace context</span>
+                          <span className="truncate">Context</span>
                         </span>
                         <ChevronDown
                           className="size-3.5 shrink-0 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180"
@@ -1610,10 +1613,10 @@ export function WorkspaceTimeline({
 
                 {usingTutorChat && groupedEntries.length === 0 && !chatIsWorking && !chatStreaming && (
                   <div className="flex flex-col gap-1.5 px-1 py-4 text-xs text-muted-foreground">
-                    <p className="font-medium text-foreground">Workspace tutor</p>
+                    <p className="font-medium text-foreground">Ask about this run</p>
                     <p className="leading-relaxed">
-                      Ask about this workspace, step, or an open decision. Answers stay in this side chat and never
-                      steer or pause the active run.
+                      Ask about the run, a step, or an open decision. Answers stay in this side chat and never steer or
+                      pause the active run.
                     </p>
                   </div>
                 )}

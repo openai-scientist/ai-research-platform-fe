@@ -19,6 +19,7 @@ import type { SealMethod } from "@/lib/api/services/fetch-data-ask";
 
 import { useDatasetVersionPreview } from "../../../../../_components/dataset-sheet-utils";
 import type { LoadWorkspaceSelection } from "../../add-data-dialog";
+import { suggestOutcomeColumns } from "../../outcome-suggestions";
 import { detectTimeColumn, SEAL_METHOD_OPTIONS } from "../../seal-dialog";
 import { deriveSealHoverPreview } from "../../sheet/sheet-model";
 import { formatCount } from "../../workspace-model";
@@ -34,24 +35,6 @@ const DATA_SEAL_METHODS = SEAL_METHOD_OPTIONS.filter(
     option.value === "tail_by_order" ||
     option.value === "by_group",
 );
-
-function quickTargetSuggestions(names: readonly string[]): string[] {
-  const matched = names.filter((name) =>
-    /(^|_)(score|outcome|result|completed|rating|target|label|churn|status|quality|approved|default|y)(_|$)/i.test(
-      name,
-    ),
-  );
-  if (matched.length >= 3) return matched.slice(0, 4);
-  const extras: string[] = [];
-  if (names.length > 0 && !matched.includes(names[names.length - 1])) {
-    extras.push(names[names.length - 1]);
-  }
-  for (const name of names) {
-    if (matched.length + extras.length >= 4) break;
-    if (!matched.includes(name) && !extras.includes(name)) extras.push(name);
-  }
-  return [...matched, ...extras].slice(0, 4);
-}
 
 /**
  * 2-step dataset setup wizard matching NewRunSheet / NewRunForm shell & stepper:
@@ -122,7 +105,7 @@ export function ConfigureDatasetDialog({
     setSplitColumn(detectedTimeColumn);
   }, [detectedTimeColumn, methodTouched]);
 
-  const targetSuggestions = useMemo(() => quickTargetSuggestions(columnNames), [columnNames]);
+  const targetSuggestions = useMemo(() => suggestOutcomeColumns(columnNames), [columnNames]);
   const methodMeta = DATA_SEAL_METHODS.find((item) => item.value === method) ?? DATA_SEAL_METHODS[0];
   const fraction = Number(holdout) / 100;
   const split = deriveSealHoverPreview(selection?.rowCount ?? null, method, fraction);
@@ -515,8 +498,8 @@ export function ConfigureDatasetDialog({
                       <div className="flex min-w-0 flex-col gap-0.5">
                         <b className="font-medium text-foreground text-sm">Confirmation holdout protection</b>
                         <p className="text-muted-foreground leading-relaxed">
-                          Sealed rows stay unseen during profiling, cleaning, and EDA. They unlock only when a locked
-                          test plan requests final validation.
+                          Rows kept aside stay unseen during profiling, cleaning, and EDA. They unlock only when a
+                          locked test plan requests final validation.
                         </p>
                       </div>
                     </div>

@@ -908,7 +908,7 @@ export function HswHandoffTab({
               <Lock className="size-3 text-teal-600 dark:text-teal-400" aria-hidden />
               Holdout:{" "}
               <strong className="font-medium text-foreground">
-                {unseenRows != null ? `${unseenRows} sealed rows` : "—"}
+                {unseenRows != null ? `${unseenRows} rows kept aside` : "—"}
               </strong>
             </span>
             <span>

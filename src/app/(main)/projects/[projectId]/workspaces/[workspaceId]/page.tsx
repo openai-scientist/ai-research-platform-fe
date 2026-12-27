@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 
 import { getProjectAccess } from "@/lib/auth/project-access";
 import { AddressScopeProvider } from "@/lib/projects/address-scope";
-import { getAuthenticatedUser } from "@/server/auth";
+import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 import { redirectToRunAddress, type SearchParams } from "@/server/run-address";
 
@@ -18,7 +18,7 @@ export default async function Page({
   const { projectId, workspaceId } = await params;
   const search = await searchParams;
   const user = await getAuthenticatedUser();
-  if (!user) redirect("/auth/login");
+  if (!user) redirect(await loginAddress());
   const project = await getWorkspaceProject(projectId);
   if (!getProjectAccess(project.my_role, project.status).canRead) redirect("/projects");
   if (typeof search.runId === "string") await redirectToRunAddress(project, workspaceId, search.runId, search);

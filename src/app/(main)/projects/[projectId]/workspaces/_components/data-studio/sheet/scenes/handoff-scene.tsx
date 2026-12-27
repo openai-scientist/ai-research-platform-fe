@@ -43,6 +43,7 @@ import { UNIT_UNKNOWN_TITLE, viewLimitations } from "../../workflow/phase-7-veri
 import { formatConstraintValue } from "../../workflow/phase-8-handoff/handoff-helpers";
 import { PurposeViewsCard } from "../../workflow/phase-8-handoff/purpose-views-card";
 import { useSealCounts } from "../../workspace-adapter";
+import { plainCheckName } from "../check-names";
 import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
 import { readinessCheckName, readinessGap } from "../readiness-names";
@@ -140,15 +141,16 @@ function parseLimitationEntry(item: StudioLimitationItem, index: number): Parsed
     if (rec.kind === "finding" || rec.kind === "coverage" || rec.kind === "limitation") {
       const parsed = viewLimitations([rec])[0];
       if (parsed) {
-        const cleanTitle = parsed.title
+        const cleanTitle = (rec.kind === "finding" && rawCheck ? plainCheckName(rawCheck) : parsed.title)
           .replace(/\s+left unresolved$/i, "")
           .replaceAll("_", " ")
           .trim()
           .replace(/^\w/, (c) => c.toUpperCase());
-        const checkText = rawCheck ? (CHECK_SUBTITLE_LABELS[rawCheck] ?? humanizeKey(rawCheck)) : null;
+        const checkText =
+          rawCheck && rec.kind !== "finding" ? (CHECK_SUBTITLE_LABELS[rawCheck] ?? humanizeKey(rawCheck)) : null;
         const noteParts = [
           checkText && checkText.toLowerCase() !== cleanTitle.toLowerCase() ? checkText : null,
-          notRechecked ? "Not re-checked on clean copy" : null,
+          notRechecked ? "Not checked again after cleaning" : null,
         ].filter(Boolean);
         return {
           key: `${source}-${parsed.key}-${index}`,
@@ -534,7 +536,8 @@ export function HandoffScene({
   const readinessCircumference = 2 * Math.PI * 40;
   const readinessRatio = availableConditions > 0 ? Math.min(1, metConditions / availableConditions) : 0;
   const readinessDash = readinessCircumference * readinessRatio;
-  const isReadyConfirmation = (reviewSummary?.readiness.level ?? readinessView.status) === "confirmation";
+  const isReadyConfirmation =
+    (reviewSummary?.readiness.level ?? readinessView.status) === "confirmation" && !holdoutSplit?.opened;
 
   const showHoldoutBand = Boolean(holdoutSplit ?? (controller.sealed && !controller.exploratoryOnly));
   const analysis = tierProgress.find((tier) => tier.key.toLowerCase().startsWith("analy"));
@@ -542,6 +545,7 @@ export function HandoffScene({
   const explorationOnly = reviewSummary?.readiness.assessed
     ? reviewSummary.readiness.level?.toLowerCase().startsWith("explor")
     : readinessView.status === "exploration";
+  const statedReadiness = explorationOnly || holdoutSplit?.opened ? "Ready for exploration" : readinessLabel;
   const hasBlockedCols = forbiddenColumns.length > 0;
   const blockedChecks = (reviewSummary?.readiness.tiers ?? [])
     .flatMap((tier) => tier.checks)
@@ -785,7 +789,7 @@ export function HandoffScene({
                     : "border-border bg-muted/40 text-muted-foreground",
               )}
             >
-              {explorationOnly || holdoutSplit?.opened ? "Ready for exploration" : readinessLabel}
+              {statedReadiness}
             </Badge>
             {explorationOnly && (
               <p className="text-center text-xs leading-relaxed text-muted-foreground">
@@ -1388,7 +1392,7 @@ export function HandoffScene({
         open={readinessDialogOpen}
         onOpenChange={setReadinessDialogOpen}
         title="Readiness criteria"
-        description={`${readinessLabel} · ${metConditions}/${availableConditions} readiness checks passed`}
+        description={`${statedReadiness} · ${metConditions}/${availableConditions} readiness checks passed`}
       >
         <div className="flex flex-col gap-4 text-xs">
           {(reviewSummary?.readiness.tiers ?? []).length > 0

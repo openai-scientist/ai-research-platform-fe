@@ -57,7 +57,8 @@ import {
 import { type HswPhasesResponse, hswApi, type WorkspaceRunRecord } from "@/lib/api/services/hsw";
 import { type RunDataset, type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { stageRunUrl, stageUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
+import { projectUrl, stageRunUrl, stageUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
+import { STAGE_NAME, workspaceLabel } from "@/lib/projects/stage-name";
 import { isAnothersRun } from "@/lib/runs/answer-gate";
 import { waitingLabel } from "@/lib/runs/waiting-label";
 
@@ -219,7 +220,8 @@ function deriveExecutionProgress(
 }
 
 /** A run of Execution reads a handed design, not a dataset. */
-function HandedInput({ handed }: { handed: HandedDesign | undefined }) {
+/** `beside`: the title already shown for the run, not said a second time. */
+function HandedInput({ handed, beside }: { handed: HandedDesign | undefined; beside: string }) {
   const design = handed?.designs[0];
   if (!design) return <span className="text-muted-foreground text-xs">A handed design</span>;
   const facts = [
@@ -227,10 +229,11 @@ function HandedInput({ handed }: { handed: HandedDesign | undefined }) {
     handed.designRun && `design run #${String(handed.designRun).padStart(3, "0")}`,
     handed.rows && `${numFmt.format(handed.rows)} rows`,
   ].filter(Boolean);
+  const same = design.title.replace(/…$/, "").startsWith(beside.replace(/…$/, "").trim());
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <span className="truncate font-medium text-foreground text-xs" title={design.title}>
-        {design.title}
+        {same ? "Locked design" : design.title}
       </span>
       <span className="truncate font-mono text-[10.5px] text-muted-foreground">{facts.join(" · ")}</span>
     </div>
@@ -539,7 +542,7 @@ function RunCard({
         {/* Compact dataset / purpose line */}
         {run.workspace.kind === "execution" ? (
           <div className="rounded-lg bg-muted/35 px-2.5 py-2">
-            <HandedInput handed={handed} />
+            <HandedInput handed={handed} beside={displayTitle} />
           </div>
         ) : primaryInput ? (
           <div className="flex flex-col gap-1.5 rounded-lg bg-muted/35 px-2.5 py-2">
@@ -698,7 +701,7 @@ function RunListRow({
       {/* Column 2: Input dataset or HSW source & brief */}
       <div className="min-w-0">
         {run.workspace.kind === "execution" ? (
-          <HandedInput handed={handed} />
+          <HandedInput handed={handed} beside={displayTitle} />
         ) : primaryInput ? (
           <div className="flex flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
@@ -959,12 +962,16 @@ function LatestStageRunCard({
   ].filter(Boolean);
 
   const factsParts = [
-    progressInfo.label,
-    progressInfo.counter && !progressInfo.counter.startsWith("—") ? `${progressInfo.counter} steps` : null,
+    // the row of steps above already says it when every one is done
+    progressInfo.completed ? null : progressInfo.label,
+    !progressInfo.completed && progressInfo.counter && !progressInfo.counter.startsWith("—")
+      ? `${progressInfo.counter} steps`
+      : null,
     secondaryInputs.length > 0
       ? `+${secondaryInputs.length} ${secondaryInputs.length === 1 ? "linked table" : "linked tables"}`
       : null,
-    run.workspace.name ? run.workspace.name : null,
+    // the workspace is named only when it is not the stage's own
+    workspaceLabel(kind, run.workspace.name) !== STAGE_NAME[kind] ? run.workspace.name : null,
   ].filter(Boolean);
 
   const cardFrameClass = progressInfo.waiting
@@ -1095,7 +1102,7 @@ function LatestStageRunCard({
         </ol>
       </div>
 
-      <p className="text-muted-foreground text-xs sm:text-sm">{factsParts.join(" · ")}</p>
+      {factsParts.length > 0 && <p className="text-muted-foreground text-xs sm:text-sm">{factsParts.join(" · ")}</p>}
       {run.status === "completed" && (kind === "data" || kind === "question") && (
         <RunNextStep project={project} kind={kind} run={run} />
       )}
@@ -1110,6 +1117,24 @@ const EMPTY_RUNS: Record<WorkspaceKind, string> = {
   design: "Pick a hypothesis that was handed over. The agent plans with you how to test it.",
   execution: "A run starts from a locked design that was handed on and accepted. Hand one on in Design.",
 };
+
+/** What was handed on to Execution and still waits: for the Project Manager, or to be accepted. */
+function handedWaiting(count: number): string {
+  if (count === 1) return "1 design was handed on and waits for an answer. A run can start once it is accepted.";
+  return `${count} designs were handed on and wait for an answer. A run can start once one is accepted.`;
+}
+
+/** Where the next Execution run comes from: the request to answer, or a design to hand on. */
+function ExecutionWayIn({ project, waiting }: { project: ProjectItem; waiting: number }) {
+  return (
+    <Button asChild size="sm" variant="outline">
+      <Link href={waiting > 0 ? projectUrl(project, "/needs-you") : stageUrl(project, "design")}>
+        {waiting > 0 ? "See the request" : "Go to Design"}
+        <ArrowRight data-icon="inline-end" />
+      </Link>
+    </Button>
+  );
+}
 
 export function StageHub({
   project,
@@ -1290,6 +1315,8 @@ export function StageHub({
     });
   }
 
+  // the empty box would only repeat the card that starts the first run
+  const startsAbove = kind === "execution" && execution.ready.length > 0 && !runs.length && !term && filter === "all";
   const isRunsHydrating =
     history.isPending ||
     dswProgressQueries.some((q) => q.isPending && q.data === undefined) ||
@@ -1484,7 +1511,7 @@ export function StageHub({
             </TabsTrigger>
           </TabsList>
 
-          {activeTab === "runs" && (
+          {activeTab === "runs" && (isRunsHydrating || runs.length > 0) && (
             <div className="flex flex-wrap items-center gap-2">
               <ToggleGroup
                 type="single"
@@ -1578,14 +1605,11 @@ export function StageHub({
             runs.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-border/80 border-dashed px-4 py-3">
                 <p className="min-w-0 text-muted-foreground text-sm">
-                  Every accepted handoff already has its run. To start another, hand on a locked design.
+                  {execution.waiting > 0
+                    ? handedWaiting(execution.waiting)
+                    : "Every accepted handoff already has its run. To start another, hand on a locked design."}
                 </p>
-                <Button asChild size="sm" variant="outline">
-                  <Link href={stageUrl(project, "design")}>
-                    Go to Design
-                    <ArrowRight data-icon="inline-end" />
-                  </Link>
-                </Button>
+                <ExecutionWayIn project={project} waiting={execution.waiting} />
               </div>
             )}
           {isRunsHydrating ? (
@@ -1644,7 +1668,7 @@ export function StageHub({
                 </div>
               )}
             </>
-          ) : history.isError ? null : visible.length === 0 ? (
+          ) : history.isError || startsAbove ? null : visible.length === 0 ? (
             <Empty className="border bg-card py-10">
               <EmptyHeader>
                 <Sparkles className="size-7 text-muted-foreground" aria-hidden />
@@ -1654,18 +1678,13 @@ export function StageHub({
                 <EmptyDescription>
                   {term || filter !== "all"
                     ? "Try adjusting your search query or status filter."
-                    : kind === "execution" && execution.ready.length
-                      ? "Start the run above."
+                    : kind === "execution" && execution.waiting > 0
+                      ? handedWaiting(execution.waiting)
                       : EMPTY_RUNS[kind]}
                 </EmptyDescription>
               </EmptyHeader>
-              {!term && filter === "all" && kind === "execution" && !execution.ready.length && (
-                <Button asChild size="sm" variant="outline">
-                  <Link href={stageUrl(project, "design")}>
-                    Go to Design
-                    <ArrowRight data-icon="inline-end" />
-                  </Link>
-                </Button>
+              {!term && filter === "all" && kind === "execution" && (
+                <ExecutionWayIn project={project} waiting={execution.waiting} />
               )}
               {!term && filter === "all" && canStart && workspace && kind !== "execution" && (
                 <Button size="sm" onClick={() => setCreating(true)}>

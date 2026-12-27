@@ -88,7 +88,7 @@ export function deriveSealControl(input: {
   if (!input.canWrite) {
     return {
       label: "Not sealed",
-      tooltip: "You have read-only access and cannot seal this workspace.",
+      tooltip: "You have read-only access and cannot lock this setup.",
       clickable: false,
       tone: "idle",
     };

@@ -10,6 +10,7 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import type { RunDetail } from "@/lib/api/services/stage-runs";
 import { stageUrl } from "@/lib/projects/project-url";
+import { workspaceLabel } from "@/lib/projects/stage-name";
 
 import { dataSteps, StudioSteps } from "../studio-steps";
 import { publishedVersionOf } from "./card-schema";
@@ -84,7 +85,9 @@ export function WorkspaceShell({
                     <Database aria-hidden className="size-3.5" />
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <b className="truncate font-semibold text-[13px] leading-tight">{workspace.name}</b>
+                    <b className="truncate font-semibold text-[13px] leading-tight">
+                      {workspaceLabel("data", workspace.name)}
+                    </b>
                     <span className="truncate text-[11px] text-muted-foreground">Data studio</span>
                   </span>
                 </div>

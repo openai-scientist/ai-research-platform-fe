@@ -70,12 +70,14 @@ import { workspaceConfigurationApi } from "@/lib/api/services/workspace-configur
 import { versionColumnCount } from "@/lib/dataset-version-size";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { projectUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
+import { workspaceLabel } from "@/lib/projects/stage-name";
 import { ApiError } from "@/types/api";
 
 import { type Finding, findingGoal, findingOf, parseFinding } from "../../explore/_components/explore-finding";
 import { confirmationNotice } from "./confirmation-notice";
 import { AddDataDialog, type AddDataTab, type LoadWorkspaceSelection } from "./data-studio/add-data-dialog";
 import { publishedDatasetOf } from "./data-studio/card-schema";
+import { suggestOutcomeColumns } from "./data-studio/outcome-suggestions";
 import { SEAL_METHOD_OPTIONS } from "./data-studio/seal-dialog";
 import { deriveSealHoverPreview } from "./data-studio/sheet/sheet-model";
 import { DialogPopoverContent } from "./dialog-popover-content";
@@ -187,7 +189,7 @@ function resolveHandoffMeta(link: WorkspaceLinkRecord, sourceRun?: StageRun): Ha
   const runBadge = runNumber !== null ? formatRunNumber(runNumber) : null;
   const primaryDataset = sourceRun?.datasets?.find((d) => d.role === "primary") ?? sourceRun?.datasets?.[0] ?? null;
   const runTitle = sourceRun?.title?.trim() || primaryDataset?.dataset_name?.trim() || null;
-  const title = runTitle ?? link.source?.workspace_name?.trim() ?? "Data workspace";
+  const title = runTitle ?? workspaceLabel("data", link.source?.workspace_name);
   // `link.version` counts every step of the request (sent, approved, accepted), not versions of the data.
   const versionLabel = "Data Card";
 
@@ -229,22 +231,6 @@ function resolveHandoffMeta(link: WorkspaceLinkRecord, sourceRun?: StageRun): Ha
     compactLabel: compactParts.join(" · "),
     sortTime,
   };
-}
-
-function quickTargetSuggestions(names: readonly string[]): string[] {
-  const matched = names.filter((name) =>
-    /(^|_)(score|outcome|result|completed|rating|target|label|churn|status|quality|approved|demand|y)(_|$)/i.test(name),
-  );
-  if (matched.length >= 3) return matched.slice(0, 4);
-  const extras: string[] = [];
-  if (names.length > 0 && !matched.includes(names[names.length - 1])) {
-    extras.push(names[names.length - 1]);
-  }
-  for (const name of names) {
-    if (matched.length + extras.length >= 4) break;
-    if (!matched.includes(name) && !extras.includes(name)) extras.push(name);
-  }
-  return [...matched, ...extras].slice(0, 4);
 }
 
 function RunColumnPicker({
@@ -614,7 +600,7 @@ export function StartRunDialog({
     setSplit((previous) => ({ ...previous, ...change }));
     setPreview(null);
   };
-  const targetSuggestions = useMemo(() => quickTargetSuggestions(primaryColumns), [primaryColumns]);
+  const targetSuggestions = useMemo(() => suggestOutcomeColumns(primaryColumns), [primaryColumns]);
 
   const move = (to: number) => {
     setDir(to > step ? 1 : -1);
@@ -742,6 +728,15 @@ export function StartRunDialog({
   };
 
   const selectedLinkItem = acceptedDataLinkItems.find((item) => item.link.id === selectedLinkId) ?? null;
+  // The goal the data was prepared for is offered once as the problem; what the researcher writes or clears stays.
+  const dataGoal = isQuestion ? (selectedLinkItem?.meta.purpose ?? null) : null;
+  const takenGoal = useRef<string | null>(null);
+  useEffect(() => {
+    if (step !== 1 || !dataGoal || takenGoal.current === dataGoal) return;
+    const before = takenGoal.current;
+    takenGoal.current = dataGoal;
+    setPurpose((typed) => (typed.trim() && typed !== before ? typed : dataGoal));
+  }, [step, dataGoal]);
   const selectedLink = selectedLinkItem?.link ?? null;
 
   const sourceHandoffQuery = useQuery({
@@ -1889,7 +1884,7 @@ export function StartRunDialog({
                             </div>
                           ) : (
                             <p className="rounded-lg border border-dashed bg-muted/20 px-3 py-2.5 text-muted-foreground text-xs">
-                              No Data Card has been handed off to this workspace yet. A Hypothesis run starts from one:
+                              No Data Card has been handed off to Hypothesis yet. A Hypothesis run starts from one:
                               publish a Data Card from a Data run and approve it in the Data stage's Handoffs.
                             </p>
                           )
@@ -2026,7 +2021,11 @@ export function StartRunDialog({
                     </div>
                     <Field>
                       <FieldLabel htmlFor="stage-run-purpose">Research problem</FieldLabel>
-                      <FieldDescription>What question or decision should this research address?</FieldDescription>
+                      <FieldDescription>
+                        {purpose && purpose === dataGoal
+                          ? "Taken from the goal of the Data run. Change it if this run asks something else."
+                          : "What question or decision should this research address?"}
+                      </FieldDescription>
                       <Textarea
                         id="stage-run-purpose"
                         rows={3}

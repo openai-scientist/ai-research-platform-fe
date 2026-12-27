@@ -62,6 +62,7 @@ import { MAX_PREVIEW_ROWS } from "../../../../_components/dataset-sheet-utils";
 import type { AddDataTab } from "../add-data-dialog";
 import { cardSchema, publishedSplitOf } from "../card-schema";
 import type { StudioInlineError } from "../data-studio-errors";
+import { suggestOutcomeColumns } from "../outcome-suggestions";
 import { currentHandoffForVersion } from "../readiness-model";
 import { detectTimeColumn, SEAL_METHOD_OPTIONS } from "../seal-dialog";
 import type { ApprovalRequestItem, AskQuestionItem } from "../timeline-reducer";
@@ -90,13 +91,14 @@ import type { WorkflowPhaseKey } from "../workflow/types";
 import { describeDswError } from "../workflow/workflow-errors";
 import { rememberSeal } from "../workspace-adapter";
 import { buildDswCollectionProvenance, parseRunPlanCombination } from "./collection-provenance";
-import { outcomeEvidence, outcomeHeadline } from "./finding-summary";
+import { isTableWide, outcomeEvidence, outcomeHeadline } from "./finding-summary";
 import { explorationNote, isExploratoryLook, outcomeIntent } from "./outcome-intent";
 import { evaluateFindings } from "./phase-scene-model";
 import { PublishVersionDialogBody } from "./publish-version-dialog-body";
 import type { DockedDecisionOption, DockedDecisionSpec } from "./sheet-decision-panel";
 import type { ActiveSheetInspector } from "./sheet-inspectors";
 import {
+  type ColumnAnswer,
   computeTreatDiff,
   dedupeDecisionContext,
   deriveDiagnoseHoverPreview,
@@ -112,22 +114,6 @@ import { useResultReveal } from "./use-result-reveal";
 
 const numFmt = new Intl.NumberFormat("en-US");
 
-function suggestOutcomeColumns(columns: readonly string[]): string[] {
-  const nonId = columns.filter((col) => !/(^|_)(id|uuid|email|phone|name|date|timestamp)(_|$)/i.test(col));
-  const pool = nonId.length > 0 ? nonId : columns;
-  const matched = pool.filter((col) =>
-    /(^|_)(approved|outcome|target|class|label|churn|default|status|result|score|completed|y)(_|$)/i.test(col),
-  );
-  const picks = [...matched];
-  if (pool.length > 0 && !picks.includes(pool[pool.length - 1])) {
-    picks.push(pool[pool.length - 1]);
-  }
-  for (const col of pool) {
-    if (picks.length >= 4) break;
-    if (!picks.includes(col)) picks.push(col);
-  }
-  return picks.slice(0, 4);
-}
 const SILENT_CODES = ["DATA_REFUSED", "NOT_SEALED", "DATASET_FILE_MISSING", "PARENT_UNREADABLE", "NOT_FOUND"] as const;
 
 export interface UseDataSheetWorkspaceOptions {
@@ -720,26 +706,23 @@ export function useDataSheetWorkspace({
   // Build columnAnswers map from column-scoped classified findings + local answers
   // (exclude table-wide findings like duplicate rows so unrelated columns are not stamped as column errors)
   const columnAnswers = useMemo(() => {
-    const map = new Map<string, FindingStatus>();
-    const tableWideThreshold = Math.max(8, columns.length > 0 ? columns.length - 1 : 8);
-    const statusPriority = (status: FindingStatus): number =>
-      status === "error" ? 0 : status === "signal" ? 1 : status === "undecidable" ? 2 : 3;
+    const map = new Map<string, ColumnAnswer>();
+    const priority: Record<ColumnAnswer, number> = { error: 0, cleaned: 1, signal: 2, unknown: 3 };
 
-    for (const f of activeProblemFindings) {
-      if (f.status === "unknown") continue;
-      if (f.columns.length === 0 || (columns.length > 0 && f.columns.length >= tableWideThreshold)) continue;
-      for (const col of f.columns) {
+    for (const { finding, disposition } of evaluatedFindings) {
+      if (disposition.kind === "rejected" || finding.status === "unknown") continue;
+      if (isTableWide(finding, columns.length)) continue;
+      const answer = finding.status === "error" && disposition.kind === "treated_by" ? "cleaned" : finding.status;
+      for (const col of finding.columns) {
         const prev = map.get(col);
-        if (!prev || statusPriority(f.status) < statusPriority(prev)) {
-          map.set(col, f.status);
-        }
+        if (!prev || priority[answer] < priority[prev]) map.set(col, answer);
       }
     }
     for (const [col, status] of localDiagnoseAnswers) {
       map.set(col, status);
     }
     return map;
-  }, [activeProblemFindings, columns.length, localDiagnoseAnswers]);
+  }, [evaluatedFindings, columns.length, localDiagnoseAnswers]);
 
   const pendingSteps = useMemo(() => sortedSteps.filter((s) => s.state === "proposed"), [sortedSteps]);
   const approvedSteps = useMemo(() => sortedSteps.filter((s) => s.state === "approved"), [sortedSteps]);
@@ -1002,7 +985,7 @@ export function useDataSheetWorkspace({
         setManualDiagnoseFindingId(null);
         setActionNotice(
           column
-            ? `${column} marked as ${status === "error" ? "error · fix in Treat" : status === "signal" ? "signal · kept" : "limitation"}.`
+            ? `${column} marked as ${status === "error" ? "an error to fix in Treat" : status === "signal" ? "not an error" : "a limitation"}.`
             : `Finding classified as ${status}.`,
         );
         await invalidateDswWorkspace(queryClient, projectId, workspaceId);
@@ -1272,7 +1255,6 @@ export function useDataSheetWorkspace({
       return {
         id: openAsk.callId,
         kicker: `${actorName} asks you · ${agentPhaseLabel}`,
-        counter: openAsk.questionKind ? openAsk.questionKind.replaceAll("_", " ") : undefined,
         question: openAsk.question,
         context: dedupeDecisionContext(openAsk.question, openAsk.contextSeen, openAsk.explanation),
         options: opts,

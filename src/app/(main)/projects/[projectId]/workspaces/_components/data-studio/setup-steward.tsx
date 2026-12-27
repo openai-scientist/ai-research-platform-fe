@@ -170,7 +170,7 @@ export function SetupSteward({
             }}
           />
           <p className="px-3.5 pb-3.5 text-muted-foreground text-xs">
-            Runs use the workspace dataset and any reserved test data.
+            Runs use this dataset and any reserved test data.
           </p>
         </div>
       }

@@ -189,6 +189,7 @@ describe("matchWorkspaceDatasetVersion", () => {
       datasetName: "Bank Marketing",
       versionNumber: 2,
       filename: "v2.csv",
+      previewVersionId: "ver-2",
       sourceType: "upload",
     });
     expect(matchWorkspaceDatasetVersion([dataset], new Map([["ds-1", [version("ver-1", 1)]]]), "ver-1")).toEqual({
@@ -196,6 +197,7 @@ describe("matchWorkspaceDatasetVersion", () => {
       datasetName: "Bank Marketing",
       versionNumber: 1,
       filename: "v1.csv",
+      previewVersionId: "ver-1",
       sourceType: "upload",
     });
     expect(matchWorkspaceDatasetVersion([dataset], new Map(), null)).toBeNull();

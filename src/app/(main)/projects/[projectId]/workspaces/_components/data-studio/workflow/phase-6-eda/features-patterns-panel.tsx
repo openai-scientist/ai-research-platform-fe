@@ -36,6 +36,15 @@ function claimBadgeClass(claim: FeatureItem["claim"] | PatternItem["claim"]): st
     : "border-amber-600/30 bg-amber-500/12 text-amber-900 dark:text-amber-200";
 }
 
+const count = (n: number, word: string) => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
+
+/** Whether the number behind a claim allows for how many things were tried. */
+function claimWords(claim: FeatureItem["claim"] | PatternItem["claim"], label?: string | null): string {
+  if (claim === "corrected") return "Allows for the number of tries";
+  if (claim === "exploratory_uncorrected") return "Does not allow for the number of tries";
+  return label ?? claim;
+}
+
 export function FeaturesPatternsPanel({
   projectId,
   workspaceId,
@@ -83,9 +92,7 @@ export function FeaturesPatternsPanel({
               {features.length}
             </Badge>
           </CardTitle>
-          <CardDescription>
-            Candidate features proposed during exploration with their learning scope, claim status, and look counts.
-          </CardDescription>
+          <CardDescription>New columns computed from the ones you have, and how often each was tried.</CardDescription>
         </CardHeader>
 
         <CardContent className="flex flex-col gap-3">
@@ -117,8 +124,7 @@ export function FeaturesPatternsPanel({
               <EmptyHeader>
                 <EmptyTitle>No engineered features yet</EmptyTitle>
                 <EmptyDescription>
-                  Features proposed by the researcher or data agent during exploration will appear here with their
-                  locality and multiple-testing status.
+                  A new column made from the existing ones, by you or by the Data agent, appears here.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -139,7 +145,7 @@ export function FeaturesPatternsPanel({
                       </Badge>
                     </div>
                     <Badge variant="outline" className={claimBadgeClass(feat.claim)}>
-                      {feat.claim_label || feat.claim}
+                      {claimWords(feat.claim, feat.claim_label)}
                     </Badge>
                   </div>
 
@@ -155,16 +161,14 @@ export function FeaturesPatternsPanel({
                     <span>Columns: {feat.columns.join(", ") || "—"}</span>
                     <span>· Learning: {feat.learning}</span>
                     {feat.learned_from && <span>({feat.learned_from})</span>}
-                    <span>
-                      · Attempts: {feat.attempts.runs} runs, {feat.attempts.looks} looks
-                    </span>
+                    <span>· Found after {count(feat.attempts.looks, "look")} at the data</span>
                     {feat.after_outcome && (
                       <Badge
                         variant="outline"
                         className="border-amber-600/35 bg-amber-500/15 text-[10px] text-amber-900 dark:text-amber-200"
                       >
                         <AlertTriangle className="mr-1 size-3" aria-hidden="true" />
-                        Proposed after outcome look
+                        Proposed after looking at the outcome
                       </Badge>
                     )}
                   </div>
@@ -191,10 +195,7 @@ export function FeaturesPatternsPanel({
               {patterns.length}
             </Badge>
           </CardTitle>
-          <CardDescription>
-            Subgroup or structural patterns recorded from exploration runs with their multiplicity counts and candidate
-            questions.
-          </CardDescription>
+          <CardDescription>What stood out in the data, and the question each one raised.</CardDescription>
         </CardHeader>
 
         <CardContent className="flex flex-col gap-3">
@@ -226,8 +227,7 @@ export function FeaturesPatternsPanel({
               <EmptyHeader>
                 <EmptyTitle>No patterns recorded yet</EmptyTitle>
                 <EmptyDescription>
-                  Patterns discovered during exploration runs are tracked here alongside their exploration history, look
-                  counts, and generated candidate questions.
+                  What stands out while the data is explored appears here, with the question it raises.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -240,19 +240,17 @@ export function FeaturesPatternsPanel({
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <p className="font-medium text-foreground leading-relaxed">{pattern.description}</p>
                     <Badge variant="outline" className={claimBadgeClass(pattern.claim)}>
-                      {pattern.claim_label || pattern.claim}
+                      {claimWords(pattern.claim, pattern.claim_label)}
                     </Badge>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                     <span>Columns: {pattern.columns.join(", ") || "—"}</span>
                     <span>· Size: {pattern.size.toLocaleString()} rows</span>
-                    <span>
-                      · Attempts: {pattern.attempts.runs} runs, {pattern.attempts.looks} looks
-                    </span>
+                    <span>· Found after {count(pattern.attempts.looks, "look")} at the data</span>
                     {pattern.reads_outcome && (
                       <Badge variant="outline" className="text-[10px]">
-                        Reads outcome
+                        Uses the outcome
                       </Badge>
                     )}
                     {pattern.after_outcome && (
@@ -260,7 +258,7 @@ export function FeaturesPatternsPanel({
                         variant="outline"
                         className="border-amber-600/35 bg-amber-500/15 text-[10px] text-amber-900 dark:text-amber-200"
                       >
-                        After outcome look
+                        Seen after looking at the outcome
                       </Badge>
                     )}
                   </div>
@@ -268,9 +266,12 @@ export function FeaturesPatternsPanel({
                   {pattern.question && (
                     <div className="flex flex-col gap-1 rounded-md border bg-background px-2.5 py-2">
                       <div className="flex flex-wrap items-center justify-between gap-1">
-                        <span className="font-medium text-[11px] text-foreground">Candidate question</span>
+                        <span className="font-medium text-[11px] text-foreground">Question it raised</span>
                         <Badge variant="secondary" className="text-[10px]">
-                          {pattern.question_label ?? "Generated after looking"}
+                          {(pattern.question_label ?? "raised after looking").replace(
+                            /^raised after looking$/,
+                            "Asked after seeing the data",
+                          )}
                         </Badge>
                       </div>
                       <p className="text-foreground/90 text-xs">{pattern.question}</p>

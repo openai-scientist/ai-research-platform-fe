@@ -290,7 +290,7 @@ export function NeedsYouView({
                   </span>
                 )}
               </div>
-              <span className="truncate text-[11px] text-muted-foreground">{card.caption}</span>
+              <span className="text-[11px] leading-snug text-muted-foreground">{card.caption}</span>
             </button>
           );
         })}
@@ -414,13 +414,13 @@ export function NeedsYouView({
                           <Button asChild size="sm" variant="outline" className="gap-1.5">
                             <Link href={dataHref}>
                               <Database className="size-3.5" aria-hidden />
-                              Data workspaces
+                              Data preparation
                             </Link>
                           </Button>
                           <Button asChild size="sm" variant="outline" className="gap-1.5">
                             <Link href={questionHref}>
                               <Lightbulb className="size-3.5" aria-hidden />
-                              Hypothesis workspaces
+                              Hypothesis
                             </Link>
                           </Button>
                         </>

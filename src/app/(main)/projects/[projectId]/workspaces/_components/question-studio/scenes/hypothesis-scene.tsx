@@ -20,14 +20,12 @@ import { HswHypothesesTab } from "../hsw-hypotheses-tab";
 import type { HswLiveFeedData } from "../hsw-live-effects";
 import { formatVariableRoleLabel, HswDetailDialog, humanizeHswKey, shortSourceCite } from "./scene-shared";
 
-type DetailTab = "overview" | "test";
-
 function formatSesoiSummary(sesoi: HswStudioHypothesis["sesoi"]): string | null {
   if (!sesoi) return null;
   const val = sesoi.value !== null && sesoi.value !== undefined ? String(sesoi.value) : null;
   const metric = sesoi.metric?.trim() || null;
   if (!val && !metric) return null;
-  return [val, metric].filter(Boolean).join(" ");
+  return [val, val === "1" ? metric?.replace(/^([a-z]+?)s\b(?= of\b|$)/i, "$1") : metric].filter(Boolean).join(" ");
 }
 
 function formatLookedLabel(looked: HswStudioHypothesis["looked"], look: string | null): string | null {
@@ -71,7 +69,6 @@ export function HypothesisScene({
   onOpenSynthesis: () => void;
 }) {
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<DetailTab>("overview");
   const byId = new Map(summary?.hypotheses.map((h) => [h.detail.id, h]));
   const selected = detailId ? byId.get(detailId) : null;
   const index = progress?.hypotheses.findIndex((h) => h.id === detailId) ?? -1;
@@ -80,10 +77,7 @@ export function HypothesisScene({
   const link = evidence?.hypothesis_links.find((item) => item.hypothesis_id === detailId);
   const cards = evidence?.verified_literature.filter((card) => link?.verified_source_ids.includes(card.id)) ?? [];
 
-  const openDetail = (id: string) => {
-    setActiveTab("overview");
-    setDetailId(id);
-  };
+  const openDetail = (id: string) => setDetailId(id);
 
   return (
     <>
@@ -113,12 +107,12 @@ export function HypothesisScene({
                 variant="outline"
                 className={cn(
                   "h-5 px-2 text-[10.5px]",
-                  selected.rival
+                  selected.role === "rival"
                     ? "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:border-amber-400/35 dark:text-amber-300"
                     : "border-teal-600/30 bg-teal-500/10 text-teal-800 dark:border-teal-400/35 dark:text-teal-300",
                 )}
               >
-                {selected.rival ? "Rival explanation" : "Primary hypothesis"}
+                {selected.role === "rival" ? "Rival explanation" : "Main hypothesis"}
               </Badge>
               {selected.prediction && (
                 <Badge variant="outline" className="h-5 px-2 font-mono text-[10.5px] text-muted-foreground">
@@ -129,8 +123,8 @@ export function HypothesisScene({
           }
           description={
             [
-              selected.form ? `${humanizeHswKey(selected.form)} form` : null,
-              selected.detail.version ? `v${selected.detail.version}` : null,
+              selected.form ? `${humanizeHswKey(selected.form)} hypothesis` : null,
+              selected.detail.version ? `version ${selected.detail.version}` : null,
               selected.test?.needs_new_data ? "Requires new data for confirmation" : null,
             ]
               .filter(Boolean)
@@ -212,36 +206,7 @@ export function HypothesisScene({
             )}
           </div>
 
-          {/* 2-Tab Segmented Switcher */}
-          <div className="flex items-center gap-1 border-b pb-2" role="tablist" aria-label="Hypothesis detail sections">
-            {(
-              [
-                { id: "overview" as const, label: "Overview & Rationale" },
-                { id: "test" as const, label: "Test Plan & Thresholds" },
-              ] as const
-            ).map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={cn(
-                    "cursor-pointer whitespace-nowrap rounded-md px-3 py-1.5 font-medium text-xs transition-colors",
-                    active
-                      ? "bg-foreground text-background"
-                      : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
-                  )}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <HypothesisDetailBody hyp={selected} anchoredQuestion={question ?? null} tab={activeTab} />
+          <HypothesisDetailBody hyp={selected} anchoredQuestion={question ?? null} />
         </HswDetailDialog>
       )}
     </>
@@ -251,16 +216,16 @@ export function HypothesisScene({
 function HypothesisDetailBody({
   hyp,
   anchoredQuestion,
-  tab,
 }: {
   hyp: HswStudioHypothesis;
   anchoredQuestion: HswStudioQuestion | null;
-  tab: DetailTab;
 }) {
   const sesoiText = formatSesoiSummary(hyp.sesoi);
   const lookedLabel = formatLookedLabel(hyp.looked, hyp.look);
   const zone = Array.isArray(hyp.zone)
-    ? hyp.zone.map((bound) => bound ?? "Unbounded").join(" to ")
+    ? hyp.zone.some((bound) => bound !== null && bound !== "")
+      ? hyp.zone.map((bound) => bound ?? "no limit").join(" to ")
+      : null
     : typeof hyp.zone === "string"
       ? hyp.zone
       : null;
@@ -268,13 +233,14 @@ function HypothesisDetailBody({
   const hasTheory = typeof hyp.chain?.theory === "string" && Boolean(hyp.chain.theory.trim());
   const hasMechanism = typeof hyp.chain?.mechanism === "string" && Boolean(hyp.chain.mechanism.trim());
 
-  if (tab === "overview") {
-    return (
-      <div className="flex flex-col gap-3.5 text-xs leading-relaxed [overflow-wrap:anywhere]">
+  return (
+    <div className="flex flex-col gap-6">
+      <section className="flex flex-col gap-3.5 text-xs leading-relaxed [overflow-wrap:anywhere]">
+        <h3 className="font-semibold text-foreground text-sm">Why it should hold</h3>
         {anchoredQuestion && (
           <div className="rounded-r-lg border-amber-500/70 border-l-2 bg-amber-500/[0.05] px-3.5 py-2.5 dark:border-amber-400/70">
             <div className="font-mono font-semibold text-[10px] text-amber-800 uppercase tracking-wider dark:text-amber-300">
-              Anchored question
+              The question it answers
             </div>
             <p className="mt-1 font-medium text-foreground/95 leading-relaxed">{anchoredQuestion.question}</p>
           </div>
@@ -322,125 +288,126 @@ function HypothesisDetailBody({
             </ul>
           </div>
         )}
-      </div>
-    );
-  }
+      </section>
 
-  return (
-    <div className="flex flex-col gap-3.5 text-xs leading-relaxed [overflow-wrap:anywhere]">
-      {/* Thresholds & Scope tiles */}
-      <div className={cn("grid grid-cols-1 gap-2.5", (zone || lookedLabel) && "sm:grid-cols-2")}>
-        <div className="rounded-lg border border-border/75 bg-muted/20 p-3">
-          <div className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
-            Smallest effect that matters
-          </div>
-          <p className="mt-1 font-mono font-medium text-foreground">{sesoiText ?? "Threshold pending design"}</p>
-          {hyp.sesoi?.source && (
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              Source: {stripInternalIdsFromCopy(hyp.sesoi.source)}
-            </p>
-          )}
-        </div>
-        {(zone || lookedLabel) && (
+      <section className="flex flex-col gap-3.5 border-t pt-5 text-xs leading-relaxed [overflow-wrap:anywhere]">
+        <h3 className="font-semibold text-foreground text-sm">How it is tested</h3>
+        {/* Thresholds & Scope tiles */}
+        <div className={cn("grid grid-cols-1 gap-2.5", (zone || lookedLabel) && "sm:grid-cols-2")}>
           <div className="rounded-lg border border-border/75 bg-muted/20 p-3">
             <div className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
-              {zone ? "Zone" : "Looked scope"}
+              Smallest effect that matters
             </div>
-            <p className="mt-1 font-mono text-foreground/90">{zone ?? lookedLabel}</p>
-            {zone && lookedLabel && <p className="mt-0.5 text-[11px] text-muted-foreground">{lookedLabel}</p>}
+            <p className="mt-1 font-mono font-medium text-foreground">{sesoiText ?? "Threshold pending design"}</p>
+            {hyp.sesoi?.source && (
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Source: {stripInternalIdsFromCopy(hyp.sesoi.source)}
+              </p>
+            )}
+          </div>
+          {(zone || lookedLabel) && (
+            <div className="rounded-lg border border-border/75 bg-muted/20 p-3">
+              <div className="font-mono font-semibold text-[10px] text-muted-foreground uppercase tracking-wider">
+                {zone ? "Values that prove it wrong" : "Already seen in the data"}
+              </div>
+              <p className="mt-1 font-mono text-foreground/90">{zone ?? lookedLabel}</p>
+              {zone && lookedLabel && <p className="mt-0.5 text-[11px] text-muted-foreground">{lookedLabel}</p>}
+            </div>
+          )}
+        </div>
+
+        {/* Test specification */}
+        {hyp.test ? (
+          <div className="flex flex-col gap-3">
+            {(Boolean(hyp.test.quantity) ||
+              Boolean(hyp.test.rows) ||
+              Boolean(hyp.test.unit) ||
+              Boolean(hyp.test.direction) ||
+              Boolean(hyp.test.decision)) && (
+              <dl className="divide-y divide-border/60 rounded-lg border border-border/75 bg-card">
+                {hyp.test.quantity && (
+                  <div className="grid grid-cols-[5.5rem_1fr] gap-2 px-3 py-2">
+                    <dt className="text-muted-foreground">Quantity</dt>
+                    <dd className="text-foreground/95">{hyp.test.quantity}</dd>
+                  </div>
+                )}
+                {hyp.test.rows && (
+                  <div className="grid grid-cols-[5.5rem_1fr] gap-2 px-3 py-2">
+                    <dt className="text-muted-foreground">Rows</dt>
+                    <dd className="text-foreground/95">{hyp.test.rows}</dd>
+                  </div>
+                )}
+                {hyp.test.unit && (
+                  <div className="grid grid-cols-[5.5rem_1fr] gap-2 px-3 py-2">
+                    <dt className="text-muted-foreground">Unit</dt>
+                    <dd className="text-foreground/95">{hyp.test.unit}</dd>
+                  </div>
+                )}
+                {hyp.test.direction && (
+                  <div className="grid grid-cols-[5.5rem_1fr] gap-2 px-3 py-2">
+                    <dt className="text-muted-foreground">Direction</dt>
+                    <dd className="text-foreground/95">{directions[hyp.test.direction] ?? hyp.test.direction}</dd>
+                  </div>
+                )}
+                {hyp.test.decision && (
+                  <div className="grid grid-cols-[5.5rem_1fr] gap-2 px-3 py-2">
+                    <dt className="text-muted-foreground">Decision</dt>
+                    <dd className="text-foreground/95">{hyp.test.decision}</dd>
+                  </div>
+                )}
+              </dl>
+            )}
+
+            {(Boolean(hyp.test.supports) || Boolean(hyp.test.refutes)) && (
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {hyp.test.supports && (
+                  <div className="rounded-lg border border-teal-600/25 bg-teal-500/[0.05] p-3 dark:border-teal-400/25">
+                    <div className="inline-flex items-center gap-1 font-mono font-semibold text-[10px] text-teal-800 uppercase tracking-wider dark:text-teal-300">
+                      <CheckCircle2 className="size-3" aria-hidden />
+                      Supports
+                    </div>
+                    <p className="mt-1 text-foreground/90 leading-relaxed">{hyp.test.supports}</p>
+                  </div>
+                )}
+                {hyp.test.refutes && (
+                  <div className="rounded-lg border border-rose-600/25 bg-rose-500/[0.045] p-3 dark:border-rose-400/25">
+                    <div className="inline-flex items-center gap-1 font-mono font-semibold text-[10px] text-rose-800 uppercase tracking-wider dark:text-rose-300">
+                      <XCircle className="size-3" aria-hidden />
+                      Challenges
+                    </div>
+                    <p className="mt-1 text-foreground/90 leading-relaxed">{hyp.test.refutes}</p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {hyp.test.undecided && (
+              <div className="rounded-lg border border-border/75 bg-muted/20 px-3 py-2 text-muted-foreground">
+                <strong className="font-medium text-foreground">Undecided:</strong> {hyp.test.undecided}
+              </div>
+            )}
+
+            {hyp.test.needs_new_data && (
+              <p className="font-medium text-amber-800 dark:text-amber-300">
+                Requires independent new data beyond the current dataset for confirmation.
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="rounded-lg border border-dashed bg-muted/20 p-3 text-muted-foreground">
+            Test plan pending.
           </div>
         )}
-      </div>
 
-      {/* Test specification */}
-      {hyp.test ? (
-        <div className="flex flex-col gap-3">
-          {(Boolean(hyp.test.quantity) ||
-            Boolean(hyp.test.rows) ||
-            Boolean(hyp.test.unit) ||
-            Boolean(hyp.test.direction) ||
-            Boolean(hyp.test.decision)) && (
-            <dl className="divide-y divide-border/60 rounded-lg border border-border/75 bg-card">
-              {hyp.test.quantity && (
-                <div className="grid grid-cols-[5.5rem_1fr] gap-2 px-3 py-2">
-                  <dt className="text-muted-foreground">Quantity</dt>
-                  <dd className="text-foreground/95">{hyp.test.quantity}</dd>
-                </div>
-              )}
-              {hyp.test.rows && (
-                <div className="grid grid-cols-[5.5rem_1fr] gap-2 px-3 py-2">
-                  <dt className="text-muted-foreground">Rows</dt>
-                  <dd className="text-foreground/95">{hyp.test.rows}</dd>
-                </div>
-              )}
-              {hyp.test.unit && (
-                <div className="grid grid-cols-[5.5rem_1fr] gap-2 px-3 py-2">
-                  <dt className="text-muted-foreground">Unit</dt>
-                  <dd className="text-foreground/95">{hyp.test.unit}</dd>
-                </div>
-              )}
-              {hyp.test.direction && (
-                <div className="grid grid-cols-[5.5rem_1fr] gap-2 px-3 py-2">
-                  <dt className="text-muted-foreground">Direction</dt>
-                  <dd className="text-foreground/95">{hyp.test.direction}</dd>
-                </div>
-              )}
-              {hyp.test.decision && (
-                <div className="grid grid-cols-[5.5rem_1fr] gap-2 px-3 py-2">
-                  <dt className="text-muted-foreground">Decision</dt>
-                  <dd className="text-foreground/95">{hyp.test.decision}</dd>
-                </div>
-              )}
-            </dl>
-          )}
-
-          {(Boolean(hyp.test.supports) || Boolean(hyp.test.refutes)) && (
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {hyp.test.supports && (
-                <div className="rounded-lg border border-teal-600/25 bg-teal-500/[0.05] p-3 dark:border-teal-400/25">
-                  <div className="inline-flex items-center gap-1 font-mono font-semibold text-[10px] text-teal-800 uppercase tracking-wider dark:text-teal-300">
-                    <CheckCircle2 className="size-3" aria-hidden />
-                    Supports
-                  </div>
-                  <p className="mt-1 text-foreground/90 leading-relaxed">{hyp.test.supports}</p>
-                </div>
-              )}
-              {hyp.test.refutes && (
-                <div className="rounded-lg border border-rose-600/25 bg-rose-500/[0.045] p-3 dark:border-rose-400/25">
-                  <div className="inline-flex items-center gap-1 font-mono font-semibold text-[10px] text-rose-800 uppercase tracking-wider dark:text-rose-300">
-                    <XCircle className="size-3" aria-hidden />
-                    Challenges
-                  </div>
-                  <p className="mt-1 text-foreground/90 leading-relaxed">{hyp.test.refutes}</p>
-                </div>
-              )}
+        {hyp.refuted_if && (
+          <div className="rounded-r-lg border-rose-500/60 border-l-2 bg-rose-500/[0.04] px-3 py-2 dark:border-rose-400/60">
+            <div className="font-mono font-semibold text-[10px] text-rose-800 uppercase tracking-wider dark:text-rose-300">
+              Refuted if
             </div>
-          )}
-
-          {hyp.test.undecided && (
-            <div className="rounded-lg border border-border/75 bg-muted/20 px-3 py-2 text-muted-foreground">
-              <strong className="font-medium text-foreground">Undecided:</strong> {hyp.test.undecided}
-            </div>
-          )}
-
-          {hyp.test.needs_new_data && (
-            <p className="font-medium text-amber-800 dark:text-amber-300">
-              Requires independent new data beyond the current dataset for confirmation.
-            </p>
-          )}
-        </div>
-      ) : (
-        <div className="rounded-lg border border-dashed bg-muted/20 p-3 text-muted-foreground">Test plan pending.</div>
-      )}
-
-      {hyp.refuted_if && (
-        <div className="rounded-r-lg border-rose-500/60 border-l-2 bg-rose-500/[0.04] px-3 py-2 dark:border-rose-400/60">
-          <div className="font-mono font-semibold text-[10px] text-rose-800 uppercase tracking-wider dark:text-rose-300">
-            Refuted if
+            <p className="mt-1 text-foreground/90 leading-relaxed">{hyp.refuted_if}</p>
           </div>
-          <p className="mt-1 text-foreground/90 leading-relaxed">{hyp.refuted_if}</p>
-        </div>
-      )}
+        )}
+      </section>
     </div>
   );
 }

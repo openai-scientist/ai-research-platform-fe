@@ -64,8 +64,7 @@ export function ExploreScene({
   controller: DataSheetWorkspaceController;
   liveAgent?: LiveAgentChoreography;
 }) {
-  const [featuresOpen, setFeaturesOpen] = useState(false);
-  const [matrixChoice, setMatrixChoice] = useState<boolean | null>(null);
+  const [featuresOpen, setFeaturesOpen] = useState(true);
   const [chartReplayTick, setChartReplayTick] = useState(0);
   const [edaTriggered, setEdaTriggered] = useState(false);
   const prevEdaRunningRef = useRef(false);
@@ -235,7 +234,6 @@ export function ExploreScene({
   }`;
 
   // Next to what was measured on every exploration row, a look at a few preview rows is only a first impression.
-  const matrixOpen = matrixChoice ?? !recordedLinks;
   const correlationDescription = `A first look at ${sampleScopeText}, so a value here is rough. Select a cell to see the scatter plot.`;
 
   const activeRel =
@@ -272,7 +270,6 @@ export function ExploreScene({
               ? `A first look at ${sampleScopeText}. For links with ${recordedLinks.outcome}, trust the list above: it was read on ${recordedLinks.rows ? `${formatMaybeInt(recordedLinks.rows)} rows` : "all exploration rows"}.`
               : correlationDescription
           }
-          bodyClassName={matrixOpen ? undefined : "hidden"}
           className={cn(liveAgent?.working && "border-sky-500/40 ring-1 ring-sky-500/15")}
           action={
             <>
@@ -284,18 +281,6 @@ export function ExploreScene({
                   <Lock className="size-3" aria-hidden />
                   {exploratoryOnly ? "Exploratory only" : "Final-test rows kept aside"}
                 </Badge>
-              )}
-              {recordedLinks && (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="outline"
-                  className="h-7"
-                  aria-expanded={matrixOpen}
-                  onClick={() => setMatrixChoice(!matrixOpen)}
-                >
-                  {matrixOpen ? "Hide" : "Show"}
-                </Button>
               )}
               {canWrite && (
                 <Button

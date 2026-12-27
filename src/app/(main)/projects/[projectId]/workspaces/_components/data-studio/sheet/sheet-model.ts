@@ -17,6 +17,16 @@ import type { ImpactSummary } from "../workflow/phase-5-treat/treat-model";
 import type { WorkflowPhaseKey } from "../workflow/types";
 import { isExploratoryLook } from "./outcome-intent";
 
+/** What was decided about a column: the verdict of Diagnose, or that Treat already fixed the error. */
+export type ColumnAnswer = FindingStatus | "cleaned";
+
+const COLUMN_ANSWERS: Record<ColumnAnswer, string> = {
+  error: "error · fix in Treat",
+  cleaned: "cleaned",
+  signal: "checked · not an error",
+  unknown: "limitation",
+};
+
 export type SheetHeaderBandKind =
   | "status"
   | "dictionary"
@@ -911,7 +921,7 @@ export interface DeriveSheetInput {
   /** Active hover preview from the docked decision panel. */
   hoverPreview: SheetHoverPreview | null;
   /** Diagnosed column answers recorded during this session or from backend findings. */
-  columnAnswers?: ReadonlyMap<string, FindingStatus>;
+  columnAnswers?: ReadonlyMap<string, ColumnAnswer>;
   /** Treat diff preview (for 06 Treat and 08 Verify v2 mode). */
   treatDiff?: TreatDiffPreview | null;
   /** Selected expected predictor columns in 07 Explore before opening the outcome gate. */
@@ -1158,8 +1168,8 @@ export function deriveSheetCells(input: DeriveSheetInput): {
       subtext = "forbidden · post-outcome";
       subTone = "rose";
     } else if (answer) {
-      subtext = answer === "error" ? "error · fix in Treat" : answer === "signal" ? "signal · kept" : "limitation";
-      subTone = answer === "error" ? "rose" : answer === "signal" ? "emerald" : "muted";
+      subtext = COLUMN_ANSWERS[answer];
+      subTone = answer === "error" ? "rose" : answer === "signal" || answer === "cleaned" ? "emerald" : "muted";
     } else if (diffCount > 0 && (input.mode.headerBand === "treat_diff" || input.mode.headerBand === "verify_diff")) {
       subtext = `diff · ${diffCount} ${diffCount === 1 ? "cell" : "cells"}`;
       subTone = "emerald";

@@ -8,6 +8,7 @@ import type {
   ReadinessLevel,
 } from "@/lib/api/services/dsw";
 
+import { plainDomain } from "../question-studio/plain-copy";
 import { deriveReadinessView } from "./readiness-model";
 import { isExploratoryLook } from "./sheet/outcome-intent";
 import type { DataSheetWorkspaceController } from "./sheet/use-data-sheet-workspace";
@@ -473,7 +474,7 @@ export function buildDatasetResearchPackageModel({
     },
     views: handoff?.views ?? [],
     understanding: {
-      domain: sheet.context?.domain ?? null,
+      domain: plainDomain(sheet.context?.domain),
       certainty: sheet.context?.certainty ?? null,
       datasheetEntries,
       documentedColumns,

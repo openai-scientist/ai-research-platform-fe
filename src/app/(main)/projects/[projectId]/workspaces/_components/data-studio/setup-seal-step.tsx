@@ -35,7 +35,7 @@ function ExplorationPreview({
   const columns = flow.columns.filter((column) => column.name.toLowerCase().includes(search.trim().toLowerCase()));
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full gap-0 sm:max-w-lg">
+      <SheetContent className="data-[side=right]:w-full gap-0 data-[side=right]:sm:max-w-lg">
         <SheetHeader>
           <SheetTitle>Explore column profiles</SheetTitle>
           <SheetDescription>Review checked column details without sealing or starting a run.</SheetDescription>

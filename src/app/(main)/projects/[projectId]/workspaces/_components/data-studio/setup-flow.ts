@@ -270,7 +270,7 @@ export function useSetupFlow({
         lockedAt: new Date().toISOString(),
       };
       saveSetupNote(projectId, workspaceId, note);
-      toast.success("Workspace sealed", { description: summary.name });
+      toast.success("Setup locked", { description: summary.name });
       await finish(note, null);
     } catch (error) {
       if (isDataRunMismatch(error)) return;

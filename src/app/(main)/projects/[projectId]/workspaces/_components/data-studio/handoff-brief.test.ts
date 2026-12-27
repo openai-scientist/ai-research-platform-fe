@@ -64,13 +64,13 @@ describe("hypothesisBrief", () => {
       limitations: 1,
     });
     expect(got.weak).toEqual([
-      "0 of 3 objections of the reviewer settled by a fix, 2 answered without a fix, 1 not answered.",
+      "The reviewer raised 3 objections: 2 answered without a fix, 1 not answered.",
       "1 limitation is carried along, listed below.",
     ]);
     expect(got.facts).toEqual(["H1 can be tested.", "H2 is the other explanation."]);
   });
 
   it("has nothing to weigh when every objection is fixed", () => {
-    expect(objectionCount([{ outcome: "fixed" }]).text).toBe("1 of 1 objection of the reviewer settled by a fix.");
+    expect(objectionCount([{ outcome: "fixed" }]).text).toBe("The reviewer raised 1 objection: 1 settled by a fix.");
   });
 });

@@ -726,7 +726,12 @@ const PREVIEW_VALUES: Record<string, Record<string, string>> = {
     hypothesis_package: "The question with its hypotheses",
     research_brief: "The question only, without hypotheses",
   },
-  readiness: { exploration: "Exploration", analysis: "An analysis", confirmation: "A confirmed test" },
+  readiness: {
+    exploration: "Exploration",
+    analysis: "An analysis",
+    confirmation: "A confirmed test",
+    handoff: "Planning the test",
+  },
 };
 
 const HIDDEN_PREVIEW_KEYS = new Set([

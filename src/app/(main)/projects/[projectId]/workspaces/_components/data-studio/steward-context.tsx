@@ -16,6 +16,8 @@ export interface StewardRuleSummary {
   chronological?: boolean;
   /** Columns excluded from predictors (e.g. post-outcome leakage). */
   excludedColumns?: readonly string[];
+  /** Why they are excluded, as recorded; null when the reason is that they give the outcome away. */
+  excludedWhy?: string | null;
   /** Any remaining binding rules that do not fit the structured slots above. */
   otherRules?: readonly string[];
 }
@@ -24,12 +26,25 @@ export interface StewardContext {
   /** Dataset version the run reads, "name · vN". */
   version: string | null;
   sealed: boolean;
+  /** A test already read the rows kept aside. */
+  keptWasRead?: boolean;
   /** Locked constraints the run cannot change (fallback when structured `rules` isn't provided). */
   locks: readonly string[];
   /** Human-readable study setup derived from binding constraints. */
   rules?: StewardRuleSummary;
   /** Decisions and approvals waiting for the person in this run. */
   pending: number;
+}
+
+/** The recorded reason a column is no predictor, as a sentence; empty when none was recorded. */
+function excludedReason(value: unknown): string {
+  const why = value && typeof value === "object" ? (value as { why?: unknown }).why : null;
+  if (typeof why !== "string" || !why.trim()) return "";
+  if (/names the case/i.test(why)) return "It only names the case a row belongs to, so it explains nothing.";
+  return `${why
+    .trim()
+    .replace(/^[a-z]/, (c) => c.toUpperCase())
+    .replace(/\.$/, "")}.`;
 }
 
 /** Group raw binding constraints into plain-English study setup fields for researchers. */
@@ -43,6 +58,7 @@ export function summarizeBindingConstraints(
   let timeOrder: string | null = null;
   let chronological = false;
   const excluded = new Set<string>();
+  const reasons = new Set<string>();
   const other = new Set<string>();
 
   for (const c of constraints) {
@@ -69,6 +85,7 @@ export function summarizeBindingConstraints(
         break;
       case "forbidden_column":
         for (const col of cols) excluded.add(col);
+        reasons.add(excludedReason(c.value));
         if (cols.length === 0 && c.rule) other.add(c.rule);
         break;
       case "sealed_part":
@@ -89,6 +106,7 @@ export function summarizeBindingConstraints(
     timeOrder,
     chronological,
     excludedColumns: Array.from(excluded),
+    excludedWhy: Array.from(reasons).filter(Boolean).join(" ") || null,
     otherRules: Array.from(other),
   };
 }
@@ -147,7 +165,11 @@ export function StewardContextTab({ context }: { context: StewardContext }) {
             {context.sealed ? (
               <>
                 <ShieldCheck aria-hidden className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <span className="text-emerald-800 dark:text-emerald-300">Holdout rows protected</span>
+                <span className="text-emerald-800 dark:text-emerald-300">
+                  {context.keptWasRead
+                    ? "Rows kept aside, already read by a test"
+                    : "Rows kept aside for the final test"}
+                </span>
               </>
             ) : (
               <>
@@ -157,9 +179,11 @@ export function StewardContextTab({ context }: { context: StewardContext }) {
             )}
           </div>
           <p className="text-[11px] text-muted-foreground leading-snug">
-            {context.sealed
-              ? "Confirmation rows stay hidden during exploration and are read once for final checks."
-              : "All rows are currently visible during exploration."}
+            {context.sealed && context.keptWasRead
+              ? "They were read once and can confirm nothing new. Another test needs new rows."
+              : context.sealed
+                ? "Confirmation rows stay hidden during exploration and are read once for final checks."
+                : "All rows are currently visible during exploration."}
           </p>
         </div>
       </div>
@@ -224,7 +248,7 @@ export function StewardContextTab({ context }: { context: StewardContext }) {
               ))}
             </div>
             <p className="text-[11px] text-muted-foreground leading-snug">
-              Known only after the outcome — excluded automatically to prevent data leakage.
+              {rules?.excludedWhy ?? "Known only after the outcome, so using it would give the answer away."}
             </p>
           </div>
         </div>

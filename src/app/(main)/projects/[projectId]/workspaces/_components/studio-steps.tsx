@@ -42,6 +42,12 @@ export type StudioStep<K extends string = string> = {
   disabled?: boolean;
 };
 
+/** A step's number as the counts give it: one that is not part of this run takes none. */
+function stepNumber(steps: readonly StudioStep[], index: number): string {
+  if (steps[index]?.status === "not_applicable") return "–";
+  return String(steps.slice(0, index + 1).filter((step) => step.status !== "not_applicable").length);
+}
+
 export const dataStages: Record<WorkflowPhaseKey, string> = {
   choose: "Upload & intake",
   intake: "Upload & intake",
@@ -116,6 +122,7 @@ function StageGroup({
   steps,
   active,
   foldable,
+  finished,
   compact = false,
   children,
 }: {
@@ -123,10 +130,12 @@ function StageGroup({
   steps: StudioStep[];
   active: string | null;
   foldable: boolean;
+  /** The run is over: every step stays in view, there is no current one to point at. */
+  finished: boolean;
   compact?: boolean;
   children: ReactNode;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [choice, setChoice] = useState<boolean | null>(null);
   if (!foldable)
     return (
       <section className="flex flex-col">
@@ -138,9 +147,9 @@ function StageGroup({
   const waiting = steps.some((step) => step.status === "needs_you");
   const done = steps.filter((step) => step.status === "done").length;
   const applicable = steps.filter((step) => step.status !== "not_applicable").length;
-  const open = selected || waiting || expanded;
+  const open = selected || waiting || (choice ?? finished);
   return (
-    <Collapsible open={open} onOpenChange={setExpanded} className={compact ? "mt-1.5" : "mt-2"}>
+    <Collapsible open={open} onOpenChange={setChoice} className={compact ? "mt-1.5" : "mt-2"}>
       <h3>
         <CollapsibleTrigger asChild>
           <Button
@@ -204,6 +213,7 @@ export function StudioSteps<K extends string>({
           steps={steps.filter((step) => step.stage === stage)}
           active={active}
           foldable={foldable}
+          finished={done === applicable}
           compact={compact}
         >
           <ol className="flex flex-col">
@@ -213,7 +223,7 @@ export function StudioSteps<K extends string>({
                 filled = i < lastDone,
                 needsYou = step.status === "needs_you";
               let note = step.note;
-              let mark: ReactNode = i + 1;
+              let mark: ReactNode = stepNumber(steps, i);
               let node = "bg-background text-muted-foreground ring-border";
               switch (step.status) {
                 case "done":
@@ -383,8 +393,12 @@ export function StudioStepPage<K extends string>({
   if (transition.index !== index) setTransition({ index, direction: index > transition.index ? 1 : -1 });
   const still = useReducedMotion();
   const step = steps[index];
-  const before = steps[index - 1]?.disabled ? undefined : steps[index - 1];
-  const after = steps[index + 1]?.disabled ? undefined : steps[index + 1];
+  // a step that is not part of this run is opened from the list only
+  const applies = (item: StudioStep<K>) => item.status !== "not_applicable";
+  const beforeAt = steps.slice(0, index).findLastIndex(applies);
+  const afterAt = steps.findIndex((item, i) => i > index && applies(item));
+  const before = steps[beforeAt]?.disabled ? undefined : steps[beforeAt];
+  const after = steps[afterAt]?.disabled ? undefined : steps[afterAt];
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain bg-background">
       <AnimatePresence mode="wait" initial={false} custom={transition.direction}>
@@ -401,7 +415,7 @@ export function StudioStepPage<K extends string>({
         >
           {step && (
             <StudioStepHeader
-              number={String(index + 1)}
+              number={stepNumber(steps, index)}
               stage={
                 <>
                   {step.stage}
@@ -411,11 +425,13 @@ export function StudioStepPage<K extends string>({
               title={title}
               purpose={purpose}
               active={active}
-              segments={steps.map((item) => ({
-                key: item.key,
-                done: item.status === "done",
-                pending: item.status === "needs_you",
-              }))}
+              segments={steps
+                .filter((item) => applies(item) || item.key === active)
+                .map((item) => ({
+                  key: item.key,
+                  done: item.status === "done",
+                  pending: item.status === "needs_you",
+                }))}
               actions={
                 <>
                   {/* The header, the step list and the sidebar already say that a step waits on the reader. */}
@@ -435,7 +451,7 @@ export function StudioStepPage<K extends string>({
             {before ? (
               <button type="button" className={stepLink} onClick={() => onSelect(before.key)}>
                 <span className="flex items-center gap-1 text-muted-foreground text-xs">
-                  <ArrowLeft className="size-3.5" aria-hidden /> Step {index}
+                  <ArrowLeft className="size-3.5" aria-hidden /> Step {stepNumber(steps, beforeAt)}
                 </span>
                 <span className="truncate font-medium">{before.label}</span>
               </button>
@@ -449,7 +465,7 @@ export function StudioStepPage<K extends string>({
                 onClick={() => onSelect(after.key)}
               >
                 <span className="flex items-center gap-1 text-muted-foreground text-xs">
-                  Step {index + 2} <ArrowRight className="size-3.5" aria-hidden />
+                  Step {stepNumber(steps, afterAt)} <ArrowRight className="size-3.5" aria-hidden />
                 </span>
                 <span className="truncate font-medium">{after.label}</span>
               </button>

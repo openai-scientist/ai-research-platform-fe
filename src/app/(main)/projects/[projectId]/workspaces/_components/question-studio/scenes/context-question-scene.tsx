@@ -30,6 +30,7 @@ import { PinDataCardDialog } from "../pin-data-card-dialog";
 import { ethicsStatus } from "../plain-copy";
 import {
   capitalizeSentence,
+  claimSentence,
   extractRecordText,
   formatClaimCeiling,
   formatDomainLabel,
@@ -226,21 +227,21 @@ export function ContextScene({
         <StoryNarratorBar story={contextStory} className="rounded-xl border border-sky-500/25">
           {contextStory.activeIndex === 0 &&
             (contextStory.beat === 0 ? (
-              <>Reading pinned dataset schema &amp; row counts…</>
+              <>Reading the columns and rows of the data…</>
             ) : (
               <>
-                <strong>{isPinned ? "Pinned dataset" : "Dataset source"}</strong>:{" "}
+                <strong>{isPinned ? "Data of this run" : "Dataset source"}</strong>:{" "}
                 {totalRows !== null ? `${formatMaybeInt(totalRows)} rows` : isPinned ? "Pinned" : "Not pinned"}
                 {fields.length > 0 ? ` · ${fields.length} columns` : ""}
               </>
             ))}
           {contextStory.activeIndex === 1 &&
             (contextStory.beat === 0 ? (
-              <>Verifying holdout protection &amp; exploration split…</>
+              <>Checking which rows are kept aside…</>
             ) : (
               <>
                 <strong>
-                  <GlossaryTerm term="holdout">Holdout protection</GlossaryTerm>
+                  <GlossaryTerm term="holdout">Kept for the final test</GlossaryTerm>
                 </strong>
                 :{" "}
                 {sealedRows !== null && sealedRows > 0 ? (
@@ -252,19 +253,18 @@ export function ContextScene({
             ))}
           {contextStory.activeIndex === 2 &&
             (contextStory.beat === 0 ? (
-              <>Checking ethics safeguards &amp; study domain…</>
+              <>Checking the ethics questions…</>
             ) : (
               <>
-                <strong>Governance</strong>: {ethicsText ?? domainLabel}
+                <strong>Ethics</strong>: {ethicsText ?? domainLabel}
               </>
             ))}
           {contextStory.activeIndex === 3 &&
             (contextStory.beat === 0 ? (
-              <>Binding inherited column roles &amp; safeguards…</>
+              <>Reading what each column may be used for…</>
             ) : (
               <>
-                <strong>Inherited data contract</strong>: {fields.length} column roles ·{" "}
-                {formatClaimCeiling(ctx?.claim_ceiling, data?.readiness)}
+                <strong>Columns</strong>: {fields.length}. {claimSentence(ctx?.claim_ceiling, data?.readiness)}
               </>
             ))}
         </StoryNarratorBar>
@@ -282,7 +282,7 @@ export function ContextScene({
           )}
         >
           <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
-            {isPinned ? "Pinned dataset" : "Dataset source"}
+            {isPinned ? "Data of this run" : "Dataset source"}
           </span>
           <span className="font-heading font-semibold text-base text-foreground tabular-nums">
             {b0.settled
@@ -299,13 +299,9 @@ export function ContextScene({
               !b0.settled && "opacity-40",
             )}
           >
-            {[
-              fields.length > 0 ? `${fields.length} columns` : null,
-              outcomeCol ? `Target: ${outcomeCol}` : null,
-              data?.readiness ? formatClaimCeiling(null, data.readiness) : null,
-            ]
+            {[fields.length > 0 ? `${fields.length} columns` : null, outcomeCol ? `Target: ${outcomeCol}` : null]
               .filter(Boolean)
-              .join(" · ") || "Link a Data Card to inherit schema & safeguards"}
+              .join(" · ") || "Choose a Data Card to bring its columns and rules"}
           </span>
         </div>
 
@@ -319,12 +315,12 @@ export function ContextScene({
           )}
         >
           <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
-            Holdout protection
+            Kept for the final test
           </span>
           <span className="font-heading font-semibold text-base text-foreground tabular-nums">
             {b1.settled ? (
               sealedRows !== null && sealedRows > 0 ? (
-                `${formatMaybeInt(sealedRows)} kept aside${sealedPct !== null ? ` · ${sealedPct}%` : ""}${data?.holdout.opened ? " · already read" : ""}`
+                `${formatMaybeInt(sealedRows)} rows${sealedPct !== null ? ` · ${sealedPct}%` : ""}${data?.holdout.opened ? " · already read" : ""}`
               ) : data?.readiness?.toLowerCase().includes("explor") ? (
                 <GlossaryTerm term="explorationOnly">Exploration only</GlossaryTerm>
               ) : (
@@ -353,10 +349,10 @@ export function ContextScene({
             )}
           >
             {explorationRows !== null
-              ? `${formatMaybeInt(explorationRows)} available for exploration`
+              ? `${formatMaybeInt(explorationRows)} rows left to explore`
               : data?.holdout?.late_seal
                 ? "Sealed after initial looks"
-                : "Holdout counts come from pinned Data Card"}
+                : "Read from the Data Card"}
           </span>
         </div>
 
@@ -369,7 +365,7 @@ export function ContextScene({
             b2.reading && "border-sky-500/45 bg-sky-500/[0.045] ring-1 ring-sky-500/25",
           )}
         >
-          <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Governance</span>
+          <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Ethics</span>
           <span className="font-heading font-semibold text-base text-foreground tabular-nums">
             {b2.settled ? (ethicsText ?? domainLabel) : "Reviewing…"}
           </span>
@@ -383,8 +379,8 @@ export function ContextScene({
               ethicsWarnings.length > 0
                 ? `${ethicsWarnings.length} ${ethicsWarnings.length === 1 ? "flag" : "flags"}`
                 : null,
-              domainLabel,
-              ctx?.domain && !ctx.domain_known ? "inferred" : null,
+              ctx?.domain ? `Subject: ${domainLabel}` : domainLabel,
+              ctx?.domain && !ctx.domain_known ? "guessed by the agent" : null,
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -420,11 +416,11 @@ export function ContextScene({
         </section>
       )}
 
-      {/* 4. Inherited Data Contract */}
+      {/* 4. What comes with the data */}
       <div ref={contextStory.bindItem(3)} className={cn("transition-opacity duration-300", b3.waiting && "opacity-35")}>
         <HswSection
-          ariaLabel="Inherited data contract"
-          title="Inherited data contract"
+          ariaLabel="Columns and their roles"
+          title="Columns and their roles"
           className={cn(b3.reading && "border-sky-500/45 ring-1 ring-sky-500/25")}
           action={
             <>
@@ -437,8 +433,8 @@ export function ContextScene({
               <WorkspaceAskButton
                 focus={{
                   kind: "limitation",
-                  label: "Inherited data contract",
-                  detail: `Claim ceiling: ${formatClaimCeiling(ctx?.claim_ceiling, data?.readiness)}`,
+                  label: "Columns and their roles",
+                  detail: claimSentence(ctx?.claim_ceiling, data?.readiness),
                 }}
               />
               <Button type="button" size="xs" variant="outline" className="h-7 gap-1" onClick={onInspectDataCard}>
@@ -450,8 +446,8 @@ export function ContextScene({
           footer={
             <p className="text-muted-foreground text-xs leading-relaxed">
               {constraints.length > 0
-                ? `${constraints.length} inherited ${constraints.length === 1 ? "safeguard" : "safeguards"} active · Claim ceiling: ${formatClaimCeiling(ctx?.claim_ceiling, data?.readiness)}.`
-                : `Claim ceiling: ${formatClaimCeiling(ctx?.claim_ceiling, data?.readiness)}.`}
+                ? `${constraints.length} ${constraints.length === 1 ? "rule comes" : "rules come"} with this data. ${claimSentence(ctx?.claim_ceiling, data?.readiness)}`
+                : claimSentence(ctx?.claim_ceiling, data?.readiness)}
             </p>
           }
         >
@@ -477,7 +473,7 @@ export function ContextScene({
                 >
                   {f.name}
                   {f.name === groupCol
-                    ? " · Split key"
+                    ? " · Same value stays together"
                     : f.name === timeCol
                       ? " · Time"
                       : f.name === outcomeCol
@@ -534,7 +530,7 @@ export function ContextScene({
           {ctx?.claim_ceiling_reasons && ctx.claim_ceiling_reasons.length > 0 && (
             <div>
               <div className="font-medium text-foreground">
-                <GlossaryTerm term="ceiling">Claim ceiling</GlossaryTerm> reasons
+                Why no stronger <GlossaryTerm term="ceiling">claim</GlossaryTerm>
               </div>
               <ul className="mt-1.5 list-disc space-y-1 pl-4 text-muted-foreground">
                 {ctx.claim_ceiling_reasons.map((r, i) => (
@@ -834,7 +830,11 @@ export function QuestionScene({
       <HswSection
         ariaLabel="Candidate questions"
         title="Candidate questions"
-        subtitle="Select a question to inspect its population, adjustment variables, threats, and completion criteria."
+        subtitle={
+          questions.length > 0 && !primaryQuestion
+            ? "No main question yet. The agent asks you to pick one after it has read the literature, or choose one here now."
+            : "Open a question to see whom it is about, what it takes into account and what could mislead it."
+        }
         bodyClassName="p-0"
         action={<StoryReplayButton story={guided} label="Replay" />}
       >

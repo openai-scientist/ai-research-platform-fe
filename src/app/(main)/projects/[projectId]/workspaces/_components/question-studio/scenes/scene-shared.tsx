@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { HswStudioContext, HswStudioReview } from "@/lib/api/services/hsw";
 
+import { plainDomain } from "../plain-copy";
+
 const intFmt = new Intl.NumberFormat("en-US");
 
 export function formatMaybeInt(value: number | null | undefined): string {
@@ -18,20 +20,40 @@ export function formatMaybeInt(value: number | null | undefined): string {
 }
 
 export function formatDomainLabel(domain: string | null | undefined): string {
-  const cleaned = domain?.trim();
-  return cleaned ? cleaned : "Domain unknown";
+  return plainDomain(domain) ?? "Field of study not recorded";
 }
 
 export function formatClaimCeiling(ceiling: string | null | undefined, readiness?: string | null): string {
   const raw = (ceiling?.trim() ? ceiling : (readiness ?? "")).trim().toLowerCase();
   if (!raw) return "Scope pending";
   if (raw.includes("explor")) return "Exploration only";
+  if (raw === "analysis") return "Ready for analysis";
   if (raw.includes("associat")) return "Shows links, not causes";
   if (raw.includes("descript")) return "Descriptive";
   if (raw.includes("predict")) return "Predictive";
   if (raw.includes("confirm")) return "Confirmatory";
   if (raw.includes("caus")) return "Causal";
   return raw.replaceAll("_", " ").replace(/^\w/, (c) => c.toUpperCase());
+}
+
+/** The same limit as a sentence, for a reader who does not know the name of the level. */
+export function claimSentence(ceiling: string | null | undefined, readiness?: string | null): string {
+  const label = formatClaimCeiling(ceiling, readiness);
+  switch (label) {
+    case "Scope pending":
+      return "How strong a claim this data allows is not settled yet.";
+    case "Exploration only":
+      return "What is found on this data is a lead, not a result.";
+    case "Analysis":
+      return "A result on this data counts once the rows kept aside confirm it.";
+    case "Confirmatory":
+    case "Confirmation":
+      return "A result can be confirmed on the rows kept aside.";
+    case "Shows links, not causes":
+      return "A result can show a link, not a cause.";
+    default:
+      return `Strongest claim this data allows: ${label.toLowerCase()}.`;
+  }
 }
 
 export function humanizeHswKey(raw: string | null | undefined): string {
@@ -225,7 +247,7 @@ export function HswSection({
     >
       {(title || action) && (
         <header className="flex flex-wrap items-center justify-between gap-2.5 px-4 py-3.5">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-48 flex-1">
             {title && <h3 className="font-heading font-semibold text-foreground text-sm leading-snug">{title}</h3>}
             {subtitle && <p className="mt-0.5 text-muted-foreground text-xs leading-relaxed">{subtitle}</p>}
           </div>
@@ -568,7 +590,7 @@ export function HswDataCardDialog({
   const isPinnedOk = pinLower === "pass" || pinLower === "pinned" || pinLower === "verified" || pinLower === "ok";
   const pinBadgeLabel = isPinnedOk ? "Pinned" : data?.pin_status ? humanizeHswKey(data.pin_status) : "Not pinned";
   const readinessLabel = formatClaimCeiling(context?.claim_ceiling, data?.readiness).toUpperCase();
-  const domainLabel = context?.domain?.trim() || null;
+  const domainLabel = plainDomain(context?.domain);
 
   const visibleConstraints = showAllConstraints ? parsedConstraints : parsedConstraints.slice(0, 6);
 
@@ -837,11 +859,11 @@ export function HswDataCardDialog({
           {/* Governance & Ethics (if present) */}
           {(ethicsItems.length > 0 || ethicsWarnings.length > 0) && (
             <section
-              aria-label="Governance and ethics"
+              aria-label="Ethics"
               className="flex flex-col gap-2 rounded-xl border border-border/80 bg-card p-3.5"
             >
               <span className="font-semibold text-foreground text-xs">
-                Governance · {ethicsReviewed}/{ethicsItems.length} ethics checks reviewed
+                {ethicsReviewed} of {ethicsItems.length} ethics questions answered
               </span>
               {ethicsWarnings.length > 0 && (
                 <ul className="divide-y divide-border/60 text-xs">

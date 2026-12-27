@@ -61,7 +61,7 @@ describe("hypothesisRunResult", () => {
     expect(hypothesisRunResult(summary, go)?.points).toEqual([
       { text: "H1 can be tested, against H2 as the other explanation." },
       {
-        text: "1 of 3 objections of the reviewer settled by a fix, 1 answered without a fix, 1 not answered.",
+        text: "The reviewer raised 3 objections: 1 settled by a fix, 1 answered without a fix, 1 not answered.",
         careful: true,
       },
       { text: "The reviewer has not read the last changes.", careful: true },

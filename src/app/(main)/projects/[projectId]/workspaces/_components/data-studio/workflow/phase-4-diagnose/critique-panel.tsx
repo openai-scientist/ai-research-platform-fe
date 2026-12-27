@@ -643,7 +643,7 @@ export function CritiquePanel({
   const queryClient = useQueryClient();
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<StudioInlineError | null>(null);
-  const [blindOpen, setBlindOpen] = useState(false);
+  const [blindOpen, setBlindOpen] = useState(true);
   const [filter, setFilter] = useState<DisagreementFilter>("all");
 
   const isCard = variant === "card";
@@ -958,7 +958,13 @@ export function CritiquePanel({
                   )}
                   <span className="inline-flex items-center gap-1.5 font-medium text-teal-700 dark:text-teal-300">
                     <Handshake className="size-3.5" aria-hidden />
-                    <span className="font-mono tabular-nums">{summary.resolvedCount}</span> decided
+                    {summary.resolvedCount + summary.openUndecided === 0 ? (
+                      "No disagreement"
+                    ) : (
+                      <span>
+                        <span className="font-mono tabular-nums">{summary.resolvedCount}</span> decided
+                      </span>
+                    )}
                   </span>
                   {summary.unreproducedCount > 0 && (
                     <span className="text-muted-foreground">
@@ -1097,18 +1103,20 @@ export function CritiquePanel({
                         <div className="flex min-w-0 flex-col gap-0.5">
                           <div className="flex flex-wrap items-center gap-2">
                             <EyeOff className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-                            <span className="font-semibold text-foreground text-xs">Independent blind audit</span>
+                            <span className="font-semibold text-foreground text-xs">
+                              What the Critic found on its own
+                            </span>
                             <Badge variant="outline" className="h-5 bg-background font-mono text-[10px]">
                               {blindFindings.length} {blindFindings.length === 1 ? "finding" : "findings"}
                             </Badge>
                             <span className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-background px-2 py-px text-[10px] text-muted-foreground">
                               <Lock className="size-2.5" aria-hidden />
-                              Locked before reading Data agent
+                              Written before it saw the Data agent&apos;s work
                             </span>
                           </div>
                           <span className="text-[11px] text-muted-foreground">
-                            Issues the Critic flagged independently on the data before comparing with the Data
-                            agent&apos;s recipe.
+                            The Critic checked the data by itself first, then compared its list with the Data
+                            agent&apos;s cleaning steps.
                           </span>
                         </div>
                         <ChevronDown
@@ -1127,9 +1135,9 @@ export function CritiquePanel({
                         <div className="flex flex-col gap-2.5 rounded-xl border border-border/70 bg-muted/20 p-3.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-semibold text-[11px] text-muted-foreground uppercase tracking-wide">
-                              Critic verdict
+                              Compared with the Data agent
                             </span>
-                            {parsedSummary.lead && (
+                            {parsedSummary.lead && parsedSummary.bullets.length > 0 && (
                               <span className="text-[11px] text-muted-foreground">{parsedSummary.lead}</span>
                             )}
                           </div>
@@ -1173,7 +1181,7 @@ export function CritiquePanel({
                       {blindFindings.length > 0 && (
                         <div className="flex flex-col gap-2.5">
                           <span className="font-semibold text-[11px] text-muted-foreground uppercase tracking-wide">
-                            Locked blind findings ({blindFindings.length})
+                            What it found ({blindFindings.length})
                           </span>
                           <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
                             {blindFindings.map((note, idx) => {

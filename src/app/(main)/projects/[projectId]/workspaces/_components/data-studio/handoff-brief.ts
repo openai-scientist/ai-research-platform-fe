@@ -93,7 +93,7 @@ export function hypothesisBrief({
   limitations,
 }: {
   hypotheses: readonly { rival?: boolean | null }[];
-  objections: readonly { outcome?: string | null }[];
+  objections: readonly CountedObjection[];
   /** The reviewer has not read the last changes. */
   reviewStale: boolean;
   limitations: number;
@@ -119,15 +119,26 @@ export function hypothesisBrief({
   };
 }
 
+/** One objection as it is counted; `dropped` when it gave no evidence and nobody has to answer it. */
+export interface CountedObjection {
+  outcome?: string | null;
+  dropped?: boolean;
+}
+
 /** How the reviewer's objections stand, in one sentence used wherever they are counted: only a fix settles one. */
-export function objectionCount(objections: readonly { outcome?: string | null }[]) {
+export function objectionCount(objections: readonly CountedObjection[]) {
   const answered = objections.filter((o) => o.outcome);
   const settled = answered.filter((o) => objectionReply(o.outcome ?? "").settled).length;
   const total = objections.length;
   const kept = answered.length - settled;
-  const open = total - answered.length;
-  let text = `${settled} of ${many(total, "objection")} of the reviewer settled by a fix`;
-  if (kept > 0) text += `, ${kept} answered without a fix`;
-  if (open > 0) text += `, ${open} not answered`;
-  return { total, settled, kept, open, text: `${text}.` };
+  const dropped = objections.filter((o) => !o.outcome && o.dropped).length;
+  const open = total - answered.length - dropped;
+  const parts = [
+    settled > 0 ? `${settled} settled by a fix` : null,
+    kept > 0 ? `${kept} answered without a fix` : null,
+    open > 0 ? `${open} not answered` : null,
+    dropped > 0 ? `${dropped} set aside for lack of evidence` : null,
+  ].filter(Boolean);
+  const text = `The reviewer raised ${many(total, "objection")}: ${parts.join(", ")}.`;
+  return { total, settled, kept, open, dropped, text };
 }

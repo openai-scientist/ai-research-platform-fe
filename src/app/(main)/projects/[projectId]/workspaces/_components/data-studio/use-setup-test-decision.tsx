@@ -24,7 +24,7 @@ export function useSetupTestDecision(flow: SetupFlow, sample: boolean): DockedDe
     kicker: "Review test data",
     question: `Predict ${flow.outcome === "completed" ? "course completion" : flow.outcome.replace(/_/g, " ")}`,
     context: inherited
-      ? `This dataset already has a test set from ${inherited.name}. This workspace uses the same rows.`
+      ? `This dataset already has a test set from ${inherited.name}. This stage uses the same rows.`
       : "Keep some data unseen until the final check. This helps you judge how well predictions work on new data.",
     metrics: inherited
       ? undefined
@@ -108,7 +108,7 @@ export function useSetupTestDecision(flow: SetupFlow, sample: boolean): DockedDe
     options: [
       {
         id: "confirm",
-        label: sample ? "Confirm sample preview" : "Confirm and open workspace",
+        label: sample ? "Confirm sample preview" : "Confirm and open",
         disabled: inherited ? false : !flow.canSeal,
         onPick: () => void (inherited ? flow.confirmInherited() : flow.confirmSeal()),
       },

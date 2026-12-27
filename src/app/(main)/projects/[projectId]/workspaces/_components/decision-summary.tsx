@@ -18,12 +18,15 @@ export interface DecisionBrief {
 export function DecisionSummary({
   brief,
   decided = false,
+  yes = "approved",
   className,
   children,
 }: {
   brief: DecisionBrief;
   /** The yes was given: what follows it is no longer news. */
   decided?: boolean;
+  /** The yes still missing: an approved request waits to be accepted. */
+  yes?: "approved" | "accepted";
   className?: string;
   /** Shown under the summary's own lines, over what follows. */
   children?: ReactNode;
@@ -54,7 +57,7 @@ export function DecisionSummary({
       {children}
       {!decided && (
         <p className="border-t pt-2.5 text-muted-foreground text-xs leading-relaxed">
-          <span className="font-medium text-foreground/85">Once approved: </span>
+          <span className="font-medium text-foreground/85">Once {yes}: </span>
           {brief.after}
         </p>
       )}

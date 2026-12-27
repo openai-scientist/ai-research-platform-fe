@@ -62,6 +62,15 @@ export function openCheckMeaning(name: string): string | null {
   return OPEN_CHECKS[name] ?? null;
 }
 
+/** The field a study is about. It is often a typed answer to "is this about …?", so the "Yes," goes. */
+export function plainDomain(domain: string | null | undefined): string | null {
+  const text = (domain ?? "")
+    .trim()
+    .replace(/^(?:yes|yeah|yep|correct|right|ok(?:ay)?|sure|confirmed?)\b[\s,.:;!–—-]*/i, "")
+    .trim();
+  return text ? sentence(text) : null;
+}
+
 const TERMS: readonly [RegExp, string][] = [
   [/\bRMSE\b/, "RMSE is the typical size of a prediction error, in the units of the outcome. Lower is better."],
   [/\bMAE\b/, "MAE is the average size of a prediction error, in the units of the outcome. Lower is better."],
@@ -85,7 +94,7 @@ const STEPS = "Context|Question|Literature|Synthesis|Hypothesis|Critique|Handoff
  */
 export function plainLimitation(text: string): { step: string | null; text: string } {
   const [, step = null, body] = new RegExp(`^(?:(${STEPS})\\s*:\\s*)?([\\s\\S]+)$`, "i").exec(text.trim()) ?? [];
-  const missing = /\((?:fail|left open)\s*:\s*([\s\S]+?)\)?\s*$/i.exec(body ?? "")?.[1];
+  const missing = /\((?:fail|left open|not met)\s*:\s*([\s\S]+?)\)?\s*$/i.exec(body ?? "")?.[1];
   const said = reviewCopy(missing ?? body ?? "")
     .replace(/^Challenge point \d+ remains/i, "One point of the reviewer remains")
     .trim();
@@ -94,11 +103,16 @@ export function plainLimitation(text: string): { step: string | null; text: stri
 
 /** A line of the research canvas without the platform's own notation. */
 export function canvasCopy(text: string): string {
-  if (/\((?:fail|left open)\s*:/i.test(text)) return plainLimitation(text).text;
+  if (/\((?:fail|left open|not met)\s*:/i.test(text)) return plainLimitation(text).text;
   return sentence(
     reviewCopy(
-      text
+      (plainDomain(text) ?? text)
         .replace(/^data version\s+[a-z]+-[a-f0-9]+(?:@\d+)?\s*,?\s*/i, "")
+        .replace(/\b(?:Yes|Correct|Right|OK(?:ay)?),\s+(?=[a-z])/, "")
+        .replace(
+          /^([A-Za-z][\w -]{1,40}) in ([A-Z][^:]+?)\.?$/,
+          (_, unit: string, group: string) => `${group}. The unit of study is one ${unit.toLowerCase()}.`,
+        )
         .replace(/^if A:\s*/i, "If the hypothesis holds: ")
         .replace(/^if B:\s*/i, "If it does not hold: "),
     ),

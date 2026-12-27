@@ -54,6 +54,7 @@ import { projectUrl } from "@/lib/projects/project-url";
 import { useDatasetVersionPreview } from "../../../_components/dataset-sheet-utils";
 import { AddDataDialog, type AddDataTab } from "./add-data-dialog";
 import { datasetDetailHref } from "./data-studio-errors";
+import { suggestOutcomeColumns } from "./outcome-suggestions";
 import { planSplit } from "./setup-adapter";
 import { type ColumnReviewIssue, SetupColumnsStep } from "./setup-columns-step";
 import { DatasetPreview } from "./setup-dataset-preview";
@@ -72,22 +73,6 @@ type DatasetFilter = "all" | "open" | "sealed";
 
 const normalize = (text: string) => text.toLowerCase().replace(/_/g, " ");
 const friendlyName = (name: string) => name.replace(/_/g, " ").replace(/^./, (letter) => letter.toUpperCase());
-
-function quickTargetSuggestions(names: readonly string[]): string[] {
-  const matched = names.filter((name) =>
-    /(^|_)(score|outcome|result|completed|rating|target|label|churn|status|y)(_|$)/i.test(name),
-  );
-  if (matched.length >= 3) return matched.slice(0, 4);
-  const extras: string[] = [];
-  if (names.length > 0 && !matched.includes(names[names.length - 1])) {
-    extras.push(names[names.length - 1]);
-  }
-  for (const name of names) {
-    if (matched.length + extras.length >= 4) break;
-    if (!matched.includes(name) && !extras.includes(name)) extras.push(name);
-  }
-  return [...matched, ...extras].slice(0, 4);
-}
 
 const STRATEGY_LABEL: Record<string, string> = {
   random: "Random",
@@ -190,7 +175,7 @@ export function SetupWizard({
   );
 
   const quickChips = useMemo(() => {
-    const base = quickTargetSuggestions(columnNames);
+    const base = suggestOutcomeColumns(columnNames);
     if (flow.outcome && !base.includes(flow.outcome)) {
       return [flow.outcome, ...base.slice(0, 3)];
     }
@@ -299,8 +284,8 @@ export function SetupWizard({
         : "Checking data quality & column types",
       flow.intent === "predict"
         ? `Sealing ${flow.holdout}% holdout split & unlocking Phase 3`
-        : "Preparing workspace summary",
-      "Opening workspace studio",
+        : "Preparing the summary",
+      "Opening the studio",
     ],
     [activeSelection?.datasetName, flow.intent, flow.outcome, flow.holdout],
   );
@@ -378,7 +363,7 @@ export function SetupWizard({
               <EmptyState
                 icon={<Database className={dswTone.dataIcon} />}
                 title="No datasets in this project yet"
-                text="Upload a CSV or Excel file, or connect a data source to set up this workspace."
+                text="Upload a CSV or Excel file, or connect a data source to begin."
                 action={
                   !demoItems && canWrite ? (
                     <div className="flex flex-wrap items-center justify-center gap-2">
@@ -1014,8 +999,8 @@ export function SetupWizard({
                 </Button>
               </div>
               <p className="text-muted-foreground text-xs leading-relaxed">
-                Your data looks readable. To start structured Data Workspace runs, pick a target column to seal a test
-                split — or jump straight into Explore to ask free-form questions.
+                Your data looks readable. To start a run, pick a target column to seal a test split — or jump straight
+                into Explore to ask free-form questions.
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 {canWrite && (

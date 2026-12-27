@@ -151,7 +151,7 @@ export function DecisionGateFrame({
                 </DialogTitle>
                 <DialogClose asChild>
                   <Button size="sm" variant="ghost" className="text-muted-foreground hover:text-foreground">
-                    <ChevronDown data-icon="inline-start" /> Hide to review workspace
+                    <ChevronDown data-icon="inline-start" /> Hide to review
                   </Button>
                 </DialogClose>
               </div>

@@ -935,7 +935,7 @@ export function DatasetResearchPackageContent({
                 <div className="flex flex-col gap-1.5 rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-2.5 text-xs sm:col-span-2 dark:border-amber-400/25 dark:bg-amber-400/[0.08]">
                   <div className="flex items-center gap-1.5 font-medium text-foreground">
                     <Ban className="size-3.5 text-amber-700 dark:text-amber-300" aria-hidden />
-                    <span>Excluded from predictors (leakage prevention)</span>
+                    <span>Not used to predict</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {(ruleSummary.excludedColumns ?? []).map((col) => (

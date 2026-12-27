@@ -34,6 +34,7 @@ import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { type RunDetail, stageRuns } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { workspaceUrl } from "@/lib/projects/project-url";
+import { workspaceLabel } from "@/lib/projects/stage-name";
 import { ApiError } from "@/types/api";
 
 import { RunStarter } from "../../../_components/run-starter";
@@ -489,7 +490,9 @@ export function DataStudio({
     id: dswActiveRunId,
     status: serverRunStatus,
   });
-  const dswRunToastDescription = [runLabel, runTitle || workspace.name].filter(Boolean).join(" · ");
+  const dswRunToastDescription = [runLabel, runTitle || workspaceLabel("data", workspace.name)]
+    .filter(Boolean)
+    .join(" · ");
 
   useEffect(() => {
     const prev = prevDswStatusRef.current;
@@ -1327,6 +1330,7 @@ export function DataStudio({
               version: version ?? null,
               sealed,
               locks: [],
+              keptWasRead: sheetController.publishedSplit?.opened,
               rules: summarizeBindingConstraints(sheetController.constraints, sealed),
               pending,
             }}
@@ -1445,6 +1449,7 @@ export function DataStudio({
                   independentReview={independentReview}
                   activeActor={independentReview ? "critic" : agent.timeline.activeActor}
                   activeLiveStep={independentReview ? null : latestActiveLiveStep}
+                  liveSteps={independentReview ? undefined : agent.timeline.liveSteps}
                   workingPhase={independentReview ? "verify" : liveWorkingPhase}
                   pausedBanner={
                     dswPauseExplanation && !independentReview && !railDecision ? (

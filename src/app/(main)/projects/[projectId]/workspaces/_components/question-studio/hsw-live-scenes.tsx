@@ -73,9 +73,9 @@ function ContextGhost({ slots, paused }: { slots: readonly BlueprintSlot[]; paus
 
       <div className="grid grid-cols-1 gap-3 @xl:grid-cols-3">
         {[
-          { label: "Pinned dataset", value: dataVal },
+          { label: "Data of this run", value: dataVal },
           { label: "Decision criteria", value: decisionVal },
-          { label: "Governance", value: ethicsVal },
+          { label: "Ethics", value: ethicsVal },
         ].map((card) => (
           <div
             key={card.label}

@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from "vitest";
 import { pairedValues } from "./data-studio/sheet/eda-visuals";
 import { readSealCounts, rememberSeal } from "./data-studio/workspace-adapter";
 import { HswHypothesesTab } from "./question-studio/hsw-hypotheses-tab";
-import { HswLiteratureTab, HswSynthesis } from "./question-studio/hsw-literature-tab";
+import { HswLiteratureTab } from "./question-studio/hsw-literature-tab";
+import { HswSynthesis } from "./question-studio/hsw-synthesis-tab";
 
 describe("Workspace evidence", () => {
   it("preserves a group split that differs from its target fraction", () => {

@@ -9,6 +9,7 @@ import { type OrbState, ThinkingOrb } from "thinking-orbs";
 
 import type { LiveThinkingStep, PauseExplanation, TimelineActor } from "../timeline-reducer";
 import type { WorkflowPhaseKey } from "../workflow/types";
+import { pipelineStates } from "./pipeline-states";
 
 export type LiveActorKind = "agent" | "critic";
 
@@ -134,6 +135,7 @@ export function deriveLiveChoreography({
   activePhase,
   working,
   activeLiveStep,
+  liveSteps,
   activeActor,
   fallbackAction,
   columns,
@@ -141,6 +143,8 @@ export function deriveLiveChoreography({
   activePhase: WorkflowPhaseKey;
   working: boolean;
   activeLiveStep: LiveThinkingStep | null | undefined;
+  /** Everything the agent did in this turn, to tick only the small steps it finished. */
+  liveSteps?: readonly LiveThinkingStep[];
   activeActor?: TimelineActor | null;
   fallbackAction: string;
   columns: readonly string[];
@@ -168,11 +172,7 @@ export function deriveLiveChoreography({
     }
   }
 
-  const stages: LivePipelineStage[] = blueprint.map((step, index) => ({
-    id: step.id,
-    label: step.label,
-    state: !working ? "pending" : index < activeIndex ? "done" : index === activeIndex ? "active" : "pending",
-  }));
+  const stages = pipelineStates(blueprint, activeIndex, liveSteps);
 
   return {
     working,

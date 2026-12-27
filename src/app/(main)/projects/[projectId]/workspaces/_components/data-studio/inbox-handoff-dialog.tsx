@@ -34,7 +34,7 @@ function UnavailableHandoffDialog({ title, href, onClose }: { title: string; hre
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            Could not load this handoff inline. Open the workspace Handoffs tab to inspect it directly.
+            Could not load this handoff inline. Open the Handoffs tab of the stage to see it.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

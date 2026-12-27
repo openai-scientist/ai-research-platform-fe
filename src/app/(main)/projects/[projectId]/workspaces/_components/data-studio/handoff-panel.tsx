@@ -2,9 +2,11 @@
 
 import { useEffect, useId, useState } from "react";
 
+import Link from "next/link";
+
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "cn";
-import { Check } from "lucide-react";
+import { ArrowRight, Check } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -13,8 +15,11 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useMembersQuery } from "@/hooks/use-members-query";
+import { useProjectDetailQuery } from "@/hooks/use-projects-query";
+import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { workspaceLinksApi } from "@/lib/api/services/hsw";
 
+import { useNextStage } from "../../../_components/run-trail/use-trail";
 import { focusTargetId, HANDOFF_STATE, HANDOFF_TONE_CLASS, handoffLabel, handoffView, shownLink } from "./handoff-link";
 import { type HandoffTurn, handoffTurns } from "./handoff-next";
 import {
@@ -59,6 +64,19 @@ export function HandoffActionBar({
         {children}
       </div>
     </div>
+  );
+}
+
+/** Where an accepted handoff leads: the run it can start, or the one already made from it. */
+function AcceptedNext({ project, kind, runId }: { project: ProjectItem; kind: "data" | "question"; runId: string }) {
+  const next = useNextStage(project, kind, runId);
+  return (
+    <Button asChild size="sm">
+      <Link href={next.href}>
+        {next.label}
+        <ArrowRight data-icon="inline-end" />
+      </Link>
+    </Button>
   );
 }
 
@@ -151,6 +169,7 @@ export function HandoffPanel({
   const links = useProjectLinks(projectId);
   const { targets, isSuccess } = useHandoffTargets(projectId, sourceKind);
   const members = useMembersQuery(projectId, { limit: 100 }, { silentErrorCodes: ["ROLE_REQUIRED"] });
+  const projectQuery = useProjectDetailQuery(projectId);
   const [picked, setPicked] = useState("");
   const [message, setMessage] = useState("");
   // The link as it was when the reason form opened, so the decision names the version the person read.
@@ -200,6 +219,7 @@ export function HandoffPanel({
     );
   }
 
+  const project = projectQuery.data?.data;
   const view = handoffView(link, viewer, replaced);
   const can = (action: (typeof view.actions)[number]) => !past && view.actions.includes(action);
   // A reason belongs to the request it was written for: once that request moved on, its form is gone.
@@ -299,7 +319,7 @@ export function HandoffPanel({
       <div className="flex flex-col gap-1">
         {turns ? (
           <Turns turns={turns} />
-        ) : (
+        ) : view.state === "none" ? null : (
           <Badge
             variant="outline"
             className={cn("h-5 self-start px-1.5 text-[10.5px]", HANDOFF_TONE_CLASS[state.tone])}
@@ -321,7 +341,11 @@ export function HandoffPanel({
             id={`${fieldId}-message`}
             value={message}
             maxLength={4000}
-            placeholder={can("revise") ? "What changed? Leave empty to keep your first message." : "Why hand this on?"}
+            placeholder={
+              can("revise")
+                ? "What changed? Leave empty to keep your first message."
+                : "Why is this ready to hand on? They read it before they decide. Required."
+            }
             onChange={(event) => setMessage(event.target.value)}
           />
         </Field>
@@ -354,7 +378,11 @@ export function HandoffPanel({
           </HandoffActionBar>
         </>
       ) : past || view.actions.length === 0 ? (
-        <HandoffActionBar start={start} onClose={onClose} />
+        <HandoffActionBar start={start} onClose={onClose}>
+          {!past && view.state === "accepted" && (sourceKind === "data" || sourceKind === "question") && project && (
+            <AcceptedNext project={project} kind={sourceKind} runId={runId} />
+          )}
+        </HandoffActionBar>
       ) : (
         // beside "Close request" a plain "Close" would read as the same thing: the dialog keeps its X
         <HandoffActionBar start={start} onClose={can("close") ? undefined : onClose}>

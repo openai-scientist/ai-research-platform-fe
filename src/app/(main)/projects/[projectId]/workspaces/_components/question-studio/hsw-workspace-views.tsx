@@ -86,6 +86,8 @@ import { useStudioPanel } from "../studio-layout";
 import type { StudioStep } from "../studio-steps";
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
 import { parseCarriedLimitation, renderLimitationHighlights } from "./hsw-handoff-tab";
+import { plainDomain } from "./plain-copy";
+import { formatClaimCeiling } from "./scenes/scene-shared";
 
 export function formatRunTag(number: number): string {
   return `#${String(number).padStart(3, "0")}`;
@@ -221,7 +223,7 @@ export function HswContractAside({
               className="h-5 gap-1 border-teal-700/30 bg-teal-500/10 px-1.5 font-medium text-[10.5px] text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
             >
               <ShieldCheck className="size-3" aria-hidden />
-              {pinnedData.readiness}
+              {formatClaimCeiling(pinnedData.readiness)}
             </Badge>
           )}
         </div>
@@ -233,7 +235,7 @@ export function HswContractAside({
           <div className="min-w-0 flex-1">
             <div className="truncate font-semibold text-foreground text-sm">{workspace.name}</div>
             <div className="truncate text-[11px] text-muted-foreground">
-              {pinnedData?.domain ?? "Hypothesis workspace"}
+              {plainDomain(pinnedData?.domain) ?? "Hypothesis run"}
             </div>
           </div>
         </div>
@@ -397,7 +399,7 @@ export function HswRunHistoryView({
       <section aria-label="Workspace overview" className="flex flex-col gap-3 border-b border-border/70 pb-5">
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-            <span className="font-sans font-medium uppercase tracking-wider">Hypothesis workspace</span>
+            <span className="font-sans font-medium uppercase tracking-wider">Hypothesis</span>
             {pinnedData?.readiness && (
               <>
                 <span aria-hidden>·</span>
@@ -405,7 +407,7 @@ export function HswRunHistoryView({
                   variant="outline"
                   className="h-4.5 border-border bg-secondary/75 px-1.5 font-mono font-normal text-[10px]"
                 >
-                  {pinnedData.readiness}
+                  {formatClaimCeiling(pinnedData.readiness)}
                 </Badge>
               </>
             )}
@@ -757,7 +759,6 @@ export function HswHandoffsView({
     () => buildHswHandoffEntries({ workspaceId: workspace.id, runs, stageRunsList, handoff, progress, openRun }),
     [workspace.id, runs, stageRunsList, handoff, progress, openRun],
   );
-  const publishedCount = entries.filter((e) => e.published).length;
   const pendingCount = entries.filter((e) => handoffState(e.id) === "submitted").length;
 
   return (
@@ -766,16 +767,8 @@ export function HswHandoffsView({
       <section aria-label="Handoffs overview" className="flex flex-col gap-1.5 border-b border-border/70 pb-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-muted-foreground">
-              <span className="font-sans font-medium uppercase tracking-wider">Research transfer</span>
-              <span aria-hidden>·</span>
-              <span className="text-foreground/80">{workspace.name}</span>
-              <Badge
-                variant="outline"
-                className="ml-0.5 h-4.5 border-border bg-secondary/75 px-1.5 font-mono font-normal text-[10px] tabular-nums"
-              >
-                {publishedCount > 0 ? `${publishedCount} published` : `${entries.length} ready`}
-              </Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-heading font-semibold text-2xl text-foreground tracking-tight">Handoffs</h2>
               {pendingCount > 0 && (
                 <Badge
                   variant="outline"
@@ -785,10 +778,9 @@ export function HswHandoffsView({
                 </Badge>
               )}
             </div>
-            <h2 className="font-heading font-semibold text-2xl text-foreground tracking-tight">Handoffs</h2>
             <p className="text-muted-foreground text-[13px] leading-relaxed">
-              Click any Design brief to inspect its research question, hypotheses, data locks, and limitations, then
-              hand it on to Design.
+              The question and hypotheses of each finished run. Open one to see them with their weak points, and to hand
+              them on to Design.
             </p>
           </div>
           {onNewRun && (
@@ -809,10 +801,9 @@ export function HswHandoffsView({
             <Send aria-hidden className="size-4.5" />
           </span>
           <div className="flex max-w-md flex-col gap-1">
-            <h3 className="font-semibold text-foreground text-sm">No Design brief published yet</h3>
+            <h3 className="font-semibold text-foreground text-sm">Nothing to hand on yet</h3>
             <p className="text-muted-foreground text-xs leading-relaxed">
-              When a hypothesis run finishes Step 7 (Handoff), its verified question and falsifiable hypotheses appear
-              here for review and downstream transfer.
+              When a run finishes its last step, its question and hypotheses appear here, ready to hand on to Design.
             </p>
           </div>
           <Button
@@ -1212,9 +1203,9 @@ function HswHandoffDetailDialogBody({
           </div>
           <DialogDescription asChild>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] text-muted-foreground tabular-nums">
-              <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/75 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-foreground/85">
+              <span className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/75 px-1.5 py-0.5 text-[10px] font-semibold text-foreground/85">
                 <ShieldCheck className="size-3" aria-hidden />
-                {pinnedData?.readiness ?? "Exploratory"}
+                {formatClaimCeiling(pinnedData?.readiness ?? "exploration")}
               </span>
               <span>{(progress?.questions ?? []).length} questions</span>
               <span aria-hidden>·</span>
@@ -1226,7 +1217,7 @@ function HswHandoffDetailDialogBody({
                   <span aria-hidden>·</span>
                   <span className="inline-flex items-center gap-1 text-foreground">
                     <Lock className="size-3 text-teal-700 dark:text-teal-400" aria-hidden />
-                    {sealedRows} sealed
+                    {sealedRows} rows kept aside
                   </span>
                 </>
               )}
@@ -1366,6 +1357,7 @@ function HswHandoffDetailDialogBody({
                         {h.sesoi && typeof h.sesoi.value === "number" && (
                           <span className="rounded-full border border-teal-600/30 bg-teal-500/10 px-2 py-px font-mono text-[10px] text-teal-800 tabular-nums dark:text-teal-300">
                             Smallest effect that matters: {h.sesoi.value}
+                            {h.sesoi.metric ? ` ${h.sesoi.metric}` : ""}
                           </span>
                         )}
                         <span
@@ -1376,7 +1368,7 @@ function HswHandoffDetailDialogBody({
                               : "bg-emerald-500/12 text-emerald-800 dark:text-emerald-300",
                           )}
                         >
-                          {h.rival ? "Rival" : "In set"}
+                          {h.rival ? "Rival" : "Main"}
                         </span>
                       </div>
                     </div>
@@ -1454,7 +1446,7 @@ function HswHandoffDetailDialogBody({
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] font-medium text-muted-foreground uppercase tracking-wider">
                   <Database className="size-3 text-teal-700 dark:text-teal-400" aria-hidden />
-                  Inherited data contract
+                  Columns and their roles
                 </span>
                 {pinnedData.workspace_id && (
                   <Link
@@ -1717,7 +1709,7 @@ export function HswSettingsView({
                 <span className="font-medium text-sm">{workspace.name}</span>
               </div>
             </SettingsRow>
-            <SettingsRow label="Linked Data Card" hint="Source data contract and holdout protection.">
+            <SettingsRow label="Linked Data Card" hint="The prepared data this stage reads, and its rows kept aside.">
               <div className="flex flex-wrap items-center gap-2 sm:pt-1">
                 {pinnedData?.workspace_id ? (
                   <Link
@@ -1725,19 +1717,19 @@ export function HswSettingsView({
                     className="inline-flex items-center gap-1.5 font-medium text-sm text-teal-800 hover:underline dark:text-teal-300"
                   >
                     <Database className="size-3.5" aria-hidden />
-                    Open linked Data workspace
+                    Open Data preparation
                   </Link>
                 ) : (
                   <span className="text-muted-foreground text-sm">Not pinned</span>
                 )}
                 {pinnedData?.readiness && (
                   <Badge variant="secondary" className="h-5 font-mono text-[11px]">
-                    {pinnedData.readiness}
+                    {formatClaimCeiling(pinnedData.readiness)}
                   </Badge>
                 )}
                 {heldOutRows !== null && heldOutRows > 0 && (
                   <span className="font-mono text-muted-foreground text-xs tabular-nums">
-                    {heldOutRows.toLocaleString("en-US")} rows sealed
+                    {heldOutRows.toLocaleString("en-US")} rows kept aside
                   </span>
                 )}
               </div>
@@ -1893,9 +1885,9 @@ export function NewHswRunDialog({
   const pinnedData = progress?.data;
   const unseenRows = pinnedData?.held_out?.rows ?? null;
   const inheritedItems = [
-    pinnedData?.domain ? `Domain: ${pinnedData.domain}` : null,
-    pinnedData?.readiness ? `${pinnedData.readiness} ceiling` : null,
-    unseenRows != null ? `${unseenRows} sealed holdout rows` : null,
+    plainDomain(pinnedData?.domain) ? `Domain: ${plainDomain(pinnedData?.domain)}` : null,
+    pinnedData?.readiness ? formatClaimCeiling(pinnedData.readiness) : null,
+    unseenRows != null ? `${unseenRows} rows kept aside` : null,
     pinnedData?.workspace_id ? "Pinned Data Card active" : null,
   ].filter((v): v is string => Boolean(v));
 
@@ -2067,7 +2059,7 @@ export function NewHswRunDialog({
                       <b className="font-medium text-sm">Inherited configuration</b>
                       <p className="text-muted-foreground leading-relaxed">
                         {inheritedItems.join(" · ") ||
-                          "Pinned Data Card, holdout seal, and study scope come from this workspace."}{" "}
+                          "Pinned Data Card, holdout seal, and study scope come from this stage."}{" "}
                         This run cannot change these.
                       </p>
                     </div>

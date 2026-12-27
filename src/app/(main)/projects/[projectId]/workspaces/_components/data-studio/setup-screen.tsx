@@ -52,7 +52,7 @@ function FinishedContract({ flow, onContinue }: { flow: SetupFlow; onContinue: (
           <ShieldCheck aria-hidden className="size-5" />
         </span>
         <div>
-          <h2 className="font-heading text-xl tracking-tight">Workspace contract locked</h2>
+          <h2 className="font-heading text-xl tracking-tight">Setup locked</h2>
           <p className="text-muted-foreground text-sm">
             Locked by you · {new Date(sealed.at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}
           </p>
@@ -67,7 +67,7 @@ function FinishedContract({ flow, onContinue }: { flow: SetupFlow; onContinue: (
         ))}
       </dl>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-muted-foreground text-xs">Every run in this workspace inherits this and cannot change it.</p>
+        <p className="text-muted-foreground text-xs">Every run of this stage uses this and cannot change it.</p>
         <Button onClick={onContinue}>
           <Check data-icon="inline-start" />
           Start the first run
@@ -224,13 +224,13 @@ export function SetupShell({
           >
             <Link href={backHref}>
               <ChevronLeft data-icon="inline-start" className="size-3.5" />
-              <span className="max-sm:sr-only">Data workspaces</span>
+              <span className="max-sm:sr-only">Data preparation</span>
             </Link>
           </Button>
           <span aria-hidden className="text-muted-foreground/60 text-xs">
             /
           </span>
-          <h1 className="shrink-0 font-medium text-[13px]">Set up workspace</h1>
+          <h1 className="shrink-0 font-medium text-[13px]">Set up Data preparation</h1>
           <span className="min-w-0 truncate text-muted-foreground text-xs">{summary.name}</span>
         </>
       }

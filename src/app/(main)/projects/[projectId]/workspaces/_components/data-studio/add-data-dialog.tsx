@@ -331,7 +331,7 @@ export function AddDataDialog({
           <DialogHeader className="shrink-0 border-b px-5 py-3.5">
             <DialogTitle>Add data</DialogTitle>
             <DialogDescription className="sr-only">
-              Pick a project dataset, upload a file, or import from a connection, then load it into this workspace.
+              Pick a project dataset, upload a file, or import from a connection, then load it here.
             </DialogDescription>
           </DialogHeader>
 
@@ -378,7 +378,7 @@ export function AddDataDialog({
                     {tab === "library" && (
                       <>
                         <p className="text-muted-foreground text-xs">
-                          Datasets already in this project. Pick one to load into the workspace.
+                          Datasets already in this project. Pick one to load.
                         </p>
                         {datasetsQuery.isPending && (
                           <div className="flex flex-col gap-2" role="status" aria-label="Loading datasets">
@@ -776,7 +776,7 @@ export function AddDataDialog({
                       onOpenChange(false);
                     }}
                   >
-                    Load into workspace
+                    Load this dataset
                   </Button>
                 </div>
               </div>

@@ -43,6 +43,7 @@ import { ApiError } from "@/types/api";
 import { useDatasetVersionPreview } from "../../_components/dataset-sheet-utils";
 import { CreateQuestionWorkspaceDialog } from "./create-question-workspace-dialog";
 import { describeStudioError } from "./data-studio/data-studio-errors";
+import { suggestOutcomeColumns } from "./data-studio/outcome-suggestions";
 import { SEAL_METHOD_OPTIONS } from "./data-studio/seal-dialog";
 import { whyUnavailable } from "./data-studio/setup-dataset-step";
 import { deriveSealHoverPreview } from "./data-studio/sheet/sheet-model";
@@ -60,22 +61,6 @@ const DATA_SEAL_METHODS = SEAL_METHOD_OPTIONS.filter(
   (option) => option.value === "random" || option.value === "by_time" || option.value === "by_group",
 );
 const NO_DATASET = "__none__";
-
-function quickTargetSuggestions(names: readonly string[]): string[] {
-  const matched = names.filter((name) =>
-    /(^|_)(score|outcome|result|completed|rating|target|label|churn|status|quality|y)(_|$)/i.test(name),
-  );
-  if (matched.length >= 3) return matched.slice(0, 4);
-  const extras: string[] = [];
-  if (names.length > 0 && !matched.includes(names[names.length - 1])) {
-    extras.push(names[names.length - 1]);
-  }
-  for (const name of names) {
-    if (matched.length + extras.length >= 4) break;
-    if (!matched.includes(name) && !extras.includes(name)) extras.push(name);
-  }
-  return [...matched, ...extras].slice(0, 4);
-}
 
 /**
  * Creates a new workspace. For `data` workspaces, uses a 3-step wizard matching StartRunDialog
@@ -137,7 +122,7 @@ export function CreateWorkspaceDialog({
     return previewQuery.data?.columns ?? [];
   }, [selectedVersion, previewQuery.data]);
 
-  const targetSuggestions = useMemo(() => quickTargetSuggestions(columnNames), [columnNames]);
+  const targetSuggestions = useMemo(() => suggestOutcomeColumns(columnNames), [columnNames]);
   const methodMeta = DATA_SEAL_METHODS.find((item) => item.value === method) ?? DATA_SEAL_METHODS[0];
   const fraction = Number(holdout) / 100;
   const split = deriveSealHoverPreview(selectedVersion?.row_count ?? null, method, fraction);

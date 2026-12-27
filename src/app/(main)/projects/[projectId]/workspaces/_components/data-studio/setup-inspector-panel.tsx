@@ -302,11 +302,11 @@ export function SetupInspectorPanel({
       <SheetContent
         side="right"
         showCloseButton={false}
-        className="w-full p-0 sm:max-w-lg"
+        className="data-[side=right]:w-full p-0 data-[side=right]:sm:max-w-lg"
         aria-describedby={undefined}
       >
         <SheetHeader className="sr-only">
-          <SheetTitle>Workspace details</SheetTitle>
+          <SheetTitle>Setup details</SheetTitle>
         </SheetHeader>
         <InspectorBody
           projectId={projectId}

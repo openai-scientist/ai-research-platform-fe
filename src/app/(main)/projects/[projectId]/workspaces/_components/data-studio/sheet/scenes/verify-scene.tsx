@@ -99,7 +99,7 @@ function groupLimitations(items: StudioLimitationItem[]): GroupedLimitation[] {
       if (rec.kind === "finding" || rec.kind === "coverage" || rec.kind === "limitation") {
         const parsed = viewLimitations([rec])[0];
         if (parsed) {
-          title = parsed.title
+          title = (rec.kind === "finding" && rawCheck ? plainCheckName(rawCheck) : parsed.title)
             .replace(/\s+left unresolved$/i, "")
             .replaceAll("_", " ")
             .trim()
@@ -240,7 +240,15 @@ function checkSegmentClass(status: StudioCheckStatus, waiting: boolean, open: bo
   return "bg-muted-foreground/25";
 }
 
-function tierVerdictCopy(entry: TierScorecardItem, hasNextTier: boolean, finished: boolean): string {
+function tierVerdictCopy(
+  entry: TierScorecardItem,
+  hasNextTier: boolean,
+  finished: boolean,
+  keptWasRead: boolean,
+): string {
+  if (entry.ready && keptWasRead && entry.tier.level.toLowerCase().startsWith("confirm")) {
+    return "Met when it was checked. A test has read the kept rows since, so a new test needs new rows";
+  }
   if (entry.ready && entry.open > 0) {
     return `Reached · ${entry.open} open ${entry.open === 1 ? "point goes" : "points go"} along as a limitation`;
   }
@@ -389,11 +397,13 @@ function ReadinessRingBanner({
 function AuditGatesStack({
   review,
   finished,
+  keptWasRead,
   guided,
   onInspectTier,
 }: {
   review: StudioReviewSummary;
   finished: boolean;
+  keptWasRead: boolean;
   guided: GuidedStoryController;
   onInspectTier: (tier: StudioReadinessTier, showCleaning: boolean) => void;
 }) {
@@ -470,7 +480,7 @@ function AuditGatesStack({
                 : passedChecks.length;
 
             const hasNextTier = index < items.length - 1;
-            const footerVerdict = tierVerdictCopy(entry, hasNextTier, finished);
+            const footerVerdict = tierVerdictCopy(entry, hasNextTier, finished, keptWasRead);
             const totalChecksCount = tier.checks.length + (showCleaning ? cleaning.length : 0);
             const gState = guided.itemState(index);
             const isGateWaiting = guided.playing && gState === "waiting";
@@ -693,7 +703,9 @@ export function VerifyScene({
 
   const readinessCounts = readiness?.counts ?? null;
   const open = useMemo(() => openPoints(readiness), [readiness]);
-  const levelLabel = readiness?.assessed ? formatReadinessLevelLabel(readiness.level, true) : null;
+  // rows a test already read confirm nothing new, whatever level the checks reached
+  const keptWasRead = Boolean(controller.publishedSplit?.opened);
+  const levelLabel = readiness?.assessed ? formatReadinessLevelLabel(readiness.level, true, keptWasRead) : null;
 
   const approved = studioSummary?.treat.steps.filter((step) => step.state === "approved") ?? [];
   const hasStaleStep = approved.some((step) => step.stale);
@@ -849,13 +861,14 @@ export function VerifyScene({
                 key={activeRunId}
                 review={review}
                 finished={review.publication.published}
+                keptWasRead={keptWasRead}
                 guided={guided}
                 onInspectTier={(tier, showCleaning) => setInspected({ tier, showCleaning })}
               />
             )}
           </SceneSectionBox>
 
-          <Collapsible className="overflow-hidden rounded-xl border border-border/80 bg-card">
+          <Collapsible defaultOpen className="overflow-hidden rounded-xl border border-border/80 bg-card">
             <CollapsibleTrigger asChild>
               <Button
                 type="button"
@@ -877,9 +890,10 @@ export function VerifyScene({
                   {groupedLimitations.map((entry) => {
                     const visibleCols = entry.columns.slice(0, 2);
                     const extraCols = entry.columns.slice(2);
-                    const subtitleParts = [...entry.methods, entry.notRechecked ? "Not re-checked" : null].filter(
-                      Boolean,
-                    );
+                    const subtitleParts = [
+                      ...entry.methods,
+                      entry.notRechecked ? "Not checked again after cleaning" : null,
+                    ].filter(Boolean);
                     return (
                       <li key={entry.key} className="flex flex-col gap-1.5 px-4 py-2.5 text-xs">
                         <div className="flex items-start justify-between gap-2">

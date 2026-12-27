@@ -72,7 +72,9 @@ export function hypothesisRunResult(summary: HswStudioSummary | null | undefined
       text: `${main.join(" and ")} can be tested${rivals.length > 0 ? `, against ${rivals.join(" and ")} as the other explanation` : ""}.`,
     });
   }
-  const review = objectionCount(critique.objections.map((item) => ({ outcome: item.resolution?.outcome })));
+  const review = objectionCount(
+    critique.objections.map((item) => ({ outcome: item.resolution?.outcome, dropped: Boolean(item.rejected_why) })),
+  );
   if (review.total > 0)
     points.push(review.settled === review.total ? { text: review.text } : { text: review.text, careful: true });
   if (critique.state?.toLowerCase() === "stale") {

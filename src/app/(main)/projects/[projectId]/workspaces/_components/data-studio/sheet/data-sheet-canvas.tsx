@@ -138,6 +138,7 @@ export function DataSheetCanvas({
   source,
   activeActor = null,
   activeLiveStep = null,
+  liveSteps,
   independentReview = false,
   workingPhase = null,
   pausedBanner = null,
@@ -147,6 +148,7 @@ export function DataSheetCanvas({
   source?: TimelineItem;
   activeActor?: TimelineActor | null;
   activeLiveStep?: LiveThinkingStep | null;
+  liveSteps?: readonly LiveThinkingStep[];
   independentReview?: boolean;
   workingPhase?: WorkflowPhaseKey | null;
   pausedBanner?: ReactNode;
@@ -303,6 +305,7 @@ export function DataSheetCanvas({
         activePhase: workingPhase ?? activePhase,
         working: liveWorking,
         activeLiveStep,
+        liveSteps,
         activeActor,
         fallbackAction: independentReview
           ? "Checking the dataset independently"
@@ -318,6 +321,7 @@ export function DataSheetCanvas({
     [
       activeActor,
       activeLiveStep,
+      liveSteps,
       activePhase,
       columns,
       edaRunning,

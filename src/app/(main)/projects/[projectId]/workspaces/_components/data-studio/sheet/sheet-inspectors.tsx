@@ -37,6 +37,7 @@ import {
 } from "@/lib/api/services/dsw";
 import { fetchProjectFiles, type ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 
+import { plainDomain } from "../../question-studio/plain-copy";
 import type { StudioInlineError } from "../data-studio-errors";
 import { StudioErrorAlert } from "../studio-error-alert";
 import { dswTone } from "../studio-tone";
@@ -361,7 +362,9 @@ export function SheetInspectorDialog({
             {context && (
               <div className="flex flex-col gap-2 rounded-xl border p-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-foreground text-sm">Data context · {context.domain}</span>
+                  <span className="font-semibold text-foreground text-sm">
+                    Data context · {plainDomain(context.domain)}
+                  </span>
                   <Badge variant="outline" className="capitalize">
                     {context.certainty}
                   </Badge>

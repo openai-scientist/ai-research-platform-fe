@@ -175,5 +175,7 @@ export function countFacts(counts: Record<string, unknown> | null | undefined): 
 
 /** A recorded reason without the "agent:assistant:" it is filed under. */
 export function plainReason(text: string): string {
-  return stripInternalIdsFromCopy(text.replace(/^(?:agent:)?(?:assistant|critic|data agent):\s*/i, ""));
+  return stripInternalIdsFromCopy(
+    text.replace(/^(?:agent:)?(?:assistant|critic|data agent):\s*/i, "").replace(/^\s*sourced:\s*/i, ""),
+  );
 }
