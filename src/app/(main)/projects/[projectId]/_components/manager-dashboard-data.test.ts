@@ -249,7 +249,7 @@ describe("handoffs on the overview", () => {
   it("offers the handoff of a finished run without counting it as a problem", () => {
     const result = shown(handoff({ linkId: undefined, title: "reaction_time v1" }));
     expect(result.warnings).toHaveLength(0);
-    expect(result.nextMove).toBe("Hand on to Hypothesis");
+    expect(result.nextMove).toBe("Hand off to Hypothesis");
   });
 
   it("moves on once it is accepted", () => {

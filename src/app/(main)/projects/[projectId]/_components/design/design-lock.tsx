@@ -67,7 +67,7 @@ function HandedOn({ projectId, workspaceId, design }: { projectId: string; works
     { enabled: design.status === "committed" },
   );
   const found = query.data;
-  if (!found) return <p className="text-muted-foreground text-sm">Reading what was handed on…</p>;
+  if (!found) return <p className="text-muted-foreground text-sm">Reading what was handed off…</p>;
   // a comparison of models has no two groups
   const grouped = found.experiment_index.experiments.some((x) => programWords(x).group);
   return (
@@ -170,25 +170,25 @@ export function LockStream({
   const answeredLine = unanswered
     ? `every required critique point answered and the statement signed. ${unanswered} optional ${unanswered === 1 ? "point was" : "points were"} left unanswered.`
     : "every critique point answered and the statement signed.";
-  let handLine = "Handed on once the plan is locked.";
+  let handLine = "Handed off once the plan is locked.";
   let handState: State = "waiting";
   if (locked && handOn === "held") {
-    handLine = "Not handed on yet: it goes together with the other designs of this question, once each is locked.";
+    handLine = "Not handed off yet: it goes together with the other designs of this question, once each is locked.";
     handState = "now";
   } else if (locked && handOn === "asked") {
-    handLine = "Handed on. Execution can run it once the request is approved and accepted.";
+    handLine = "Handed off. Execution can run it once the request is approved and accepted.";
     handState = "now";
   } else if (locked && handOn === "stopped") {
     handLine =
       "Execution does not have this plan: its request was withdrawn, turned down or never sent. The Execution card above opens it.";
     handState = "now";
   } else if (locked && handOn === "due") {
-    handLine = "Not handed on yet: Execution cannot run this plan until it is. This is how it will read it.";
+    handLine = "Not handed off yet: Execution cannot run this plan until it is. This is how it will read it.";
     handState = "now";
   } else if (locked && handOn === "missed") {
     handLine = "The run was finished without handing this plan on, so Execution cannot run it.";
   } else if (locked && handOn === "reading") {
-    handLine = "Reading whether this plan was handed on…";
+    handLine = "Reading whether this plan was handed off…";
   } else if (locked) {
     handLine = "One program per hypothesis, as Execution will read it.";
     handState = "done";

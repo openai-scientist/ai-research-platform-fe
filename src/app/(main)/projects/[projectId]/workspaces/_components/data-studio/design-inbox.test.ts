@@ -67,12 +67,12 @@ describe("designs in Needs you", () => {
     expect(item(returned, "pm")).toMatchObject({ mine: false });
   });
 
-  it("asks for a locked plan to be handed on, once for its run and when all of it is locked", () => {
+  it("asks for a locked plan to be handed off, once for its run and when all of it is locked", () => {
     const first = review({ status: "committed", decided_by: "pm" });
     const second = review({ id: "d2", status: "committed", decided_by: "pm" });
     const due = (one: DesignReview, all: DesignReview[], who = "ana") => designInboxItem("p", "w", one, who, all);
     expect(due(first, [first, second])).toMatchObject({
-      statusLabel: "Ready to hand on",
+      statusLabel: "Ready to hand off",
       state: "pending",
       mine: true,
     });

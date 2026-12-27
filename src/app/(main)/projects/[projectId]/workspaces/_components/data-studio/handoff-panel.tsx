@@ -344,7 +344,7 @@ export function HandoffPanel({
             placeholder={
               can("revise")
                 ? "What changed? Leave empty to keep your first message."
-                : "Why is this ready to hand on? They read it before they decide. Required."
+                : "Why is this ready to hand off? They read it before they decide. Required."
             }
             onChange={(event) => setMessage(event.target.value)}
           />

@@ -125,7 +125,7 @@ export function StepSummary({
               <span className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1 font-medium text-[11px] text-foreground/60 tabular-nums">
                   {tile.link === "from" && <ArrowLeft className="size-3" aria-hidden />}
-                  {tile.link ? (tile.link === "from" ? "Takes" : "Hands on") : i}
+                  {tile.link ? (tile.link === "from" ? "Takes" : "Hands off") : i}
                   {tile.link === "to" && <ArrowRight className="size-3" aria-hidden />}
                 </span>
                 <StateMark k={tile.state} />

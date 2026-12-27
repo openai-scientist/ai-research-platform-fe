@@ -223,7 +223,7 @@ export function stageUse(
 ): { label: string; tone: ChipTone } | null {
   if (open) return { label: "In progress", tone: "sky" };
   if (!use) return null;
-  if (use.startsWith("not ready")) return { label: "Handed on as a draft", tone: "amber" };
+  if (use.startsWith("not ready")) return { label: "Handed off as a draft", tone: "amber" };
   if (kind === "execution") return USES[use] ?? null;
   return { label: "Done", tone: "emerald" };
 }

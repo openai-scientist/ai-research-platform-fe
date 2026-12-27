@@ -61,7 +61,7 @@ function PlatformNowCard({
 const STAGE_DONE_WORDS: Record<string, { title: string; body: string }> = {
   ACCEPTED: {
     title: "Accepted",
-    body: "You accepted this stage, and the next stages work from what it handed on. Use the parts above to look back at how it got there.",
+    body: "You accepted this stage, and the next stages work from what it handed off. Use the parts above to look back at how it got there.",
   },
   SUPERSEDED: {
     title: "Replaced by a later round",

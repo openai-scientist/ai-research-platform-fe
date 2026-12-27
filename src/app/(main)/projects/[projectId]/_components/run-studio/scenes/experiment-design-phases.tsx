@@ -764,7 +764,7 @@ export function LockPhase(props: PhaseProps & { projectId: string; runId: string
         }
         counts={[
           { label: "Lock questions", value: lock.asks.length },
-          { label: "Files handed on", value: handed },
+          { label: "Files handed off", value: handed },
         ]}
       />
       {planHypothesisIds(model).length > 0 ? (

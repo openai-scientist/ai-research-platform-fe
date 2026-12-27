@@ -20,7 +20,7 @@ export function InputCard({ design }: { design: Design }) {
         <div className="flex min-w-0 flex-col gap-2">
           <span className="flex items-center gap-2 text-muted-foreground text-xs">
             <FileQuestion className="size-3.5" aria-hidden />
-            {h ? "The hypothesis the Hypothesis stage handed on" : "The question, typed in by hand"}
+            {h ? "The hypothesis the Hypothesis stage handed off" : "The question, typed in by hand"}
           </span>
           <p className="font-(family-name:--font-lora) font-normal text-lg leading-snug">
             {badge && (

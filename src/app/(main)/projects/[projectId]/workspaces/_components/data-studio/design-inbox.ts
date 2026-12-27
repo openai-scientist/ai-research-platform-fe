@@ -82,7 +82,7 @@ export function designInboxItem(
         return {
           ...row,
           title: "Hand a locked plan on to Execution",
-          statusLabel: "Ready to hand on",
+          statusLabel: "Ready to hand off",
           state: "pending",
           mine: own,
         };

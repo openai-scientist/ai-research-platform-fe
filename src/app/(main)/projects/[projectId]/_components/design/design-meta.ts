@@ -175,7 +175,7 @@ export const STAGES: StageMeta[] = [
   {
     key: "lock",
     number: "03",
-    label: "Hand on",
+    label: "Hand off",
     steps: [
       {
         key: "approve",

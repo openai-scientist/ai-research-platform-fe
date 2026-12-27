@@ -1113,15 +1113,15 @@ function LatestStageRunCard({
 /** What the first run of a stage does, or what it needs before it can start. */
 const EMPTY_RUNS: Record<WorkspaceKind, string> = {
   data: "Pick a dataset. The agent checks and cleans it with you, then publishes a Data Card.",
-  question: "Start from a Data Card handed on by Data, with a question. The agent turns them into hypotheses to test.",
+  question: "Start from a Data Card handed off by Data, with a question. The agent turns them into hypotheses to test.",
   design: "Pick a hypothesis that was handed over. The agent plans with you how to test it.",
-  execution: "A run starts from a locked design that was handed on and accepted. Hand one on in Design.",
+  execution: "A run starts from a locked design that was handed off and accepted. Hand one off in Design.",
 };
 
 /** What was handed on to Execution and still waits: for the Project Manager, or to be accepted. */
 function handedWaiting(count: number): string {
-  if (count === 1) return "1 design was handed on and waits for an answer. A run can start once it is accepted.";
-  return `${count} designs were handed on and wait for an answer. A run can start once one is accepted.`;
+  if (count === 1) return "1 design was handed off and waits for an answer. A run can start once it is accepted.";
+  return `${count} designs were handed off and wait for an answer. A run can start once one is accepted.`;
 }
 
 /** Where the next Execution run comes from: the request to answer, or a design to hand on. */
@@ -1607,7 +1607,7 @@ export function StageHub({
                 <p className="min-w-0 text-muted-foreground text-sm">
                   {execution.waiting > 0
                     ? handedWaiting(execution.waiting)
-                    : "Every accepted handoff already has its run. To start another, hand on a locked design."}
+                    : "Every accepted handoff already has its run. To start another, hand off a locked design."}
                 </p>
                 <ExecutionWayIn project={project} waiting={execution.waiting} />
               </div>

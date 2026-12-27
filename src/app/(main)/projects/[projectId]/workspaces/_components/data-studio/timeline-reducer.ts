@@ -716,7 +716,7 @@ const PREVIEW_LABELS: Record<string, string> = {
   reason: "Reason",
   summary: "Summary",
   readiness: "The data can support",
-  package_kind: "What is handed on",
+  package_kind: "What is handed off",
   stopped: "Stopped because",
 };
 

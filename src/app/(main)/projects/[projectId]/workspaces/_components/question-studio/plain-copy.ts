@@ -53,7 +53,7 @@ const OPEN_CHECKS: Record<string, string> = {
   tested: "Design has to choose the test itself.",
   magnitude: "A result can show a direction, but not whether the effect is large enough to matter.",
   challenged: "A doubt of the reviewer has no answer yet. Read it before you design the test.",
-  critique: "The reviewer has not read the version that is handed on.",
+  critique: "The reviewer has not read the version that is handed off.",
   ethics: "Some ethics questions have no answer yet.",
 };
 

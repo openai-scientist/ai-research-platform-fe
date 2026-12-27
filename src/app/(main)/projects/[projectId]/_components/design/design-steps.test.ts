@@ -114,7 +114,7 @@ describe("a locked plan on its way to Execution", () => {
   const lockedPlan = design("committed");
   const due: Viewer = { canEdit: false, canManage: false, closed: false, handOn: "due", canHandOn: true };
 
-  it("is still to be handed on while its run is open", () => {
+  it("is still to be handed off while its run is open", () => {
     expect(handOnState(plan, true, [])).toBe("due");
     expect(handOnState(plan, false, went)).toBe("handed");
     expect(handOnState({ ...plan, version: 5 }, false, went)).toBe("missed");
@@ -126,20 +126,20 @@ describe("a locked plan on its way to Execution", () => {
   });
 
   it("keeps the step open and names the act as the next one", () => {
-    expect(of(lockedPlan, "approve", due)).toMatchObject({ status: "needs_you", note: "Locked, not handed on yet" });
-    expect(nextStop(lockedPlan, due)).toMatchObject({ view: "approve", title: "Hand on to Execution" });
+    expect(of(lockedPlan, "approve", due)).toMatchObject({ status: "needs_you", note: "Locked, not handed off yet" });
+    expect(nextStop(lockedPlan, due)).toMatchObject({ view: "approve", title: "Hand off to Execution" });
     expect(decisionWaits(lockedPlan, due)).toBe(true);
     expect(decisionWaits(lockedPlan, { ...due, canHandOn: false })).toBe(false);
   });
 
-  it("is done once handed on, and says when it never was", () => {
+  it("is done once handed off, and says when it never was", () => {
     expect(of(lockedPlan, "approve", { ...due, handOn: "handed" })?.status).toBe("done");
     expect(nextStop(lockedPlan, { ...due, handOn: "handed" })).toBeNull();
-    expect(of(lockedPlan, "approve", { ...finished, handOn: "missed" })?.note).toBe("Locked, never handed on");
+    expect(of(lockedPlan, "approve", { ...finished, handOn: "missed" })?.note).toBe("Locked, never handed off");
   });
 });
 
-describe("a locked plan with its request and the designs handed on with it", () => {
+describe("a locked plan with its request and the designs handed off with it", () => {
   const lockedPlan = design("committed");
   const family = (status: "committed" | "draft") => ({
     key: "k",
@@ -171,7 +171,7 @@ describe("a locked plan with its request and the designs handed on with it", () 
   it("does not count a turned down request as done", () => {
     const stopped: Viewer = { ...finished, handOn: "stopped", canHandOn: true };
     expect(of(lockedPlan, "approve", stopped)?.status).toBe("not_started");
-    expect(nextStop(lockedPlan, stopped)?.title).toBe("Ask again to hand it on");
+    expect(nextStop(lockedPlan, stopped)?.title).toBe("Ask again to hand it off");
     expect(nextStop(lockedPlan, { ...stopped, canHandOn: false })).toBeNull();
     expect(decisionWaits(lockedPlan, stopped)).toBe(false);
   });

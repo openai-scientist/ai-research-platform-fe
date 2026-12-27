@@ -221,7 +221,7 @@ export function RowFlowFigure({ design, protocol }: { design: Design; protocol: 
           tone="neutral"
           title="Clean data version"
           value={fmt(s.rows_total)}
-          body="rows handed on by the Data stage"
+          body="rows handed off by the Data stage"
           index={0}
         />
         <div className="flex items-center gap-2">

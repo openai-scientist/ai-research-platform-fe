@@ -12,7 +12,7 @@ const link = (status: string, by = "r") => ({ status, requested_by: by }) as nev
 describe("handoffNext", () => {
   it("names the next button for the person who sent it", () => {
     const label = (status?: string) => handoffNext(status ? link(status) : undefined, researcher, "Design")?.label;
-    expect(label()).toBe("Hand on to Design");
+    expect(label()).toBe("Hand off to Design");
     expect(label("changes_requested")).toBe("Change and send again");
     expect(label("approved")).toBe("Accept the handoff");
     expect(label("rejected")).toBe("Request handoff again");

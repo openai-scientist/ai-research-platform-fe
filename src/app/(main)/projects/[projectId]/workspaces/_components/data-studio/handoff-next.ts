@@ -29,17 +29,17 @@ export function handoffNext(link: Link, viewer: HandoffViewer, stage: string): H
   const wait = (text: string): HandoffNext => ({ label: "See the request", text, waiting: true });
   const act = (label: string, text: string): HandoffNext => ({ label, text, waiting: false });
 
-  if (can("approve")) return act("Review and approve", `This run asks to be handed on to ${stage}.`);
+  if (can("approve")) return act("Review and approve", `This run asks to be handed off to ${stage}.`);
   if (can("accept"))
     return act("Accept the handoff", `The Project Manager approved it. Accept it, then ${stage} can use it.`);
   if (can("revise")) return act("Change and send again", "The Project Manager asked for changes before approving.");
   if (can("self_approve"))
-    return act(`Hand on to ${stage}`, "You are the only Project Manager, so you check and approve it yourself.");
+    return act(`Hand off to ${stage}`, "You are the only Project Manager, so you check and approve it yourself.");
   if (can("request")) {
     const before = DONE[state];
     return before
       ? act("Request handoff again", before)
-      : act(`Hand on to ${stage}`, `Ask the Project Manager to approve this run for ${stage}.`);
+      : act(`Hand off to ${stage}`, `Ask the Project Manager to approve this run for ${stage}.`);
   }
   if (state === "submitted")
     return wait(`Waiting for the Project Manager. ${stage} can start once it is approved and accepted.`);
@@ -58,7 +58,7 @@ export function handoffVerb(link: Link, viewer: HandoffViewer): { label: string;
     ["approve", "Approve"],
     ["accept", "Accept"],
     ["revise", "Send again"],
-    ["self_approve", "Hand on"],
+    ["self_approve", "Hand off"],
     ["request", "Request"],
   ];
   const found = verbs.find(([action]) => actions.includes(action));

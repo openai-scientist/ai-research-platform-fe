@@ -171,7 +171,7 @@ function handoffMove(inbox: readonly InboxItem[], runId: string): { label: strin
   const item = inbox.find((entry) => entry.kind === "approval" && entry.runId === runId && isOpen(entry));
   if (!item) return null;
   if (item.linkId) return { label: item.mine ? item.title : (item.statusLabel ?? item.title), href: item.href };
-  return item.mine ? { label: `Hand on to ${item.targetWorkspaceName}`, href: item.href } : null;
+  return item.mine ? { label: `Hand off to ${item.targetWorkspaceName}`, href: item.href } : null;
 }
 
 /** Handoffs that wait for an answer: the reader's own first in line, as in "Needs you". */

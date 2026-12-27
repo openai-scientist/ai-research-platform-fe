@@ -161,11 +161,11 @@ const STATUS_OF: Record<Turn, StudioStep["status"]> = {
 };
 
 const HAND_ON_NOTE = {
-  due: "Locked, not handed on yet",
-  held: "Locked, waits for the designs handed on with it",
-  asked: "Handed on, not accepted yet",
+  due: "Locked, not handed off yet",
+  held: "Locked, waits for the designs handed off with it",
+  asked: "Handed off, not accepted yet",
   stopped: "Locked, Execution does not have it",
-  missed: "Locked, never handed on",
+  missed: "Locked, never handed off",
   reading: "Locked",
 } as const;
 
@@ -209,9 +209,9 @@ export function nextStop(
   if (design.status === "committed") {
     if (viewer.canEdit) return null;
     const stop = (lead: string, title: string) => ({ view: "approve" as const, lead, pm: false, title });
-    if (viewer.handOn === "due") return stop(viewer.canHandOn ? "Next for you" : "Next step", "Hand on to Execution");
+    if (viewer.handOn === "due") return stop(viewer.canHandOn ? "Next for you" : "Next step", "Hand off to Execution");
     if (viewer.handOn === "held") return stop("Next step", "Lock the other designs of this question");
-    if (viewer.handOn === "stopped" && viewer.canHandOn) return stop("Next step", "Ask again to hand it on");
+    if (viewer.handOn === "stopped" && viewer.canHandOn) return stop("Next step", "Ask again to hand it off");
     return null;
   }
   if (viewer.critic === "working") return { view: "review", lead: "The critic is reading the plan", pm: false };

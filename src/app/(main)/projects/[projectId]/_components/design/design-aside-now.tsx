@@ -217,7 +217,7 @@ export function DesignNow({
     status = <Quiet done title="Locked, Execution has it" detail="Execution runs exactly this plan." />;
   if (viewer.handOn === "asked")
     status = (
-      <Quiet title="Handed on, not accepted yet" detail="The Execution card shows whom the request waits for." />
+      <Quiet title="Handed off, not accepted yet" detail="The Execution card shows whom the request waits for." />
     );
   if (viewer.handOn === "stopped")
     status = (
@@ -228,7 +228,7 @@ export function DesignNow({
     );
   if (viewer.handOn === "missed")
     status = (
-      <Quiet title="Locked, never handed on" detail="Its run was finished without it, so Execution cannot run it." />
+      <Quiet title="Locked, never handed off" detail="Its run was finished without it, so Execution cannot run it." />
     );
   if (!decision && next?.pm) status = <Quiet title="Waiting for the Project Manager" detail={stepName(next.view)} />;
   else if (!decision && next && viewer.closed && viewer.handOn !== "stopped")

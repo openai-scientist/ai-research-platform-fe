@@ -118,7 +118,7 @@ export function DesignHandoffs({
 
       {outgoing.length > 0 && (
         <section className="flex min-w-0 flex-col gap-2">
-          <h2 className="font-semibold text-sm">Handed on from Design</h2>
+          <h2 className="font-semibold text-sm">Handed off from Design</h2>
           <div className={HUB_LIST}>
             <HandoffColumns first="Destination" />
             {outgoing.map((link) => (

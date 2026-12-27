@@ -801,9 +801,9 @@ export function HswHandoffsView({
             <Send aria-hidden className="size-4.5" />
           </span>
           <div className="flex max-w-md flex-col gap-1">
-            <h3 className="font-semibold text-foreground text-sm">Nothing to hand on yet</h3>
+            <h3 className="font-semibold text-foreground text-sm">Nothing to hand off yet</h3>
             <p className="text-muted-foreground text-xs leading-relaxed">
-              When a run finishes its last step, its question and hypotheses appear here, ready to hand on to Design.
+              When a run finishes its last step, its question and hypotheses appear here, ready to hand off to Design.
             </p>
           </div>
           <Button
