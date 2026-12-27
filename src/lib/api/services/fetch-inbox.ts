@@ -25,7 +25,13 @@ export interface WaitingProject {
 }
 
 /** A design is titled by its research question alone, so its stage is said first. */
-const noteOf = ({ kind, title }: PlatformInboxItem) => (kind === "design" ? `Design to review: ${title}` : title);
+const DESIGN_STEPS: Record<string, string> = {
+  assigned: "Question to design",
+  revise: "Design to change",
+  hand_on: "Design to hand off",
+};
+const noteOf = ({ kind, title, data }: PlatformInboxItem) =>
+  kind === "design" ? `${DESIGN_STEPS[data.step ?? ""] ?? "Design to review"}: ${title}` : title;
 
 /** What waits, by project, the project with the newest item first. Invitations have their own row. */
 export function waitingProjects(items: readonly PlatformInboxItem[]): WaitingProject[] {

@@ -26,4 +26,14 @@ describe("waitingProjects", () => {
       { id: "b", slug: "slug-b", name: "Project b", note: "Design to review: Hours help", count: 1 },
     ]);
   });
+
+  it("says what a design asks for", () => {
+    const note = (step: string) => waitingProjects([{ ...item("design", "a", "Hours help"), data: { step } }])[0]?.note;
+    expect(["decide", "revise", "hand_on", "assigned"].map(note)).toEqual([
+      "Design to review: Hours help",
+      "Design to change: Hours help",
+      "Design to hand off: Hours help",
+      "Question to design: Hours help",
+    ]);
+  });
 });
