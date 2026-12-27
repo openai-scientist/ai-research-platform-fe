@@ -139,9 +139,15 @@ export function useHandoffActions({
   };
 
   // The version is the one the person was looking at; the backend answers STALE when it moved on.
+  // An approval passes the handoff on: asking for it was already the requester's yes.
   const approveLink = async (link: WorkspaceLinkRecord) => {
-    await workspaceLinksApi.decideLink(projectId, link.id, { version: link.version, decision: "approve" });
-    if (link.requested_by === viewer.userId) {
+    const mine = link.requested_by === viewer.userId;
+    await workspaceLinksApi.decideLink(projectId, link.id, {
+      version: link.version,
+      decision: "approve",
+      ...(mine ? {} : { pass_on: true }),
+    });
+    if (mine) {
       await workspaceLinksApi.respondLink(projectId, link.id, { accept: true });
     }
   };

@@ -65,7 +65,7 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
     case NotificationKind.ReleaseShared:
       return [];
     case NotificationKind.RunCommented:
-      return [research, review, ...audit];
+      return [{ queryKey: ["report-comments", projectId] }, ...audit];
   }
 }
 

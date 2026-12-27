@@ -3,11 +3,13 @@
 import { useEffect } from "react";
 
 import { Button } from "@/components/ui/button";
+import { reportClientError } from "@/lib/client-errors";
 
 /** Shown in place of a page that could not be built, most often because the server did not answer. */
 export default function ErrorPage({ error, retry }: { error: Error & { digest?: string }; retry: () => void }) {
   useEffect(() => {
     console.error(error);
+    void reportClientError(error);
   }, [error]);
 
   return (

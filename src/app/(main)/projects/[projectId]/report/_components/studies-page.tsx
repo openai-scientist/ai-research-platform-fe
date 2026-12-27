@@ -10,8 +10,10 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { shouldRetryApiQuery, useApiErrorToast } from "@/hooks/use-api";
+import { useReportApprovals } from "@/hooks/use-report-feedback";
 import { studyKeys } from "@/lib/api/query-keys";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
+import type { ReportApproval } from "@/lib/api/services/fetch-report-feedback";
 import { fetchResearch, type Study } from "@/lib/api/services/fetch-research";
 import { stageUrl } from "@/lib/projects/project-url";
 import { STAGE_NAME } from "@/lib/projects/stage-name";
@@ -116,10 +118,13 @@ function StudyRow({
   study,
   standing,
   tests,
+  approvals,
 }: {
   project: ProjectItem;
   study: Study;
   standing: Standing;
+  /** Those given to a report of this study. */
+  approvals: readonly ReportApproval[];
   tests: Map<string, TestRead>;
 }) {
   const root = rootOf(study);
@@ -143,6 +148,12 @@ function StudyRow({
               </span>
             )}
             {root && <RunStarter projectId={project.id} starterId={root.started_by} />}
+            {approvals.length > 0 &&
+              (approvals.some((a) => a.current) ? (
+                <Chip tone="emerald">Approved</Chip>
+              ) : (
+                <Chip tone="amber">Changed since approval</Chip>
+              ))}
           </span>
         </div>
         <Progress standing={standing} />
@@ -167,6 +178,7 @@ export function StudiesPage({ project, userId }: { project: ProjectItem; userId:
     refetchOnMount: "always",
   });
   useApiErrorToast(key, found.error);
+  const approvals = useReportApprovals(project.id).data ?? [];
   const studies = found.data?.studies ?? [];
   const unused = found.data?.unused_data.length ?? 0;
 
@@ -259,6 +271,7 @@ export function StudiesPage({ project, userId }: { project: ProjectItem; userId:
                   study={study}
                   standing={standingOf(study, line, run ? open.get(run.id) : undefined)}
                   tests={tests}
+                  approvals={approvals.filter((a) => a.study_id === study.id)}
                 />
               );
             })}

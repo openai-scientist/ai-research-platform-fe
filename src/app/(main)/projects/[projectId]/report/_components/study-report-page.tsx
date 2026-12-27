@@ -21,11 +21,14 @@ import { shouldRetryApiQuery, showApiError, useApiErrorToast } from "@/hooks/use
 import { studyKeys } from "@/lib/api/query-keys";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { fetchResearch, type Study, type StudyChoice, type StudyLine } from "@/lib/api/services/fetch-research";
+import { getProjectAccess } from "@/lib/auth/project-access";
 import { projectUrl, stageRunUrl } from "@/lib/projects/project-url";
 
 import { Note } from "../../_components/execution/step-parts";
 import { saveProjectFile } from "../../_components/project-file-download";
 import { focusRing } from "./paper-parts";
+import { ReportApprovalBar } from "./report-approval";
+import { ReportComments } from "./report-comments";
 import { findLine, findStudy, rootOf, studySegment } from "./study-model";
 import { StudyMargin, StudyPaper } from "./study-paper";
 import { useTests } from "./use-tests";
@@ -164,6 +167,7 @@ function StudyReport({
   const root = rootOf(study);
   const report = research.data;
   const written = Boolean(report?.stages_made.length);
+  const access = getProjectAccess(project.my_role, project.status);
 
   return (
     <>
@@ -187,11 +191,25 @@ function StudyReport({
         </Missing>
       )}
       {report && written && (
-        <div className={sheet}>
-          <StudyPaper project={project} study={study} line={line} report={report} tests={tests} />
-          <StudyMargin project={project} study={study} line={line} report={report} />
-        </div>
+        <>
+          <div className={cn(sheet, "gap-y-0")}>
+            <ReportApprovalBar projectId={project.id} study={study} line={line} canManage={access.canManage} />
+          </div>
+          <div className={sheet}>
+            <StudyPaper project={project} study={study} line={line} report={report} tests={tests} />
+            <StudyMargin project={project} study={study} line={line} report={report} />
+          </div>
+        </>
       )}
+      <div className={cn(sheet, "mt-4 gap-y-0")}>
+        <ReportComments
+          projectId={project.id}
+          study={study.id}
+          canWrite={access.canWrite}
+          canManage={access.canManage}
+          settled={!research.isPending}
+        />
+      </div>
     </>
   );
 }

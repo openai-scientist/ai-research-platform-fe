@@ -163,7 +163,8 @@ function TransferOwnership({ project, userId, disabled }: { project: ProjectItem
         <DialogHeader>
           <DialogTitle>Transfer ownership</DialogTitle>
           <DialogDescription>
-            The new owner becomes the Project Manager of {project.name}. You stay in the project as a researcher.
+            The new owner becomes a Project Manager of {project.name}. You stay a Project Manager too, until the new
+            owner changes that.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">
@@ -312,7 +313,7 @@ export function SettingsDangerZone({ project, userId }: { project: ProjectItem; 
           title="Transfer ownership"
           description={
             owner
-              ? "Make another member the owner and Project Manager of this project."
+              ? "Make another member the owner of this project. You stay a Project Manager."
               : "Only the project's owner can hand it over to someone else."
           }
           action={<TransferOwnership project={project} userId={userId} disabled={!owner || archived} />}

@@ -35,6 +35,11 @@ describe("notification content", () => {
       "approved: Looks fine. Accept it so Design can use it",
       "Your handoff request in Study was approved: Looks fine. Accept it so Design can use it.",
     ],
+    ["approved. Design has it now", "Your handoff request in Study was approved. Design has it now."],
+    [
+      "approved: Looks fine. Design has it now",
+      "Your handoff request in Study was approved: Looks fine. Design has it now.",
+    ],
     ["changes requested: Add limits", "Your handoff request in Study was sent back for changes: Add limits"],
     ["rejected: Wrong data: again", "Your handoff request in Study was rejected: Wrong data: again"],
     [null, "Your handoff request in Study has a decision."],

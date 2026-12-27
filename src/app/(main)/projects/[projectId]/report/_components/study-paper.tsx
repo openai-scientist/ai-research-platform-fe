@@ -282,6 +282,7 @@ const CONTENTS = [
   { id: "discussion", title: "4 Discussion" },
   { id: "limits", title: "5 Limits" },
   { id: "between", title: "Appendix: between the stages" },
+  { id: "comments", title: "Comments" },
 ];
 
 export function StudyPaper({ project, study, line, report, tests }: PaperProps) {

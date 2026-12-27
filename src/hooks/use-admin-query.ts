@@ -69,6 +69,19 @@ export function useAuditQuery(params?: AuditListParams, options?: ApiQueryOption
 export function useProjectUsageQuery(params?: ProjectUsageParams, options?: ApiQueryOptions<ProjectUsageListResponse>) {
   return useApiQuery(adminKeys.usage(params), (signal) => fetchAdmin.getProjectUsage(params, signal), options);
 }
+export function useProjectAdminDetails(projectId: string, enabled: boolean) {
+  return useApiQuery(
+    adminKeys.project(projectId),
+    (signal) => fetchAdmin.getProjectDetails(projectId, signal),
+    { enabled },
+  );
+}
+export function useGiveProjectOwnerMutation() {
+  return useApiMutation(
+    (data: { projectId: string; userId: string }) => fetchAdmin.giveProjectOwner(data.projectId, data.userId),
+    [adminKeys.all, projectKeys.all],
+  );
+}
 export function useUpdateUserStatusMutation() {
   return useApiMutation(
     (data: { userId: string; status: UserStatus }) => fetchAdmin.updateUserStatus(data.userId, { status: data.status }),
