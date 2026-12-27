@@ -38,7 +38,7 @@ export function handoffNext(link: Link, viewer: HandoffViewer, stage: string): H
   if (can("request")) {
     const before = DONE[state];
     return before
-      ? act("Request handoff again", before)
+      ? act(`Hand off to ${stage} again`, before)
       : act(`Hand off to ${stage}`, `Ask the Project Manager to approve this run for ${stage}.`);
   }
   if (state === "submitted")

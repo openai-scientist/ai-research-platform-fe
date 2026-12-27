@@ -15,7 +15,7 @@ describe("handoffNext", () => {
     expect(label()).toBe("Hand off to Design");
     expect(label("changes_requested")).toBe("Change and send again");
     expect(label("approved")).toBe("Accept the handoff");
-    expect(label("rejected")).toBe("Request handoff again");
+    expect(label("rejected")).toBe("Hand off to Design again");
     expect(label("accepted")).toBeUndefined();
   });
 

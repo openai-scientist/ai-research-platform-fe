@@ -53,6 +53,7 @@ import { projectRefOf } from "@/lib/projects/project-ref";
 import { workspacesUrl, workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
+import { findingWords } from "../../../_components/finding-words";
 import { SettingsGroup, SettingsHeading, SettingsRow, useUnsavedWarning } from "../../../_components/settings-panel";
 import { DecisionSummary } from "../decision-summary";
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
@@ -280,7 +281,7 @@ export function HandoffsView({
             </div>
             <p className="text-muted-foreground text-[13px] leading-relaxed">
               The prepared data of each finished run. Open one to see what it holds and its weak points, and to hand it
-              on to Hypothesis.
+              off to Hypothesis.
             </p>
           </div>
           {onNewRun && (
@@ -678,7 +679,7 @@ export function HandoffDetailDialog({
       const text = (lim.text || lim.code).trim();
       if (!text || seen.has(text)) continue;
       seen.add(text);
-      out.push({ key: `pub:${lim.code}:${text}`, title: sentenceStart(text), tag: "Publish" });
+      out.push({ key: `pub:${lim.code}:${text}`, title: sentenceStart(findingWords(text)), tag: "Publish" });
     }
     for (const lim of viewLimitations((handoffDoc?.verification?.limitations ?? []) as Record<string, unknown>[])) {
       // a recorded limit is told in its own words; a finding or a check not made by what it is about
@@ -689,7 +690,7 @@ export function HandoffDetailDialog({
       ).trim();
       if (!text || seen.has(text)) continue;
       seen.add(text);
-      out.push({ key: `ver:${lim.key}`, title: sentenceStart(text), tag: "Limitation" });
+      out.push({ key: `ver:${lim.key}`, title: sentenceStart(findingWords(text)), tag: "Limitation" });
     }
     return out;
   }, [handoffDoc?.verification?.limitations, previewQuery.data?.limitations, selectedEntry?.publishedVersionId]);
@@ -755,7 +756,14 @@ export function HandoffDetailDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+      <DialogContent
+        className="flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 outline-none sm:max-w-3xl"
+        // the first control inside may open a tooltip over the title: the dialog itself takes the focus
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).focus();
+        }}
+      >
         {/* 1. Fixed Passport Header */}
         <DialogHeader className="shrink-0 gap-2 border-b px-6 py-4 pr-12">
           <div className="flex flex-wrap items-start justify-between gap-3">

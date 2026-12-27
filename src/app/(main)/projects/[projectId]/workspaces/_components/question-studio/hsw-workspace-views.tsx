@@ -65,6 +65,7 @@ import { projectRefOf } from "@/lib/projects/project-ref";
 import { workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
+import { findingWords } from "../../../_components/finding-words";
 import { RunStarter } from "../../../_components/run-starter";
 import { SettingsGroup, SettingsHeading, SettingsRow } from "../../../_components/settings-panel";
 import { hypothesisBrief } from "../data-studio/handoff-brief";
@@ -780,7 +781,7 @@ export function HswHandoffsView({
             </div>
             <p className="text-muted-foreground text-[13px] leading-relaxed">
               The question and hypotheses of each finished run. Open one to see them with their weak points, and to hand
-              them on to Design.
+              them off to Design.
             </p>
           </div>
           {onNewRun && (
@@ -1096,7 +1097,7 @@ function HswHandoffDetailDialogBody({
             ).trim();
       if (!text || seen.has(text.toLowerCase())) continue;
       seen.add(text.toLowerCase());
-      out.push({ text, source: "Study" });
+      out.push({ text: findingWords(text), source: "Study" });
     }
     for (const obj of critiqueObjections) {
       if (obj.answer?.outcome?.toLowerCase() !== "limitation") continue;
@@ -1170,7 +1171,14 @@ function HswHandoffDetailDialogBody({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+      <DialogContent
+        className="flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 outline-none sm:max-w-3xl"
+        // the first control inside may open a tooltip over the title: the dialog itself takes the focus
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).focus();
+        }}
+      >
         {/* 1. Fixed Passport Header */}
         <DialogHeader className="shrink-0 gap-2 border-b px-6 py-4 pr-12">
           <div className="flex flex-wrap items-center gap-1.5">

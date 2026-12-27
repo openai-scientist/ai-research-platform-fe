@@ -21,6 +21,7 @@ import {
   type QuestionProgressResponse,
 } from "@/lib/api/services/hsw";
 
+import { findingWords } from "../../../_components/finding-words";
 import { objectionCount } from "../data-studio/handoff-brief";
 import {
   AgentSpotlightBadge,
@@ -340,7 +341,7 @@ export function HswHandoffTab({
       if (!text || seen.has(text.toLowerCase())) continue;
       seen.add(text.toLowerCase());
       const source = isStr ? "study" : String(rec?.from ?? rec?.phase ?? rec?.kind ?? "study");
-      out.push({ text, source });
+      out.push({ text: findingWords(text), source });
     }
     for (const obj of activeCritique?.objections ?? []) {
       if (obj.answer?.outcome?.toLowerCase() !== "limitation") continue;

@@ -46,6 +46,12 @@ const FINDING_WORDS: Record<string, string> = {
 export function findingWords(text: string): string {
   return (
     text
+      // what the assistant settled in the researcher's place, under the name of the field
+      .replace(
+        /\b(?!Chosen\b)([a-z]+(?:_[a-z]+)*)(?: \([^)]*\))?: decided by the assistant, not by the researcher: (['"])([\s\S]+?)\2, because /gi,
+        (_, field: string, _quote: string, choice: string) =>
+          `The assistant chose ${field.toLowerCase() === "sesoi" ? "the smallest difference that matters" : `the ${field.toLowerCase().replaceAll("_", " ")}`}, not the researcher: ${choice}. Why: `,
+      )
       // a kept-aside part drawn by single rows, though some rows belong to one case
       .replace(/\bunits_kept_together: (?=a seal over)/g, "")
       .replace(

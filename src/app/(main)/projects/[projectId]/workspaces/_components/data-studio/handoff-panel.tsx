@@ -474,7 +474,7 @@ export function HandoffPanel({
                 void actions.request(targetId, message.trim()).then((done) => done && setMessage(""));
               }}
             >
-              Request handoff
+              Hand off to {targetName}
             </Button>
           )}
           {can("self_approve") && (
@@ -484,7 +484,7 @@ export function HandoffPanel({
               disabled={actions.saving}
               onClick={() => void actions.selfApprove(targetId)}
             >
-              Approve handoff
+              Hand off to {targetName}
             </Button>
           )}
         </HandoffActionBar>
