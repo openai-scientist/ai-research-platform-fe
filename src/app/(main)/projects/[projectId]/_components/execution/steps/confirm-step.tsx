@@ -24,10 +24,12 @@ import {
 } from "../execution-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot } from "../interval-plot";
-import { LOG_MS, Reveal, useArrival } from "../live";
+import { Reveal, useArrival } from "../live";
 import { scoresOf } from "../scene-model";
 import { Chip, Note, Panel, verdictMeta, when } from "../step-parts";
+import { Ask } from "./ask";
 import { BeforeOpening } from "./before-opening";
+import { Blueprint, ChecksGhost, DifferenceGhost } from "./blueprint";
 import { LeakChecks } from "./leak-checks";
 import { RunRows } from "./run-rows";
 import type { StepProps } from "./step-props";
@@ -64,6 +66,7 @@ export function ConfirmStep({
     );
 
   const stopped = stoppedEarly(state);
+  const underWay = props.work?.task === "test" || props.work?.task === "rules";
   const next = missingInitial(state)[0];
   const warnings = state.seal_warnings.map(warningText).filter(Boolean);
   const edges = sharedEdges(
@@ -94,10 +97,16 @@ export function ConfirmStep({
             <Panel
               title={`The ${rows} rows kept aside`}
               aside={
-                <Chip tone="amber">
-                  <Lock className="size-3" aria-hidden />
-                  {kept.openedBefore ? "Opened before" : "Still closed"}
-                </Chip>
+                <>
+                  <Ask
+                    about="The rows kept aside"
+                    question="Help me decide whether to open the rows kept aside now: what would I gain, what can I not undo, and is anything missing first?"
+                  />
+                  <Chip tone="amber">
+                    <Lock className="size-3" aria-hidden />
+                    {kept.openedBefore ? "Opened before" : "Still closed"}
+                  </Chip>
+                </>
               }
             >
               {testing.map(({ member, design, scores }) => (
@@ -222,14 +231,25 @@ export function ConfirmStep({
                 : "These test the comparisons locked in the plan."
             }
           >
+            {underWay && !confirmed.length && (
+              <Blueprint title="Results on the rows kept aside">
+                <DifferenceGhost />
+              </Blueprint>
+            )}
             {confirmed.length > 0 && (
-              <Reveal play={arrival.play} after={LOG_MS}>
+              <Reveal play={arrival.play}>
                 <Panel
                   title="Results on the rows kept aside"
                   aside={
-                    <Chip tone={seal.opened_before ? "amber" : "emerald"}>
-                      {seal.opened_before ? "Not new confirmation" : "Confirmed test"}
-                    </Chip>
+                    <>
+                      <Ask
+                        about="Results on the rows kept aside"
+                        question="Explain the results on the rows kept aside: how do I read the chart, do they agree with the development runs, and what may I claim now?"
+                      />
+                      <Chip tone={seal.opened_before ? "amber" : "emerald"}>
+                        {seal.opened_before ? "Not new confirmation" : "Confirmed test"}
+                      </Chip>
+                    </>
                   }
                 >
                   <div className="flex flex-col gap-5">
@@ -292,7 +312,13 @@ export function ConfirmStep({
             title="Is the test fair?"
             note="Checked by the platform, not by an AI: no answer may leak into the models."
           >
-            <LeakChecks state={state} contents={contents} part="sealed" />
+            {underWay && !confirmed.length ? (
+              <Blueprint title="Checks on the test">
+                <ChecksGhost />
+              </Blueprint>
+            ) : (
+              <LeakChecks state={state} contents={contents} part="sealed" />
+            )}
           </Zone>
         </>
       )}

@@ -29,6 +29,8 @@ import { readZip } from "../package-files";
 import { PackageReader } from "../package-reader";
 import { undecidedRounds } from "../round-two";
 import { Chip, ExecutionRingCard, Note, Panel } from "../step-parts";
+import { Ask } from "./ask";
+import { Blueprint, FilesGhost, PointsGhost } from "./blueprint";
 import type { StepProps } from "./step-props";
 
 /** The request gave up, not the server: the package is still being made. */
@@ -49,6 +51,7 @@ export function PackageStep({
   finished,
   reviewing,
   changed,
+  work,
   onRead,
 }: StepProps & {
   runTitle: string;
@@ -149,17 +152,28 @@ export function PackageStep({
 
   return (
     <div className="@container flex min-w-0 flex-col gap-4">
-      {waiting && (
+      {/* the bar at the top says who works, except after a request that timed out */}
+      {own && !assemble.isPending && !elsewhere && !reviewing && (
         <Note tone="info" hideIcon>
           <span className="flex items-start gap-2.5" role="status">
             <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin text-sky-700 dark:text-sky-300" aria-hidden />
             <span>
-              {own
-                ? "Assembling the package. This takes about a minute: a reviewer reads the conclusions first. You can stay or come back later."
-                : "A reviewer is reading the work, as happens before the package is assembled. This screen updates by itself."}
+              Assembling the package takes longer than usual. This screen updates by itself: you can stay or come back
+              later.
             </span>
           </span>
         </Note>
+      )}
+
+      {work?.task === "review" && (
+        <Blueprint title="What the reviewer raises" by="Critic" critic>
+          <PointsGhost points={work.points ?? []} />
+        </Blueprint>
+      )}
+      {waiting && !pack && (
+        <Blueprint title="The package" by={work?.task === "package" ? "Platform" : undefined} when="After the review">
+          <FilesGhost />
+        </Blueprint>
       )}
 
       {points && !waiting && (
@@ -211,9 +225,15 @@ export function PackageStep({
               .filter(Boolean)
               .join(" · ")}
             action={
-              <Button size="sm" disabled={download.isPending || waiting} onClick={() => download.mutate()}>
-                <Download data-icon="inline-start" /> Download ZIP
-              </Button>
+              <>
+                <Ask
+                  about="The package"
+                  question="Summarise this package in plain words: what does it say was found, what weakens it, and what should I check before I share it?"
+                />
+                <Button size="sm" disabled={download.isPending || waiting} onClick={() => download.mutate()}>
+                  <Download data-icon="inline-start" /> Download ZIP
+                </Button>
+              </>
             }
           />
 
@@ -270,6 +290,12 @@ export function PackageStep({
         <Panel
           title={pack ? "Assemble a new version" : "Assemble the package"}
           note="Bundles the locked plan, sandbox outputs, figures, and written conclusions."
+          aside={
+            <Ask
+              about="Assemble the package"
+              question="Is this run ready to be packaged: is anything missing or unanswered that I should settle first?"
+            />
+          }
         >
           {open > 0 && (
             <Note tone="warn">

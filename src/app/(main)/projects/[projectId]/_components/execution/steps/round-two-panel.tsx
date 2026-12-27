@@ -13,6 +13,7 @@ import { hypothesisTag, memberTitle, missingConclusions } from "../execution-mod
 import { type DraftedAnswer, draftedRounds, undecidedRounds } from "../round-two";
 import { RoundTwoReasons } from "../round-two-reasons";
 import { Chip, Panel } from "../step-parts";
+import { Ask } from "./ask";
 import type { StepProps } from "./step-props";
 
 function RoundRow({
@@ -109,9 +110,15 @@ export function RoundTwoPanel({ onReview, ...props }: StepProps & { onReview(key
       title="A second round"
       note="The results left this open. You decide whether to plan another round."
       aside={
-        <Chip tone={open ? "amber" : "emerald"}>
-          {drafted.length - open}/{drafted.length} approved
-        </Chip>
+        <>
+          <Ask
+            about="A second round"
+            question="Why is a second round suggested, what would it need, and is it worth doing for my question?"
+          />
+          <Chip tone={open ? "amber" : "emerald"}>
+            {drafted.length - open}/{drafted.length} approved
+          </Chip>
+        </>
       }
       bodyClassName="p-0"
     >

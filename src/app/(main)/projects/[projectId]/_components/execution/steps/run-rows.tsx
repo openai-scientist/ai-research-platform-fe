@@ -2,6 +2,7 @@
 
 import { useMutation } from "@tanstack/react-query";
 import { CheckCircle2, Clock, LoaderCircle, Play, RotateCcw, ShieldAlert, XCircle } from "lucide-react";
+import { useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
 import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
@@ -16,6 +17,7 @@ import {
   type SandboxRun,
 } from "@/lib/api/services/fetch-execution";
 
+import { DswLiveScanBeam } from "../../../workspaces/_components/data-studio/sheet/dsw-live-blueprints";
 import {
   failureText,
   hypothesisTag,
@@ -29,6 +31,7 @@ import {
 import { useArrival } from "../live";
 import { resultKey } from "../scene-model";
 import { Chip, Note, Panel, when } from "../step-parts";
+import { Ask, forTag } from "./ask";
 import { RunScene } from "./run-scene";
 import type { StepProps } from "./step-props";
 
@@ -129,7 +132,17 @@ function RunRow({
           first={first}
         />
       )}
-      {run && (now === "failed" || now === "interrupted") && <Note tone="bad">{failureText(run)}</Note>}
+      {run && (now === "failed" || now === "interrupted") && (
+        <Note tone="bad">
+          <span className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+            <span className="min-w-0 flex-1 basis-56">{failureText(run)}</span>
+            <Ask
+              about="The run that did not finish"
+              question={`Why did the run${forTag(tag)} not finish, and what should I do now?`}
+            />
+          </span>
+        </Note>
+      )}
     </li>
   );
 }
@@ -152,6 +165,7 @@ export function RunRows({
   arrival: { replays: number; replay(): void };
 }) {
   const gate = useRunAnswerGate();
+  const still = useReducedMotion() ?? false;
   const retry = useMutation({
     mutationFn: () => fetchExecution.retry(projectId, workspaceId, runId, part),
     onSuccess: () => toast.success(part === "sealed" ? "Confirmation run started." : "Development run started."),
@@ -181,6 +195,16 @@ export function RunRows({
       note="Each run executes the locked code of one design in a closed sandbox. No AI takes part."
       aside={
         <>
+          {doneCount > 0 && (
+            <Ask
+              about={part === "sealed" ? "Runs on the rows kept aside" : "Development runs"}
+              question={
+                part === "sealed"
+                  ? "Explain the scores of the runs on the rows kept aside: how do they compare with the development runs?"
+                  : "Explain the scores of the development runs: how did each model do from turn to turn, and how steady is it?"
+              }
+            />
+          )}
           {canWrite && needsRetry(state, part) && (
             <Button
               size="xs"
@@ -203,6 +227,7 @@ export function RunRows({
       }
       bodyClassName="p-0"
     >
+      {runs.some(({ run }) => runState(run) === "running") && <DswLiveScanBeam reducedMotion={still} />}
       {canWrite && needsRetry(state, part) && <RunAnswerNotice className="px-4 pt-3" />}
       <ul className="divide-y divide-border/70">
         {runs.map(({ member, run }, i) => (

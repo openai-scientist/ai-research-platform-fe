@@ -17,6 +17,7 @@ import { isOpen, type Raised, raised, wordsOf } from "../reviewer-model";
 import { firstSentences } from "../short-text";
 import { Chip, type ChipTone, Panel, when } from "../step-parts";
 import { answersOf } from "./answer-panel";
+import { Ask } from "./ask";
 import { DetailsDialog } from "./details-dialog";
 import type { StepProps } from "./step-props";
 
@@ -45,37 +46,43 @@ export function LimitsPanel({ state, contents }: Evidence) {
       title="What limits this result"
       note={more > 0 ? `${more} more in Details` : undefined}
       aside={
-        groups.length > 0 && (
-          <DetailsDialog
-            title="What limits this result"
-            description="Everything the stages recorded, by what it is about."
-          >
-            {groups.map((g) => (
-              <section key={g.key} className="flex min-w-0 flex-col gap-2">
-                <div>
-                  <h3 className="font-medium text-foreground text-sm">{g.title}</h3>
-                  <p className="text-muted-foreground text-xs">{g.note}</p>
-                </div>
-                <ul className="flex list-disc flex-col gap-1.5 pl-5 text-foreground/90 text-sm leading-relaxed [overflow-wrap:anywhere]">
-                  {g.items.map((text) => (
-                    <li key={text}>{text}</li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-            {state.requests.map((r) => (
-              <section key={r.at} className="flex min-w-0 flex-col gap-1">
-                <h3 className="font-medium text-foreground text-sm">
-                  Asked of {r.to === "design" ? "Design" : "Data"}
-                </h3>
-                <p className="text-foreground/90 text-sm leading-relaxed">{itemText(r.what, designs)}</p>
-                {r.why && r.why !== r.what && (
-                  <p className="text-muted-foreground text-xs leading-relaxed">Why: {itemText(r.why, designs)}</p>
-                )}
-              </section>
-            ))}
-          </DetailsDialog>
-        )
+        <>
+          <Ask
+            about="What limits this result"
+            question="Which limits of this result matter most, how does each change what I may claim, and what could I do about them?"
+          />
+          {groups.length > 0 && (
+            <DetailsDialog
+              title="What limits this result"
+              description="Everything the stages recorded, by what it is about."
+            >
+              {groups.map((g) => (
+                <section key={g.key} className="flex min-w-0 flex-col gap-2">
+                  <div>
+                    <h3 className="font-medium text-foreground text-sm">{g.title}</h3>
+                    <p className="text-muted-foreground text-xs">{g.note}</p>
+                  </div>
+                  <ul className="flex list-disc flex-col gap-1.5 pl-5 text-foreground/90 text-sm leading-relaxed [overflow-wrap:anywhere]">
+                    {g.items.map((text) => (
+                      <li key={text}>{text}</li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+              {state.requests.map((r) => (
+                <section key={r.at} className="flex min-w-0 flex-col gap-1">
+                  <h3 className="font-medium text-foreground text-sm">
+                    Asked of {r.to === "design" ? "Design" : "Data"}
+                  </h3>
+                  <p className="text-foreground/90 text-sm leading-relaxed">{itemText(r.what, designs)}</p>
+                  {r.why && r.why !== r.what && (
+                    <p className="text-muted-foreground text-xs leading-relaxed">Why: {itemText(r.why, designs)}</p>
+                  )}
+                </section>
+              ))}
+            </DetailsDialog>
+          )}
+        </>
       }
       className="border-amber-500/40 bg-amber-500/[0.05] dark:border-amber-400/35"
       bodyClassName="p-0"
@@ -101,6 +108,9 @@ const TOOK: Record<string, string> = {
 
 const shortOf = ({ point }: Raised, designs: readonly ExecutionDesign[]) =>
   point.short ?? firstSentences(itemText(wordsOf(point), designs));
+
+const pointQuestion = (one: Raised, designs: readonly ExecutionDesign[]) =>
+  `The reviewer raised this: "${shortOf(one, designs)}" What does it mean, is it right, and how should I answer it?`;
 
 /** Where a warning about open points leads. */
 export const REVIEWER_ID = "reviewer-points";
@@ -135,6 +145,7 @@ export function ReviewerPanel({ state, contents }: Evidence) {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-foreground text-xs">Critic</span>
                       <div className="flex flex-wrap items-center gap-1.5">
+                        <Ask about={shortOf(one, designs)} question={pointQuestion(one, designs)} />
                         {isOpen(one) ? (
                           <Chip tone="amber">Open</Chip>
                         ) : (
@@ -165,8 +176,9 @@ export function ReviewerPanel({ state, contents }: Evidence) {
       >
         <ul className={lines}>
           {ordered.map((one) => (
-            <li key={one.point.id} className={line}>
-              {shortOf(one, designs)}
+            <li key={one.point.id} className={cn(line, "flex items-start justify-between gap-3")}>
+              <span className="min-w-0">{shortOf(one, designs)}</span>
+              <Ask about={shortOf(one, designs)} question={pointQuestion(one, designs)} />
             </li>
           ))}
         </ul>
@@ -246,11 +258,13 @@ function Check({
   title,
   chip,
   details,
+  question,
   children,
 }: {
   title: string;
   chip?: { label: string; tone: ChipTone };
   details?: ReactNode;
+  question: string;
   children: ReactNode;
 }) {
   return (
@@ -258,6 +272,7 @@ function Check({
       <h4 className="font-medium text-foreground text-sm">{title}</h4>
       <div className="min-w-0 text-foreground/85 text-sm leading-relaxed [overflow-wrap:anywhere]">{children}</div>
       <div className="flex flex-wrap items-start gap-2 justify-self-end">
+        <Ask about={title} question={question} />
         {chip && <Chip tone={chip.tone}>{chip.label}</Chip>}
         {details}
       </div>
@@ -294,6 +309,7 @@ export function ChecksPanel({ state, contents }: Evidence) {
         {forks.length > 0 && (
           <Check
             title="Checks in the plan"
+            question="Explain the extra checks in the plan: what did each one change, does the finding hold, and what if one could not be compared?"
             chip={
               compared.length
                 ? held === compared.length
@@ -314,6 +330,7 @@ export function ChecksPanel({ state, contents }: Evidence) {
         {papers.length > 0 && (
           <Check
             title="Papers read"
+            question="How does my result compare with the papers that were read: which agree, which do not, and why might they differ?"
             details={
               <DetailsDialog
                 title="Papers read"
@@ -342,6 +359,7 @@ export function ChecksPanel({ state, contents }: Evidence) {
         {analyses.length > 0 && (
           <Check
             title={analyses.length === 1 ? "The assistant's analysis" : `The assistant's ${analyses.length} analyses`}
+            question="Explain your own analyses: why did you choose them, what did they find, and how may I use them in the report?"
             details={
               <DetailsDialog
                 title="The assistant's own analyses"
@@ -367,6 +385,7 @@ export function ChecksPanel({ state, contents }: Evidence) {
           <Check
             key={r.at}
             title={`Asked of ${r.to === "design" ? "Design" : "Data"}`}
+            question={`Why did you ask ${r.to === "design" ? "Design" : "Data"} for this: "${itemText(r.what, designs)}" What should I do with it?`}
             chip={{ label: "Not answered", tone: "amber" }}
           >
             {itemText(r.what, designs)}

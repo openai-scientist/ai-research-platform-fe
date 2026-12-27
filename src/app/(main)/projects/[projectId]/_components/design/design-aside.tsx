@@ -138,6 +138,7 @@ export function DesignAside({
   assistantClosed,
   ask,
   screen,
+  context,
   tab,
   onTab,
   pendingNow,
@@ -165,6 +166,8 @@ export function DesignAside({
   ask?: Asked | null;
   /** What the researcher has on screen now, sent with each question to the assistant. */
   screen?: () => AskScreen;
+  /** The step that is open. */
+  context: string;
   /** Held by the screen: the panel is unmounted while a narrow screen has it closed. */
   tab: string;
   onTab(tab: string): void;
@@ -224,6 +227,7 @@ export function DesignAside({
             closed={assistantClosed}
             pending={ask}
             screen={screen}
+            context={context}
             draftRef={draftRef}
             proposals={proposals}
           />

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { DEVIATION_KEY } from "../execution-gate-queue";
 import { hypothesisTag, plain } from "../execution-model";
 import { Chip, Panel, when } from "../step-parts";
+import { Ask } from "./ask";
 import type { StepProps } from "./step-props";
 
 /** What was done otherwise than the locked plan says, and where to write it down. */
@@ -19,11 +20,19 @@ export function DeviationsPanel({ state, contents, canWrite, onReview }: StepPro
       title="Departures from the plan"
       note={found.length ? undefined : "None recorded. If something was done differently, write it down here."}
       aside={
-        canWrite && (
-          <Button size="sm" variant="outline" onClick={() => onReview(DEVIATION_KEY)}>
-            <PencilLine data-icon="inline-start" /> Record a departure
-          </Button>
-        )
+        <>
+          {found.length > 0 && (
+            <Ask
+              about="Departures from the plan"
+              question="Explain the recorded departures from the plan: do they change what the test can show, and how should I report them?"
+            />
+          )}
+          {canWrite && (
+            <Button size="sm" variant="outline" onClick={() => onReview(DEVIATION_KEY)}>
+              <PencilLine data-icon="inline-start" /> Record a departure
+            </Button>
+          )}
+        </>
       }
       bodyClassName={found.length ? "p-0" : "pb-0"}
     >

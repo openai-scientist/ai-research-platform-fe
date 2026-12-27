@@ -16,10 +16,12 @@ import { ConfigsFigure, FlowFigure } from "../figures";
 import { configScores, figureOf, flowSteps } from "../figures-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { IntervalPlot, type IntervalRow } from "../interval-plot";
-import { LOG_MS, Reveal, useArrival } from "../live";
+import { Reveal, useArrival } from "../live";
 import { alike } from "../plan-words";
 import { resultKey } from "../scene-model";
 import { Chip, Panel } from "../step-parts";
+import { Ask, forTag } from "./ask";
+import { Blueprint, ChecksGhost, DifferenceGhost, ModelsGhost, RowsGhost } from "./blueprint";
 import { LeakChecks } from "./leak-checks";
 import { RunRows } from "./run-rows";
 import type { StepProps } from "./step-props";
@@ -92,6 +94,14 @@ export function RunStep(props: StepProps) {
     ({ flow }) => JSON.stringify(flow && flowSteps(flow, "development")),
   );
 
+  // the charts are drawn on the server, a moment after the scores: their place is held until they are here
+  const testing = props.work?.task === "test";
+  const underWay = testing || props.work?.task === "rules";
+  const plan = plans[0]?.design;
+  const noScores = underWay && !scored.some(([{ configs, rows }]) => configs && rows.length);
+  const noChecks = testing && !devRuns.some(({ run }) => runState(run) === "done");
+  const noRows = underWay && !flows.length;
+
   return (
     <div className="@container flex min-w-0 flex-col gap-9 pt-2">
       <Zone
@@ -103,14 +113,24 @@ export function RunStep(props: StepProps) {
         <RunRows {...props} part="development" arrival={arrival} />
       </Zone>
 
-      <Reveal play={arrival.play} after={LOG_MS} className="flex flex-col gap-9 empty:hidden">
+      <Reveal play={arrival.play} className="flex flex-col gap-9 empty:hidden">
         <Zone
           icon={ChartScatter}
           tone="teal"
           title="What the scores suggest"
           note="A lead, not proof: these rows were also used to build the models."
         >
-          {scored.map((group) => {
+          {noScores && (
+            <>
+              <Blueprint title="Every model side by side">
+                <ModelsGhost design={plan} />
+              </Blueprint>
+              <Blueprint title="The difference between them">
+                <DifferenceGhost count={(plan?.configs.length ?? 3) > 2 ? 3 : 1} />
+              </Blueprint>
+            </>
+          )}
+          {(noScores ? [] : scored).map((group) => {
             const { member, design, rows, configs } = group[0];
             if (!rows.length && !configs) return null;
             const tags = tagText(group.map(({ tag }) => tag));
@@ -123,13 +143,32 @@ export function RunStep(props: StepProps) {
                 {configs && design && configScores(configs, design, "development").length > 0 && (
                   <Panel
                     title="Every model side by side"
-                    aside={scored.length === 1 && tags && <Chip tone="muted">{tags}</Chip>}
+                    aside={
+                      <>
+                        <Ask
+                          about="Every model side by side"
+                          question={`Explain the chart "Every model side by side"${forTag(tags)}: how do I read it, which model does best, and is the gap large? It shows the average score of each model over the test splits of the development rows, from its lowest split to its highest.`}
+                        />
+                        {scored.length === 1 && tags && <Chip tone="muted">{tags}</Chip>}
+                      </>
+                    }
                   >
                     <ConfigsFigure figure={configs} design={design} part="development" />
                   </Panel>
                 )}
                 {rows.length > 0 && (
-                  <Panel title="The difference between them" aside={<Chip tone="amber">Lead, not proof</Chip>}>
+                  <Panel
+                    title="The difference between them"
+                    aside={
+                      <>
+                        <Ask
+                          about="The difference between them"
+                          question={`Explain the chart "The difference between them"${forTag(tags)} on the development rows: how do I read the dot and the bar, and why is it a lead and not proof? It shows: ${rows.map((r) => r.label).join("; ")}.`}
+                        />
+                        <Chip tone="amber">Lead, not proof</Chip>
+                      </>
+                    }
+                  >
                     <IntervalPlot
                       rows={rows}
                       margin={design?.rule.smallest_difference}
@@ -154,10 +193,21 @@ export function RunStep(props: StepProps) {
           title="Is the test fair?"
           note="Checked by the platform, not by an AI: no answer may leak into the models."
         >
-          <LeakChecks state={state} contents={contents} part="development" />
+          {noChecks ? (
+            <Blueprint title="Checks on the test">
+              <ChecksGhost />
+            </Blueprint>
+          ) : (
+            <LeakChecks state={state} contents={contents} part="development" />
+          )}
         </Zone>
 
         <Zone icon={Rows3} tone="muted" title="The rows" note="Which rows were used, and which were left out.">
+          {noRows && (
+            <Blueprint title="From the data to the analysis">
+              <RowsGhost />
+            </Blueprint>
+          )}
           {flows.map((group) => {
             const { member, design, flow } = group[0];
             return (
@@ -165,7 +215,15 @@ export function RunStep(props: StepProps) {
                 <Panel
                   key={member.design_id}
                   title="From the data to the analysis"
-                  aside={flows.length > 1 && <Chip tone="muted">{tagText(group.map(({ tag }) => tag))}</Chip>}
+                  aside={
+                    <>
+                      <Ask
+                        about="From the data to the analysis"
+                        question={`Which rows were used${forTag(tagText(group.map(({ tag }) => tag)))}, which were left out and why, and could leaving them out change the result?`}
+                      />
+                      {flows.length > 1 && <Chip tone="muted">{tagText(group.map(({ tag }) => tag))}</Chip>}
+                    </>
+                  }
                 >
                   <FlowFigure figure={flow} design={design} part="development" />
                 </Panel>

@@ -1,6 +1,7 @@
 import { hypothesisTag, itemText } from "../execution-model";
 import { sameInputs, weakness } from "../plan-words";
 import { Note } from "../step-parts";
+import { Ask, forTag } from "./ask";
 import type { StepProps } from "./step-props";
 
 /** What the plan already says the test on the rows kept aside cannot show: told while they are still closed. */
@@ -28,6 +29,12 @@ export function BeforeOpening({ state, contents }: Pick<StepProps, "state" | "co
           </li>
         ))}
       </ul>
+      <div className="mt-1 flex justify-end">
+        <Ask
+          about="What the assistant asked for"
+          question="Why did you ask for this before the rows kept aside are opened, and what happens if I open them without it?"
+        />
+      </div>
     </Note>
   );
   const warnings = found.map(({ id, tag, same, weak }) => (
@@ -39,6 +46,12 @@ export function BeforeOpening({ state, contents }: Pick<StepProps, "state" | "co
           <li>The test is weak. {weak.join(" ")} An unclear result would not mean that there is no difference.</li>
         )}
       </ul>
+      <div className="mt-1 flex justify-end">
+        <Ask
+          about="What this test may miss"
+          question={`Explain what the last test${forTag(tag)} may miss: how much does that weaken its result, and is it still worth opening the rows kept aside?`}
+        />
+      </div>
     </Note>
   ));
   return (

@@ -8,6 +8,7 @@ import type { Part } from "@/lib/api/services/fetch-execution";
 import { hypothesisTag, partRuns, tagText } from "../execution-model";
 import { alike, checkLines } from "../plan-words";
 import { Chip, Panel } from "../step-parts";
+import { Ask, forTag } from "./ask";
 import type { StepProps } from "./step-props";
 
 /** What the platform checked on every run, so that its scores can be trusted. Runs checked alike are shown once. */
@@ -28,9 +29,15 @@ export function LeakChecks({ state, contents, part }: Pick<StepProps, "state" | 
         key={tags || "all"}
         title={`${lines.length} checks${tags ? ` on ${tags}` : ""}`}
         aside={
-          <Chip tone={passed < lines.length ? "amber" : "emerald"}>
-            {passed} passed{passed < lines.length && ` · ${lines.length - passed} to note`}
-          </Chip>
+          <>
+            <Ask
+              about="Checks on the test"
+              question={`Explain the checks on the ${part === "sealed" ? "last test" : "test"}${forTag(tags)}: what does each one protect against, and is there anything I should look at?`}
+            />
+            <Chip tone={passed < lines.length ? "amber" : "emerald"}>
+              {passed} passed{passed < lines.length && ` · ${lines.length - passed} to note`}
+            </Chip>
+          </>
         }
         bodyClassName="p-0"
       >

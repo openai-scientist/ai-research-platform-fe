@@ -19,16 +19,18 @@ import type { PhaseKey } from "@/lib/api/services/fetch-execution";
 
 import { StudioAgentTabs } from "../../workspaces/_components/studio-layout";
 import { ActorAvatar } from "../design/design-agents";
-import type { AssistantSource } from "../design/design-assistant";
+import { type Asked, type AssistantSource, DesignAssistant } from "../design/design-assistant";
 import { ACTORS, type Actor } from "../design/design-meta";
 import type { PersonOf } from "../design/use-person-of";
 import { activityLines } from "./execution-activity";
-import { ExecutionAssistant } from "./execution-assistant";
 import { type Now, plain, STEP_COPY } from "./execution-model";
 import { Caret } from "./live";
 
 /** The words the platform's own turns are shown as: their text is written for the model. */
 const PLATFORM = "[platform]";
+
+/** Where the person's own words end in a question: what they had open follows. */
+const SCREEN = "\n\n<screen>";
 
 function assistantSource({
   projectId,
@@ -45,7 +47,7 @@ function assistantSource({
 }): AssistantSource {
   const sessions = async () => (await dswAgentChat.listSessions(projectId, workspaceId, undefined, runId)) ?? [];
   return {
-    ask: async (text) => {
+    ask: async (text, view) => {
       const all = (await sessions()).filter((s) => s.role === "assistant");
       // the session the platform's own turns run in, so that the answer knows what was found
       const session =
@@ -59,7 +61,7 @@ function assistantSource({
         workspaceId,
         runId,
         sessionId: session.id,
-        text,
+        text: view ? `${text}${SCREEN}\nThe researcher has this open: ${view}\n</screen>` : text,
         startOnly: false,
         running: session.status === "running",
         signal: new AbortController().signal,
@@ -72,7 +74,7 @@ function assistantSource({
     heard: (record) => {
       const text = String(record.payload.text);
       if (text.startsWith(PLATFORM)) return { text: "Look into the work and write what you find.", platform: true };
-      return { text, platform: false };
+      return { text: text.split(SCREEN)[0], platform: false };
     },
     decide: async (record, approve) => {
       if (!(await confirm(approve ? "an approval of what the assistant asked for" : "a rejection"))) return false;
@@ -91,9 +93,9 @@ function assistantSource({
       const args = (record.payload.arguments ?? {}) as Record<string, unknown>;
       return plain([args.what, args.why ?? record.payload.why].filter((v) => typeof v === "string").join(" "));
     },
-    title: "Execution assistant",
+    title: "Ask about this run",
+    platformTitle: "Automatic review after sandbox run",
     help: "Ask about the locked plan, metrics, or results. It can run exploratory analyses and never changes the locked plan.",
-    placeholder: "Ask about this run: explains results, never changes the locked plan…",
     suggestions: [
       "What do these results mean, in plain words?",
       "What can I not conclude from this run?",
@@ -281,6 +283,9 @@ export function ExecutionAside({
   tab,
   onTab,
   draftRef,
+  question,
+  onTaken,
+  context,
 }: {
   projectId: string;
   workspaceId: string;
@@ -306,6 +311,11 @@ export function ExecutionAside({
   tab: string;
   onTab(tab: string): void;
   draftRef: RefObject<string>;
+  /** The question asked from the page, until the assistant takes it. */
+  question: Asked | null;
+  onTaken(): void;
+  /** The step that is open. */
+  context: string;
 }) {
   const { confirm } = useRunAnswerGate();
   const source = useMemo(
@@ -480,7 +490,7 @@ export function ExecutionAside({
         </TabsContent>
         {/* kept mounted, so a question being typed outlives a look at another tab */}
         <TabsContent value="chat" forceMount className="min-h-0 flex-1 data-[state=inactive]:hidden">
-          <ExecutionAssistant
+          <DesignAssistant
             projectId={projectId}
             workspaceId={workspaceId}
             source={source}
@@ -490,6 +500,9 @@ export function ExecutionAside({
             disabled={!canAsk}
             closed={closed}
             draftRef={draftRef}
+            pending={question}
+            onTaken={onTaken}
+            context={context}
           />
         </TabsContent>
       </Tabs>

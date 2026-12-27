@@ -461,8 +461,8 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
   if (drafting && state.reading && !needsRetry(state, "sealed") && missingConclusions(state).length)
     return say(
       "yours",
-      "Your turn: conclude",
-      "Write what the results mean for each hypothesis. The assistant is still writing: you can wait for its draft.",
+      "You can conclude, or wait",
+      "The assistant is still checking the results and drafts a conclusion for you. You can also write your own now.",
       "read",
     );
   if (drafting)

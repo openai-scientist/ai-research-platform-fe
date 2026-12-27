@@ -6,9 +6,9 @@ import type { ExecutionDesign, Part, SandboxRun } from "@/lib/api/services/fetch
 
 import type { KeptAside } from "../execution-model";
 import { LOG_MS, useStreamed } from "../live";
-import { type Moment, momentOf, replayed, scoresOf, scoresReading, strokes, turnsOf, turnsWon } from "../scene-model";
+import { momentOf, scoresOf, scoresReading, turnsOf, turnsWon } from "../scene-model";
 import { RunLog } from "./run-log";
-import { Scene, StageLine, useTurn } from "./test-scene";
+import { Scene } from "./test-scene";
 import { TurnsKey, TurnTable } from "./turn-table";
 
 const clock = (ms: number) => {
@@ -37,7 +37,7 @@ function Elapsed({ since }: { since: string }) {
   );
 }
 
-/** One run as a picture: where it is while it works, its scores one by one when they come in. */
+/** One run as a picture that keeps its place: empty while the run works, its scores landing in it when they come. */
 export function RunScene({
   run,
   design,
@@ -66,34 +66,21 @@ export function RunScene({
   const models = design?.configs.length ?? 0;
   const turns = part === "development" ? turnsOf(design) : null;
   const cells = models * (turns?.each ? turns.drawn : 1);
-  const total = strokes(cells);
-  const shown = useStreamed(total, play, LOG_MS);
-  const told = { design, part, kept: kept.rows };
-
-  let moment: (Moment & { cells?: number }) | null = null;
-  if (working) moment = momentOf(run.stage, told);
-  else if (done && shown < total) moment = replayed(shown, cells, told);
+  const shown = useStreamed(cells, play, LOG_MS);
+  const landing = done && shown < cells;
 
   const unseen = part === "sealed" && !kept.openedBefore;
   let now = "This run has not started yet.";
-  if (moment) now = moment.text;
+  if (working) now = momentOf(run.stage, { design, part, kept: kept.rows }).text;
+  else if (landing) now = "The scores are in.";
   else if (done) now = scoresReading(run, design, unseen) || "The run is finished and its results are recorded.";
 
   const drawn = Boolean(design && rows !== undefined && models > 0 && (!done || mine.size > 0));
-  const cycling = useTurn(moment?.stage === "train", turns?.drawn ?? 1);
-  // a replay lights the turn whose scores are landing
-  const landing =
-    !working && moment?.stage === "score" && turns?.each ? Math.floor((moment.cells ?? 0) / models) : null;
-  const turn = cycling ?? landing;
-  const won = design && done && !moment ? turnsWon(design, part === "sealed" ? scoresOf(first, design) : mine) : null;
+  const won = design && done && !landing ? turnsWon(design, part === "sealed" ? scoresOf(first, design) : mine) : null;
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <Scene
-        line={(working || done) && <StageLine at={moment?.stage ?? null} />}
-        now={now}
-        aside={working && since ? <Elapsed since={since} /> : undefined}
-      >
+      <Scene now={now} aside={working && since ? <Elapsed since={since} /> : undefined}>
         {drawn && design && rows !== undefined && (
           <>
             <TurnTable
@@ -102,15 +89,17 @@ export function RunScene({
               kept={kept}
               scores={part === "sealed" ? scoresOf(first, design) : done ? mine : undefined}
               last={part === "sealed" && done ? mine : undefined}
-              given={moment?.cells}
+              given={landing ? shown : undefined}
               focus={part === "sealed" ? "last" : "turns"}
-              turn={turn}
               working={working}
               lastNote={kept.opened ? "In the Confirm step" : "Not opened yet"}
             />
             {part === "development" && (
               <div className="flex flex-col gap-1">
-                {won && <p className="text-foreground text-xs leading-relaxed">{won}</p>}
+                {/* its line is kept, so that nothing moves when it comes */}
+                {(working || landing || won !== null) && (
+                  <p className="min-h-5 text-foreground text-xs leading-relaxed">{won}</p>
+                )}
                 <TurnsKey design={design} />
               </div>
             )}
@@ -118,8 +107,7 @@ export function RunScene({
         )}
         {working && (
           <p className="text-[11.5px] text-muted-foreground leading-relaxed">
-            The sandbox gives all the scores at once when it ends, and they land here. You can leave this page.
-            {turn !== null && " The moving highlight shows how the test works, not how far it is."}
+            The scores land here when the test ends. You can leave this page.
           </p>
         )}
       </Scene>

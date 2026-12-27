@@ -8,9 +8,10 @@ import { distinct, listed } from "../answers-model";
 import { ResultFigure } from "../curves";
 import { byHypothesis, type Comparison, figureText } from "../execution-model";
 import { FitFigure, FoldsFigure, OtherAnalysesFigure } from "../figures";
-import { figureOf, otherAnalyses, undrawnFigures } from "../figures-model";
+import { figureOf, foldRows, otherAnalyses, undrawnFigures } from "../figures-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { Panel } from "../step-parts";
+import { Ask, forTag } from "./ask";
 import type { StepProps } from "./step-props";
 
 type Contents = StepProps["contents"];
@@ -18,6 +19,8 @@ type Contents = StepProps["contents"];
 interface Chart {
   key: string;
   title: string;
+  /** What is drawn, for a question about it: the assistant reads the numbers, not the page. */
+  shows: string;
   drawing: ReactNode;
 }
 
@@ -30,6 +33,7 @@ function chartsOf(designId: string, contents: Contents, checked: boolean, order:
   const more = (figure: ExecutionFigure) => ({
     key: figure.id,
     title: figureText(figure.title),
+    shows: figureText(figure.shows),
     drawing: <ResultFigure figure={figure} design={design} />,
   });
   return [
@@ -38,18 +42,30 @@ function chartsOf(designId: string, contents: Contents, checked: boolean, order:
           {
             key: "folds",
             title: "Is the result steady?",
+            shows: [
+              "Each dot is the difference between two models on one test split of the development rows.",
+              ...foldRows(folds, design, order).map((r) => `${r.label}: ${r.reading}`),
+            ].join(" "),
             drawing: <FoldsFigure figure={folds} design={design} order={order} />,
           },
         ]
       : []),
     ...(fit
-      ? [{ key: "fit", title: "Predicted against observed", drawing: <FitFigure figure={fit} design={design} /> }]
+      ? [
+          {
+            key: "fit",
+            title: "Predicted against observed",
+            shows: "Each dot groups rows with similar predictions, against the average that was observed for them.",
+            drawing: <FitFigure figure={fit} design={design} />,
+          },
+        ]
       : []),
     ...(others && otherAnalyses(others, design).length
       ? [
           {
             key: "others",
             title: "Does it hold when one choice of the plan changes?",
+            shows: "The main comparison, and the same comparison again with one choice of the plan changed.",
             drawing: <OtherAnalysesFigure figure={others} design={design} />,
           },
         ]
@@ -78,8 +94,18 @@ export function ChartsPanel({
   if (!groups.length) return null;
   return groups.map((group) => (
     <HypothesisGroup key={group.tag ?? "all"} tag={groups.length > 1 ? group.tag : null} title={group.title}>
-      {group.charts.map(({ key, title, drawing }) => (
-        <Panel key={key} title={title} bodyClassName="@container">
+      {group.charts.map(({ key, title, shows, drawing }) => (
+        <Panel
+          key={key}
+          title={title}
+          aside={
+            <Ask
+              about={title}
+              question={`Explain the chart "${title}"${forTag(groups.length > 1 ? group.tag : null)}: how do I read it, what does it say here, and does it make the answer stronger or weaker? What it shows: ${shows}`}
+            />
+          }
+          bodyClassName="@container"
+        >
           {drawing}
         </Panel>
       ))}

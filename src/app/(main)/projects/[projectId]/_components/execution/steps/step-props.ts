@@ -1,6 +1,8 @@
 import type { StudyRecordItem } from "@/lib/api/services/fetch-design";
 import type { ExecutionContents, ExecutionState } from "@/lib/api/services/fetch-execution";
 
+import type { LiveWork } from "../live-work";
+
 /** What every step of the studio is given. */
 export interface StepProps {
   projectId: string;
@@ -13,4 +15,6 @@ export interface StepProps {
   /** False on a finished run and for people who only read. */
   canWrite: boolean;
   refresh(): Promise<unknown>;
+  /** Who works right now: the blocks they will fill stand as blueprints. */
+  work: LiveWork | null;
 }

@@ -25,6 +25,7 @@ import { alike, clearly, outcomes, sameInputs, testKey, tuningText, weakness } f
 import { questionOf, scoreUnit, targetText } from "../scene-model";
 import { sizeClaim } from "../size-claim";
 import { Chip, type ChipTone, Eyebrow, Note, Panel } from "../step-parts";
+import { Ask, forTag } from "./ask";
 import { DetailsDialog } from "./details-dialog";
 import { DeviationsPanel } from "./deviations-panel";
 import type { StepProps } from "./step-props";
@@ -133,6 +134,10 @@ export function ReceiveStep({
               }
               aside={
                 <>
+                  <Ask
+                    about={label}
+                    question={`Explain the hypothesis${forTag(tag)} in plain words: what does this run test, and which result would prove it wrong?`}
+                  />
                   {href && (
                     <Button asChild variant="ghost" size="sm">
                       <Link href={href}>
@@ -180,7 +185,16 @@ export function ReceiveStep({
             const tuning = tuningText(design);
             return (
               design.configs.length > 0 && (
-                <Panel key={key} title={tags ? `The test of ${tags}` : undefined}>
+                <Panel
+                  key={key}
+                  title={tags ? `The test of ${tags}` : "The test, turn by turn"}
+                  aside={
+                    <Ask
+                      about="How it is tested"
+                      question={`Explain how the test${forTag(tags)} works, turn by turn: which models are compared, on which rows, and why is that a fair test?`}
+                    />
+                  }
+                >
                   <Scene now={questionOf(design, scoreUnit(design, contents))}>
                     <TurnTable
                       design={design}
@@ -237,8 +251,18 @@ export function ReceiveStep({
           const results = outcomes(design, unit);
           return (
             results.length > 0 && (
-              <Panel key={key} title={tests.length > 1 && tags ? `For ${tags}` : undefined} bodyClassName="gap-0 p-0">
-                <ul className="divide-y divide-border/60">
+              <Panel
+                key={key}
+                title={tests.length > 1 && tags ? `For ${tags}` : "The possible results"}
+                aside={
+                  <Ask
+                    about="What each result would mean"
+                    question={`Explain the possible results of the test${forTag(tags)}, with an example number for each: what could I claim, and what could I not?`}
+                  />
+                }
+                bodyClassName="gap-0 p-0"
+              >
+                <ul className="divide-y divide-border/60 border-border/60 border-t">
                   {results.map((r) => (
                     <li key={r.id} className="flex items-start gap-3 px-4 py-3">
                       <span className={cn("mt-1.5 size-2.5 shrink-0 rounded-full", DOT[r.tone])} aria-hidden />
@@ -287,6 +311,12 @@ export function ReceiveStep({
                     </p>
                   )}
                   {same && <p>{same}</p>}
+                  <div className="-mr-1 flex justify-end">
+                    <Ask
+                      about="What to know beforehand"
+                      question={`What does the plan warn me about${forTag(tags)}, how much does it weaken the result, and what can I still learn from this run?`}
+                    />
+                  </div>
                 </div>
               </Note>
             )

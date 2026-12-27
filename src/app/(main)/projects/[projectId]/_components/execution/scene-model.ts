@@ -11,7 +11,6 @@ export const STAGES = [
   { key: "rows", label: "Read the rows" },
   { key: "train", label: "Train the models" },
   { key: "score", label: "Score them" },
-  { key: "compare", label: "Compare" },
 ] as const;
 
 export type StageKey = (typeof STAGES)[number]["key"];
@@ -238,22 +237,4 @@ export function momentOf(stage: string | null | undefined, told: Told): Moment {
     default:
       return { stage: "rows", text: "The rows of the locked data are being read." };
   }
-}
-
-/* ---- a result written out again ---------------------------------------------------------------------------------- */
-
-const READING = 3;
-const TRAINING = 6;
-const COMPARING = 4;
-
-/** How many strokes the replay of a result takes: the rows, the training, one a score, and the comparison. */
-export const strokes = (cells: number) => READING + TRAINING + cells + COMPARING;
-
-/** The moment of a replay after `shown` strokes, and how many scores it has given by then. */
-export function replayed(shown: number, cells: number, told: Told): Moment & { cells: number } {
-  if (shown < READING) return { stage: "rows", text: "The rows of the locked data are read.", cells: 0 };
-  if (shown < READING + TRAINING) return { stage: "train", text: trainingText(told), cells: 0 };
-  const given = shown - READING - TRAINING;
-  if (given < cells) return { stage: "score", text: scoringText(told), cells: given };
-  return { stage: "compare", text: "The scores of the models are compared.", cells };
 }

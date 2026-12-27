@@ -8,11 +8,9 @@ import {
   momentOf,
   partsOf,
   questionOf,
-  replayed,
   sceneModels,
   scoresOf,
   scoresReading,
-  strokes,
   targetText,
   turnsOf,
   turnsWon,
@@ -130,12 +128,5 @@ describe("a run at work", () => {
       stage: "score",
       text: "The predictions are compared with the real reaction_ms.",
     });
-  });
-
-  it("gives the scores one by one when it is replayed", () => {
-    expect(replayed(0, 6, told).stage).toBe("rows");
-    expect(replayed(4, 6, told)).toMatchObject({ stage: "train", cells: 0 });
-    expect(replayed(11, 6, told)).toMatchObject({ stage: "score", cells: 2 });
-    expect(replayed(strokes(6), 6, told)).toMatchObject({ stage: "compare", cells: 6 });
   });
 });

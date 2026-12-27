@@ -107,8 +107,6 @@ export interface TurnTableProps {
   given?: number;
   /** What the reader should look at. */
   focus?: "turns" | "last";
-  /** The turn that is lit up while the models learn. */
-  turn?: number | null;
   /** The sandbox is at work on what is in focus. */
   working?: boolean;
   /** Stands where the scores of the last test will be. */
@@ -123,7 +121,6 @@ export function TurnTable({
   last,
   given = Number.POSITIVE_INFINITY,
   focus = "turns",
-  turn = null,
   working = false,
   lastNote,
 }: TurnTableProps) {
@@ -148,12 +145,12 @@ export function TurnTable({
     key: `turn-${t + 1}`,
     label: `Turn ${t + 1}`,
     shades: Array.from({ length: turns?.parts ?? 1 }, (_, part) => (turns ? shadeOf(turns, t, part) : "learn")),
-    dim: focus === "last" || (turn !== null && turn !== t),
+    dim: focus === "last",
     cell: (model: SceneModel, i: number) => {
       const value = scores?.get(model.id)?.byPart[t];
       if (each && value !== undefined && t * models.length + i < inTurns)
         return <Value value={value} best={bestAt(scores, t, higher) === model.id} enter={enter && focus === "turns"} />;
-      return each || !scores ? <Waiting pulse={working && focus === "turns" && turn === t} /> : null;
+      return each || !scores ? <Waiting pulse={working && focus === "turns"} /> : null;
     },
   }));
 
@@ -234,11 +231,9 @@ export function TurnTable({
                 className="px-1.5 pb-2 text-center font-semibold text-foreground text-xs leading-snug [overflow-wrap:anywhere]"
               >
                 {m.name}
-                {!scores && (
-                  <span className="mt-0.5 block font-normal text-[11px] text-muted-foreground leading-snug">
-                    {m.baseline ? "The one to beat" : m.reads}
-                  </span>
-                )}
+                <span className="mt-0.5 block font-normal text-[11px] text-muted-foreground leading-snug">
+                  {m.baseline ? "The one to beat" : m.reads}
+                </span>
               </th>
             ))}
         </tr>
@@ -260,7 +255,7 @@ export function TurnTable({
               ))}
           </tr>
         ))}
-        {(!turns || (withModels && scores)) && (
+        {(!turns || (withModels && (scores ?? working))) && (
           <tr className={cn(turns && "border-border/70 border-t", focus === "last" && dimmed)}>
             <th scope="row" className={cn(label, "font-medium text-foreground")}>
               {turns ? "Average" : "Score"}
@@ -319,11 +314,9 @@ export function TurnTable({
           <p className="flex items-baseline justify-between gap-3">
             <span className="min-w-0 font-semibold text-foreground leading-snug [overflow-wrap:anywhere]">
               {m.name}
-              {!scores && (
-                <span className="block font-normal text-[11px] text-muted-foreground">
-                  {m.baseline ? "The one to beat" : m.reads}
-                </span>
-              )}
+              <span className="block font-normal text-[11px] text-muted-foreground">
+                {m.baseline ? "The one to beat" : m.reads}
+              </span>
             </span>
             {(scores ?? last) && (
               <span className="flex shrink-0 gap-5 text-right">

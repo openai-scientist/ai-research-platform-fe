@@ -746,6 +746,7 @@ function DesignWorkspace({
       assistantClosed={assistantClosed}
       ask={ask}
       screen={screen}
+      context={`Design · ${stepMeta(view).label}`}
       tab={tab}
       onTab={setTab}
       pendingNow={waits}

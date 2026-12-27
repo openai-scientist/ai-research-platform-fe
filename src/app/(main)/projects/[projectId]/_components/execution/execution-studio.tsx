@@ -21,6 +21,12 @@ import { RunBar } from "../../workspaces/_components/data-studio/run-bar";
 import type { RunDisplay } from "../../workspaces/_components/data-studio/workspace-model";
 import { StudioAside, StudioLayout } from "../../workspaces/_components/studio-layout";
 import { StudioStepPage, StudioSteps } from "../../workspaces/_components/studio-steps";
+import {
+  questionForWorkspaceFocus,
+  WorkspaceAskContext,
+  type WorkspaceAskFn,
+} from "../../workspaces/_components/workspace-ask";
+import type { Asked } from "../design/design-assistant";
 import { DesignPanel, PanelBridge, type PanelControls } from "../design/design-frame";
 import type { Actor } from "../design/design-meta";
 import { sameWords } from "../design/design-sidebar";
@@ -45,6 +51,8 @@ import {
   wholeTitle,
 } from "./execution-model";
 import { awaitResult } from "./live";
+import { LiveBar } from "./live-bar";
+import { liveWork } from "./live-work";
 import { changedSincePackage } from "./round-two";
 import { ExecutionContextStrip, Panel } from "./step-parts";
 import { ConfirmStep } from "./steps/confirm-step";
@@ -103,6 +111,8 @@ export function ExecutionStudio({
   const reportHref = useReportHref(project, "execution", run.id);
   const panel = useRef<PanelControls | null>(null);
   const draft = useRef("");
+  // a question asked from the page waits here for the assistant's tab, which may still have to open
+  const [asking, setAsking] = useState<Asked | null>(null);
 
   const assembling = useIsMutating({ mutationKey: ["execution-assemble", run.id] }) > 0;
   const reviewing = open && reviewerReading(stream.records);
@@ -127,6 +137,25 @@ export function ExecutionStudio({
   useEffect(() => {
     if (working) setWatched(working === "sealed" ? "confirm" : "run");
   }, [working]);
+
+  const work =
+    open && current
+      ? liveWork({
+          state: current,
+          records: stream.records,
+          live: stream.live,
+          turns: (sessions.data ?? []).filter((s) => s.status === "running").map((s) => s.turn_id),
+          assembling,
+          reviewing,
+        })
+      : null;
+  const [, lookAgain] = useState(0);
+  const until = work?.until;
+  useEffect(() => {
+    if (!until) return;
+    const timer = window.setTimeout(() => lookAgain((n) => n + 1), Math.max(0, until - Date.now()) + 50);
+    return () => window.clearTimeout(timer);
+  }, [until]);
 
   const personOf = usePersonOf(project.id);
   const decisions = useExecutionGate(canWrite);
@@ -168,6 +197,16 @@ export function ExecutionStudio({
     setPicked(step);
     panel.current?.closeIfCompact();
   };
+  const decide = (step: PhaseKey) => {
+    show(step);
+    const waiting = data ? decisions.view(data, step).decision : null;
+    if (waiting?.step === step) decisions.review(waiting.key);
+  };
+  const askAbout: WorkspaceAskFn = (focus, text) => {
+    setAsking({ id: Date.now(), text: text?.trim() || questionForWorkspaceFocus(focus) });
+    setTab("chat");
+    panel.current?.open();
+  };
   let display: RunDisplay = "paused";
   if (run.status === "completed") display = "completed";
   else if (!open) display = "stopped";
@@ -181,6 +220,7 @@ export function ExecutionStudio({
   else if (place && (place.ready || !place.yours)) statusLabel = place.label;
 
   const family = data?.family;
+  const mayAsk = open && canAsk && Boolean(family);
   const question = contents.data?.designs[0]?.question;
   const facts: [string, string][] = contents.data
     ? [
@@ -203,6 +243,7 @@ export function ExecutionStudio({
         records: stream.records,
         canWrite,
         refresh,
+        work,
       }
     : null;
 
@@ -273,11 +314,7 @@ export function ExecutionStudio({
                   personOf={personOf}
                   now={canWrite || now.tone !== "yours" ? now : waitsFor(personOf(run.started_by ?? null), now)}
                   reportHref={reportHref}
-                  onStep={(step) => {
-                    show(step);
-                    const waiting = data ? decisions.view(data, step).decision : null;
-                    if (waiting?.step === step) decisions.review(waiting.key);
-                  }}
+                  onStep={decide}
                   doneCount={doneCount}
                   stepCount={stepCount}
                   workingActor={workingActor}
@@ -286,11 +323,14 @@ export function ExecutionStudio({
                   live={stream.live}
                   stream={stream.state}
                   asked={data?.asked.at(-1)?.session_id ?? null}
-                  canAsk={open && canAsk && Boolean(family)}
+                  canAsk={mayAsk}
                   closed={!open ? "Read-only run history · Finished runs cannot be asked." : null}
                   tab={tab}
                   onTab={setTab}
                   draftRef={draft}
+                  question={asking}
+                  onTaken={() => setAsking(null)}
+                  context={`Execution · ${STEP_COPY[active].label}`}
                 />
               </DesignPanel>
             </StudioAside>
@@ -298,78 +338,81 @@ export function ExecutionStudio({
         }
       >
         <PanelBridge controls={panel} />
-        <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          {props && family && steps.length ? (
-            <StudioStepPage
-              steps={steps}
-              active={active}
-              title={STEP_COPY[active].label}
-              purpose={active === "confirm" && kept ? confirmCopy(kept).purpose : STEP_COPY[active].purpose}
-              onSelect={show}
-            >
-              <ExecutionContextStrip
-                hypothesesCount={family.members.length}
-                rows={contents.data?.data.rows}
-                outcome={contents.data?.data.outcome}
-                kept={kept}
-                finished={!open}
-              />
-              {active === "receive" && (
-                <ReceiveStep
-                  {...props}
-                  onReview={decisions.review}
-                  designHref={(id) =>
-                    sourceRun?.source_run_id ? designUrl(project, id, sourceRun.source_run_id) : null
-                  }
-                />
-              )}
-              {active === "run" && <RunStep {...props} />}
-              {active === "confirm" && (
-                <ConfirmStep
-                  {...props}
-                  onReview={decisions.review}
-                  // the opening itself names no one: the study record does
-                  openedBy={
-                    data?.seal?.by ??
-                    stream.records.find((r) => r.kind === "execution.seal_opened")?.actor.user_id ??
-                    null
-                  }
-                />
-              )}
-              {active === "read" && <ReadStep {...props} onReview={decisions.review} />}
-              {active === "package" && (
-                <PackageStep
-                  {...props}
-                  runTitle={title}
+        <WorkspaceAskContext.Provider value={mayAsk ? askAbout : null}>
+          <div className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            {props && family && steps.length ? (
+              <StudioStepPage
+                steps={steps}
+                active={active}
+                title={STEP_COPY[active].label}
+                purpose={active === "confirm" && kept ? confirmCopy(kept).purpose : STEP_COPY[active].purpose}
+                onSelect={show}
+              >
+                <LiveBar work={work} active={active} onFollow={show} />
+                <ExecutionContextStrip
+                  hypothesesCount={family.members.length}
+                  rows={contents.data?.data.rows}
+                  outcome={contents.data?.data.outcome}
+                  kept={kept}
                   finished={!open}
-                  refreshRun={refreshRun}
-                  reviewing={reviewing}
-                  changed={changed}
-                  onRead={() => {
-                    show("read");
-                    toReviewer();
-                  }}
                 />
-              )}
-            </StudioStepPage>
-          ) : (
-            <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3.5 pb-16 md:px-6">
-              <div className="mx-auto w-full max-w-[1200px]">
-                <Panel title={data ? "This run has nothing to carry out" : "This run could not be loaded"}>
-                  <p className="text-muted-foreground text-sm">
-                    {data
-                      ? "An Execution run starts from a locked design that was handed off and accepted. No design was handed to this one."
-                      : "Go back to Execution and open the run again."}
-                  </p>
-                  <Button asChild variant="outline" className="self-start">
-                    <Link href={stageHref}>Go to Execution</Link>
-                  </Button>
-                </Panel>
+                {active === "receive" && (
+                  <ReceiveStep
+                    {...props}
+                    onReview={decisions.review}
+                    designHref={(id) =>
+                      sourceRun?.source_run_id ? designUrl(project, id, sourceRun.source_run_id) : null
+                    }
+                  />
+                )}
+                {active === "run" && <RunStep {...props} />}
+                {active === "confirm" && (
+                  <ConfirmStep
+                    {...props}
+                    onReview={decisions.review}
+                    // the opening itself names no one: the study record does
+                    openedBy={
+                      data?.seal?.by ??
+                      stream.records.find((r) => r.kind === "execution.seal_opened")?.actor.user_id ??
+                      null
+                    }
+                  />
+                )}
+                {active === "read" && <ReadStep {...props} onReview={decisions.review} />}
+                {active === "package" && (
+                  <PackageStep
+                    {...props}
+                    runTitle={title}
+                    finished={!open}
+                    refreshRun={refreshRun}
+                    reviewing={reviewing}
+                    changed={changed}
+                    onRead={() => {
+                      show("read");
+                      toReviewer();
+                    }}
+                  />
+                )}
+              </StudioStepPage>
+            ) : (
+              <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-3.5 pb-16 md:px-6">
+                <div className="mx-auto w-full max-w-[1200px]">
+                  <Panel title={data ? "This run has nothing to carry out" : "This run could not be loaded"}>
+                    <p className="text-muted-foreground text-sm">
+                      {data
+                        ? "An Execution run starts from a locked design that was handed off and accepted. No design was handed to this one."
+                        : "Go back to Execution and open the run again."}
+                    </p>
+                    <Button asChild variant="outline" className="self-start">
+                      <Link href={stageHref}>Go to Execution</Link>
+                    </Button>
+                  </Panel>
+                </div>
               </div>
-            </div>
-          )}
-          <div ref={setGateHost} className="shrink-0 empty:hidden" />
-        </div>
+            )}
+            <div ref={setGateHost} className="shrink-0 empty:hidden" />
+          </div>
+        </WorkspaceAskContext.Provider>
         {props && family && <ExecutionGate host={gateHost} gate={decisions} active={active} props={props} />}
       </StudioLayout>
     </div>

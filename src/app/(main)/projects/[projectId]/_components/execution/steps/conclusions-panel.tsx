@@ -13,6 +13,7 @@ import { besideTheHypothesis } from "../plan-words";
 import { causeText } from "../round-two";
 import { isWhole, opening } from "../short-text";
 import { Chip, Panel } from "../step-parts";
+import { Ask, forTag } from "./ask";
 import { DetailsDialog } from "./details-dialog";
 import { HypothesisTag } from "./numbers-list";
 import type { StepProps } from "./step-props";
@@ -67,6 +68,14 @@ function Row({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
+          <Ask
+            about={tag ? `The conclusion on ${tag}` : "The conclusion"}
+            question={
+              saved
+                ? `Check the conclusion${forTag(tag)} against the results: does it claim more than they show, and what is missing?`
+                : `What may I conclude${forTag(tag)} from the results so far, and what may I not claim?`
+            }
+          />
           {meta && <Chip tone={meta.tone}>{meta.label}</Chip>}
           {worth && <Chip tone={worth.tone}>{worth.label}</Chip>}
           {design && besideTheHypothesis(design) && <Chip tone="amber">May not test the hypothesis</Chip>}

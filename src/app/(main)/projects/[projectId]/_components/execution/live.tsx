@@ -7,8 +7,8 @@ import { cn } from "cn";
 /* Results that arrive while someone watches are written out; those already there are simply shown.
    Only recorded results are replayed: nothing here pretends to know how far a run is. */
 
-/** How long a run's log takes to write out. */
-export const LOG_MS = 4200;
+/** How long the scores of a run take to land. */
+export const LOG_MS = 2400;
 
 /** The results this tab has seen missing: they are news once they come. */
 const awaited = new Set<string>();
@@ -84,7 +84,7 @@ export const Caret = () => (
 const Drawing = createContext<number | null>(null);
 export const useDrawing = () => useContext(Drawing);
 
-/** A part of the results that comes in `after` milliseconds, its figures drawing themselves. */
+/** A part of the results that shows after `after` milliseconds, in the place it already holds. */
 export function Reveal({
   play,
   after = 0,
@@ -100,7 +100,7 @@ export function Reveal({
     <Drawing.Provider value={play ? after / 1000 + 0.25 : null}>
       <div
         key={play}
-        className={cn("min-w-0", play && "fade-in slide-in-from-bottom-3 animate-in duration-500", className)}
+        className={cn("min-w-0", play && "fade-in animate-in duration-500", className)}
         style={play ? { animationDelay: `${after}ms`, animationFillMode: "backwards" } : undefined}
       >
         {children}

@@ -8,6 +8,7 @@ import { byEvidence } from "../answers-model";
 import { type Comparison, finding, hypothesisTag } from "../execution-model";
 import { Reveal, Streamed } from "../live";
 import { type ChipTone, Eyebrow, Panel, verdictMeta } from "../step-parts";
+import { Ask } from "./ask";
 import { NumbersList } from "./numbers-list";
 import type { StepProps } from "./step-props";
 
@@ -77,9 +78,15 @@ export function AnswerPanel({
             key={id}
             className={cn("flex flex-col gap-1 rounded-xl border px-4 py-3.5 [overflow-wrap:anywhere]", TINT[tone])}
           >
-            <h3 className="font-heading font-semibold text-foreground text-lg leading-snug">
-              <Streamed text={head} play={play} />
-            </h3>
+            <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+              <h3 className="min-w-0 flex-1 basis-56 font-heading font-semibold text-foreground text-lg leading-snug">
+                <Streamed text={head} play={play} />
+              </h3>
+              <Ask
+                about={head}
+                question={`Explain the answer "${[head, detail].filter(Boolean).join(" ")}" in plain words: which numbers is it based on, and how sure can I be?`}
+              />
+            </div>
             {detail && <p className="text-foreground/85 text-sm leading-relaxed">{detail}</p>}
           </div>
         ))}

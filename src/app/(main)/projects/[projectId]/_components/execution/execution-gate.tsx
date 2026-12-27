@@ -500,14 +500,17 @@ export function ExecutionGate({
 }) {
   const { decision, open, count } = gate.view(props.state, active);
   if (!host) return null;
+  let waitingLabel: string | undefined;
+  // a second round is a choice: nothing waits for it
+  if (decision?.kind === "round") waitingLabel = "Your choice:";
+  else if (props.work?.task === "assistant" && decision?.kind === "conclusion") waitingLabel = "Wait for the draft, or";
   return createPortal(
     <DecisionGateFrame
       host={host}
       present={decision !== null}
       open={open}
       onOpenChange={(next) => decision && gate.setOpen(decision.key, next)}
-      // a second round is a choice: nothing waits for it
-      waitingLabel={decision?.kind === "round" ? "Your choice:" : undefined}
+      waitingLabel={waitingLabel}
       waitingFor={decision && WAITING[decision.kind]}
       count={count}
       focusId={TITLE_ID}
