@@ -108,6 +108,26 @@ export const outcomes = (design: ExecutionDesign, unit: string | null = null) =>
 export const clearly = (design: ExecutionDesign) =>
   `“Clearly” means the whole ${design.rule.text.match(/\d+(\.\d+)?% interval/)?.[0] ?? "interval"} of the difference lies there.`;
 
+/** Why a check of the plan compared nothing, by the words the platform records. */
+const IDLE: [RegExp, string][] = [
+  [
+    /^Not a check of the standard's contract/i,
+    "the test does not run this one by itself. The assistant can do it as an analysis of its own.",
+  ],
+  [
+    /^Nothing checked: the change gives the same models/i,
+    "it leads to the very same models on these rows, so there was nothing to compare.",
+  ],
+  [/^Nothing is tuned in the main analysis/i, "the main test already uses them, so there is nothing more to compare."],
+  [/^The main interval already does not rely on equal spread/i, "the main test already allows for this."],
+  [
+    /^No value the plan reads was missing/i,
+    "no value was missing when the plan was locked, so there is nothing to compare.",
+  ],
+];
+
+export const idleReason = (why: string) => IDLE.find(([said]) => said.test(why))?.[1] ?? why;
+
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /* ---- what one run did ---------------------------------------------------------------------------------------- */

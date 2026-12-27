@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 
 import { useIsMutating } from "@tanstack/react-query";
+import { cn } from "cn";
 import { Play } from "lucide-react";
 import { toast } from "sonner";
 
@@ -22,6 +23,8 @@ import { StudioAside, StudioLayout } from "../../workspaces/_components/studio-l
 import { StudioStepPage, StudioSteps } from "../../workspaces/_components/studio-steps";
 import { DesignPanel, PanelBridge, type PanelControls } from "../design/design-frame";
 import type { Actor } from "../design/design-meta";
+import { sameWords } from "../design/design-sidebar";
+import { usePersonOf } from "../design/use-person-of";
 import { RunStarter } from "../run-starter";
 import { PulseDot } from "../run-studio/run-bits";
 import { useReportHref } from "../run-trail/use-trail";
@@ -37,6 +40,7 @@ import {
   reviewerReading,
   runState,
   STEP_COPY,
+  waitsFor,
   whatNow,
   wholeTitle,
 } from "./execution-model";
@@ -113,6 +117,7 @@ export function ExecutionStudio({
     if (working) setWatched(working === "sealed" ? "confirm" : "run");
   }, [working]);
 
+  const personOf = usePersonOf(project.id);
   const decisions = useExecutionGate(canWrite);
   const [gateHost, setGateHost] = useState<HTMLDivElement | null>(null);
 
@@ -169,13 +174,14 @@ export function ExecutionStudio({
   const facts: [string, string][] = contents.data
     ? [
         ["rows", contents.data.data.rows.toLocaleString("en-US")],
-        ["kept aside", (contents.data.data.sealed?.rows ?? 0).toLocaleString("en-US")],
+        ["rows kept aside", (contents.data.data.sealed?.rows ?? 0).toLocaleString("en-US")],
         ["outcome", contents.data.data.outcome ?? "–"],
       ]
     : [];
   const sourceRun = run.lineage?.link;
   // a run started on a design's cut title is shown whole
   const title = wholeTitle(run.title, question);
+  const sameTitle = Boolean(question && sameWords(title, question));
   const props: StepProps | null = data
     ? {
         projectId: project.id,
@@ -214,13 +220,19 @@ export function ExecutionStudio({
                   <Play aria-hidden className="size-3.5" />
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col">
-                  <b className="truncate font-semibold text-[13px] leading-tight" title={title}>
+                  <b
+                    className={cn(
+                      "font-semibold text-[13px] leading-tight",
+                      sameTitle ? "line-clamp-5 break-words" : "truncate",
+                    )}
+                    title={title}
+                  >
                     {title}
                   </b>
                   <span className="truncate text-[11px] text-muted-foreground">Execution · locked plan</span>
                 </span>
               </div>
-              {question && (
+              {question && !sameTitle && (
                 <p
                   className="line-clamp-3 break-words px-1.5 text-[11px] text-muted-foreground leading-snug"
                   title={question}
@@ -230,8 +242,7 @@ export function ExecutionStudio({
               )}
               <div className="flex items-center gap-1.5 px-2 py-1 text-xs">
                 <PulseDot className={RUN_DOT[run.status] ?? "bg-muted-foreground"} pulse={open} />
-                <span className="font-mono text-muted-foreground">{tag}</span>
-                <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
+                <span className="font-mono text-muted-foreground">Run {tag}</span>
               </div>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
@@ -247,7 +258,9 @@ export function ExecutionStudio({
                   projectId={project.id}
                   workspaceId={workspaceId}
                   runId={run.id}
-                  now={now}
+                  starterId={run.started_by ?? null}
+                  personOf={personOf}
+                  now={canWrite || now.tone !== "yours" ? now : waitsFor(personOf(run.started_by ?? null), now)}
                   reportHref={reportHref}
                   onStep={(step) => {
                     show(step);

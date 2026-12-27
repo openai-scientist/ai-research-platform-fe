@@ -5,6 +5,7 @@ import { type ReactNode, useState } from "react";
 import { cn } from "cn";
 import { ChevronDown } from "lucide-react";
 
+import { isWhole, opening } from "../../_components/execution/short-text";
 import type { Said } from "./report-model";
 
 export { INK } from "../../_components/execution/step-parts";
@@ -51,6 +52,30 @@ export function Shortened<T>({
   );
 }
 
+/** A long text by its opening, the rest on demand. */
+export function Opening({ text }: { text: string }) {
+  const [all, setAll] = useState(false);
+  const short = opening(text);
+  return (
+    <>
+      <span className="whitespace-pre-line">{all ? text : short}</span>
+      {!isWhole(text, short) && (
+        <button
+          type="button"
+          aria-expanded={all}
+          onClick={() => setAll(!all)}
+          className={cn(
+            "ml-2 cursor-pointer font-sans text-muted-foreground text-sm underline underline-offset-4 hover:text-foreground",
+            focusRing,
+          )}
+        >
+          {all ? "Show less" : "Read all of it"}
+        </button>
+      )}
+    </>
+  );
+}
+
 export function Chapter({
   id,
   number,
@@ -77,6 +102,9 @@ export const Heading = ({ children }: { children: ReactNode }) => (
   <h3 className="mt-2 font-semibold text-base leading-snug">{children}</h3>
 );
 
+/** A fact longer than this fills more than five lines. */
+const LONG = 420;
+
 /** Facts in order, each once. */
 export function Lines({ items, first = 5 }: { items: readonly Said[]; first?: number }) {
   return (
@@ -86,7 +114,7 @@ export function Lines({ items, first = 5 }: { items: readonly Said[]; first?: nu
           {shown.map((s) => (
             <li key={s.text}>
               {s.tags.length > 0 && <strong className="font-semibold">{s.tags.join(", ")}: </strong>}
-              {s.text}
+              {s.text.length > LONG ? <Opening text={s.text} /> : s.text}
               {s.unsourced && (
                 <span className="text-amber-800 dark:text-amber-300">
                   <span aria-hidden>*</span>

@@ -149,7 +149,7 @@ export function ConfirmStep({
             <Panel>
               {stopped && (
                 <Note>
-                  You concluded with these rows closed, so the result is a lead, not confirmed. Your conclusion is in
+                  The conclusion was written with these rows closed, so the result is a lead, not confirmed. It is in
                   Read the results.
                 </Note>
               )}

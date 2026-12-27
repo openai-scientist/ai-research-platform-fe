@@ -47,6 +47,10 @@ export function useExecutionStage({
 
   return {
     ready: enabled && links.data ? readyLinks(all, runs as ExecutionRun[], workspaceId) : [],
+    /** Handed on to this stage and not answered yet. */
+    waiting: all.filter(
+      (l) => (l.status === "submitted" || l.status === "approved") && l.target?.workspace_id === workspaceId,
+    ).length,
     isPending: enabled && links.isPending,
     of: (run: StageRun) => {
       const i = shown.findIndex((r) => r.id === run.id);

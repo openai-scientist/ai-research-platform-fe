@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { getProjectAccess } from "@/lib/auth/project-access";
 import { AddressScopeProvider } from "@/lib/projects/address-scope";
 import { designUrl, runDigits, stageRunUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
-import { getAuthenticatedUser } from "@/server/auth";
+import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 import { findRunByNumber, getRunDesigns, keptQuery, type SearchParams } from "@/server/run-address";
 
@@ -22,7 +22,7 @@ export async function StageRunPage({
 }: StageRunPageProps & { kind: "data" | "question" | "design" | "execution" }) {
   const { projectId, number } = await params;
   const user = await getAuthenticatedUser();
-  if (!user) redirect("/auth/login");
+  if (!user) redirect(await loginAddress());
   const project = await getWorkspaceProject(projectId);
   if (!getProjectAccess(project.my_role, project.status).canRead) redirect("/projects");
   const run = await findRunByNumber(project.id, kind, number);

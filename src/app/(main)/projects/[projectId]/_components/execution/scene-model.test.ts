@@ -68,12 +68,28 @@ describe("the picture of a test", () => {
 
   it("reads the scores without deciding anything", () => {
     expect(scoresReading(run(32, 22), design, false)).toBe(
-      "“Linear regression” has the lowest RMSE: 22.00, against 32.00 for “Constant”.",
+      "“Linear regression” has the lowest RMSE: 22.00, against 32.00 for “A constant guess”.",
     );
     expect(scoresReading(run(22, 32), design, true)).toBe(
-      "On rows nobody had looked at, no model beat “Constant”, at RMSE 22.00.",
+      "On rows nobody had looked at, no model beat “A constant guess”, at RMSE 22.00.",
     );
-    expect(scoresReading(run(22, 32), design, false)).toBe("No model beat “Constant”, at RMSE 22.00.");
+    expect(scoresReading(run(22, 32), design, false)).toBe("No model beat “A constant guess”, at RMSE 22.00.");
+  });
+
+  it("sets a set of columns against the one it adds to", () => {
+    const sets = {
+      ...design,
+      configs: [
+        design.configs[0],
+        { id: "C2", model: "linear_regression", role: "compared", arm: "features:base", columns: ["age"] },
+        { id: "C3", model: "linear_regression", role: "compared", arm: "features:full", columns: ["age", "sleep"] },
+      ],
+    } as unknown as ExecutionDesign;
+    const scored = run(32, 30);
+    scored.result?.arms.push({ config: "C3", metric: "rmse", value: 22, by_fold: [22, 22, 22] } as never);
+    expect(scoresReading(scored, sets, false)).toBe(
+      "“With sleep” has the lowest RMSE: 22.00, against 30.00 for “age only”.",
+    );
   });
 });
 

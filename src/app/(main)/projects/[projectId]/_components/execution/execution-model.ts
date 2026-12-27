@@ -48,6 +48,7 @@ const MODEL_NAMES: Record<string, string> = {
   random_forest: "Random forest",
   gradient_boosting: "Gradient boosting",
   mean_baseline: "Mean baseline",
+  constant: "A constant guess",
 };
 
 export function modelName(code: string): string {
@@ -80,14 +81,20 @@ const listed = (words: readonly string[]) =>
 
 const isColumnSet = (config: Config) => Boolean(config.arm?.startsWith("features:") && config.columns?.length);
 
+/** The largest set of columns this one adds to: what it is meant to be compared with. */
+export const builtOn = (config: Config, all: readonly Config[]): Config | undefined =>
+  isColumnSet(config)
+    ? all
+        .filter((c) => isColumnSet(c) && (c.columns ?? []).length < (config.columns ?? []).length)
+        .filter((c) => c.columns?.every((column) => config.columns?.includes(column)))
+        .sort((a, b) => (b.columns?.length ?? 0) - (a.columns?.length ?? 0))[0]
+    : undefined;
+
 /** A set of columns by what it adds: "With study_hours", or the smallest set "attendance and pretest only". */
 export function configName(config: Config, all: readonly Config[] = []): string {
   if (!isColumnSet(config)) return config.arm_label ?? modelName(config.model);
   const columns = config.columns ?? [];
-  const before = all
-    .filter((c) => isColumnSet(c) && (c.columns ?? []).length < columns.length)
-    .filter((c) => c.columns?.every((column) => columns.includes(column)))
-    .sort((a, b) => (b.columns?.length ?? 0) - (a.columns?.length ?? 0))[0];
+  const before = builtOn(config, all);
   if (!before) return `${listed(columns)} only`;
   return `With ${listed(columns.filter((column) => !before.columns?.includes(column)))}`;
 }
@@ -118,6 +125,16 @@ export function itemText(text: string, designs: readonly (ExecutionDesign | unde
       .replace(/\bsealed rows\b/g, "rows kept aside"),
   );
 }
+
+/** What a figure of the standard shows, with the words the screens use. */
+export const figureText = (text: string) =>
+  plain(text)
+    .replace(/\bsealed part\b/g, "rows kept aside")
+    .replace(/\bsealed rows\b/g, "rows kept aside")
+    .replace(/\btest fold(s?)\b/g, "test split$1")
+    .replace(/\bEach configuration\b/g, "Each model")
+    .replace(/\beach configuration\b/g, "each model")
+    .replace(/\bprimary metric\b/g, "main measure");
 
 /** "95% interval" only when the reading says at which level it was read. */
 export const intervalName = (alpha: number | undefined) =>
@@ -326,7 +343,7 @@ export const STEP_COPY: Record<PhaseKey, { label: string; stage: string; note: s
     label: "Read the results",
     stage: "Conclude",
     note: "Findings and conclusion",
-    purpose: "What was found, how sure it is, and your conclusion.",
+    purpose: "What was found, how sure it is, and what is concluded from it.",
   },
   package: {
     label: "Package",
@@ -512,6 +529,22 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
     ready: true,
   };
 }
+
+/** The same moment for someone who only watches: the decision is another person's. */
+export const waitsFor = (name: string, now: Now): Now => ({
+  ...now,
+  tone: "waiting",
+  title: `Waiting for ${name}`,
+  detail: WAITS[now.step],
+});
+
+const WAITS: Record<PhaseKey, string> = {
+  receive: "The run goes on once they answer.",
+  run: "A test did not finish: they decide whether to retry it.",
+  confirm: "They decide whether to open the rows kept aside.",
+  read: "They write what the results mean for each hypothesis.",
+  package: "They assemble the files of this run and finish it.",
+};
 
 export function executionSteps({
   phases,
@@ -747,7 +780,9 @@ export function shortText(text: string, max: number): string {
 /** A design's title as it was meant: the full text it was cut from when at hand, else its whole words. */
 export function wholeTitle(title: string, full?: string | null): string {
   const said = title.trim();
-  if (full && full.length > said.length && full.startsWith(said)) return full;
+  // some titles were stored with the cut already marked
+  const start = said.replace(/(…|\.{3})$/, "").trimEnd();
+  if (full && full.length > start.length && full.startsWith(start)) return full;
   if (title.length < TITLE_CUT || full === said || /[.?!]$/.test(said)) return said;
   return shortText(said, said.length - 1);
 }

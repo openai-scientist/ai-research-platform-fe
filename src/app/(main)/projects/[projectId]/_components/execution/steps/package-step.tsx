@@ -8,7 +8,6 @@ import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -19,17 +18,17 @@ import { ApiError } from "@/types/api";
 import {
   anyRunning,
   byHypothesis,
+  figureText,
   fileSize,
   openConclusions,
   openPointsText,
-  plain,
   stoppedEarly,
 } from "../execution-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { readZip } from "../package-files";
 import { PackageReader } from "../package-reader";
 import { undecidedRounds } from "../round-two";
-import { Chip, ExecutionRingCard, Facts, Note, Panel } from "../step-parts";
+import { Chip, ExecutionRingCard, Note, Panel } from "../step-parts";
 import type { StepProps } from "./step-props";
 
 /** The request gave up, not the server: the package is still being made. */
@@ -67,7 +66,7 @@ export function PackageStep({
   // the version asked for when the request timed out: it is waited for, never asked twice
   const [awaited, setAwaited] = useState<number | null>(null);
   const [confirm, setConfirm] = useState(false);
-  const name = title ?? pack?.title ?? contents?.title ?? "";
+  const name = title ?? pack?.title ?? runTitle.replace(/[.\s]+$/, "").slice(0, 300);
 
   const assemble = useMutation({
     // the studio's header reads this too, also while another step is shown
@@ -194,7 +193,7 @@ export function PackageStep({
                   </Chip>
                 ) : (
                   <Chip tone="emerald" className="h-5 px-2 text-[10.5px]">
-                    Version {pack.version} · Up to date
+                    Up to date
                   </Chip>
                 )}
                 {pack.unopened && (
@@ -204,7 +203,13 @@ export function PackageStep({
                 )}
               </span>
             }
-            subtitle="Everything needed to audit or repeat this work, bundled in one archive."
+            subtitle={[
+              zip.data && `${zip.data.files.length} files`,
+              figures.length > 0 && `${figures.length} ${figures.length === 1 ? "figure" : "figures"}`,
+              zip.data && fileSize(zip.data.blob.size),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
             action={
               <Button size="sm" disabled={download.isPending || waiting} onClick={() => download.mutate()}>
                 <Download data-icon="inline-start" /> Download ZIP
@@ -223,15 +228,6 @@ export function PackageStep({
               again. If the AI service was busy, wait a few minutes first.
             </Note>
           )}
-
-          <Facts
-            facts={[
-              ["Version", `v${pack.version}`],
-              ["Files", zip.data?.files.length ?? "—"],
-              ["Archive size", zip.data ? fileSize(zip.data.blob.size) : "—"],
-              ["Figures", figures.length || "—"],
-            ]}
-          />
         </>
       )}
 
@@ -250,23 +246,17 @@ export function PackageStep({
           <div className="flex flex-col gap-4">
             {byHypothesis(figures, (f) => f.design, state.family?.members ?? [], contents).map((group) => (
               <HypothesisGroup key={group.tag ?? "all"} tag={group.tag} title={group.title}>
-                <ul className="grid @xl:grid-cols-2 grid-cols-1 gap-3">
+                <ul className="divide-y divide-border/60">
                   {group.items.map((f) => (
                     <li
                       key={`${f.design}-${f.id}`}
-                      className="flex flex-col gap-1.5 rounded-xl border border-border/75 bg-muted/20 p-3.5"
+                      className="grid @xl:grid-cols-[2rem_13rem_minmax(0,1fr)] grid-cols-[2rem_minmax(0,1fr)] gap-x-2 gap-y-0.5 py-2.5 first:pt-0 last:pb-0"
                     >
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge
-                          variant="outline"
-                          className="h-5 border-border/80 bg-background px-1.5 font-mono font-normal text-[10px] text-muted-foreground tabular-nums"
-                        >
-                          {group.tag ? `${group.tag} · ` : ""}
-                          {f.id}
-                        </Badge>
-                        <p className="font-medium text-foreground text-xs leading-snug">{plain(f.title)}</p>
-                      </div>
-                      <p className="text-muted-foreground text-xs leading-relaxed">{plain(f.shows)}</p>
+                      <span className="font-mono text-muted-foreground text-xs leading-5 tabular-nums">{f.id}</span>
+                      <p className="font-medium text-foreground text-sm leading-5">{figureText(f.title)}</p>
+                      <p className="@xl:col-start-3 col-start-2 text-muted-foreground text-xs leading-5">
+                        {figureText(f.shows)}
+                      </p>
                     </li>
                   ))}
                 </ul>
@@ -310,7 +300,20 @@ export function PackageStep({
       )}
 
       {pack && canWrite && !finished && (
-        <Panel title="Finish the run" note="When nothing more is needed. The run becomes read only and cannot reopen.">
+        <Panel
+          title="Finish the run"
+          note="When nothing more is needed. The run becomes read only and cannot reopen."
+          bodyClassName="empty:hidden"
+          aside={
+            <Button
+              variant="outline"
+              disabled={running || waiting || finish.isPending}
+              onClick={() => setConfirm(true)}
+            >
+              Finish run
+            </Button>
+          }
+        >
           {undecidedRounds(state).length > 0 && (
             <Note tone="warn">
               A second round is suggested and not decided yet. If you want one, approve it in Read the results before
@@ -319,14 +322,6 @@ export function PackageStep({
           )}
           {running && <Note>This waits until every run has stopped.</Note>}
           <RunAnswerNotice />
-          <Button
-            variant="outline"
-            className="self-end"
-            disabled={running || waiting || finish.isPending}
-            onClick={() => setConfirm(true)}
-          >
-            Finish run
-          </Button>
           <ConfirmDialog
             open={confirm}
             onOpenChange={setConfirm}

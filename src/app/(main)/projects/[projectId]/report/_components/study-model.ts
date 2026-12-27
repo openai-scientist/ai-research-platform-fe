@@ -2,11 +2,11 @@ import type { ExecutionContents, ExecutionState, HypothesisAnswer, Reading } fro
 import type { Study, StudyLine, StudyRun } from "@/lib/api/services/fetch-research";
 import type { WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import { type ProjectRef, projectUrl, runDigits } from "@/lib/projects/project-url";
+import { STAGE_NAME } from "@/lib/projects/stage-name";
 
 import { answerShown, worthOf } from "../../_components/execution/evidence";
 import { type Comparison, comparisons, isDraft } from "../../_components/execution/execution-model";
 import type { ChipTone } from "../../_components/execution/step-parts";
-import { STAGE_NAME } from "./report-model";
 
 /* One study: a question of the project with the runs that answer it. */
 

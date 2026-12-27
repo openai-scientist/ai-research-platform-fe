@@ -69,8 +69,8 @@ export function ReadStep({
       <Zone
         icon={PenLine}
         tone="violet"
-        title={`${one ? "The hypothesis" : "The hypotheses"} and your ${early ? "first " : ""}conclusion${one ? "" : "s"}`}
-        note="What the answer means for each hypothesis, in your words."
+        title={`${one ? "The hypothesis" : "The hypotheses"} and ${props.canWrite ? "your" : "the"} ${early ? "first " : ""}conclusion${one ? "" : "s"}`}
+        note={`What the answer means for each hypothesis, in ${props.canWrite ? "your" : "the researcher's"} words.`}
       >
         <ConclusionsPanel props={props} early={early} onReview={onReview} />
         {!early && <RoundTwoPanel {...props} onReview={onReview} />}

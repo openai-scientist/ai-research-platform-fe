@@ -123,12 +123,19 @@ export interface FoldRow {
   mean: number;
 }
 
-export function foldRows(figure: ExecutionFigure, design: ExecutionDesign | undefined): FoldRow[] {
+/** `order`: the comparisons as the answers list them ("C3-C2"); those it does not name come last. */
+export function foldRows(
+  figure: ExecutionFigure,
+  design: ExecutionDesign | undefined,
+  order: readonly string[] = [],
+): FoldRow[] {
   const groups = new Map<string, Row[]>();
   for (const r of figure.rows ?? [])
     if (num(r.difference) !== null) groups.set(String(r.result), [...(groups.get(String(r.result)) ?? []), r]);
   const higher = design?.rule.higher_is_better ?? false;
-  return [...groups].map(([key, rows]) => {
+  const place = (result: string) => order.indexOf(comparisonOf(result, design).key) + 1 || order.length + 1;
+  const listed = [...groups].sort(([a], [b]) => place(a) - place(b));
+  return listed.map(([key, rows]) => {
     const { compared, reference } = comparisonOf(key, design);
     const points = rows.map((r) => {
       const difference = Number(r.difference);

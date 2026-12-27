@@ -299,7 +299,7 @@ export function LiveRunCard({ session, onOpen }: { session: RunSession; onOpen(f
           className={cn("ml-auto", state.gate && "bg-amber-500 text-amber-950 hover:bg-amber-500/85")}
           onClick={() => onOpen(card.current)}
         >
-          {state.gate ? "Review now" : state.completed ? "View results" : failed ? "View run" : "Open workspace"}
+          {state.gate ? "Review now" : state.completed ? "View results" : failed ? "View run" : "Open the run"}
           <ArrowRight />
         </Button>
       </div>

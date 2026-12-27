@@ -4,21 +4,18 @@ import type { WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 import { limitText } from "../../_components/execution/evidence";
 import { itemText } from "../../_components/execution/execution-model";
 import { type ChipTone, verdictMeta } from "../../_components/execution/step-parts";
+import { findingWords } from "../../_components/finding-words";
 
 /* The backend writes the report for a careful reader and repeats itself once per hypothesis and stage.
    Here each thing is said once, in the words of the screens. */
 
-export const STAGE_NAME: Record<WorkspaceKind, string> = {
-  data: "Data preparation",
-  question: "Hypothesis",
-  design: "Design",
-  execution: "Execution",
-};
-
 /** What the backend wrote, without ids, codes and field names. */
 function words(text: string): string {
   return (
-    itemText(text, [])
+    itemText(findingWords(text), [])
+      // what the code says beside a point of the review is for whoever checks the plan
+      .replace(/ \(Code's own check: [\s\S]*?\.\)/g, "")
+      .replace(/\.; /g, "; ")
       // the ids of papers, alone in brackets or in a list
       .replace(/ ?\((?:p-[0-9a-f]{6,}(?:, )?)+\)/g, "")
       // two facts that read as a contradiction: one is of earlier work, the other of this run

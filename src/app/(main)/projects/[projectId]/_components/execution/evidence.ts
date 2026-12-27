@@ -6,6 +6,7 @@ import type {
   PaperComparison,
 } from "@/lib/api/services/fetch-execution";
 
+import { findingWords } from "../finding-words";
 import { itemText } from "./execution-model";
 import { besideSize, deniesSize, type Measured } from "./size-claim";
 import type { ChipTone } from "./step-parts";
@@ -155,7 +156,7 @@ export function limitText(l: Limitation, designs: readonly ExecutionDesign[]): s
     if (NON_PROBLEM_KINDS.has(found[1].replaceAll(" ", "_"))) return null;
     return `Found in the data: ${found[1].replaceAll("_", " ")} (${found[2]}).`;
   }
-  const text = itemText(raw, designs)
+  const text = itemText(findingWords(raw), designs)
     // a rule of an earlier stage, then what was not met: only the second is a limit
     .replace(/^[A-Z][a-z]+: .*\((?:fail|left open): ([\s\S]+)\)$/, "$1")
     .replace(/^[a-z]+(?:_[a-z]+)+(?= on the table)/, (kind) => kind.replaceAll("_", " "))

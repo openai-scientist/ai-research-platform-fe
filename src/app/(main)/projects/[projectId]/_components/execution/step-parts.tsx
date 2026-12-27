@@ -49,21 +49,6 @@ export function Panel({
     </section>
   );
 }
-
-/** Label and value pairs in the HSW Facts Band style (mono micro-label over tabular value). */
-export function Facts({ facts }: { facts: [label: string, value: ReactNode][] }) {
-  return (
-    <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-      {facts.map(([label, value]) => (
-        <div key={label} className="flex min-w-0 flex-col gap-1 rounded-xl border border-border/80 bg-card px-3.5 py-3">
-          <dt className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">{label}</dt>
-          <dd className="truncate font-heading font-semibold text-base text-foreground tabular-nums">{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
 const TONE = {
   info: {
     box: "border-sky-500/30 bg-sky-500/[0.07] text-sky-950 dark:border-sky-400/30 dark:text-sky-200",
@@ -268,7 +253,7 @@ export function ExecutionRingCard({
         className,
       )}
     >
-      <div className="flex min-w-0 items-center gap-3.5">
+      <div className="flex min-w-0 flex-1 basis-64 items-center gap-3.5">
         <div className="relative grid size-14 shrink-0 place-items-center">
           <svg width="56" height="56" viewBox="0 0 56 56" aria-hidden="true">
             <circle cx="28" cy="28" r={radius} fill="none" strokeWidth="5" className="stroke-muted" />
@@ -297,7 +282,7 @@ export function ExecutionRingCard({
         </div>
       </div>
 
-      {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
+      {action && <div className="ml-auto flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
     </div>
   );
 }

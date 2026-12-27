@@ -14,13 +14,13 @@ import { studyKeys } from "@/lib/api/query-keys";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { fetchResearch, type Study } from "@/lib/api/services/fetch-research";
 import { stageUrl } from "@/lib/projects/project-url";
+import { STAGE_NAME } from "@/lib/projects/stage-name";
 
 import { openRunState } from "../../_components/execution/execution-model";
 import { Chip } from "../../_components/execution/step-parts";
 import { useOpenExecutions } from "../../_components/execution/use-open-executions";
 import { RunStarter } from "../../_components/run-starter";
 import { INK } from "./paper-parts";
-import { STAGE_NAME } from "./report-model";
 import {
   lineAtWork,
   resultOf,
@@ -163,6 +163,8 @@ export function StudiesPage({ project, userId }: { project: ProjectItem; userId:
     queryKey: key,
     queryFn: ({ signal }) => fetchResearch.studies(project.id, signal),
     retry: shouldRetryApiQuery,
+    // a run may have finished since the list was read
+    refetchOnMount: "always",
   });
   useApiErrorToast(key, found.error);
   const studies = found.data?.studies ?? [];

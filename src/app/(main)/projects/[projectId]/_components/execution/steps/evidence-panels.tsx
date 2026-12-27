@@ -12,6 +12,7 @@ import { papersReading, RELATIONS } from "../evidence";
 import { byHypothesis, intervalText, itemText, memberTitle, plain, questionOfDesign } from "../execution-model";
 import { HypothesisGroup } from "../hypothesis-group";
 import { limitsOf } from "../limits-model";
+import { idleReason } from "../plan-words";
 import { isOpen, type Raised, raised, wordsOf } from "../reviewer-model";
 import { firstSentences } from "../short-text";
 import { Chip, type ChipTone, Panel, when } from "../step-parts";
@@ -271,7 +272,7 @@ export function ChecksPanel({ state, contents }: Evidence) {
     ...new Map(
       forks
         .filter((f) => f.holds === null)
-        .map((f) => [`${f.name}|${f.why}`, { name: f.name, why: f.why ? itemText(f.why, designs) : null }]),
+        .map((f) => [`${f.name}|${f.why}`, { name: f.name, why: f.why ? idleReason(itemText(f.why, designs)) : null }]),
     ).values(),
   ];
   const papers = contents?.literature ?? [];
@@ -307,10 +308,10 @@ export function ChecksPanel({ state, contents }: Evidence) {
         )}
         {papers.length > 0 && (
           <Check
-            title="Papers you read"
+            title="Papers read"
             details={
               <DetailsDialog
-                title="Papers you read"
+                title="Papers read"
                 description="Compared by the assistant. Check a paper before you cite it."
               >
                 {byHypothesis(

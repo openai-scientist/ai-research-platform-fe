@@ -174,7 +174,7 @@ function Versions({
   const list = items?.list ?? [];
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-[22rem] overflow-y-auto">
+      <SheetContent side="right" className="data-[side=right]:w-[22rem] overflow-y-auto">
         <SheetHeader>
           <SheetTitle>Versions of the paper</SheetTitle>
           <SheetDescription>
@@ -303,7 +303,7 @@ export function PaperToolbar({ editor, onRestored }: { editor: Editor | null; on
       <Toggle size="sm" pressed={Boolean(state?.code)} onPressedChange={mark("code")} disabled={off} aria-label="Code">
         <Code />
       </Toggle>
-      <Separator orientation="vertical" className="mx-1 h-5" />
+      <Separator orientation="vertical" className="mx-1 h-5 data-vertical:self-center" />
       <Picker
         disabled={off}
         label="Value"
@@ -336,7 +336,7 @@ export function PaperToolbar({ editor, onRestored }: { editor: Editor | null; on
         items={SLOTS}
         onPick={(k) => editor && insertChip(editor, "authorSlot", { text: k })}
       />
-      <Separator orientation="vertical" className="mx-1 h-5" />
+      <Separator orientation="vertical" className="mx-1 h-5 data-vertical:self-center" />
       <Button
         type="button"
         variant="ghost"

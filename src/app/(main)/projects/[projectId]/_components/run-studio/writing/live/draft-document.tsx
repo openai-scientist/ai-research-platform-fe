@@ -813,7 +813,7 @@ export function DocumentScene({ live }: { live: boolean }) {
         <Analysis live={live} tab={tab ?? liveSection()} onTab={setTab} />
       )}
       <Sheet open={outline} onOpenChange={setOutline}>
-        <SheetContent side="left" className="w-72 overflow-y-auto p-3">
+        <SheetContent side="left" className="data-[side=left]:w-72 overflow-y-auto p-3">
           <SheetHeader className="px-1">
             <SheetTitle>Outline</SheetTitle>
           </SheetHeader>

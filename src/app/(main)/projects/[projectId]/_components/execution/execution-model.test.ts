@@ -265,6 +265,7 @@ describe("titles", () => {
 
   it("shows the full text the title was cut from", () => {
     expect(wholeTitle(cut, full)).toBe(full);
+    expect(wholeTitle("In this simulation, adding weekly…", full)).toBe(full);
   });
 
   it("cuts at the last whole word when the full text is not at hand", () => {

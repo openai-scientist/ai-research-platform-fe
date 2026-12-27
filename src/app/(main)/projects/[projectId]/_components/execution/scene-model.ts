@@ -1,6 +1,6 @@
 import type { ExecutionContents, ExecutionDesign, Part, SandboxRun } from "@/lib/api/services/fetch-execution";
 
-import { amount, configName, metricOf, unitWord } from "./execution-model";
+import { amount, builtOn, configName, metricOf, unitWord } from "./execution-model";
 import { testKey } from "./plan-words";
 
 /* What the picture of a test shows: its rows, its models, and what the sandbox has got to. */
@@ -184,7 +184,11 @@ export function scoresReading(run: SandboxRun | undefined, design: ExecutionDesi
   if (!best) return said("the models score the same.").replace(/^t/, "T");
   const name = models.find((m) => m.id === best)?.name ?? best;
   const word = higher ? "highest" : "lowest";
-  const base = models.find((m) => m.baseline && scores.has(m.id));
+  // a set of columns is set against the one it adds to, as the answer does; other models against the baseline
+  const config = design.configs.find((c) => c.id === best);
+  const before = config && builtOn(config, design.configs)?.id;
+  const base =
+    models.find((m) => m.id === before && scores.has(m.id)) ?? models.find((m) => m.baseline && scores.has(m.id));
   const value = (id: string) => scores.get(id)?.value.toFixed(2);
   if (!base) return said(`“${name}” has the ${word} ${metric}: ${value(best)}.`);
   if (base.id === best) return said(`no model beat “${name}”, at ${metric} ${value(best)}.`).replace(/^n/, "N");

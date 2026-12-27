@@ -21,6 +21,7 @@ import { StudioAgentTabs } from "../../workspaces/_components/studio-layout";
 import { ActorAvatar } from "../design/design-agents";
 import type { AssistantSource } from "../design/design-assistant";
 import { ACTORS, type Actor } from "../design/design-meta";
+import type { PersonOf } from "../design/use-person-of";
 import { activityLines } from "./execution-activity";
 import { ExecutionAssistant } from "./execution-assistant";
 import { type Now, plain, STEP_COPY } from "./execution-model";
@@ -103,9 +104,34 @@ function assistantSource({
 
 const TEAM: Actor[] = ["you", "sandbox", "assistant", "critic", "platform"];
 
+/** What an actor does while the person is the one asked. */
+const BESIDE_YOU: Record<Actor, string> = {
+  you: "",
+  pm: "",
+  sandbox: "Running the test",
+  assistant: "Reading the results and writing a draft",
+  critic: "Reading the work",
+  platform: "Recording the work",
+};
+
 /** Who took part and the last thing each did, styled like HSW's StudioRoster. */
-function Roster({ records, now, workingActor }: { records: StudyRecordItem[]; now: Now; workingActor: Actor | null }) {
-  const last = new Map(activityLines(records).map((line) => [line.actor, line.text]));
+function Roster({
+  records,
+  now,
+  workingActor,
+  starterId,
+  personOf,
+}: {
+  records: StudyRecordItem[];
+  now: Now;
+  workingActor: Actor | null;
+  /** Who works in the run while nobody has acted yet. */
+  starterId: string | null;
+  personOf: PersonOf;
+}) {
+  const lines = activityLines(records);
+  const last = new Map(lines.map((line) => [line.actor, line.text]));
+  const person = personOf(lines.findLast((line) => line.actor === "you")?.by ?? starterId);
   return (
     <div className="flex flex-col gap-1.5">
       <p className="px-1 font-medium text-[11px] text-muted-foreground">Team status</p>
@@ -127,8 +153,9 @@ function Roster({ records, now, workingActor }: { records: StudyRecordItem[]; no
           }
 
           let subtitle = last.get(actor) ?? (actor === "you" ? "No decision pending" : "Not started");
+          const name = actor === "you" && !isYouTurn ? person : ACTORS[actor].name;
           if (isYouTurn) subtitle = now.detail;
-          else if (isWorking) subtitle = now.title;
+          else if (isWorking) subtitle = now.tone === "yours" ? BESIDE_YOU[actor] : now.title;
           return (
             <li
               key={actor}
@@ -139,11 +166,11 @@ function Roster({ records, now, workingActor }: { records: StudyRecordItem[]; no
               )}
             >
               <span className="mt-0.5 grid size-7 place-items-center">
-                <ActorAvatar actor={actor} size="md" />
+                <ActorAvatar actor={actor} name={name} size="md" />
               </span>
               <span className="min-w-0">
                 <span className="flex items-center justify-between gap-2">
-                  <span className="truncate font-medium text-[12.5px] text-foreground">{ACTORS[actor].name}</span>
+                  <span className="truncate font-medium text-[12.5px] text-foreground">{name}</span>
                   {badge && (
                     <span
                       className={cn(
@@ -194,7 +221,7 @@ function Writing({ live, onOpen }: { live: Record<string, StreamDelta & { full: 
   );
 }
 
-function Activity({ records }: { records: StudyRecordItem[] }) {
+function Activity({ records, personOf }: { records: StudyRecordItem[]; personOf: PersonOf }) {
   const end = useRef<HTMLDivElement>(null);
   const items = activityLines(records);
   const last = items.at(-1)?.seq;
@@ -209,18 +236,24 @@ function Activity({ records }: { records: StudyRecordItem[] }) {
     );
   return (
     <ol className="divide-y divide-border/60">
-      {items.map((item) => (
-        <li key={item.seq} className="grid grid-cols-[auto_1fr] gap-2.5 py-2.5 text-xs">
-          <ActorAvatar actor={item.actor} size="sm" className="mt-0.5" />
-          <div className="min-w-0 [overflow-wrap:anywhere]">
-            <b className={cn("font-semibold", ACTORS[item.actor].text)}>{ACTORS[item.actor].name}</b>
-            <time className="ml-1.5 font-mono text-[10.5px] text-muted-foreground tabular-nums" dateTime={item.at}>
-              {new Date(item.at).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
-            </time>
-            <p className="mt-0.5 text-foreground/90 leading-relaxed">{item.text}</p>
-          </div>
-        </li>
-      ))}
+      {items
+        .map((item) => ({ ...item, name: item.actor === "you" ? personOf(item.by) : ACTORS[item.actor].name }))
+        .map((item) => (
+          <li key={item.seq} className="grid grid-cols-[auto_1fr] gap-2.5 py-2.5 text-xs">
+            <ActorAvatar actor={item.actor} name={item.name} size="sm" className="mt-0.5" />
+            <div className="min-w-0 [overflow-wrap:anywhere]">
+              <b className={cn("font-semibold", ACTORS[item.actor].text)}>{item.name}</b>
+              <time className="ml-1.5 font-mono text-[10.5px] text-muted-foreground tabular-nums" dateTime={item.at}>
+                {new Date(item.at).toLocaleTimeString("en-US", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  second: "2-digit",
+                })}
+              </time>
+              <p className="mt-0.5 text-foreground/90 leading-relaxed">{item.text}</p>
+            </div>
+          </li>
+        ))}
       <div ref={end} />
     </ol>
   );
@@ -230,6 +263,8 @@ export function ExecutionAside({
   projectId,
   workspaceId,
   runId,
+  starterId,
+  personOf,
   now,
   reportHref,
   onStep,
@@ -250,6 +285,8 @@ export function ExecutionAside({
   projectId: string;
   workspaceId: string;
   runId: string;
+  starterId: string | null;
+  personOf: PersonOf;
   now: Now;
   /** Where the finished study is read; null while its page is not known. */
   reportHref: string | null;
@@ -413,7 +450,7 @@ export function ExecutionAside({
               </button>
             </div>
 
-            <Roster records={records} now={now} workingActor={workingActor} />
+            <Roster records={records} now={now} workingActor={workingActor} starterId={starterId} personOf={personOf} />
 
             {facts.length > 0 && (
               <section
@@ -427,7 +464,7 @@ export function ExecutionAside({
                 <dl className="mt-1.5 divide-y divide-border/60 text-xs">
                   {facts.map(([label, value]) => (
                     <div key={label} className="flex items-center justify-between gap-2 py-1.5">
-                      <dt className="text-muted-foreground capitalize">{label}</dt>
+                      <dt className="text-muted-foreground first-letter:uppercase">{label}</dt>
                       <dd className="truncate font-medium font-mono text-foreground tabular-nums" title={value}>
                         {value}
                       </dd>
@@ -439,7 +476,7 @@ export function ExecutionAside({
           </div>
         </TabsContent>
         <TabsContent value="activity" className="min-h-0 flex-1 overflow-y-auto px-3 py-1">
-          <Activity records={records} />
+          <Activity records={records} personOf={personOf} />
         </TabsContent>
         {/* kept mounted, so a question being typed outlives a look at another tab */}
         <TabsContent value="chat" forceMount className="min-h-0 flex-1 data-[state=inactive]:hidden">

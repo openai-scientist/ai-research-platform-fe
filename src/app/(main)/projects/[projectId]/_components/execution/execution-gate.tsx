@@ -38,6 +38,7 @@ import {
 } from "./execution-model";
 import type { DraftedAnswer } from "./round-two";
 import { RoundTwoReasons } from "./round-two-reasons";
+import { isWhole, opening } from "./short-text";
 import { Note } from "./step-parts";
 import { BeforeOpening } from "./steps/before-opening";
 import type { StepProps } from "./steps/step-props";
@@ -196,6 +197,29 @@ function SealBody({ props, gate, decision }: BodyProps) {
   );
 }
 
+/** What the assistant would write: its answer first, the caveats behind it one click away. */
+function Draft({ text }: { text: string }) {
+  const [whole, setWhole] = useState(false);
+  const short = opening(text);
+  const more = !isWhole(text, short);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex min-h-7 items-center gap-2 text-muted-foreground text-xs">
+        <ActorAvatar actor="assistant" size="sm" />
+        <span className="flex-1">The assistant's draft</span>
+        {more && (
+          <Button type="button" size="xs" variant="outline" aria-expanded={whole} onClick={() => setWhole(!whole)}>
+            {whole ? "Show less" : "Read all of it"}
+          </Button>
+        )}
+      </div>
+      <p className="whitespace-pre-wrap border-sky-500/70 border-l-2 bg-sky-500/[0.04] py-2 pr-3 pl-3.5 text-foreground/90 text-sm leading-relaxed [overflow-wrap:anywhere] dark:border-sky-400/70">
+        {whole ? text : short}
+      </p>
+    </div>
+  );
+}
+
 function ConclusionBody({
   props,
   gate,
@@ -264,16 +288,7 @@ function ConclusionBody({
           <strong className="font-semibold">Your first conclusion, before the rows were opened:</strong> {first}
         </Note>
       )}
-      {draft && (
-        <div className="flex flex-col gap-1.5">
-          <p className="flex items-center gap-2 text-muted-foreground text-xs">
-            <ActorAvatar actor="assistant" size="sm" /> The assistant's draft
-          </p>
-          <p className="whitespace-pre-wrap border-sky-500/70 border-l-2 bg-sky-500/[0.04] py-2 pr-3 pl-3.5 text-muted-foreground text-xs leading-relaxed dark:border-sky-400/70">
-            {draft}
-          </p>
-        </div>
-      )}
+      {draft && <Draft text={draft} />}
       <Field>
         <FieldLabel htmlFor="conclusion-text">Your conclusion</FieldLabel>
         <Textarea

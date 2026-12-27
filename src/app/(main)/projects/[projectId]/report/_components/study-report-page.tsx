@@ -151,6 +151,8 @@ function StudyReport({
     queryFn: ({ signal }) => fetchResearch.read(project.id, choice, signal),
     retry: shouldRetryApiQuery,
     staleTime: 60_000,
+    // a run may have finished since: what was read before is shown, and read again
+    refetchOnMount: "always",
     refetchInterval: (query) => (query.state.data?.working ? 6000 : false),
   });
   useApiErrorToast(key, research.error);
@@ -209,6 +211,7 @@ export function StudyReportPage({
     queryKey: key,
     queryFn: ({ signal }) => fetchResearch.studies(project.id, signal),
     retry: shouldRetryApiQuery,
+    refetchOnMount: "always",
   });
   useApiErrorToast(key, found.error);
   const study = found.data ? findStudy(found.data.studies, segment) : undefined;

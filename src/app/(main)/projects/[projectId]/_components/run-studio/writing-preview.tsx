@@ -33,7 +33,7 @@ export function WritingPreview() {
           <ArrowLeft />
           Research flow
         </Button>
-        <Separator orientation="vertical" className="h-5 max-md:hidden" />
+        <Separator orientation="vertical" className="h-5 data-vertical:self-center max-md:hidden" />
         <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
           <b className="whitespace-nowrap font-mono font-semibold text-sm">RUN-25CD</b>
           <span className="truncate text-muted-foreground text-sm max-md:hidden">

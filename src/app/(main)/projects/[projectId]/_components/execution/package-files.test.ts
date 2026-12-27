@@ -102,7 +102,7 @@ describe("a table of the package", () => {
       design,
     );
     expect(table.head).toEqual(["Comparison", "estimate", "conclusion", "Same conclusion"]);
-    expect(table.rows).toEqual([["Random forest against constant", "-8.648", "Worse", "Yes"]]);
+    expect(table.rows).toEqual([["Random forest against a constant guess", "-8.648", "Worse", "Yes"]]);
   });
 });
 
@@ -140,5 +140,36 @@ describe("the report", () => {
     expect(text).toBe(
       "**H1: Sleep helps**\n\n**Yes.** Level: confirmation.\n\nEvidence: 1.2.\n\n\n- An independent reviewer noted, on H1, development rows, C3-C2: Too strong.",
     );
+  });
+
+  it("names a lone hypothesis nowhere, and every point of the review by what it is about", () => {
+    const id = "hypothesis-aa11";
+    const lines = [
+      "| Hypothesis | Rows |\n|---|---|",
+      `| ${id} | 384 |`,
+      "",
+      `| execution | ${id} on the development rows |`,
+      "",
+      `_${id}_`,
+      "",
+      `- An independent reviewer (cx/m) noted, on ${id}: One.`,
+      `- An independent reviewer (cx/m) noted, on ${DESIGN}/development/C3-C2: Two.`,
+      `- An independent reviewer (cx/m) noted, on ${DESIGN}: Three.`,
+      "- An independent reviewer (cx/m) noted, on 47: Four.",
+      "",
+      `**${id}** (the assistant's draft, accepted by the researcher unchanged): Yes.`,
+    ];
+    const text = readableReport(lines.join("\n"), [{ id, design: DESIGN, tag: null }], []);
+    expect(text.split("\n").filter(Boolean)).toEqual([
+      "| Rows |",
+      "|---|",
+      "| 384 |",
+      "| Execution | The test on the development rows |",
+      "- An independent reviewer noted, on the hypothesis: One.",
+      "- An independent reviewer noted, on development rows, C3-C2: Two.",
+      "- An independent reviewer noted, on the plan: Three.",
+      "- An independent reviewer noted, on the assistant's analysis #47: Four.",
+      "_The assistant's draft, accepted by the researcher unchanged:_ Yes.",
+    ]);
   });
 });

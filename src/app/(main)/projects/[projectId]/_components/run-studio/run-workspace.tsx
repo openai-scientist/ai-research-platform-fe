@@ -704,11 +704,11 @@ function RunWorkspace({
     <WorkspaceContext.Provider value={ctx}>
       <div className="flex min-h-0 flex-1 flex-col">
         <header className="flex min-h-14 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b px-3 py-2 md:flex-nowrap md:pr-4">
-          <Button variant="ghost" size="sm" onClick={closeWorkspace} title="Leave the workspace. The run keeps going.">
+          <Button variant="ghost" size="sm" onClick={closeWorkspace} title="Leave this page. The run keeps going.">
             <ArrowLeft />
             Research flow
           </Button>
-          <Separator orientation="vertical" className="h-5 max-md:hidden" />
+          <Separator orientation="vertical" className="h-5 data-vertical:self-center max-md:hidden" />
           <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
             <b className="whitespace-nowrap font-mono font-semibold text-sm">{session.label}</b>
             <span className="truncate text-muted-foreground text-sm max-md:hidden">{state.topic}</span>

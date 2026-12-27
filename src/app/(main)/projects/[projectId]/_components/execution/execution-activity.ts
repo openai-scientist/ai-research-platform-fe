@@ -6,6 +6,8 @@ import { plain } from "./execution-model";
 export interface ActivityLine {
   seq: number;
   actor: Actor;
+  /** Who, when a person did it. */
+  by: string | null;
   text: string;
   at: string;
 }
@@ -51,7 +53,7 @@ const LINES: Record<string, (p: Payload, critic: boolean) => string> = {
   "execution.analysis": (p) =>
     said(p.purpose) ? `Ran an analysis of its own: ${said(p.purpose)}.` : "Ran an analysis of its own.",
   "execution.request": (p) => (said(p.what) ? `Asked for a change of the design: ${said(p.what)}.` : ""),
-  "execution.conclusion_drafted": () => "Drafted a conclusion for you to check.",
+  "execution.conclusion_drafted": () => "Drafted a conclusion for the researcher to check.",
   "execution.critique": (p) => {
     const points = Array.isArray(p.points) ? p.points.length : null;
     if (points === null) return "Reviewed the work.";
@@ -93,7 +95,7 @@ export function activityLines(records: readonly StudyRecordItem[]): ActivityLine
     const last = lines.at(-1);
     // the same look twice in a row is one
     if (!text || (last?.actor === actor && last.text === text)) continue;
-    lines.push({ seq: record.seq, actor, text, at: record.created_at });
+    lines.push({ seq: record.seq, actor, by: record.actor.user_id, text, at: record.created_at });
   }
   return lines;
 }

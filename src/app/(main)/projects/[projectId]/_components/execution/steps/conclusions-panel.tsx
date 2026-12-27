@@ -55,7 +55,8 @@ function Row({
   const short = text && opening(text);
   const kept = isDraft(state, member.member, saved);
   const author = saved && !kept ? "you" : "assistant";
-  const name = draft ? "The assistant's draft" : "Your conclusion";
+  const own = canWrite ? "Your conclusion" : "The researcher's conclusion";
+  const name = draft ? "The assistant's draft" : own;
   return (
     <li className="flex flex-col gap-3 px-4 py-4">
       <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">

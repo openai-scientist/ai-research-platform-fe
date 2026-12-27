@@ -41,6 +41,13 @@ export function distinct(list: readonly Comparison[]): { c: Comparison; ids: str
   return [...found.values()];
 }
 
+/** The comparisons without repeats, those that answer a hypothesis first: the order every list and chart keeps. */
+export function listed(read: readonly Comparison[], answers: readonly Pick<HypothesisAnswer, "results">[]) {
+  const answering = new Set(answers.flatMap(answeredBy));
+  const rows = distinct(read).map((row) => ({ ...row, answers: row.ids.some((id) => answering.has(id)) }));
+  return rows.sort((a, b) => Number(b.answers) - Number(a.answers));
+}
+
 /** The answers put together when they rest on the same comparisons, in the order they came. */
 export function byEvidence<T extends { answer: Pick<HypothesisAnswer, "results"> }>(
   answers: readonly T[],

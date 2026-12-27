@@ -1,4 +1,4 @@
-import { answeredBy, distinct } from "../answers-model";
+import { listed } from "../answers-model";
 import {
   amount,
   type Comparison,
@@ -30,16 +30,13 @@ export function NumbersList({
   spoken?: boolean;
 }) {
   const members = state.family?.members ?? [];
-  const answering = new Set(state.answers.flatMap(answeredBy));
-  const answers = (ids: readonly string[]) => ids.some((id) => answering.has(id));
-  // those that answer a hypothesis come first
-  const rows = distinct(read).sort((a, b) => Number(answers(b.ids)) - Number(answers(a.ids)));
+  const rows = listed(read, state.answers);
   const metrics = [...new Set(read.map((c) => c.metric))].map(metricOf);
   const margins = [...new Set(read.flatMap((c) => (c.margin ? [amount(c.margin, c.unit)] : [])))];
   return (
     <div className="flex min-w-0 flex-col">
       <ul className="divide-y divide-border/60" aria-label="The numbers">
-        {rows.map(({ c, ids }) => {
+        {rows.map(({ c, ids, answers }) => {
           const main = c.confirmation ?? c.lead;
           if (!main) return null;
           const d = main.decision;
@@ -51,7 +48,7 @@ export function NumbersList({
                 <p className="text-foreground text-sm leading-snug [overflow-wrap:anywhere]">
                   {c.compared} against {inSentence(c.reference)}
                 </p>
-                {answers(ids) && tags.length > 0 && (
+                {answers && tags.length > 0 && (
                   <p className="mt-0.5 text-muted-foreground text-xs">Answers {tags.join(" and ")}</p>
                 )}
                 {spoken && <p className="mt-0.5 text-muted-foreground text-xs leading-relaxed">{verdict(c, main)}</p>}

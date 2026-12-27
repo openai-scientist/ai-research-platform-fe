@@ -24,7 +24,7 @@ import type { ExecutionContents, ExecutionFigure, ExecutionMember } from "@/lib/
 import { saveProjectFile } from "../project-file-download";
 import { wholeFigure } from "./curves";
 import { figureOfFile } from "./curves-model";
-import { hypothesisTag, metricOf } from "./execution-model";
+import { figureText, hypothesisTag, metricOf } from "./execution-model";
 import { IntervalPlot, type IntervalRow } from "./interval-plot";
 import {
   cellOf,
@@ -222,7 +222,7 @@ function FilePage({
             {tag && <span className="text-muted-foreground">{tag} · </span>}
             {label}
           </h3>
-          {shown && <p className="mt-1 text-muted-foreground text-sm leading-relaxed">{shown.shows}</p>}
+          {shown && <p className="mt-1 text-muted-foreground text-sm leading-relaxed">{figureText(shown.shows)}</p>}
         </div>
         <Button
           size="sm"

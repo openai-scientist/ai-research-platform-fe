@@ -1295,13 +1295,46 @@ function Overview({
     if (nodeIds.has(first)) onPickNode(first);
     else onPickEdge(first);
   };
+  // One line per kind for what no relation reaches yet, so a map in the making does not read as a list of faults.
+  const isLoose = (issue: GraphIssue) => issue.text.endsWith(" is tied to nothing.");
+  const looseIds = new Set(issues.filter(isLoose).flatMap((issue) => issue.ids));
+  const loose = ENTITY_ORDER.map((type) => ({
+    type,
+    nodes: data.nodes.filter((n) => n.type === type && looseIds.has(n.id)),
+  })).filter((group) => group.nodes.length > 0);
+  const others = issues.filter((issue) => !isLoose(issue));
   return (
     <div className="flex flex-col gap-4 text-xs">
+      {loose.length > 0 && (
+        <section className="flex flex-col gap-1.5">
+          <span className="font-medium text-muted-foreground">Not linked to anything yet</span>
+          <ul className="flex flex-col gap-2">
+            {loose.map(({ type, nodes }) => (
+              <li key={type} className="flex flex-wrap items-center gap-1">
+                <span className="mr-1">{ENTITY[type].plural}</span>
+                {nodes.map((n) => (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => onPickNode(n.id)}
+                    title={n.label}
+                    className="rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] hover:bg-muted"
+                  >
+                    {n.code}
+                  </button>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="flex flex-col gap-1.5">
-        <span className="font-medium text-muted-foreground">Checks · {issues.length}</span>
-        {issues.length ? (
+        <span className="font-medium text-muted-foreground">
+          Worth checking{others.length ? ` · ${others.length}` : ""}
+        </span>
+        {others.length ? (
           <ul className="flex flex-col gap-1">
-            {issues.map((issue) => (
+            {others.map((issue) => (
               <li key={issue.text}>
                 <button
                   type="button"
@@ -1319,7 +1352,7 @@ function Overview({
             ))}
           </ul>
         ) : (
-          <p className="text-muted-foreground">Every relation is in the vocabulary and nothing is left hanging.</p>
+          <p className="text-muted-foreground">Nothing stands out.</p>
         )}
       </section>
       <section className="flex flex-col gap-1.5">
@@ -1967,7 +2000,7 @@ function ResearchCanvas({
   const fields = [
     { label: "Project title", value: topic, wide: true },
     { label: "Run", value: runLabel },
-    { label: "Date", value: date?.slice(0, 10) ?? "" },
+    { label: "Date", value: date ? new Date(date).toLocaleDateString("en-US", { dateStyle: "medium" }) : "" },
     { label: "Filled", value: `${shownFilledCount} of 9` },
   ];
   return (
@@ -2004,9 +2037,9 @@ function ResearchCanvas({
             </Button>
           ) : null}
         </div>
-        <dl className="flex min-w-0 flex-1 flex-wrap gap-2 text-[11px]">
+        <dl className="flex min-w-0 flex-1 basis-72 flex-wrap gap-2 text-[11px]">
           {fields.map((f) => (
-            <div key={f.label} className={cn("flex min-w-0 flex-col gap-0.5", f.wide ? "flex-1" : "shrink-0")}>
+            <div key={f.label} className={cn("flex min-w-0 flex-col gap-0.5", f.wide ? "flex-1 basis-40" : "shrink-0")}>
               <dt className="text-[10px] text-muted-foreground uppercase tracking-wide">{f.label}</dt>
               <dd className="truncate rounded border border-foreground/20 px-2 py-1 tabular-nums" title={f.value}>
                 {f.value || "—"}

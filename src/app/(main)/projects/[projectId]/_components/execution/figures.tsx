@@ -10,7 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ExecutionDesign, ExecutionFigure, Part } from "@/lib/api/services/fetch-execution";
 
-import { metricOf, signed } from "./execution-model";
+import { figureText, metricOf, signed } from "./execution-model";
 import {
   axisDomain,
   configScores,
@@ -149,8 +149,8 @@ export function ConfigsFigure({ figure, design, part }: FigureProps & { part: Pa
 }
 
 /** The difference on every test split: whether the result is steady or carried by a few. */
-export function FoldsFigure({ figure, design }: FigureProps) {
-  const rows = foldRows(figure, design);
+export function FoldsFigure({ figure, design, order }: FigureProps & { order?: readonly string[] }) {
+  const rows = foldRows(figure, design, order);
   if (!rows.length || !design) return null;
   const margin = marginOf(figure);
   const widest = Math.max(margin ?? 0, ...rows.flatMap((r) => r.points.map((p) => Math.abs(p.difference))));
@@ -352,7 +352,7 @@ export function NumbersFigure({ figure, design }: FigureProps) {
   const table = numbersTable(figure, design);
   return (
     <div className="flex min-w-0 flex-col gap-3.5">
-      <p className="text-foreground text-sm leading-relaxed">{figure.shows}</p>
+      <p className="text-foreground text-sm leading-relaxed">{figureText(figure.shows)}</p>
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a long table is scrolled with the keyboard */}
       <section className="max-h-72 overflow-auto rounded-lg border border-border/70" tabIndex={0} aria-label="Numbers">
         <Table className="text-xs">

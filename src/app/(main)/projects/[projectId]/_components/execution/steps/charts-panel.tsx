@@ -4,9 +4,9 @@ import type { ReactNode } from "react";
 
 import type { ExecutionFigure } from "@/lib/api/services/fetch-execution";
 
-import { distinct } from "../answers-model";
+import { distinct, listed } from "../answers-model";
 import { ResultFigure } from "../curves";
-import { byHypothesis, type Comparison } from "../execution-model";
+import { byHypothesis, type Comparison, figureText } from "../execution-model";
 import { FitFigure, FoldsFigure, OtherAnalysesFigure } from "../figures";
 import { figureOf, otherAnalyses, undrawnFigures } from "../figures-model";
 import { HypothesisGroup } from "../hypothesis-group";
@@ -22,19 +22,25 @@ interface Chart {
 }
 
 /** The charts behind the comparisons of one design: how steady they are, where the models miss, and what else says so. */
-function chartsOf(designId: string, contents: Contents, checked: boolean): Chart[] {
+function chartsOf(designId: string, contents: Contents, checked: boolean, order: readonly string[]): Chart[] {
   const design = contents?.designs.find((d) => d.design === designId);
   const folds = figureOf(contents, designId, "folds");
   const fit = figureOf(contents, designId, "residuals");
   const others = checked ? figureOf(contents, designId, "robustness") : undefined;
   const more = (figure: ExecutionFigure) => ({
     key: figure.id,
-    title: figure.title,
+    title: figureText(figure.title),
     drawing: <ResultFigure figure={figure} design={design} />,
   });
   return [
     ...(folds
-      ? [{ key: "folds", title: "Is the result steady?", drawing: <FoldsFigure figure={folds} design={design} /> }]
+      ? [
+          {
+            key: "folds",
+            title: "Is the result steady?",
+            drawing: <FoldsFigure figure={folds} design={design} order={order} />,
+          },
+        ]
       : []),
     ...(fit
       ? [{ key: "fit", title: "Predicted against observed", drawing: <FitFigure figure={fit} design={design} /> }]
@@ -65,7 +71,8 @@ export function ChartsPanel({
   const groups = byHypothesis(read, designOf, state.family?.members ?? [], contents)
     .map((group) => {
       const id = designOf(group.items[0]);
-      return { ...group, charts: drawn.has(id) ? chartsOf(id, contents, checked.has(id)) : [] };
+      const order = listed(group.items, state.answers).map(({ c }) => c.id.split("/").at(-1) ?? "");
+      return { ...group, charts: drawn.has(id) ? chartsOf(id, contents, checked.has(id), order) : [] };
     })
     .filter((group) => group.charts.length);
   if (!groups.length) return null;

@@ -1,6 +1,7 @@
 import type { ExecutionContents } from "@/lib/api/services/fetch-execution";
 
-import { configName, inSentence, itemText, metricOf } from "./execution-model";
+import { findingWords } from "../finding-words";
+import { configName, figureText, inSentence, itemText, metricOf } from "./execution-model";
 import { verdictMeta } from "./step-parts";
 
 /* What a research package holds, read in the browser from the zip the server gives. */
@@ -219,7 +220,7 @@ function nameOf(path: string, promised: ReadonlyMap<string, string>): [FileGroup
   if (item) {
     const group = item[1] === "tables" ? "tables" : "figures";
     const name = promised.get(path);
-    return [group, `${group === "tables" ? "Table" : "Figure"} ${item[2]}${name ? `. ${name}` : ""}`];
+    return [group, `${group === "tables" ? "Table" : "Figure"} ${item[2]}${name ? `. ${figureText(name)}` : ""}`];
   }
   const analysis = path.match(/^analyses\/(\d+)(?:-(\d+))?\.csv$/);
   if (analysis) return ["tables", `Extra analysis ${analysis[1]}, table ${analysis[2] ?? 1}`];
@@ -303,16 +304,38 @@ export function readableReport(
     // "Evidence (<design>/sealed/C3-C2)": which comparison the numbers are of
     .replace(new RegExp(` \\((${UUID})/(?:sealed|development)/([^)\\s]+)\\)`, "g"), (_, id: string, key: string) => {
       const plan = planOf(id);
-      return plan ? ` (${cellOf("result", key, plan)})` : "";
+      return plan ? ` (${cellOf("result", key, plan)}, difference in ${metricOf(plan.metric).short})` : "";
     })
     // the reviewer's model is a setting of the platform; what it read is said in words
     .replace(/^(- An independent reviewer)(?: \([^)]*\))? noted, on ([^:,]+)/gm, (_, reviewer: string, on: string) => {
-      const plan = planOf(members.find((m) => on.includes(m.id))?.design);
+      const plan = planOf(members.find((m) => on.includes(m.id) || on.includes(m.design))?.design);
       const parts = on
-        .split(" / ")
-        .map((part) => PARTS[part.trim()] ?? (plan ? cellOf("result", part.trim(), plan) : part.trim()));
+        .split("/")
+        .map((part) => part.trim())
+        // the design is the one the report is about, unless nothing else is named
+        .filter((part, _i, all) => all.length === 1 || !members.some((m) => m.design === part))
+        .map((part) => {
+          const member = members.find((m) => m.id === part);
+          if (member) return member.tag ?? "the hypothesis";
+          if (members.some((m) => m.design === part)) return "the plan";
+          if (/^\d+$/.test(part)) return `the assistant's analysis #${part}`;
+          return PARTS[part] ?? (plan ? cellOf("result", part, plan) : part);
+        });
       return `${reviewer} noted, on ${parts.join(", ")}`;
     });
+  if (!members.some((m) => m.tag)) {
+    // one hypothesis: every line is about it, and naming it again says nothing
+    text = withoutColumns(text, ["Hypothesis"]);
+    for (const { id } of members)
+      text = text
+        .replaceAll(`\n_${id}_\n`, "\n")
+        .replaceAll(`| ${id} on the `, "| The test on the ")
+        .replaceAll(`(${id}, `, "(")
+        .replace(
+          new RegExp(`^\\*{0,2}${id}\\*{0,2} \\((the assistant's draft[^)]*|the researcher's own words)\\): `, "gm"),
+          (_, kept: string) => `_${kept.replace(/^t/, "T")}:_ `,
+        );
+  }
   for (const { id, design, tag } of members) {
     text = text.replaceAll(`${id}: `, tag ? `${tag}: ` : "").replaceAll(id, tag ?? "the hypothesis");
     // a design whose title already starts with the tag
@@ -333,6 +356,25 @@ export function readableReport(
       /\b(better_meaningful|better_size_unclear|worse|equivalent|inconclusive)(?= \|)/g,
       (code) => verdictMeta(code).label,
     );
+  text = text
+    .replace(/\| (rmse|mae|r2|auc|brier|accuracy) (?=\|)/g, (_, code: string) => `| ${metricOf(code).short} `)
+    .replace(
+      /\bdifference in (rmse|mae|r2|auc|brier|accuracy)\b/g,
+      (_, code: string) => `difference in ${metricOf(code).short}`,
+    )
+    .replace(/\| constant (?=\|)/g, "| a constant guess ")
+    .replace(/\bminus constant\b/g, "minus a constant guess")
+    .replace(/\bsealed rows\b/g, "rows kept aside")
+    .replace(/^- (?=(?:a|an|the|when|no|not) )[a-z]/gm, (start) => start.toUpperCase());
+  for (const design of designs) {
+    // a title stored cut is shown whole
+    const full = design?.question;
+    if (full)
+      text = text.replace(/([^|*\n]{20,}?)\s*(?:…|\.\.\.)(?=\s*(?:\||$))/gm, (cut, start: string) =>
+        full.startsWith(start.trim()) ? ` ${full}` : cut,
+      );
+  }
+  text = findingWords(text);
   return text.replace(/^\|.*features:.*\|$/gm, (line) =>
     line
       .split("|")

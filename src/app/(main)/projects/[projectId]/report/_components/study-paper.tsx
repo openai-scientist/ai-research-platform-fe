@@ -12,11 +12,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ResearchReport, Study, StudyLine } from "@/lib/api/services/fetch-research";
 import { stageRunUrl } from "@/lib/projects/project-url";
+import { STAGE_NAME } from "@/lib/projects/stage-name";
 
 import { answerShown, worthOf } from "../../_components/execution/evidence";
 import { KEPT_DRAFT } from "../../_components/execution/execution-model";
 import { RunStarter } from "../../_components/run-starter";
-import { Chapter, focusRing, Heading, INK, Lines, Shortened, Tag } from "./paper-parts";
+import { Chapter, focusRing, Heading, INK, Lines, Opening, Shortened, Tag } from "./paper-parts";
 import {
   changes,
   draftLines,
@@ -25,7 +26,6 @@ import {
   limitsByTheme,
   once,
   roleOf,
-  STAGE_NAME,
   say,
   stageUse,
   warnings,
@@ -89,7 +89,7 @@ function Summary({ report, line, tests }: Pick<PaperProps, "report" | "line" | "
           {conclusions.map((c) => (
             <blockquote key={c.text} className="border-foreground/20 border-l-2 pl-4 [overflow-wrap:anywhere]">
               {c.tags.length > 0 && <strong className="font-semibold">{c.tags.join(", ")}: </strong>}
-              {c.text}
+              <Opening text={c.text} />
               {c.draft && <p className="mt-1 text-muted-foreground text-sm">{KEPT_DRAFT}</p>}
             </blockquote>
           ))}
@@ -128,12 +128,14 @@ function Summary({ report, line, tests }: Pick<PaperProps, "report" | "line" | "
 }
 
 const REWORDED = /changed its meaning from version/;
+/** Said in the summary, with the two cases apart. */
+const DECIDES = /^What the answer decides:/;
 
 /** The facts of one chapter of the draft, under their own headings when it has several. */
 function Facts({ sections, skip }: { sections: Chapters[keyof Chapters] | undefined; skip: ReadonlySet<string> }) {
   const lines = (sections ?? []).map((section) => ({
     title: section.title,
-    lines: draftLines(section).filter((l) => !skip.has(l.text)),
+    lines: draftLines(section).filter((l) => !skip.has(l.text) && !DECIDES.test(l.text)),
   }));
   const parts = lines
     .map((part) => ({ ...part, lines: part.lines.filter((l) => !REWORDED.test(l.text)) }))
