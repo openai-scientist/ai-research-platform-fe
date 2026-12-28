@@ -27,6 +27,7 @@ export const workspaceKeys = {
   activity: (id: string) => ["projects", "detail", id, "activity"] as const,
   spending: (id: string) => ["projects", "detail", id, "spending"] as const,
   allowance: (id: string) => ["projects", "detail", id, "spending", "allowance"] as const,
+  tokenRequests: (id: string) => ["projects", "detail", id, "spending", "requests"] as const,
   usage: (id: string, month?: string) => ["projects", "detail", id, "spending", "usage", month] as const,
   preferences: (id: string, userId: string) => ["projects", "detail", id, "notification-preferences", userId] as const,
 };

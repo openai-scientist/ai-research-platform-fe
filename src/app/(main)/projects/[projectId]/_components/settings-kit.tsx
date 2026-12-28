@@ -24,6 +24,13 @@ export function useDraft<T extends Record<string, unknown>>(id: string, initial:
   const [version, setVersion] = useState(settings.snapshot.version);
   const dirty = JSON.stringify(values) !== JSON.stringify(saved);
   useUnsavedWarning(dirty);
+  // changed elsewhere (a raised token limit, another manager): shown at once, unless something is being typed
+  if (!dirty && settings.snapshot.version > version) {
+    const latest = { ...initial, ...settingsFormValues(id, section ?? {}) } as T;
+    setSaved(latest);
+    setValues(latest);
+    setVersion(settings.snapshot.version);
+  }
   const set =
     <K extends keyof T>(key: K) =>
     (value: T[K]) =>

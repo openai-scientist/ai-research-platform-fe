@@ -13,6 +13,7 @@ export interface OpenWorkRow {
 }
 
 function requestLabel(item: InboxItem): string {
+  if (item.kind === "tokens") return "A request for more tokens waits for an answer";
   if (item.kind !== "design") return "A handoff waits for an answer";
   if (item.id.startsWith("assigned:")) return "An assigned question waits for a design";
   return item.statusLabel === "Returned" ? "A returned design waits for changes" : "A design waits for approval";

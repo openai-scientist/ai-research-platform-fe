@@ -19,6 +19,11 @@ describe("handoffNext", () => {
     expect(label("accepted")).toBeUndefined();
   });
 
+  it("sends the requester to the conditions before they accept", () => {
+    const approved = { status: "approved", requested_by: "r", decision: { conditions: ["Only 2020"] } } as never;
+    expect(handoffNext(approved, researcher, "Design")).toMatchObject({ label: "Read the conditions", waiting: false });
+  });
+
   it("only shows where it stands while someone else decides", () => {
     expect(handoffNext(link("submitted"), researcher, "Design")?.waiting).toBe(true);
     expect(handoffNext(link("approved"), manager, "Design")?.waiting).toBe(true);
@@ -56,5 +61,9 @@ describe("handoffTurns", () => {
       [false, true, "Waiting for Linh"],
     ]);
     expect(handoffTurns("rejected", {}, () => "")).toBeNull();
+    const locked = { ...sent, decision: { ...sent.decision, with_lock: true, self_approved: true } };
+    expect(handoffTurns("accepted", locked as WorkspaceLinkRecord, () => "Minh")?.[1].detail).toBe(
+      "Minh, with the lock of the plan",
+    );
   });
 });

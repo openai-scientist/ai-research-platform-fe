@@ -23,6 +23,7 @@ export function getProjectWorkFilters(projectId: string): QueryFilters[] {
     { queryKey: ["stage-history", projectId] },
     { queryKey: studyKeys.list(projectId) },
     { queryKey: ["projects", "detail", projectId, "design"] },
+    { queryKey: workspaceKeys.tokenRequests(projectId) },
     { queryKey: workspaceKeys.activity(projectId) },
   ];
 }
@@ -33,7 +34,8 @@ export const ANY_PROJECT_WORK: QueryFilters = {
     ["inbox", "project-links", "project-link", "stage-history", "project-studies"].includes(String(first)) ||
     (first === "projects" &&
       (second === "list" ||
-        (second === "detail" && (fourth === undefined || fourth === "design" || fourth === "activity")))),
+        (second === "detail" &&
+          (fourth === undefined || ["design", "activity", "spending"].includes(String(fourth)))))),
 };
 
 export function getNotificationQueryFilters(notification: NotificationItem): QueryFilters[] {
@@ -53,7 +55,13 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
     case NotificationKind.BudgetWarning:
     case NotificationKind.BudgetExceeded:
     case NotificationKind.TokensRequested:
-      return [{ queryKey: workspaceKeys.spending(projectId) }, { queryKey: projectKeys.runLists(projectId) }, ...audit];
+    case NotificationKind.TokensDecided:
+      return [
+        { queryKey: inboxKeys.all },
+        { queryKey: workspaceKeys.spending(projectId) },
+        { queryKey: projectKeys.runLists(projectId) },
+        ...audit,
+      ];
     case NotificationKind.IntegrationFailed:
       return audit;
     case NotificationKind.ProjectInvited:

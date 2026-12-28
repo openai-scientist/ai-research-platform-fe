@@ -83,12 +83,6 @@ describe("designBrief", () => {
     ]);
   });
 
-  it("does not promise an acceptance to whoever asked for it themselves", () => {
-    expect(handedBrief([design({})], "at_once").after).toMatch(/^it is accepted at once/);
-    expect(handedBrief([design({})], "you").after).toMatch(/^you accept it/);
-    expect(handedBrief([design({})]).after).toMatch(/^the person who asked accepts it/);
-  });
-
   it("says when the plan holds on less than the hypothesis names", () => {
     const readings = [{ id: "better_size_unclear", hypothesis: "fits" }];
     const of = (text: string) => designWeakness({ ...design({ readings }), question: { text } } as unknown as Design);

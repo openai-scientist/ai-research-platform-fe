@@ -8,6 +8,7 @@ import { cn } from "cn";
 import {
   ArrowRight,
   CheckCircle2,
+  CircleDollarSign,
   Database,
   Eye,
   Flag,
@@ -36,6 +37,7 @@ import { stageUrl } from "@/lib/projects/project-url";
 
 import { timeAgo } from "../../../_components/dataset-format";
 import { RunStarter } from "../../../_components/run-starter";
+import { TokenRequestDialog } from "../../../_components/token-request-dialog";
 import { useCanWrite } from "../use-can-write";
 import { InboxHandoffDialog } from "./inbox-handoff-dialog";
 import { type InboxItem, useProjectInbox } from "./use-project-inbox";
@@ -88,8 +90,24 @@ function statusMeta(item: InboxItem): { label: string; className: string; dotCla
   };
 }
 
+function StatusBadge({ status, className }: { status: ReturnType<typeof statusMeta>; className?: string }) {
+  return (
+    <Badge
+      variant="outline"
+      className={cn("h-5 gap-1.5 whitespace-nowrap px-2 font-medium text-[11px]", status.className, className)}
+    >
+      {status.dotClass && (
+        <span className={cn("size-1.5 animate-pulse rounded-full", status.dotClass)} aria-hidden="true" />
+      )}
+      {status.label}
+    </Badge>
+  );
+}
+
 function StageIcon({ item }: { item: InboxItem }) {
   const kind = item.workspaceKind;
+  if (item.kind === "tokens")
+    return <CircleDollarSign className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
   if (item.kind === "design")
     return <FlaskConical className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
   if (kind === "question") return <Lightbulb className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
@@ -191,7 +209,7 @@ export function NeedsYouView({
       key: "approvals",
       label: "Approvals",
       value: counts.approvals,
-      caption: "Handoffs and designs to act on",
+      caption: "Handoffs, designs and requests to act on",
       icon: GitMerge,
       accent: counts.approvals > 0 ? "sky" : "muted",
     },
@@ -199,7 +217,7 @@ export function NeedsYouView({
       key: "resolved",
       label: "Resolved",
       value: counts.resolved,
-      caption: "Handoffs and designs decided",
+      caption: "Handoffs, designs and requests decided",
       icon: History,
       accent: "muted",
     },
@@ -324,7 +342,7 @@ export function NeedsYouView({
               <TableHead>Item</TableHead>
               <TableHead className="hidden xl:table-cell">Workspace</TableHead>
               <TableHead className="hidden w-24 sm:table-cell">Run</TableHead>
-              <TableHead className="sm:w-36">Status</TableHead>
+              <TableHead className="hidden w-36 sm:table-cell">Status</TableHead>
               <TableHead className="hidden w-32 lg:table-cell">Updated</TableHead>
               <TableHead className="text-right sm:w-28">
                 <span className="sr-only">Action</span>
@@ -444,7 +462,11 @@ export function NeedsYouView({
                         ? Flag
                         : item.kind === "design"
                           ? FlaskConical
-                          : GitMerge;
+                          : item.kind === "tokens"
+                            ? CircleDollarSign
+                            : GitMerge;
+                // decided in a dialog over this page
+                const inPlace = item.kind === "approval" || item.kind === "tokens";
                 const iconTone =
                   item.state === "open"
                     ? "text-amber-600 dark:text-amber-400"
@@ -460,7 +482,7 @@ export function NeedsYouView({
                       <div className="flex items-center gap-3">
                         <ItemIcon className={cn("size-4 shrink-0 max-sm:hidden", iconTone)} aria-hidden="true" />
                         <div className="min-w-0">
-                          {item.kind === "approval" ? (
+                          {inPlace ? (
                             <button
                               type="button"
                               onClick={() => setReviewItem(item)}
@@ -481,6 +503,7 @@ export function NeedsYouView({
                             {item.version != null ? ` · v${item.version}` : ""}
                             {item.itemsCount != null && item.itemsCount > 1 ? ` · ${item.itemsCount} items` : ""}
                           </p>
+                          <StatusBadge status={status} className="mt-1.5 sm:hidden" />
                           {!item.mine && item.startedBy && (
                             <RunStarter
                               projectId={projectId}
@@ -509,16 +532,8 @@ export function NeedsYouView({
                       {item.runTag || "—"}
                     </TableCell>
 
-                    <TableCell>
-                      <Badge
-                        variant="outline"
-                        className={cn("h-5 gap-1.5 px-2 font-medium text-[11px] whitespace-nowrap", status.className)}
-                      >
-                        {status.dotClass && (
-                          <span className={cn("size-1.5 animate-pulse rounded-full", status.dotClass)} aria-hidden />
-                        )}
-                        {status.label}
-                      </Badge>
+                    <TableCell className="hidden sm:table-cell">
+                      <StatusBadge status={status} />
                     </TableCell>
 
                     <TableCell className="hidden text-muted-foreground text-xs tabular-nums lg:table-cell">
@@ -526,12 +541,12 @@ export function NeedsYouView({
                     </TableCell>
 
                     <TableCell className="text-right">
-                      {item.kind === "approval" ? (
+                      {inPlace ? (
                         open ? (
                           <Button
                             type="button"
                             size="sm"
-                            variant={canWrite ? "default" : "outline"}
+                            variant={canWrite && (item.mine || item.kind === "approval") ? "default" : "outline"}
                             className="h-7 text-xs"
                             onClick={() => setReviewItem(item)}
                           >
@@ -570,7 +585,10 @@ export function NeedsYouView({
         </Table>
       </section>
 
-      {reviewItem && (
+      {reviewItem?.kind === "tokens" && (
+        <TokenRequestDialog projectId={projectId} requestId={reviewItem.runId} onClose={() => setReviewItem(null)} />
+      )}
+      {reviewItem?.kind === "approval" && (
         <InboxHandoffDialog
           projectId={projectId}
           item={reviewItem}

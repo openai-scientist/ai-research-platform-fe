@@ -98,6 +98,27 @@ export interface TokenAllowance {
   /** Whether the agents stop at the limit. */
   stops: boolean;
 }
+/** A member's request for a higher monthly token limit, and its answer. */
+export interface TokenRequest {
+  id: string;
+  status: "open" | "approved" | "rejected";
+  requested_by_user_id: string;
+  requested_by: string;
+  message: string | null;
+  created_at: string;
+  /** When it was last sent. */
+  asked_at: string;
+  decided_by_user_id: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  /** Why it was turned down. */
+  reason: string | null;
+  /** The limit an approval set; null when the limit was lifted instead. */
+  token_limit: number | null;
+}
+export type TokenRequestDecision =
+  | { decision: "approve"; token_limit: number }
+  | { decision: "reject"; reason: string };
 export type NotificationEventKey = "review" | "finished" | "comments" | "members" | "budget" | "integrations";
 export type NotificationChannels = { in_app: boolean; email: boolean };
 type Capability = { supported: boolean; reason_code: string | null };
@@ -159,6 +180,21 @@ export const fetchWorkspaceSettings = {
   /** Asks the Project Managers for a higher monthly token limit; the message is optional. */
   requestTokens: async (projectId: string, message: string) => {
     const response = await apiService.post<ApiResult<null>>(`${projectPath(projectId)}/spending/requests`, { message });
+    return response.data;
+  },
+  /** Every request for a Project Manager; for another member, their own. The latest first. */
+  tokenRequests: async (projectId: string, signal?: AbortSignal) =>
+    (
+      await apiService.get<ApiResult<TokenRequest[]>>(`${projectPath(projectId)}/spending/requests`, undefined, {
+        signal,
+      })
+    ).data.data,
+  /** Raising the limit answers every open request of the project. */
+  decideTokenRequest: async (projectId: string, requestId: string, body: TokenRequestDecision) => {
+    const response = await apiService.post<ApiResult<null>>(
+      `${projectPath(projectId)}/spending/requests/${encodeURIComponent(requestId)}/decision`,
+      body,
+    );
     return response.data;
   },
   preferences: async (projectId: string, signal?: AbortSignal) => {

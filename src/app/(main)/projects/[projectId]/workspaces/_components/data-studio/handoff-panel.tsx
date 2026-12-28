@@ -11,7 +11,7 @@ import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, FieldLabel } from "@/components/ui/field";
+import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useMembersQuery } from "@/hooks/use-members-query";
@@ -34,10 +34,18 @@ import {
 } from "./use-handoffs";
 
 const REASON_FORM = {
+  approve: { question: "Conditions, one per line", submit: "Approve with conditions" },
   request_changes: { question: "What should change?", submit: "Request changes" },
   reject: { question: "Why are you rejecting it?", submit: "Reject" },
   close: { question: "Why are you closing this request?", submit: "Close request" },
 } as const;
+
+/** One condition per line, without the dash or number a person puts before it. */
+const conditionsOf = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim())
+    .filter(Boolean);
 
 /**
  * The one row of buttons under a handoff: what leads elsewhere on the left, then closing the dialog and what the
@@ -274,10 +282,8 @@ export function HandoffPanel({
       }
       if (link.withdrawn.reason) notes.push(`Reason: ${link.withdrawn.reason}`);
     }
-    if (view.state === "approved" || view.state === "accepted") {
-      for (const condition of decision?.conditions ?? []) notes.push(`Condition: ${condition}`);
-    }
   }
+  const conditions = (view.state === "approved" || view.state === "accepted" ? decision?.conditions : null) ?? [];
   if (past) notes.push("This is an earlier request. A later one took its place.");
   if (view.state === "replaced") notes.push("A newer version was published. Hand off the newer run instead.");
   if (can("self_approve")) {
@@ -287,13 +293,13 @@ export function HandoffPanel({
   const submitReason = async () => {
     if (!form) return;
     if (!reason.trim()) {
-      toast.error("Write a reason first.");
+      toast.error(form.decision === "approve" ? "Write a condition first." : "Write a reason first.");
       return;
     }
-    const done =
-      form.decision === "close"
-        ? await actions.close(form, reason.trim())
-        : await actions.decide(form, form.decision, reason.trim());
+    let done = false;
+    if (form.decision === "close") done = await actions.close(form, reason.trim());
+    else if (form.decision !== "approve") done = await actions.decide(form, form.decision, reason.trim());
+    else if (link) done = await actions.approveWith(link, conditionsOf(reason));
     if (done) {
       setForm(null);
       setReason("");
@@ -348,6 +354,20 @@ export function HandoffPanel({
             {note}
           </p>
         ))}
+        {conditions.length > 0 && (
+          <div className="mt-1 rounded-lg bg-amber-500/10 px-3 py-2 text-sm">
+            <p className="font-medium text-amber-900 text-xs dark:text-amber-200">
+              {conditions.length === 1 ? "Condition" : "Conditions"} every run of {targetName} keeps to
+            </p>
+            <ul className="mt-1 flex max-h-32 list-disc flex-col gap-0.5 overflow-y-auto pl-4">
+              {conditions.map((condition) => (
+                <li key={condition} className="wrap-break-word">
+                  {condition}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
 
       {messageField && (
@@ -375,8 +395,16 @@ export function HandoffPanel({
               id={`${fieldId}-reason`}
               value={reason}
               maxLength={4000}
+              placeholder={form.decision === "approve" ? "e.g. Use only the rows from 2020 on." : undefined}
               onChange={(event) => setReason(event.target.value)}
             />
+            {form.decision === "approve" && (
+              <FieldDescription>
+                {members.data?.data.find((member) => member.user_id === link?.requested_by)?.display_name ??
+                  "The person who asked"}{" "}
+                accepts them first. Then every run of {targetName} that reads this keeps to them.
+              </FieldDescription>
+            )}
           </Field>
           <HandoffActionBar start={start}>
             <Button type="button" size="sm" variant="outline" disabled={actions.saving} onClick={() => setForm(null)}>
@@ -385,7 +413,7 @@ export function HandoffPanel({
             <Button
               type="button"
               size="sm"
-              variant={form.decision === "request_changes" ? "default" : "destructive"}
+              variant={form.decision === "reject" || form.decision === "close" ? "destructive" : "default"}
               disabled={actions.saving}
               onClick={() => void submitReason()}
             >
@@ -449,6 +477,18 @@ export function HandoffPanel({
               Request changes
             </Button>
           )}
+          {/* a locked plan runs as it is, and nobody sets conditions for their own request */}
+          {link && can("approve") && sourceKind !== "design" && link.requested_by !== viewer.userId && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={actions.saving}
+              onClick={() => startForm("approve")}
+            >
+              Add conditions
+            </Button>
+          )}
           {link && can("approve") && (
             <Button type="button" size="sm" disabled={actions.saving} onClick={() => void actions.approve(link)}>
               Approve
@@ -467,7 +507,7 @@ export function HandoffPanel({
           )}
           {link && can("accept") && (
             <Button type="button" size="sm" disabled={actions.saving} onClick={() => void actions.respond(link, true)}>
-              Accept
+              {conditions.length > 0 ? "Accept conditions" : "Accept"}
             </Button>
           )}
           {link && can("revise") && (

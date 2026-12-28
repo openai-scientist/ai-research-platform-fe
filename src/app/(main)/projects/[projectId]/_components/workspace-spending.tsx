@@ -14,6 +14,7 @@ import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-setti
 
 import { SettingsSpending } from "./settings-system";
 import { BudgetMeter } from "./spending-charts";
+import { OpenTokenRequests } from "./token-request-dialog";
 import { WorkspaceMonthPicker } from "./workspace-month-picker";
 import { timeZoneLabel, workspaceMonth } from "./workspace-settings-format";
 import { WorkspaceSettingsLoading, WorkspaceSettingsReload } from "./workspace-settings-state";
@@ -185,6 +186,7 @@ export function WorkspaceSpending({
           </>
         )}
       </section>
+      {!readOnly && <OpenTokenRequests projectId={projectId} />}
       <SettingsSpending readOnly={readOnly} />
     </div>
   );

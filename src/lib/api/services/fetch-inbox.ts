@@ -4,7 +4,7 @@ import apiService from "../core";
 
 /** One thing that waits for the signed-in person, in whichever project it is. */
 export interface PlatformInboxItem {
-  /** `project_invitation`, `stage_run`, `handoff`, `design`, or a kind added later. */
+  /** `project_invitation`, `stage_run`, `handoff`, `design`, `token_request`, or a kind added later. */
   kind: string;
   id: string;
   created_at: string;
@@ -37,7 +37,7 @@ const noteOf = ({ kind, title, data }: PlatformInboxItem) =>
 
 /** Someone else cannot go on until this person approves it. */
 const isApproval = (item: PlatformInboxItem) =>
-  (item.kind === "handoff" || item.kind === "design") && item.data.step === "decide";
+  ["handoff", "design", "token_request"].includes(item.kind) && item.data.step === "decide";
 
 function noteOfAll(waiting: readonly PlatformInboxItem[], approvals: number) {
   if (waiting.length === 1) return noteOf(waiting[0]);

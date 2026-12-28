@@ -4,7 +4,7 @@ import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
 import { standingLink } from "../../workspaces/_components/data-studio/handoff-link";
 import { handedMembers } from "./execution-model";
 
-/* Handing a locked design to Execution: hand it on, finish the design run, ask the Project Manager.
+/* Handing a locked design to Execution: hand it on, finish the design run, send it.
    Every part is read from the server, so a failed or reloaded attempt goes on where it stopped. */
 
 /** One object a design run handed on: a family of locked designs. */
@@ -126,32 +126,30 @@ export const isRequested = (family: HandFamily) => Boolean(family.link && LIVE.i
 export interface HandOnPlan {
   handOn: HandFamily[];
   finish: boolean;
-  /** The family whose approval is asked for now. */
-  request: HandFamily | null;
+  /** The families to send to Execution, the one locked first at the top; empty while a request is open. */
+  requests: HandFamily[];
 }
 
 /**
  * What is left to do for the chosen families, in order: hand each on (a finished run no longer can),
- * finish the run, then ask for one approval: the one picked first, else the one locked first.
+ * finish the run, then send each to Execution. The lock was the approval, so a request is taken at once; one
+ * that still waits for a Project Manager holds the next ones back.
  */
 export function handOnPlan({
   families,
   chosen,
-  first,
   runOpen,
   links,
 }: {
   families: readonly HandFamily[];
   chosen: readonly string[];
-  first?: string;
   runOpen: boolean;
   links: readonly WorkspaceLinkRecord[];
 }): HandOnPlan {
   const picked = families.filter((f) => chosen.includes(f.key) && (f.handed || (runOpen && f.ready)));
-  const unasked = picked.filter((f) => !isRequested(f));
   return {
     handOn: picked.filter((f) => !f.handed),
     finish: runOpen && picked.length > 0,
-    request: openRequest(links) ? null : (unasked.find((f) => f.key === first) ?? unasked[0] ?? null),
+    requests: openRequest(links) ? [] : picked.filter((f) => !isRequested(f)),
   };
 }

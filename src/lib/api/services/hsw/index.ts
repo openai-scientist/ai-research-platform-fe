@@ -637,6 +637,8 @@ export interface WorkspaceLinkDecision {
   at?: string | null;
   on_version?: number;
   self_approved?: boolean;
+  /** Approved when the plan was locked: the request for Execution did not ask a second time. */
+  with_lock?: boolean;
 }
 
 export interface WorkspaceLinkRecord {

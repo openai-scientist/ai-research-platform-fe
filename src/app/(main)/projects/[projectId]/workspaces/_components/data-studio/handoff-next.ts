@@ -31,7 +31,12 @@ export function handoffNext(link: Link, viewer: HandoffViewer, stage: string): H
 
   if (can("approve")) return act("Review and approve", `This run asks to be handed off to ${stage}.`);
   if (can("accept"))
-    return act("Accept the handoff", `The Project Manager approved it. Accept it, then ${stage} can use it.`);
+    return link?.decision?.conditions?.length
+      ? act(
+          "Read the conditions",
+          `The Project Manager approved it with conditions. Accept them, then ${stage} can use it.`,
+        )
+      : act("Accept the handoff", `The Project Manager approved it. Accept it, then ${stage} can use it.`);
   if (can("revise")) return act("Change and send again", "The Project Manager asked for changes before approving.");
   if (can("self_approve"))
     return act(`Hand off to ${stage}`, "You are the only Project Manager, so you check and approve it yourself.");
@@ -72,6 +77,12 @@ export interface HandoffTurn {
   detail: string;
 }
 
+/** What is said beside the name of who approved. */
+function approvedHow(decision: WorkspaceLinkRecord["decision"]) {
+  if (decision?.with_lock) return ", with the lock of the plan";
+  return decision?.self_approved ? " (own request)" : "";
+}
+
 /**
  * The three turns of a handoff, who took each and whom the next one waits for; null when it was turned down or
  * never asked for.
@@ -97,7 +108,7 @@ export function handoffTurns(
     { label: "Requested", taken: by(link.requested_by, link.requested_at), waits: "" },
     {
       label: "Approved",
-      taken: by(decision?.by, decision?.at, decision?.self_approved ? " (own request)" : ""),
+      taken: by(decision?.by, decision?.at, approvedHow(decision)),
       waits: "waiting for the Project Manager",
     },
     {

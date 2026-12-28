@@ -99,8 +99,28 @@ describe("notification content", () => {
   it("says who asks for more tokens and why", () => {
     expect(getNotificationContent(notice(NotificationKind.TokensRequested, "Two designs left"))).toMatchObject({
       text: "Ada asks for more tokens in Study: Two designs left",
-      href: "/projects/p/settings?tab=spending",
+      href: "/projects/p/needs-you",
     });
+  });
+
+  it("says how a request for more tokens was answered", () => {
+    const text = (note: string) => getNotificationContent(notice(NotificationKind.TokensDecided, note)).text;
+    expect(text("approved: the limit is now 150,000,000 tokens a month")).toBe(
+      "Ada gave Study more tokens: the limit is now 150,000,000 tokens a month.",
+    );
+    expect(text("rejected: Wait for January")).toBe(
+      "Ada turned down your request for more tokens in Study: Wait for January",
+    );
+  });
+
+  it("names the conditions of an approved handoff", () => {
+    const { text } = getNotificationContent(
+      notice(
+        NotificationKind.LinkDecided,
+        "approved with conditions: Only rows from 2020 on. Accept it so Hypothesis can use it",
+      ),
+    );
+    expect(text).toContain("was approved with conditions: Only rows from 2020 on. Accept it so Hypothesis can use it.");
   });
 
   it("opens the Needs you page for handoffs", () => {

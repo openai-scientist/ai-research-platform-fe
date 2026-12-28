@@ -41,15 +41,9 @@ const link = (objectId: string, status: string, requested_at = "2026-12-24T01:00
     items: [{ object_id: objectId, version: 1 }],
   }) as unknown as WorkspaceLinkRecord;
 
-const plan = (
-  designs: RunDesign[],
-  handed: Handed[],
-  links: WorkspaceLinkRecord[],
-  runOpen: boolean,
-  first?: string,
-) => {
+const plan = (designs: RunDesign[], handed: Handed[], links: WorkspaceLinkRecord[], runOpen: boolean) => {
   const families = handFamilies(designs, handed, links);
-  return handOnPlan({ families, chosen: families.map((f) => f.key), first, runOpen, links });
+  return handOnPlan({ families, chosen: families.map((f) => f.key), runOpen, links });
 };
 
 describe("one family", () => {
@@ -59,26 +53,26 @@ describe("one family", () => {
     const next = plan(designs, [], [], true);
     expect(next.handOn.map((f) => f.key)).toEqual(["a"]);
     expect(next.finish).toBe(true);
-    expect(next.request?.key).toBe("a");
+    expect(next.requests[0]?.key).toBe("a");
   });
 
   it("goes on after the hand-on without repeating it", () => {
     const next = plan(designs, handedRecords([record("a", "o1")]), [], true);
     expect(next.handOn).toEqual([]);
     expect(next.finish).toBe(true);
-    expect(next.request?.key).toBe("a");
+    expect(next.requests[0]?.key).toBe("a");
   });
 
   it("only asks once the run is finished", () => {
     const next = plan(designs, handedRecords([record("a", "o1")]), [], false);
     expect(next).toMatchObject({ handOn: [], finish: false });
-    expect(next.request?.key).toBe("a");
+    expect(next.requests[0]?.key).toBe("a");
   });
 
   it("has nothing left once asked, and shows the accepted request", () => {
     const handed = handedRecords([record("a", "o1")]);
     const links = [link("o1", "accepted")];
-    expect(plan(designs, handed, links, false).request).toBeNull();
+    expect(plan(designs, handed, links, false).requests).toEqual([]);
     const [family] = handFamilies(designs, handed, links);
     expect(family.link?.status).toBe("accepted");
     expect(isRequested(family)).toBe(true);
@@ -88,48 +82,44 @@ describe("one family", () => {
     const handed = handedRecords([record("a", "o1")]);
     const links = [link("o1", "withdrawn", "2026-12-27T01:00:00Z"), link("o1", "accepted")];
     expect(handFamilies(designs, handed, links)[0].link?.status).toBe("accepted");
-    expect(plan(designs, handed, links, false).request).toBeNull();
+    expect(plan(designs, handed, links, false).requests).toEqual([]);
   });
 
   it("asks again after a rejection", () => {
     const handed = handedRecords([record("a", "o1")]);
-    expect(plan(designs, handed, [link("o1", "rejected")], false).request?.key).toBe("a");
+    expect(plan(designs, handed, [link("o1", "rejected")], false).requests[0]?.key).toBe("a");
   });
 
   it("hands off again a plan locked anew, and cannot after the run finished", () => {
     const handed = handedRecords([record("a", "o1", 1, 9)]);
     expect(plan(designs, handed, [], true).handOn.map((f) => f.key)).toEqual(["a"]);
-    expect(plan(designs, handed, [], false)).toMatchObject({ handOn: [], request: null });
+    expect(plan(designs, handed, [], false)).toMatchObject({ handOn: [], requests: [] });
   });
 
   it("waits for every design of the family to be locked", () => {
     const family = [design("a", "1", { familyKey: "f" }), design("b", "", { familyKey: "f", status: "draft" })];
-    expect(plan(family, [], [], true)).toMatchObject({ handOn: [], finish: false, request: null });
+    expect(plan(family, [], [], true)).toMatchObject({ handOn: [], finish: false, requests: [] });
   });
 });
 
 describe("several families", () => {
   const designs = [design("late", "2026-12-24T02:00:00Z"), design("early", "2026-12-24T01:00:00Z")];
 
-  it("hands every chosen one on before finishing, and asks for the one locked first", () => {
+  it("hands every chosen one on before finishing, and sends them in the order they were locked", () => {
     const next = plan(designs, [], [], true);
     expect(next.handOn.map((f) => f.key)).toEqual(["early", "late"]);
-    expect(next.request?.key).toBe("early");
-  });
-
-  it("asks for the one the person picked", () => {
-    expect(plan(designs, [], [], true, "late").request?.key).toBe("late");
+    expect(next.requests[0]?.key).toBe("early");
   });
 
   const handed = handedRecords([record("early", "o1"), record("late", "o2")]);
 
   it("asks for nothing while a request is open", () => {
     for (const status of ["submitted", "changes_requested", "approved"])
-      expect(plan(designs, handed, [link("o1", status)], false).request).toBeNull();
+      expect(plan(designs, handed, [link("o1", status)], false).requests).toEqual([]);
   });
 
   it("asks for the next once the open one is accepted", () => {
-    expect(plan(designs, handed, [link("o1", "accepted")], false).request?.key).toBe("late");
+    expect(plan(designs, handed, [link("o1", "accepted")], false).requests[0]?.key).toBe("late");
   });
 });
 

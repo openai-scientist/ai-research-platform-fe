@@ -21,7 +21,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import { designKeys, studyKeys } from "@/lib/api/query-keys";
 import { type Design, fetchDesign, type StudyRecordItem } from "@/lib/api/services/fetch-design";
@@ -46,7 +45,6 @@ import {
   handedRecords,
   handFamilies,
   handOnPlan,
-  isRequested,
   openRequest,
   type RunDesign,
 } from "./hand-on-model";
@@ -95,7 +93,7 @@ function RequestLine({
   );
 }
 
-/** A locked design leaves Design here: handed on, the run finished, and the Project Manager asked. */
+/** A locked design leaves Design here: handed on, the run finished, and sent to Execution. */
 export function HandOnPanel({
   projectId,
   workspaceId,
@@ -119,7 +117,6 @@ export function HandOnPanel({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [unchosen, setUnchosen] = useState<string[]>([]);
-  const [first, setFirst] = useState<string>();
   // the request being read: it is decided in its dialog, never on the page
   const [reading, setReading] = useState<string | null>(null);
   const viewer = useHandoffViewer(projectId);
@@ -181,13 +178,15 @@ export function HandOnPanel({
   const mine = families.find((f) => f.designs.some((d) => d.id === design.id));
   const offered = families.filter((f) => f.handed || (runOpen && f.ready));
   const chosen = offered.map((f) => f.key).filter((key) => !unchosen.includes(key));
-  const plan = handOnPlan({ families, chosen, first, runOpen, links: runLinks });
+  const plan = handOnPlan({ families, chosen, runOpen, links: runLinks });
   const drafts = runDesigns.filter((d) => d.status !== "committed" && d.status !== "superseded");
   // what still keeps this design's group from being handed on
   const unlocked = mine?.designs.filter((d) => d.status !== "committed") ?? [];
   const undesigned =
     details.find((d) => d.data?.id === design.id)?.data?.family?.members.filter((m) => m.primary && !m.design_id) ?? [];
   const several = offered.length > 1;
+  // a lock by the designer alone counts only while the project has no other Project Manager
+  const lockedAlone = details.some((d) => d.data?.versions.at(-1)?.self_approved) && viewer.otherManagers;
   const waitsFor = openRequest(runLinks);
   const shown = families.find((f) => f.link && f.link.id === reading);
 
@@ -204,7 +203,7 @@ export function HandOnPanel({
     );
 
   /** Each step is done once: what an earlier attempt finished is not in the plan. */
-  const perform = async (steps: { handOn: HandFamily[]; finish: boolean; request: HandFamily | null }) => {
+  const perform = async (steps: { handOn: HandFamily[]; finish: boolean; requests: HandFamily[] }) => {
     setBusy(true);
     try {
       const done = new Map<string, Pick<Handed, "objectId" | "version">>();
@@ -213,21 +212,28 @@ export function HandOnPanel({
         done.set(family.key, { objectId: object.id, version: object.version });
       }
       if (steps.finish) await stageRuns.finish(projectId, workspaceId, run.id, "completed");
-      const asked = steps.request;
-      const object = asked && (done.get(asked.key) ?? asked.handed);
-      if (asked && object) {
-        const to = target?.id ?? (await fetchWorkspaces.create(projectId, "execution", "Execution")).data.id;
-        await workspaceLinksApi.requestLink(projectId, {
-          source_workspace_id: workspaceId,
-          target_workspace_id: to,
-          run_id: run.id,
-          items: [{ object_id: object.objectId, version: object.version }],
-          message: REQUEST_MESSAGE,
-        });
-        toast.success("Sent to the Project Manager", { description: asked.title });
-      } else {
-        toast.success("Design handed off", { description: wholeTitle(design.title, design.question.text) });
+      let to = target?.id;
+      let waits: string | null = null;
+      for (const asked of steps.requests) {
+        const object = done.get(asked.key) ?? asked.handed;
+        if (!object) continue;
+        to ??= (await fetchWorkspaces.create(projectId, "execution", "Execution")).data.id;
+        const { status } = (
+          await workspaceLinksApi.requestLink(projectId, {
+            source_workspace_id: workspaceId,
+            target_workspace_id: to,
+            run_id: run.id,
+            items: [{ object_id: object.objectId, version: object.version }],
+            message: REQUEST_MESSAGE,
+          })
+        ).data;
+        if (status === "accepted") continue;
+        // the lock did not stand for the approval: one request from a run is open at a time
+        if (status === "submitted") waits = asked.title;
+        break;
       }
+      if (waits) toast.success("Sent to the Project Manager", { description: waits });
+      else toast.success("Design handed off", { description: wholeTitle(design.title, design.question.text) });
       setOpen(false);
     } catch (error) {
       toast.error(say(error, "Could not hand this design on."));
@@ -333,10 +339,10 @@ export function HandOnPanel({
                     size="sm"
                     className="self-end"
                     disabled={busy || Boolean(waitsFor)}
-                    onClick={() => void perform({ handOn: [], finish: false, request: family })}
+                    onClick={() => void perform({ handOn: [], finish: false, requests: [family] })}
                   >
                     {busy && <Spinner data-icon="inline-start" />}
-                    Request approval
+                    Send to Execution
                   </Button>
                 )}
               </>
@@ -361,48 +367,33 @@ export function HandOnPanel({
           <DialogHeader>
             <DialogTitle>Hand off to Execution?</DialogTitle>
             <DialogDescription>
-              {runLabel(run)} will be finished and read-only afterwards. The Project Manager is then asked to approve.
+              {runLabel(run)} will be finished and read-only afterwards.{" "}
+              {lockedAlone
+                ? "Its own designer locked the plan, so a Project Manager is asked to approve it first."
+                : "The plan was approved when it was locked, so Execution receives it at once."}
             </DialogDescription>
           </DialogHeader>
           {several && (
             <FieldSet>
               <FieldLegend variant="label">Groups of designs to hand off</FieldLegend>
-              <p className="text-muted-foreground text-sm">
-                Several groups are sent to the Project Manager one after another. A group left out cannot be handed off
-                later.
-              </p>
-              <RadioGroup value={plan.request?.key ?? ""} onValueChange={setFirst}>
-                {offered.map((family) => (
-                  <div key={family.key} className="flex flex-col gap-1.5 rounded-lg bg-muted/50 p-2.5">
-                    <Field orientation="horizontal">
-                      <Checkbox
-                        id={`hand-${family.key}`}
-                        checked={!unchosen.includes(family.key)}
-                        disabled={Boolean(family.handed) || busy}
-                        onCheckedChange={(on) =>
-                          setUnchosen((keys) =>
-                            on === true ? keys.filter((k) => k !== family.key) : [...keys, family.key],
-                          )
-                        }
-                      />
-                      <FieldLabel htmlFor={`hand-${family.key}`} className="font-normal">
-                        {family.title}
-                      </FieldLabel>
-                    </Field>
-                    {!unchosen.includes(family.key) && !isRequested(family) && !waitsFor && (
-                      <Field orientation="horizontal" className="pl-6">
-                        <RadioGroupItem id={`first-${family.key}`} value={family.key} disabled={busy} />
-                        <FieldLabel
-                          htmlFor={`first-${family.key}`}
-                          className="font-normal text-muted-foreground text-xs"
-                        >
-                          Send first
-                        </FieldLabel>
-                      </Field>
-                    )}
-                  </div>
-                ))}
-              </RadioGroup>
+              <p className="text-muted-foreground text-sm">A group left out cannot be handed off later.</p>
+              {offered.map((family) => (
+                <Field key={family.key} orientation="horizontal" className="rounded-lg bg-muted/50 p-2.5">
+                  <Checkbox
+                    id={`hand-${family.key}`}
+                    checked={!unchosen.includes(family.key)}
+                    disabled={Boolean(family.handed) || busy}
+                    onCheckedChange={(on) =>
+                      setUnchosen((keys) =>
+                        on === true ? keys.filter((k) => k !== family.key) : [...keys, family.key],
+                      )
+                    }
+                  />
+                  <FieldLabel htmlFor={`hand-${family.key}`} className="font-normal">
+                    {family.title}
+                  </FieldLabel>
+                </Field>
+              ))}
             </FieldSet>
           )}
           {drafts.length > 0 && (

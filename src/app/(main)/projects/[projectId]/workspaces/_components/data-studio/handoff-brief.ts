@@ -15,7 +15,7 @@ function shorten(weak: string[]): string[] {
 }
 
 const later = (stage: string) =>
-  `the person who asked accepts it, and ${stage} can start from it. You can close the request until it is accepted. After that it stays, and only a newer handoff replaces it.`;
+  `${stage} can start from it at once. With conditions, the person who asked accepts them first. From then on it stays, and only a newer handoff replaces it.`;
 
 export function dataBrief({
   name,

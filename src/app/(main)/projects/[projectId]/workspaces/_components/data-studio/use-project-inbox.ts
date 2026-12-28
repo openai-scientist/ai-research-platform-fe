@@ -4,9 +4,10 @@ import { useCallback } from "react";
 
 import { useQueries, useQuery } from "@tanstack/react-query";
 
-import { designKeys } from "@/lib/api/query-keys";
+import { designKeys, workspaceKeys } from "@/lib/api/query-keys";
 import { dswAgentChat } from "@/lib/api/services/dsw";
 import { fetchDesign } from "@/lib/api/services/fetch-design";
+import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { designUrl, stageRunUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
@@ -18,6 +19,7 @@ import { openRunState } from "../../../_components/execution/execution-model";
 import { useOpenExecutions } from "../../../_components/execution/use-open-executions";
 import { assignedInboxItem, designInboxItem } from "./design-inbox";
 import { handoffLabel, isMyLink, isOpenLink, isOwnOrUnknown } from "./handoff-link";
+import { tokenInboxItem } from "./token-inbox";
 import { useHandoffViewer, useProjectLinks } from "./use-handoffs";
 
 const SILENT_INBOX_CODES = [
@@ -32,7 +34,7 @@ const SILENT_INBOX_CODES = [
 
 export interface InboxItem {
   id: string;
-  kind: "decision" | "approval" | "design";
+  kind: "decision" | "approval" | "design" | "tokens";
   workspaceId: string;
   workspaceName: string;
   workspaceKind?: "data" | "question" | "design" | "execution" | "explore" | "other";
@@ -139,7 +141,14 @@ export function useProjectInbox(projectId: string) {
     })),
   });
 
-  const items: InboxItem[] = [];
+  const tokenRequests = useQuery({
+    queryKey: workspaceKeys.tokenRequests(projectId),
+    queryFn: ({ signal }) => fetchWorkspaceSettings.tokenRequests(projectId, signal),
+    enabled: Boolean(projectId),
+    refetchInterval: 30000,
+  });
+
+  const items: InboxItem[] = (tokenRequests.data ?? []).map((request) => tokenInboxItem(projectId, request, viewer));
   runs.forEach((run, index) => {
     const working = sessions[index]?.data?.filter((session) => session.role !== "tutor" && session.role !== "critic");
     const asks = Boolean(working?.some((session) => session.status === "waiting_approval"));
@@ -293,12 +302,17 @@ export function useProjectInbox(projectId: string) {
     await Promise.all([
       history.refetch(),
       links.refetch(),
+      tokenRequests.refetch(),
       executions.refetch(),
       ...[...sessions, ...reviews, ...assignments].map((q) => q.refetch()),
     ]);
-  }, [history, links, executions, sessions, reviews, assignments]);
+  }, [history, links, tokenRequests, executions, sessions, reviews, assignments]);
 
-  const isError = history.isError || links.isError || [...reviews, ...assignments].some((query) => query.isError);
+  const isError =
+    history.isError ||
+    links.isError ||
+    tokenRequests.isError ||
+    [...reviews, ...assignments].some((query) => query.isError);
   const waitingRuns = new Set(items.filter((item) => item.kind === "decision").map((item) => item.runId));
   return {
     items,
@@ -312,6 +326,7 @@ export function useProjectInbox(projectId: string) {
       viewer.isPending ||
       history.isPending ||
       links.isPending ||
+      tokenRequests.isPending ||
       executions.isPending ||
       [...sessions, ...reviews, ...assignments].some((query) => query.isPending),
     isFetching: history.isFetching || links.isFetching || [...sessions, ...reviews].some((query) => query.isFetching),

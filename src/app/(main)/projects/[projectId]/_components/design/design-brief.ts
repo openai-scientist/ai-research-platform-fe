@@ -113,7 +113,7 @@ export function designBrief(design: Design): DecisionBrief & {
     facts,
     weak,
     after:
-      "the plan is locked and Execution runs exactly this version. It cannot be unlocked: a later change is recorded as a change of the plan and approved again.",
+      "the plan is locked and Execution runs exactly this version, without asking you a second time. It cannot be unlocked: a later change is recorded as a change of the plan and approved again.",
     accepted: items
       .filter((i) => i.id === PROMISE_ITEM && i.resolution === "limit")
       .map((i) => ({ text: pointText(i.text), reason: i.reason ?? "", drafted: draftedReason(design, i) })),
@@ -124,18 +124,8 @@ export function designBrief(design: Design): DecisionBrief & {
   };
 }
 
-const ACCEPTS = {
-  at_once: "it is accepted at once, because you asked for it yourself",
-  you: "you accept it",
-  requester: "the person who asked accepts it",
-  done: "",
-} as const;
-
-/**
- * What is read before locked designs go to Execution. `accepts`: who does once it is approved, as the reader is
- * told; at once when the reader approves their own request.
- */
-export function handedBrief(designs: readonly Design[], accepts: keyof typeof ACCEPTS = "requester"): DecisionBrief {
+/** What is read before locked designs go to Execution. */
+export function handedBrief(designs: readonly Design[]): DecisionBrief {
   const several = designs.length > 1;
   return {
     approves: several
@@ -143,6 +133,6 @@ export function handedBrief(designs: readonly Design[], accepts: keyof typeof AC
       : "One locked design, to be run exactly as planned.",
     facts: [],
     weak: designs.flatMap((d) => designWeakness(d).map((w) => (several ? `${d.title}: ${w}` : w))),
-    after: `${accepts === "done" ? "" : `${ACCEPTS[accepts]}, and `}Execution can start. Rows kept aside can be opened only once, and that run asks before it opens them.`,
+    after: "Execution can start. Rows kept aside can be opened only once, and that run asks before it opens them.",
   };
 }

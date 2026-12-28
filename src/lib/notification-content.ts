@@ -24,6 +24,7 @@ function handoffDecision(note: string | null | undefined) {
   const [state, ...rest] = (said ?? "").split(": ");
   const outcome = {
     approved: "was approved",
+    "approved with conditions": "was approved with conditions",
     "changes requested": "was sent back for changes",
     rejected: "was rejected",
   }[state];
@@ -91,8 +92,20 @@ export function getNotificationContent(notification: NotificationItem) {
       return {
         icon: CircleDollarSign,
         text: `${actor ?? "A member"} asks for more tokens in ${project}${notification.note ? `: ${notification.note}` : "."}`,
-        href: `${projectHref}/settings?tab=spending`,
+        href: needsYouHref,
       };
+    case NotificationKind.TokensDecided: {
+      // "approved: the limit is now …" or "rejected: why"
+      const [, state, said] = /^(approved|rejected): ([\s\S]+)$/.exec(notification.note ?? "") ?? [];
+      return {
+        icon: CircleDollarSign,
+        text:
+          state === "rejected"
+            ? `${actor ?? "A Project Manager"} turned down your request for more tokens in ${project}: ${said}`
+            : `${actor ?? "A Project Manager"} gave ${project} more tokens${said ? `: ${said}` : ""}.`,
+        href: projectHref,
+      };
+    }
     case NotificationKind.StudyFinished:
       return {
         icon: Flag,

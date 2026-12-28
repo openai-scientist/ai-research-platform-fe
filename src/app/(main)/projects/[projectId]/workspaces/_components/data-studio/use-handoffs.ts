@@ -101,12 +101,12 @@ export function useHandoffActions({
   const client = useQueryClient();
   const [saving, setSaving] = useState(false);
 
-  const perform = async (success: string, work: () => Promise<unknown>) => {
+  const perform = async <T>(success: string | ((result: T) => string), work: () => Promise<T>) => {
     if (saving) return false;
     setSaving(true);
     try {
-      await work();
-      toast.success(success, { description: label });
+      const result = await work();
+      toast.success(typeof success === "string" ? success : success(result), { description: label });
       return true;
     } catch (error) {
       toast.error(error instanceof Error && error.message ? error.message : "Could not update the handoff.");
@@ -140,12 +140,15 @@ export function useHandoffActions({
 
   // The version is the one the person was looking at; the backend answers STALE when it moved on.
   // An approval passes the handoff on: asking for it was already the requester's yes.
-  const approveLink = async (link: WorkspaceLinkRecord) => {
+  // One with conditions does not: they bind the requester, who reads and accepts them first.
+  const approveLink = async (link: WorkspaceLinkRecord, conditions: string[] = []) => {
+    // a locked design was approved with its lock: its request comes back decided
+    if (link.status !== "submitted") return;
     const mine = link.requested_by === viewer.userId;
     await workspaceLinksApi.decideLink(projectId, link.id, {
       version: link.version,
       decision: "approve",
-      ...(mine ? {} : { pass_on: true }),
+      ...(mine ? {} : conditions.length ? { conditions } : { pass_on: true }),
     });
     if (mine) {
       await workspaceLinksApi.respondLink(projectId, link.id, { accept: true });
@@ -154,12 +157,19 @@ export function useHandoffActions({
 
   return {
     saving,
-    request: (targetId: string, message: string) => perform("Handoff requested", () => send(targetId, message)),
+    request: (targetId: string, message: string) =>
+      perform(
+        // a locked design needs no second approval: Execution has it at once
+        (link) => (link.status === "accepted" ? "Design handed off" : "Handoff requested"),
+        () => send(targetId, message),
+      ),
     selfApprove: (targetId: string) =>
       perform("Handoff approved", async () =>
         approveLink(await send(targetId, "Approved by a Project Manager for the next stage.")),
       ),
     approve: (link: WorkspaceLinkRecord) => perform("Handoff approved", () => approveLink(link)),
+    approveWith: (link: WorkspaceLinkRecord, conditions: string[]) =>
+      perform("Handoff approved with conditions", () => approveLink(link, conditions)),
     decide: (
       link: Pick<WorkspaceLinkRecord, "id" | "version">,
       decision: "request_changes" | "reject",
