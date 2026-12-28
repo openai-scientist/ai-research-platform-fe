@@ -18,6 +18,8 @@ import {
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { shouldRetryApiQuery, showApiError, useApiErrorToast } from "@/hooks/use-api";
+import { useMembersQuery } from "@/hooks/use-members-query";
+import { useReportApprovals } from "@/hooks/use-report-feedback";
 import { studyKeys } from "@/lib/api/query-keys";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { fetchResearch, type Study, type StudyChoice, type StudyLine } from "@/lib/api/services/fetch-research";
@@ -30,11 +32,14 @@ import { focusRing } from "./paper-parts";
 import { ReportApprovalBar } from "./report-approval";
 import { ReportComments } from "./report-comments";
 import { findLine, findStudy, rootOf, studySegment } from "./study-model";
-import { StudyMargin, StudyPaper } from "./study-paper";
+import { type PaperProps, StudyMargin, StudyPaper } from "./study-paper";
 import { useTests } from "./use-tests";
 
+/** Made here, from what the page shows; the server makes the others. */
+const PDF = "report.pdf";
 const FILES = [
-  { name: "report.md", label: "Report", what: "The full draft with its sources" },
+  { name: PDF, label: "Report as PDF", what: "To read, print or hand in" },
+  { name: "report.md", label: "Report as text", what: "Markdown, with the source of each line" },
   { name: "research.zip", label: "Everything", what: "Every stage, to check or run again" },
   { name: "limitations.csv", label: "Limits", what: "As a table" },
   { name: "columns.csv", label: "Columns", what: "From the data to the model" },
@@ -68,12 +73,31 @@ function Loading() {
   );
 }
 
-function DownloadMenu({ projectId, choice, study }: { projectId: string; choice: StudyChoice; study: string }) {
+function DownloadMenu({ project, choice, study, line, report, tests }: PaperProps & { choice: StudyChoice }) {
+  const approvals = useReportApprovals(project.id);
+  const members = useMembersQuery(project.id, { limit: 100, status: "active" });
+  // the numbers of the results are read run by run: a file made before them would miss them
+  const reading = [...tests.values()].some((test) => test.pending) || approvals.isPending || members.isPending;
+  const paper = async () => {
+    const { reportPdf } = await import("./report-pdf");
+    const starter = rootOf(study)?.started_by;
+    // a paper never says "not approved" only because the approvals could not be read
+    const approved = approvals.data ?? (await approvals.refetch({ throwOnError: true })).data;
+    return reportPdf({
+      project: project.name,
+      study,
+      line,
+      report,
+      tests,
+      author: members.data?.data.find((member) => member.user_id === starter)?.display_name?.trim() || null,
+      approval: approved?.find((a) => a.study_id === study.id && a.line_id === line?.id),
+    });
+  };
   const file = useMutation({
     mutationFn: async (name: string) => ({
       // the files of two studies are told apart once saved
-      name: name.replace(/(\.\w+)$/, `-study-${study.slice(0, 8)}$1`),
-      blob: await fetchResearch.file(projectId, choice, name),
+      name: name.replace(/(\.\w+)$/, `-study-${studySegment(study).slice(0, 8)}$1`),
+      blob: await (name === PDF ? paper() : fetchResearch.file(project.id, choice, name)),
     }),
     onSuccess: ({ name, blob }) => saveProjectFile({ blob, filename: name, contentType: blob.type }, name),
     onError: showApiError,
@@ -92,7 +116,7 @@ function DownloadMenu({ projectId, choice, study }: { projectId: string; choice:
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72">
         {FILES.map((f) => (
-          <DropdownMenuItem key={f.name} onSelect={() => file.mutate(f.name)}>
+          <DropdownMenuItem key={f.name} disabled={f.name === PDF && reading} onSelect={() => file.mutate(f.name)}>
             <span className="flex min-w-0 flex-col">
               <span className="font-medium">{f.label}</span>
               <span className="truncate text-muted-foreground text-xs">{f.what}</span>
@@ -172,7 +196,9 @@ function StudyReport({
   return (
     <>
       <Bar back={back}>
-        {written && <DownloadMenu projectId={project.id} choice={choice} study={studySegment(study)} />}
+        {report && written && (
+          <DownloadMenu project={project} choice={choice} study={study} line={line} report={report} tests={tests} />
+        )}
       </Bar>
       {research.isPending && <Loading />}
       {research.isError && !report && (

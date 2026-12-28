@@ -22,6 +22,10 @@ describe("the words of the report", () => {
     expect(say("2 papers rest on their abstract (p-1e291fb031ac, p-302f0b581358): read them.")).toBe(
       "2 papers rest on their abstract: read them.",
     );
+    expect(say("design names it (in review (code:rival:threat-3)) and tests nothing.. Try it...")).toBe(
+      "Design names it (in review) and tests nothing. Try it...",
+    );
+    expect(say("doi:10.1109/x: supports it")).toBe("doi:10.1109/x: supports it");
   });
 
   it("gives the chance to find a difference in plain words, once", () => {

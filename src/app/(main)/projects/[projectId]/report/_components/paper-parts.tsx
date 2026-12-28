@@ -6,6 +6,7 @@ import { cn } from "cn";
 import { ChevronDown } from "lucide-react";
 
 import { isWhole, opening } from "../../_components/execution/short-text";
+import { LONG } from "./paper-model";
 import type { Said } from "./report-model";
 
 export { INK } from "../../_components/execution/step-parts";
@@ -101,9 +102,6 @@ export function Chapter({
 export const Heading = ({ children }: { children: ReactNode }) => (
   <h3 className="mt-2 font-semibold text-base leading-snug">{children}</h3>
 );
-
-/** A fact longer than this fills more than five lines. */
-const LONG = 420;
 
 /** Facts in order, each once. */
 export function Lines({ items, first = 5 }: { items: readonly Said[]; first?: number }) {

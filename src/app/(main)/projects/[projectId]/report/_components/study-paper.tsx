@@ -14,23 +14,12 @@ import type { ResearchReport, Study, StudyLine } from "@/lib/api/services/fetch-
 import { stageRunUrl } from "@/lib/projects/project-url";
 import { STAGE_NAME } from "@/lib/projects/stage-name";
 
-import { answerShown, worthOf } from "../../_components/execution/evidence";
 import { KEPT_DRAFT } from "../../_components/execution/execution-model";
 import { RunStarter } from "../../_components/run-starter";
+import { factsOf, summaryOf } from "./paper-model";
 import { Chapter, focusRing, Heading, INK, Lines, Opening, Shortened, Tag } from "./paper-parts";
-import {
-  changes,
-  draftLines,
-  executionUse,
-  isConfirmed,
-  limitsByTheme,
-  once,
-  roleOf,
-  say,
-  stageUse,
-  warnings,
-} from "./report-model";
-import { conclusionsOf, openStages, rootOf, runNumber, STAGES, stageRunsOf, titleOf } from "./study-model";
+import { changes, executionUse, limitsByTheme, roleOf, say, stageUse, warnings } from "./report-model";
+import { openStages, rootOf, runNumber, STAGES, stageRunsOf, titleOf } from "./study-model";
 import { Tests } from "./study-tests";
 import type { TestRead } from "./use-tests";
 
@@ -43,32 +32,14 @@ export interface PaperProps {
 }
 
 type Chapters = ResearchReport["report"]["sections"];
-type Tone = keyof typeof INK;
-type Said = { member: string; tag: string; text: string };
 
 function Summary({ report, line, tests }: Pick<PaperProps, "report" | "line" | "tests">) {
-  const { answer, decides, not_usable_for } = report.first_screen;
-  const confirmed = isConfirmed(report);
-  const reasons = once(not_usable_for.map((text) => ({ text })))
-    .map((r) => r.text.replace(/^A confirmed claim: (\w)/, (_, c: string) => c.toUpperCase()))
-    // said before the confirmation ran: once it has, it is no caveat
-    .filter((text) => !confirmed || !/rows kept aside are whole/.test(text));
   const state = line?.execution ? tests.get(line.execution.id)?.state : undefined;
-  const conclusions = state ? conclusionsOf(state) : [];
-  // hypotheses that got the same answer are read under it once
-  const answers = new Map<string, { label: string; tone: Tone; text: string; worth?: string; said: Said[] }>();
-  answer.forEach((a, i) => {
-    const meta = answerShown(a, a.hypothesis);
-    const worth = a.answer === "not_answerable" ? undefined : worthOf(a)?.label;
-    const key = `${meta.label}|${worth}`;
-    const group = answers.get(key) ?? { ...meta, worth, said: [] };
-    group.said.push({ member: a.member, tag: `H${i + 1}`, text: a.hypothesis });
-    answers.set(key, group);
-  });
+  const { answers, tagged, conclusions, decides, caveats } = summaryOf(report, state);
   return (
     <Chapter id="summary" title="Summary">
-      {[...answers].map(([key, { label, tone, text, worth, said }]) => (
-        <div key={key} className="flex flex-col gap-1.5">
+      {answers.map(({ label, tone, text, worth, said }) => (
+        <div key={`${label}|${worth}`} className="flex flex-col gap-1.5">
           <p className="text-lg leading-snug">
             <strong className={cn("font-semibold", INK[tone])}>{label}.</strong>
             {worth && <span className="text-muted-foreground"> {worth}.</span>}
@@ -76,13 +47,13 @@ function Summary({ report, line, tests }: Pick<PaperProps, "report" | "line" | "
           <p className="text-muted-foreground">{text}</p>
           {said.map((h) => (
             <p key={h.member} className="[overflow-wrap:anywhere]">
-              {answer.length > 1 && <Tag>{h.tag}</Tag>}
+              {tagged && <Tag>{h.tag}</Tag>}
               {h.text}
             </p>
           ))}
         </div>
       ))}
-      {!answer.length && <p>This question has no answer yet. It comes once Execution has read its results.</p>}
+      {!answers.length && <p>This question has no answer yet. It comes once Execution has read its results.</p>}
       {conclusions.length > 0 && (
         <>
           <Heading>What the researcher concluded</Heading>
@@ -113,11 +84,11 @@ function Summary({ report, line, tests }: Pick<PaperProps, "report" | "line" | "
           </ul>
         </>
       )}
-      {answer.length > 0 && reasons.length > 0 && (
+      {caveats && caveats.items.length > 0 && (
         <>
-          <Heading>{confirmed ? "Keep in mind" : "Why this is not confirmed"}</Heading>
+          <Heading>{caveats.title}</Heading>
           <ul className="flex list-disc flex-col gap-1.5 pl-5 marker:text-muted-foreground">
-            {reasons.map((text) => (
+            {caveats.items.map((text) => (
               <li key={text}>{text}</li>
             ))}
           </ul>
@@ -127,21 +98,9 @@ function Summary({ report, line, tests }: Pick<PaperProps, "report" | "line" | "
   );
 }
 
-const REWORDED = /changed its meaning from version/;
-/** Said in the summary, with the two cases apart. */
-const DECIDES = /^What the answer decides:/;
-
 /** The facts of one chapter of the draft, under their own headings when it has several. */
 function Facts({ sections, skip }: { sections: Chapters[keyof Chapters] | undefined; skip: ReadonlySet<string> }) {
-  const lines = (sections ?? []).map((section) => ({
-    title: section.title,
-    lines: draftLines(section).filter((l) => !skip.has(l.text) && !DECIDES.test(l.text)),
-  }));
-  const parts = lines
-    .map((part) => ({ ...part, lines: part.lines.filter((l) => !REWORDED.test(l.text)) }))
-    .filter((part) => part.lines.length);
-  // the history of the wording is a record, not what the chapter is about
-  const reworded = lines.flatMap((part) => part.lines.filter((l) => REWORDED.test(l.text)));
+  const { parts, reworded } = factsOf(sections, skip);
   return (
     <>
       {parts.map((part) => (

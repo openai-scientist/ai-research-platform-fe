@@ -10,8 +10,9 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { Study, StudyLine } from "@/lib/api/services/fetch-research";
 import { stageRunUrl } from "@/lib/projects/project-url";
 
-import { inSentence, metricOf, sharedEdges, verdict } from "../../_components/execution/execution-model";
-import { IntervalPlot, type IntervalRow } from "../../_components/execution/interval-plot";
+import { metricOf, verdict } from "../../_components/execution/execution-model";
+import { IntervalPlot } from "../../_components/execution/interval-plot";
+import { edgesOf, figuresOf } from "./paper-model";
 import { focusRing, INK } from "./paper-parts";
 import { type Finding, findingsOf, resultOf, runNumber, statementsOf, studyUrl, tagsOf } from "./study-model";
 import type { TestRead } from "./use-tests";
@@ -23,20 +24,6 @@ const link = cn(
 
 /** The sentences first, then one figure for all the comparisons that share a measure and a margin. */
 function Findings({ findings, edges }: { findings: Finding[]; edges: Map<string, number> }) {
-  const figures = new Map<string, { of: Finding["comparison"]; rows: IntervalRow[] }>();
-  for (const { comparison: c, reading } of findings) {
-    const d = reading.decision;
-    if (!d || d.estimate === null) continue;
-    const key = `${c.metric}|${c.margin}|${c.higherIsBetter}`;
-    const figure = figures.get(key) ?? { of: c, rows: [] };
-    figure.rows.push({
-      label: `${c.compared} against ${inSentence(c.reference)}`,
-      estimate: d.estimate,
-      low: d.interval?.[0] ?? null,
-      high: d.interval?.[1] ?? null,
-    });
-    figures.set(key, figure);
-  }
   return (
     <>
       {findings.map(({ comparison: c, reading, tags }) => (
@@ -45,7 +32,7 @@ function Findings({ findings, edges }: { findings: Finding[]; edges: Map<string,
           {verdict(c, reading)}
         </p>
       ))}
-      {[...figures].map(([key, { of, rows }]) => (
+      {figuresOf(findings).map(({ key, of, rows }) => (
         <div key={key} className="font-sans">
           <IntervalPlot
             rows={rows}
@@ -77,14 +64,7 @@ export function Tests({
   const found = new Map(
     [...tests].map(([id, test]) => [id, test.state ? findingsOf(test.state, test.contents) : []] as const),
   );
-  // one axis for all of them, so two tests can be compared by eye
-  const edges = sharedEdges(
-    [...found.values()].flat().map(({ comparison, reading: read }) => ({
-      metric: comparison.metric,
-      margin: comparison.margin,
-      values: [read.decision?.estimate, ...(read.decision?.interval ?? [])],
-    })),
-  );
+  const edges = edgesOf([...found.values()].flat());
   return study.lines.map((line) => {
     const run = line.execution;
     const test = run ? tests.get(run.id) : undefined;

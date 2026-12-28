@@ -36,6 +36,10 @@ function words(text: string): string {
       .replace(/ ?\(level: \w+\)/g, "")
       .replace(/ ?\([A-Z]{2}-[A-Z]{2}-\d+\)/g, "")
       .replace(/ \(by code\)$/, "")
+      .replace(/\bnot_testable_on_these_data\b/g, "these data cannot test it")
+      // the records behind a sentence, and the full stop doubled where two were joined
+      .replace(/ \((?:code:[\w:.-]+|run-[0-9a-f]{8,})\)/g, "")
+      .replace(/(?<!\.)\.\.(?!\.)/g, ".")
       .replace(/^((?:Dataset|Question|Design) → \w+: .+?: (?:dropped|changed|unclear|added)) \([\s\S]*$/, "$1")
       .replace(/\bDataset(?= →)/g, "Data preparation")
       .replace(/\bQuestion(?= →)|(?<=→ )Question\b/g, "Hypothesis")
@@ -48,7 +52,8 @@ function words(text: string): string {
 /** One sentence of the backend, as a sentence of the page. */
 export function say(text: string): string {
   const said = words(text);
-  return said.charAt(0).toUpperCase() + said.slice(1);
+  // "doi:10.1109/…" and the name of a column are written as they are
+  return /^(?:doi:|[a-z]+_)/.test(said) ? said : said.charAt(0).toUpperCase() + said.slice(1);
 }
 
 export interface Said {
@@ -187,7 +192,7 @@ const THEMES: Record<string, string> = {
   "the unit of observation and repeated rows": "Repeated rows",
   "what is known: the literature read": "The papers read",
   "what the data checks found in the columns": "Problems found in the data",
-  "what the independent review asks of the literature": "Papers the reviewer missed",
+  "what the independent review asks of the literature": "Papers the reviewer expected",
   "leads and other questions not followed": "Leads not followed",
 };
 
