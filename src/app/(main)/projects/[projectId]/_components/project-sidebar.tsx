@@ -14,6 +14,7 @@ import type { AuthUser } from "@/lib/auth/auth-config";
 import type { ProjectSummary } from "@/lib/projects/project-data";
 import { getProjectFooterItems, getProjectSidebarItems } from "@/navigation/sidebar/project-sidebar-items";
 import type { NavMainLinkItem } from "@/navigation/sidebar/sidebar-items";
+import { ApiError } from "@/types/api";
 
 import { NeedsYouNavItem } from "../workspaces/_components/workspace-modules";
 import { ProjectSwitcher } from "./project-switcher";
@@ -76,14 +77,13 @@ export function ProjectSidebar({
   // Read again after an upload or a run, so the name and status here change with the page.
   const current = projectQuery.data?.data ?? activeProject;
   const currentRole = projectQuery.isError ? null : current.my_role;
+  // Only the server's word hides Datasets: not a read still under way, nor one that failed on the way.
+  const barred =
+    access.data?.data.permissions.can_read_raw_datasets === false ||
+    (access.error instanceof ApiError && [403, 404].includes(access.error.status));
   const items = getProjectSidebarItems(activeProject.id).map((group) => ({
     ...group,
-    items: group.items.filter(
-      // Hidden only from someone who may not read datasets, not while their access is still loading.
-      (item) =>
-        item.id !== "project-datasets" ||
-        (!access.isError && access.context?.permissions.can_read_raw_datasets !== false),
-    ),
+    items: group.items.filter((item) => item.id !== "project-datasets" || !barred),
   }));
   const footerItems = getProjectFooterItems(activeProject.id, currentRole);
 
