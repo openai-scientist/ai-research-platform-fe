@@ -10,7 +10,8 @@ export function useReportComments(projectId: string, study: string) {
   return useApiQuery(
     studyKeys.comments(projectId, study),
     (signal) => fetchReportFeedback.comments(projectId, study, signal),
-    options,
+    // the comments stay in view beside the report: what others write or delete shows by itself
+    { ...options, refetchInterval: 10_000 },
   );
 }
 export function useReportApprovals(projectId: string) {

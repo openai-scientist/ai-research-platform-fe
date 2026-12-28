@@ -16,6 +16,7 @@ import { STAGE_NAME } from "@/lib/projects/stage-name";
 
 import { KEPT_DRAFT } from "../../_components/execution/execution-model";
 import { RunStarter } from "../../_components/run-starter";
+import { ChapterLink, PaperContents } from "./paper-contents";
 import { factsOf, summaryOf } from "./paper-model";
 import { Chapter, focusRing, Heading, INK, Lines, Opening, Shortened, Tag } from "./paper-parts";
 import { changes, executionUse, limitsByTheme, roleOf, say, stageUse, warnings } from "./report-model";
@@ -233,17 +234,6 @@ function BetweenStages({ report }: { report: ResearchReport }) {
   );
 }
 
-const CONTENTS = [
-  { id: "summary", title: "Summary" },
-  { id: "introduction", title: "1 Introduction" },
-  { id: "methods", title: "2 Methods" },
-  { id: "results", title: "3 Results" },
-  { id: "discussion", title: "4 Discussion" },
-  { id: "limits", title: "5 Limits" },
-  { id: "between", title: "Appendix: between the stages" },
-  { id: "comments", title: "Comments" },
-];
-
 export function StudyPaper({ project, study, line, report, tests }: PaperProps) {
   const sections = report.report.sections;
   const checks = warnings(report);
@@ -264,9 +254,12 @@ export function StudyPaper({ project, study, line, report, tests }: PaperProps) 
             This question was put to the data in more than one way. This report follows{" "}
             {line.execution ? `Execution ${runNumber(line.execution)}` : `Design ${runNumber(line.design)}`}; the others
             are in{" "}
-            <a href="#results" className={cn("font-medium text-foreground underline underline-offset-4", focusRing)}>
+            <ChapterLink
+              to="results"
+              className={cn("font-medium text-foreground underline underline-offset-4", focusRing)}
+            >
               Results
-            </a>
+            </ChapterLink>
             .
           </p>
         )}
@@ -332,21 +325,7 @@ export function StudyMargin({ project, study, line, report }: Omit<PaperProps, "
   const uses = new Map(report.first_screen.stages.map((s) => [s.kind, s.made ? s.usable_for : null]));
   return (
     <aside className="@5xl:sticky @5xl:top-20 flex min-w-0 flex-col gap-8 @5xl:self-start text-sm">
-      <nav aria-label="Contents" className="@max-5xl:hidden">
-        <h2 className="mb-2 text-muted-foreground text-xs">Contents</h2>
-        <ul className="flex flex-col">
-          {CONTENTS.map((c) => (
-            <li key={c.id}>
-              <a
-                href={`#${c.id}`}
-                className={cn("block py-1 text-foreground/80 transition-colors hover:text-foreground", focusRing)}
-              >
-                {c.title}
-              </a>
-            </li>
-          ))}
-        </ul>
-      </nav>
+      <PaperContents />
       <section aria-label="Made from">
         <h2 className="mb-2 text-muted-foreground text-xs">Made from</h2>
         <ol className="flex flex-col">

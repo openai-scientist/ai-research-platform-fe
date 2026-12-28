@@ -89,7 +89,7 @@ export function Chapter({
   children: ReactNode;
 }) {
   return (
-    <section id={id} aria-labelledby={`${id}-title`} className="flex min-w-0 scroll-mt-20 flex-col gap-4">
+    <section id={id} aria-labelledby={`${id}-title`} className="flex min-w-0 scroll-mt-20 flex-col gap-4 outline-none">
       <h2 id={`${id}-title`} className="flex items-baseline gap-3 font-semibold text-xl leading-snug">
         {number !== undefined && <span className="text-muted-foreground tabular-nums">{number}</span>}
         {title}

@@ -46,29 +46,28 @@ const FILES = [
   { name: "handovers.csv", label: "Between stages", what: "What was kept, changed or dropped" },
 ];
 
+/** The paper, and beside it what helps to read it; one under the other where there is no room. */
 const sheet = "grid min-w-0 gap-8 @5xl:grid-cols-[minmax(0,52rem)_12rem] @5xl:justify-center @5xl:gap-12";
 
 function Loading() {
   return (
-    <div className={sheet}>
-      <div className="flex min-w-0 flex-col gap-8 rounded-lg bg-card px-5 py-8 ring-1 ring-foreground/8 sm:px-12 sm:py-14">
-        <p className="flex items-center gap-2.5 text-muted-foreground text-sm" role="status">
-          <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden />
-          Writing the report from the stages of this study. The first time can take up to a minute.
-        </p>
-        <div className="flex flex-col gap-3" aria-hidden>
-          <Skeleton className="h-8 w-full" />
-          <Skeleton className="h-8 w-2/3" />
-        </div>
-        {["a", "b"].map((k) => (
-          <div key={k} className="flex flex-col gap-3" aria-hidden>
-            <Skeleton className="h-6 w-40" />
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-3/4" />
-          </div>
-        ))}
+    <div className="flex min-w-0 flex-col gap-8 rounded-lg bg-card px-5 py-8 ring-1 ring-foreground/8 sm:px-12 sm:py-14">
+      <p className="flex items-center gap-2.5 text-muted-foreground text-sm" role="status">
+        <LoaderCircle className="size-4 shrink-0 animate-spin" aria-hidden />
+        Writing the report from the stages of this study. The first time can take up to a minute.
+      </p>
+      <div className="flex flex-col gap-3" aria-hidden>
+        <Skeleton className="h-8 w-full" />
+        <Skeleton className="h-8 w-2/3" />
       </div>
+      {["a", "b"].map((k) => (
+        <div key={k} className="flex flex-col gap-3" aria-hidden>
+          <Skeleton className="h-6 w-40" />
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-3/4" />
+        </div>
+      ))}
     </div>
   );
 }
@@ -144,19 +143,14 @@ function Missing({ title, text, children }: { title: string; text: string; child
 }
 
 const Bar = ({ back, children }: { back: string; children?: ReactNode }) => (
-  <div className={cn(sheet, "gap-y-0")}>
-    <div className="flex min-h-7 items-center justify-between gap-3">
-      <Link
-        href={back}
-        className={cn(
-          "inline-flex items-center gap-1.5 text-muted-foreground text-sm hover:text-foreground",
-          focusRing,
-        )}
-      >
-        <ArrowLeft className="size-4" aria-hidden /> All studies
-      </Link>
-      {children}
-    </div>
+  <div className="flex min-h-7 items-center justify-between gap-3">
+    <Link
+      href={back}
+      className={cn("inline-flex items-center gap-1.5 text-muted-foreground text-sm hover:text-foreground", focusRing)}
+    >
+      <ArrowLeft className="size-4" aria-hidden /> All studies
+    </Link>
+    {children}
   </div>
 );
 
@@ -194,49 +188,47 @@ function StudyReport({
   const access = getProjectAccess(project.my_role, project.status);
 
   return (
-    <>
-      <Bar back={back}>
-        {report && written && (
-          <DownloadMenu project={project} choice={choice} study={study} line={line} report={report} tests={tests} />
+    <div className={sheet}>
+      <div className="flex min-w-0 flex-col gap-4">
+        <Bar back={back}>
+          {report && written && (
+            <DownloadMenu project={project} choice={choice} study={study} line={line} report={report} tests={tests} />
+          )}
+        </Bar>
+        {research.isPending && <Loading />}
+        {research.isError && !report && (
+          <Missing title="The report is not loaded" text="Nothing is lost. Load it again.">
+            <Button variant="outline" disabled={research.isFetching} onClick={() => void research.refetch()}>
+              <RefreshCw data-icon="inline-start" /> Load it again
+            </Button>
+          </Missing>
         )}
-      </Bar>
-      {research.isPending && <Loading />}
-      {research.isError && !report && (
-        <Missing title="The report is not loaded" text="Nothing is lost. Load it again.">
-          <Button variant="outline" disabled={research.isFetching} onClick={() => void research.refetch()}>
-            <RefreshCw data-icon="inline-start" /> Load it again
-          </Button>
-        </Missing>
-      )}
-      {report?.working && <Note tone="info">A stage is still making its results. This page updates by itself.</Note>}
-      {report && !written && !report.working && root && (
-        <Missing title="Nothing to report yet" text="The report writes itself as the stages of this study finish.">
-          <Button asChild>
-            <Link href={stageRunUrl(project, root)}>Open the run</Link>
-          </Button>
-        </Missing>
-      )}
-      {report && written && (
-        <>
-          <div className={cn(sheet, "gap-y-0")}>
+        {report?.working && <Note tone="info">A stage is still making its results. This page updates by itself.</Note>}
+        {report && !written && !report.working && root && (
+          <Missing title="Nothing to report yet" text="The report writes itself as the stages of this study finish.">
+            <Button asChild>
+              <Link href={stageRunUrl(project, root)}>Open the run</Link>
+            </Button>
+          </Missing>
+        )}
+        {report && written && (
+          <>
             <ReportApprovalBar projectId={project.id} study={study} line={line} canManage={access.canManage} />
-          </div>
-          <div className={sheet}>
             <StudyPaper project={project} study={study} line={line} report={report} tests={tests} />
-            <StudyMargin project={project} study={study} line={line} report={report} />
-          </div>
-        </>
-      )}
-      <div className={cn(sheet, "mt-4 gap-y-0")}>
-        <ReportComments
-          projectId={project.id}
-          study={study.id}
-          canWrite={access.canWrite}
-          canManage={access.canManage}
-          settled={!research.isPending}
-        />
+          </>
+        )}
+        {/* it floats at the foot of the screen, which a page still loading does not reach */}
+        {!research.isPending && (
+          <ReportComments
+            projectId={project.id}
+            study={study.id}
+            canWrite={access.canWrite}
+            canManage={access.canManage}
+          />
+        )}
       </div>
-    </>
+      {report && written && <StudyMargin project={project} study={study} line={line} report={report} />}
+    </div>
   );
 }
 
@@ -262,26 +254,30 @@ export function StudyReportPage({
   const back = projectUrl(project, "/report");
 
   return (
-    <div className="@container flex w-full min-w-0 flex-col gap-4">
+    <div className="@container w-full min-w-0">
       {study ? (
         <StudyReport key={study.id} project={project} study={study} line={findLine(study, result)} back={back} />
       ) : (
-        <Bar back={back} />
-      )}
-      {found.isPending && <Loading />}
-      {found.isError && !found.data && (
-        <Missing title="The report is not loaded" text="Nothing is lost. Load it again.">
-          <Button variant="outline" disabled={found.isFetching} onClick={() => void found.refetch()}>
-            <RefreshCw data-icon="inline-start" /> Load it again
-          </Button>
-        </Missing>
-      )}
-      {found.data && !study && (
-        <Missing title="This study is not in the project" text="Its address may be mistyped.">
-          <Button asChild>
-            <Link href={back}>See all studies</Link>
-          </Button>
-        </Missing>
+        <div className={sheet}>
+          <div className="flex min-w-0 flex-col gap-4">
+            <Bar back={back} />
+            {found.isPending && <Loading />}
+            {found.isError && !found.data && (
+              <Missing title="The report is not loaded" text="Nothing is lost. Load it again.">
+                <Button variant="outline" disabled={found.isFetching} onClick={() => void found.refetch()}>
+                  <RefreshCw data-icon="inline-start" /> Load it again
+                </Button>
+              </Missing>
+            )}
+            {found.data && (
+              <Missing title="This study is not in the project" text="Its address may be mistyped.">
+                <Button asChild>
+                  <Link href={back}>See all studies</Link>
+                </Button>
+              </Missing>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
