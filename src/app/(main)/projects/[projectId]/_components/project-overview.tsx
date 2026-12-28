@@ -10,9 +10,7 @@ import { useApiQuery } from "@/hooks/use-api";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { useMembersQuery } from "@/hooks/use-members-query";
 import { useProjectDetailQuery } from "@/hooks/use-projects-query";
-import { workspaceKeys } from "@/lib/api/query-keys";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
-import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 import { getProjectAccess } from "@/lib/auth/project-access";
 import { projectUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
@@ -20,13 +18,12 @@ import { ProjectStatus } from "@/types/enums";
 
 import { ProjectStatusBadge } from "../../_components/project-status-badge";
 import { useProjectInbox } from "../workspaces/_components/data-studio/use-project-inbox";
-import { ExperimentActivityCard } from "./experiment-activity-card";
 import { GettingStartedCard } from "./getting-started-card";
-import { toManagerDashboard, waitingRuns } from "./manager-dashboard-data";
-import { ProjectKpiStrip } from "./project-kpi-strip";
+import { toProjectOverview, waitingRuns } from "./manager-dashboard-data";
+import { OverviewCharts } from "./overview-charts";
+import { OverviewNext } from "./overview-next";
+import { OverviewStudies } from "./overview-studies";
 import { RecentActivityCard } from "./recent-activity-card";
-import { RecentExperimentsCard, WarningsCard } from "./research-highlights";
-import { ResearchLoopCard } from "./research-loop-card";
 import { starterName } from "./run-starter-name";
 import { OverviewBodySkeleton } from "./workspace-skeletons";
 
@@ -42,12 +39,6 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
   const members = useMembersQuery(initialProject.id, MEMBERS);
   const project = projectQuery.data?.data ?? initialProject;
   const access = getProjectAccess(project.my_role, project.status);
-  // Spending is a project manager's; asking for it as another member only fails.
-  const spending = useApiQuery(
-    workspaceKeys.usage(initialProject.id),
-    (signal) => fetchWorkspaceSettings.usage(initialProject.id, undefined, signal),
-    { enabled: access.canAccessSettings },
-  );
   const baseUrl = projectUrl(project);
   if (!access.canRead) return null;
   const canWrite = !projectQuery.isError && access.canWrite;
@@ -59,12 +50,12 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
   const datasetSummary = datasetList
     ? { total: datasetList.length, ready: datasetList.filter((dataset) => dataset.latest_version !== null).length }
     : null;
-  const spendingUsage = spending.isError ? null : spending.data?.data;
 
   // before an experiment ran, the report has no result to read
   const tested = history.data?.data.some((run) => run.workspace.kind === "execution") ?? false;
 
   // The heading and actions need only the project, so they show while the runs load.
+  // The one black button is the next step below.
   const header = (
     <div className="flex flex-col items-start justify-between gap-4 lg:flex-row lg:items-end">
       <div className="flex min-w-0 flex-col gap-1">
@@ -72,7 +63,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
           <h1 className="font-heading text-3xl tracking-tight">{project.name}</h1>
           <ProjectStatusBadge status={project.status} />
         </div>
-        <p className="line-clamp-1 max-w-3xl text-muted-foreground text-sm" title={objective}>
+        <p className="line-clamp-2 max-w-3xl text-muted-foreground text-sm" title={objective}>
           {objective}
         </p>
       </div>
@@ -94,7 +85,7 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
           </Button>
         )}
         {canWrite && !completed && (
-          <Button asChild>
+          <Button asChild variant="outline">
             <Link prefetch={false} href={withStageQuery(stageUrl(project, "question"), { new: "1" })}>
               <MessageCircleQuestionMark data-icon="inline-start" />
               New research question
@@ -140,12 +131,12 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
   }
   const nameOf = (id: string | null | undefined) =>
     starterName({ starterId: id, currentUserId: undefined, members: members.data?.data, complete: false });
-  const dashboard = toManagerDashboard(project, {
+  const waiting = waitingRuns(inbox.items, history.data.data, nameOf);
+  const { stages, lead, others } = toProjectOverview(project, {
     runs: history.data.data,
-    waiting: waitingRuns(inbox.items, history.data.data, nameOf),
+    waiting,
     inbox: inbox.items,
   });
-  const runsHref = dashboard.runsHref ?? stageUrl(project, "question");
   const recentActivity = access.canViewActivity ? (
     <RecentActivityCard
       projectId={project.id}
@@ -171,32 +162,25 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
 
       <GettingStartedCard projectId={project.id} datasetCount={datasetSummary?.total ?? null} canWrite={canWrite} />
 
-      <ProjectKpiStrip
-        baseUrl={baseUrl}
-        canOpenSettings={access.canAccessSettings}
-        dashboard={dashboard}
-        datasets={datasetSummary}
-        spending={spendingUsage}
+      <OverviewNext
+        lead={lead}
+        others={others}
+        checking={inbox.isPending && !inbox.isError}
+        allHref={`${baseUrl}/needs-you`}
       />
 
-      <ExperimentActivityCard activity={dashboard.experimentActivity} />
+      <OverviewCharts
+        projectId={project.id}
+        stages={stages}
+        reportHref={`${baseUrl}/report`}
+        spendingHref={access.canAccessSettings ? `${baseUrl}/settings?tab=spending` : undefined}
+      />
 
-      <div className="grid gap-4 xl:grid-cols-3">
-        <div className="flex min-w-0 flex-col gap-4 xl:col-span-2">
-          <ResearchLoopCard dashboard={dashboard} />
-          <div className="flex-1">
-            <RecentExperimentsCard allHref={runsHref} experiments={dashboard.recentExperiments} />
-          </div>
+      <div className="grid items-start gap-6 xl:grid-cols-3">
+        <div className="min-w-0 xl:col-span-2">
+          <OverviewStudies project={project} waiting={waiting} canStart={canWrite && !completed} />
         </div>
-        <div className="flex min-w-0 flex-col gap-4">
-          <WarningsCard
-            allHref={runsHref}
-            baseUrl={baseUrl}
-            checking={inbox.isPending && !inbox.isError}
-            warnings={dashboard.warnings}
-          />
-          {recentActivity && <div className="flex-1">{recentActivity}</div>}
-        </div>
+        {recentActivity}
       </div>
     </div>
   );

@@ -15,7 +15,8 @@ import { AdminPageHeader } from "./admin-primitives";
 import { OverviewAttention } from "./overview-attention";
 import { OverviewKpis } from "./overview-kpis";
 import { RecentActivity, TopProjects } from "./overview-lists";
-import { TokensByModel, TokensOverTime } from "./overview-tokens";
+import { ProjectsByStatus, ResearchStages } from "./overview-stages";
+import { TokensByPurpose, TokensOverTime } from "./overview-tokens";
 import { useAdminAccess } from "./use-admin-access";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -47,7 +48,8 @@ function rangeDates(range: Range): { from?: string; to?: string } {
 }
 
 /**
- * The admin's first screen: what needs them, the platform's figures, where tokens go and what happened last. Each part
+ * The admin's first screen: what needs them, the platform's figures, how far research is, where tokens
+ * go and what happened last. Each part
  * leads to the screen that holds the detail.
  */
 export function AdminOverview() {
@@ -106,7 +108,13 @@ export function AdminOverview() {
           <div className="min-w-0 xl:col-span-2">
             <TokensOverTime data={data} loading={loading} />
           </div>
-          <TokensByModel data={data} loading={loading} />
+          <TokensByPurpose data={data} loading={loading} />
+        </div>
+        <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-3">
+          <div className="min-w-0 xl:col-span-2">
+            <ResearchStages data={data} loading={loading} />
+          </div>
+          <ProjectsByStatus data={data} loading={loading} />
         </div>
         <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
           <TopProjects enabled={enabled && Boolean(data)} from={data?.window.from} to={data?.window.to} />

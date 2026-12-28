@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 
-import { cn } from "cn";
 import { formatDistanceToNow } from "date-fns";
 import { ArrowRight } from "lucide-react";
 
@@ -13,20 +12,15 @@ import { useApiQuery } from "@/hooks/use-api";
 import { workspaceKeys } from "@/lib/api/query-keys";
 import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
+import { mergeRepeats } from "@/lib/merge-repeats";
 import { getInitials } from "@/lib/utils";
 
 import { SectionCard } from "../../../admin/_components/admin-primitives";
 import { ACTIONS, resourceHref } from "./workspace-activity";
 
-const LIMIT = 6;
-
-// A category is not good or bad news, so its dot stays neutral; colour is kept for status.
-const CATEGORY_DOT: Record<string, string> = {
-  research: "bg-muted-foreground/60",
-  data: "bg-muted-foreground/60",
-  members: "bg-muted-foreground/60",
-  settings: "bg-muted-foreground/60",
-};
+/** Read more than are shown: the same thing done several times in a row is one row. */
+const READ = 20;
+const ROWS = 5;
 
 /** The latest recorded events of the project, with a link to the full list for those who may open it. */
 export function RecentActivityCard({
@@ -40,13 +34,17 @@ export function RecentActivityCard({
   readonly allHref: string;
 }) {
   const query = useApiQuery([...workspaceKeys.activity(projectId), "recent"], (signal) =>
-    fetchWorkspaceSettings.activity(projectId, { limit: LIMIT }, signal),
+    fetchWorkspaceSettings.activity(projectId, { limit: READ }, signal),
   );
-  const events = query.data?.data ?? [];
+  const rows = mergeRepeats(query.data?.data ?? [], (event) =>
+    [event.action, event.actor.display_name, event.resource.display_name].join("|"),
+  ).slice(0, ROWS);
 
   return (
     <SectionCard
       title="Recent activity"
+      divided={false}
+      contentClassName="pt-0"
       action={
         canOpenAll ? (
           <Button asChild variant="ghost" size="sm">
@@ -57,7 +55,6 @@ export function RecentActivityCard({
           </Button>
         ) : undefined
       }
-      className="h-full"
     >
       {query.isPending ? (
         <div className="flex flex-col gap-3" aria-busy="true">
@@ -65,13 +62,13 @@ export function RecentActivityCard({
           <Skeleton className="h-9 w-full" />
           <Skeleton className="h-9 w-full" />
         </div>
-      ) : events.length === 0 ? (
+      ) : rows.length === 0 ? (
         <p className="text-muted-foreground text-sm">
           {query.isError ? "Recent activity is not available right now." : "Nothing has happened in this project yet."}
         </p>
       ) : (
         <ul className="divide-y">
-          {events.map((event) => {
+          {rows.map(({ item: event, times }) => {
             const href = resourceHref(event);
             const what = ACTIONS[event.action] ?? event.summary;
             // "Linh joined the project · Linh" says the same name twice.
@@ -86,12 +83,9 @@ export function RecentActivityCard({
                 <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                   <p className="truncate text-sm" title={`${event.actor.display_name} ${what}`}>
                     <span className="font-medium">{event.actor.display_name}</span> {what}
+                    {times > 1 && <span className="text-muted-foreground"> × {times}</span>}
                   </p>
                   <p className="flex items-center gap-1.5 truncate text-muted-foreground text-xs">
-                    <span
-                      aria-hidden="true"
-                      className={cn("size-1.5 shrink-0 rounded-full", CATEGORY_DOT[event.category] ?? "bg-slate-400")}
-                    />
                     <span className="shrink-0">
                       {formatDistanceToNow(new Date(event.created_at), { addSuffix: true })}
                     </span>

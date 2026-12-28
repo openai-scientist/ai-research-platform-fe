@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { StageRun } from "@/lib/api/services/stage-runs";
-import { ProjectRole, ProjectStatus, RunStatus } from "@/types/enums";
+import { ProjectRole, ProjectStatus } from "@/types/enums";
 
 import type { InboxItem } from "../workspaces/_components/data-studio/use-project-inbox";
-import { toManagerDashboard, type WaitingRun, waitingRuns } from "./manager-dashboard-data";
+import { toProjectOverview, type WaitingRun, waitingRuns } from "./manager-dashboard-data";
 
 const nobody = new Map<string, WaitingRun>();
 const waits = (id: string, run: Partial<WaitingRun> = {}) =>
@@ -74,148 +74,115 @@ describe("the runs that wait for a person", () => {
   });
 });
 
-describe("manager dashboard with stage runs", () => {
+describe("the overview of a project", () => {
   const data = stageRun("s1", "data", "completed", "2026-12-01T08:00:00Z", { purpose: "Prepare the orders" });
   const question = stageRun("s2", "question", "running", "2026-12-02T08:00:00Z", {
     number: 3,
     purpose: "Do late deliveries differ by state?",
-    datasets: [
-      { dataset_id: "d", dataset_name: "Orders", version_id: "v", number: 2, kind: "table", rows: 1, role: "linked" },
-    ],
+  });
+  const leadOf = (runs: StageRun[], waiting: ReadonlyMap<string, WaitingRun> = nobody) =>
+    toProjectOverview(project, { runs, waiting }).lead;
+
+  it("goes on with the run that works when nothing waits", () => {
+    const { stages, lead, others } = toProjectOverview(project, { runs: [data, question], waiting: nobody });
+    expect(stages.map((stage) => stage.kind)).toEqual(["data", "question", "design", "execution"]);
+    expect(stages[0]).toMatchObject({ completed: 1, working: 0 });
+    expect(stages[1]).toMatchObject({ completed: 0, working: 1 });
+    expect(lead).toMatchObject({
+      tone: "muted",
+      state: "Running",
+      source: "Hypothesis #003",
+      about: "Do late deliveries differ by state?",
+      action: "Follow the run",
+      href: "/projects/demo/workspaces/ws-question?runId=s2",
+    });
+    expect(others).toEqual([]);
   });
 
-  it("counts, lists and opens the runs of the stages, newest first", () => {
-    const result = toManagerDashboard(project, { runs: [data, question], waiting: nobody });
-    expect(result.experimentStats).toMatchObject({ total: 2, completed: 1, running: 1 });
-    expect(result.run).toMatchObject({ id: "Hypothesis #003", stage: "Hypothesis", status: RunStatus.Running });
-    expect(result.run.href).toBe("/projects/demo/workspaces/ws-question?runId=s2");
-    expect(result.researchQuestion).toBe("Do late deliveries differ by state?");
-    expect(result.datasetVersion).toBe("Orders v2");
-    expect(result.recentExperiments.map((item) => item.id)).toEqual(["s2", "s1"]);
-    expect(result.warnings).toEqual([]);
-  });
-
-  it("shows the run still open, not a newer one that was stopped", () => {
+  it("goes on with the run still open, not a newer one that was stopped", () => {
     const open = stageRun("s3", "design", "running", "2026-12-03T08:00:00Z", { purpose: "Open design" });
     const stopped = stageRun("s4", "design", "stopped", "2026-12-04T08:00:00Z", { number: 2 });
-    const stages = { runs: [stopped, open, data], waiting: nobody };
-    const result = toManagerDashboard(project, stages);
-    expect(result.run).toMatchObject({
-      id: "Design #001",
-      status: RunStatus.Running,
-      href: "/projects/demo/workspaces/ws-design?runId=s3",
-    });
-    expect(result.nextMove).toBe("Follow the run");
-    expect(result.recentExperiments.map((item) => item.id)).toEqual(["s4", "s3", "s1"]);
-    const waiting = toManagerDashboard(project, { ...stages, waiting: waits("s3") });
-    expect(waiting.nextMove).toBe("Open the waiting design");
-    const returned = toManagerDashboard(project, { ...stages, waiting: waits("s3", { label: "Returned" }) });
-    expect(returned.nextMove).toBe("Read why it was returned");
+    const runs = [stopped, open, data];
+    expect(leadOf(runs)).toMatchObject({ source: "Design #001", action: "Follow the run" });
+    expect(leadOf(runs, waits("s3"))).toMatchObject({ tone: "amber", action: "Open the waiting design" });
+    expect(leadOf(runs, waits("s3", { label: "Returned" })).action).toBe("Read why it was returned");
   });
 
-  it("calls an open Execution run what the other screens call it, and opens the run itself", () => {
-    const run = stageRun("s5", "execution", "running", "2026-12-05T08:00:00Z");
-    const of = (label: string) =>
-      toManagerDashboard(project, { runs: [run], waiting: waits("s5", { label, stopped: true }) });
-    const ready = of("Ready to finish");
-    expect(ready.run).toMatchObject({ statusLabel: "Ready to finish", status: RunStatus.AwaitingReview });
-    expect(ready.run.href).toContain("runId=s5");
-    expect(ready.nextMove).toBe("Finish the run");
-    expect(ready.recentExperiments[0].state).toBe("Ready to finish");
-    expect(ready.warnings[0].title).toBe("Ready to finish");
-    expect(of("Waiting for you").nextMove).toBe("Continue the run");
+  it.each([
+    [{}, "Waiting for you", "Answer the agent"],
+    [{ stopped: true }, "Waiting for you", "Continue the run"],
+    [{ stopped: true, label: "Ready to finish" }, "Ready to finish", "Finish the run"],
+  ])("asks the reader for what a run waits for: %j", (run, state, action) => {
+    const { stages, lead, others } = toProjectOverview(project, { runs: [question], waiting: waits("s2", run) });
+    expect(lead).toMatchObject({ tone: "amber", state, action, source: "Hypothesis #003" });
+    expect(stages[1]).toMatchObject({ working: 0, waiting: 1 });
+    expect(others).toEqual([]);
   });
 
-  it("asks for the answer a run waits for", () => {
-    const result = toManagerDashboard(project, { runs: [question], waiting: waits("s2") });
-    expect(result.experimentStats).toMatchObject({ running: 0, needsReview: 1 });
-    expect(result.nextMove).toBe("Answer the agent");
-    expect(result.warnings[0]).toMatchObject({
-      title: "Waiting for you",
-      source: "Hypothesis #003",
-      severity: "Warning",
-    });
-  });
-
-  it("counts a run whose agent stopped as waiting too, and asks to continue it", () => {
-    const result = toManagerDashboard(project, { runs: [question], waiting: waits("s2", { stopped: true }) });
-    expect(result.experimentStats).toMatchObject({ running: 0, needsReview: 1 });
-    expect(result.nextMove).toBe("Continue the run");
-    expect(result.warnings[0]).toMatchObject({ title: "Waiting for you", source: "Hypothesis #003" });
-  });
-
-  it("does not call another member's waiting run on track, and only opens it", () => {
+  it("only opens a run that waits for another member", () => {
     const waiting = waits("s2", { label: "Waiting for Linh", mine: false });
-    const result = toManagerDashboard(project, { runs: [question], waiting });
-    expect(result.experimentStats).toMatchObject({ running: 0, needsReview: 1 });
-    expect(result.nextMove).toBe("Open the run");
-    expect(result.warnings[0]).toMatchObject({ title: "Waiting for Linh", severity: "Info" });
-    expect(result.recentExperiments[0]).toMatchObject({ state: "Waiting for Linh", waits: true });
+    expect(leadOf([question], waiting)).toMatchObject({
+      tone: "muted",
+      state: "Waiting for Linh",
+      action: "Open the run",
+    });
   });
 
-  it("leads from a finished Data run to Hypothesis, and calls its purpose a goal", () => {
-    const result = toManagerDashboard(project, { runs: [data], waiting: nobody });
-    expect(result.questionLabel).toBe("Goal");
-    expect(result.nextMoveHref).toBe("/projects/demo/hypothesis");
+  it.each([
+    ["data", "Ask a research question", "/projects/demo/hypothesis?new=1"],
+    ["question", "Design the experiment", "/projects/demo/design"],
+    ["design", "Run the experiment", "/projects/demo/execution"],
+    ["execution", "Read the results", "/projects/demo/workspaces/ws-execution?runId=r"],
+  ])("leads from a finished %s run to the stage after it", (kind, action, href) => {
+    const run = stageRun("r", kind, "completed", "2026-12-01T08:00:00Z");
+    expect(leadOf([run])).toMatchObject({ tone: "muted", state: "Next step", action, href });
   });
 
-  it.each(["design", "question", "execution"])("names no dataset for a %s run that has none", (kind) => {
-    const stageRun = { ...data, workspace: { ...data.workspace, kind }, datasets: [] };
-    const result = toManagerDashboard(project, { runs: [stageRun], waiting: nobody });
-    expect(result.datasetVersion).toBeNull();
+  it("starts the research of a project without runs", () => {
+    const { lead, others } = toProjectOverview(project, { runs: [], waiting: nobody });
+    expect(lead).toMatchObject({ action: "Start a research run", about: "Real description" });
+    expect(others).toEqual([]);
   });
 
-  it("shows no sample insights for a project without runs", () => {
-    const result = toManagerDashboard(project, { runs: [], waiting: nobody });
-    expect(result.sampleInsights).toBeUndefined();
-    expect(result.experimentStats.total).toBe(0);
-    expect(result.researchQuestion).toBe("No question chosen yet.");
-    expect(result.datasetVersion).toBe("No dataset selected");
-    expect(result.nextMove).toBe("Start a research run");
-    expect(result.runsHref).toBe("/projects/demo/hypothesis");
-    expect(result.warnings).toEqual([]);
-    expect(result.outcomes).toEqual({ finding: 0, negative: 0, inconclusive: 0 });
-    expect(result.objective).toBe("Real description");
+  it("leads a completed project to its report, not to a new run", () => {
+    const done = { ...project, status: ProjectStatus.Completed };
+    const { lead } = toProjectOverview(done, { runs: [data], waiting: nobody });
+    expect(lead).toMatchObject({
+      state: "Project completed",
+      action: "Read the report",
+      href: "/projects/demo/report",
+    });
   });
 
-  it("counts every run state once, in the total and in the week", () => {
+  it("counts every run state once", () => {
     const states = ["completed", "failed", "stopped", "abandoned", "running", "running", "running"];
     const runs = states.map((status, index) => stageRun(`c${index}`, "data", status, `2026-12-01T0${index}:00:00Z`));
-    const result = toManagerDashboard(project, {
-      runs,
-      waiting: new Map([...waits("c5"), ...waits("c6", { stopped: true })]),
-    });
-    expect(result.experimentStats).toEqual({
-      total: 7,
+    const waiting = new Map([...waits("c5"), ...waits("c6", { stopped: true })]);
+    expect(toProjectOverview(project, { runs, waiting }).stages[0]).toEqual({
+      kind: "data",
       completed: 1,
-      running: 1,
+      working: 1,
+      waiting: 2,
       failed: 1,
-      needsReview: 2,
-      stopped: 2,
+      ended: 2,
     });
-    const [week] = result.experimentActivity;
-    expect(week).toMatchObject({ completed: 1, running: 1, failed: 1, needsReview: 2, stopped: 2 });
   });
 
-  it("warns about the newest run only when it failed", () => {
+  it("puts the newest run first when it failed, and no older one", () => {
     const failed = (id: string, day: string) =>
       stageRun(id, "data", "failed", `2026-12-0${day}T08:00:00Z`, { reason: "Out of memory" });
-    const result = toManagerDashboard(project, {
+    const { lead, others } = toProjectOverview(project, {
       runs: [failed("f2", "2"), failed("f1", "1")],
       waiting: nobody,
     });
-    expect(result.warnings).toHaveLength(1);
-    expect(result.warnings[0]).toMatchObject({
-      title: "Latest run failed",
-      severity: "Blocking",
-      detail: "Out of memory",
-    });
+    expect(lead).toMatchObject({ id: "f2", tone: "rose", about: "Out of memory", action: "Check why it failed" });
+    expect(others).toEqual([]);
   });
 });
 
-describe("handoffs on the overview", () => {
+describe("what else waits in the project", () => {
   const run = stageRun("d", "data", "completed", "2026-12-01T08:00:00Z");
-  const handoff = (fields: Partial<InboxItem>) =>
+  const handoff = (fields: Partial<InboxItem> = {}) =>
     ({
       id: "approval:l",
       kind: "approval",
@@ -223,36 +190,58 @@ describe("handoffs on the overview", () => {
       runId: "d",
       runTag: "#001",
       workspaceName: "Data preparation",
+      workspaceKind: "data",
       targetWorkspaceName: "Hypothesis",
       title: "Approve the handoff to Hypothesis",
+      detail: "Late deliveries",
       statusLabel: "Waiting for you",
       state: "pending",
       href: "/handoffs",
       mine: true,
       ...fields,
     }) as InboxItem;
-  const shown = (...inbox: InboxItem[]) => toManagerDashboard(project, { runs: [run], waiting: nobody, inbox });
+  const shown = (...inbox: InboxItem[]) => toProjectOverview(project, { runs: [run], waiting: nobody, inbox });
 
-  it("asks the reader to approve it", () => {
-    const result = shown(handoff({}));
-    expect(result.warnings).toHaveLength(1);
-    expect(result.warnings[0]).toMatchObject({ title: "Waiting for you", severity: "Warning", href: "/handoffs" });
-    expect(result.nextMove).toBe("Approve the handoff to Hypothesis");
+  it("asks the reader to approve a handoff", () => {
+    const { lead, others } = shown(handoff());
+    expect(lead).toMatchObject({
+      tone: "amber",
+      source: "Data #001",
+      about: "Late deliveries",
+      action: "Approve the handoff to Hypothesis",
+      href: "/handoffs",
+    });
+    expect(others).toEqual([]);
   });
 
-  it("tells the others who it waits for", () => {
-    const result = shown(handoff({ mine: false, statusLabel: "Waiting for Project Manager" }));
-    expect(result.warnings[0].severity).toBe("Info");
-    expect(result.nextMove).toBe("Waiting for Project Manager");
+  it("tells the others who it waits for, once", () => {
+    const { lead, others } = shown(handoff({ mine: false, statusLabel: "Waiting for Project Manager" }));
+    expect(lead).toMatchObject({ tone: "muted", state: "Waiting for Project Manager", action: "Open" });
+    expect(others).toEqual([]);
   });
 
-  it("offers the handoff of a finished run without counting it as a problem", () => {
-    const result = shown(handoff({ linkId: undefined, title: "reaction_time v1" }));
-    expect(result.warnings).toHaveLength(0);
-    expect(result.nextMove).toBe("Hand off to Hypothesis");
+  it("offers the handoff of a finished run without listing it as waiting", () => {
+    const { lead, others } = shown(handoff({ linkId: undefined, title: "reaction_time v1" }));
+    expect(lead).toMatchObject({ state: "Next step", action: "Hand off to Hypothesis" });
+    expect(others).toEqual([]);
   });
 
   it("moves on once it is accepted", () => {
-    expect(shown(handoff({ state: "approved" })).nextMove).toBe("Ask a research question");
+    expect(shown(handoff({ state: "approved" })).lead.action).toBe("Ask a research question");
+  });
+
+  it("puts the reader's own first, then the failed run, then what waits for others", () => {
+    const failed = stageRun("f", "execution", "failed", "2026-12-05T08:00:00Z");
+    const inbox = [
+      handoff({ id: "a", mine: false }),
+      handoff({ id: "t", kind: "tokens", linkId: undefined, workspaceKind: "other", workspaceName: "Spending" }),
+      handoff({ id: "design:x", kind: "design", runId: "f" }),
+      handoff({ id: "assigned:q", kind: "design", runId: "f", mine: false }),
+      handoff({ id: "old", kind: "tokens", state: "approved" }),
+    ];
+    const { lead, others } = toProjectOverview(project, { runs: [failed, run], waiting: nobody, inbox });
+    expect(lead).toMatchObject({ id: "t", source: "Spending #001" });
+    // the submitted design is told by its run
+    expect(others.map((step) => step.id)).toEqual(["f", "a", "assigned:q"]);
   });
 });

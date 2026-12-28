@@ -2,24 +2,31 @@
 
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 
+import { ShareDonut } from "@/components/share-donut";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { AdminOverviewData } from "@/lib/api/services/admin-monitoring-types";
 
-import { modelLabel, tokenBars } from "./overview-model";
+import { PURPOSES, tokenBars, tokenPurposes } from "./overview-model";
 
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
-const chartConfig = { tokens: { label: "Tokens", color: "var(--color-sky-500)" } } satisfies ChartConfig;
+// Told apart by people who see fewer colours too; none of them means good or bad here.
+const chartConfig = {
+  assistant: { label: "Assistant", color: "var(--color-sky-500)" },
+  stage: { label: "Stage work", color: "var(--color-violet-600)" },
+  review: { label: "Review", color: "var(--color-orange-400)" },
+  other: { label: "Other", color: "var(--color-slate-500)" },
+} satisfies ChartConfig;
 
-/** When tokens were spent: one bar a day, or a week once the range is long. */
+/** When tokens were spent and on what: one bar a day, or a week once the range is long. */
 export function TokensOverTime({ data, loading }: { readonly data?: AdminOverviewData; readonly loading: boolean }) {
   const found = tokenBars(data);
   const timeZone = data?.window.timezone;
   const dayLabel = new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" });
   const tipLabel = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric" });
   const week = found?.unit === "week";
-  const used = found?.bars.some((bar) => bar.tokens > 0);
+  const used = found?.bars.some((bar) => PURPOSES.some(({ key }) => bar[key] > 0));
 
   return (
     <Card className="h-full min-w-0">
@@ -35,7 +42,7 @@ export function TokensOverTime({ data, loading }: { readonly data?: AdminOvervie
           </p>
         )}
         {!loading && found && used && (
-          <ChartContainer config={chartConfig} className="aspect-auto h-64 w-full">
+          <ChartContainer config={chartConfig} className="aspect-auto h-72 w-full">
             <BarChart accessibilityLayer data={found.bars} margin={{ left: 0, right: 0, top: 4, bottom: 0 }}>
               <CartesianGrid vertical={false} />
               <XAxis
@@ -65,7 +72,17 @@ export function TokensOverTime({ data, loading }: { readonly data?: AdminOvervie
                   />
                 }
               />
-              <Bar dataKey="tokens" fill="var(--color-tokens)" radius={[3, 3, 0, 0]} maxBarSize={36} />
+              {PURPOSES.map(({ key }) => (
+                <Bar
+                  key={key}
+                  dataKey={key}
+                  stackId="tokens"
+                  fill={`var(--color-${key})`}
+                  stroke="var(--card)"
+                  strokeWidth={1}
+                  maxBarSize={36}
+                />
+              ))}
             </BarChart>
           </ChartContainer>
         )}
@@ -74,66 +91,32 @@ export function TokensOverTime({ data, loading }: { readonly data?: AdminOvervie
   );
 }
 
-const SHOWN = 5;
-
-/** Which model the tokens went to, largest first; the smallest share one row. */
-export function TokensByModel({ data, loading }: { readonly data?: AdminOverviewData; readonly loading: boolean }) {
-  const found = data?.breakdowns.find((item) => item.key === "token_usage_by_model" && item.available);
-  const items = (found?.items ?? []).filter((item) => item.value > 0).toSorted((a, b) => b.value - a.value);
-  const total = items.reduce((sum, item) => sum + item.value, 0);
-  // One row of leftovers would only hide a name.
-  const head = items.length > SHOWN ? items.slice(0, SHOWN - 1) : items;
-  const rest = items.slice(head.length);
-  const rows = [
-    ...head.map((item) => ({ id: item.id, value: item.value, ...modelLabel(item.label) })),
-    ...(rest.length > 0
-      ? [
-          {
-            id: "other",
-            value: rest.reduce((sum, item) => sum + item.value, 0),
-            model: `${rest.length} others`,
-            role: null,
-          },
-        ]
-      : []),
-  ];
+/** What the tokens were spent on, with the models that did it. It names the colours of the chart beside it. */
+export function TokensByPurpose({ data, loading }: { readonly data?: AdminOverviewData; readonly loading: boolean }) {
+  const rows = tokenPurposes(data);
+  const total = rows.reduce((sum, row) => sum + row.tokens, 0);
 
   return (
     <Card className="h-full min-w-0">
       <CardHeader>
-        <CardTitle>Tokens by model</CardTitle>
-        <CardDescription>What each model is used for, and its share.</CardDescription>
+        <CardTitle>What tokens are spent on</CardTitle>
+        <CardDescription>By the work the models did.</CardDescription>
       </CardHeader>
       <CardContent className="flex-1">
-        {loading && <Skeleton className="h-64 w-full" />}
-        {!loading && rows.length === 0 && (
-          <p className="flex h-full items-center justify-center py-8 text-muted-foreground text-sm">
-            No tokens used in this range.
-          </p>
-        )}
+        {loading && <Skeleton className="mx-auto size-44 rounded-full" />}
         {!loading && (
-          <ul className="flex flex-col gap-4">
-            {rows.map((row) => (
-              <li key={row.id} className="flex flex-col gap-1.5">
-                <span className="flex min-w-0 items-baseline gap-2 text-sm">
-                  <span className="min-w-0 truncate font-medium" title={row.model}>
-                    {row.model}
-                  </span>
-                  {row.role && <span className="shrink-0 text-muted-foreground text-xs">{row.role}</span>}
-                  <span className="ml-auto shrink-0 tabular-nums">{compact.format(row.value)}</span>
-                  <span className="w-8 shrink-0 text-right text-muted-foreground text-xs tabular-nums">
-                    {Math.round((row.value / total) * 100)}%
-                  </span>
-                </span>
-                <span className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                  <span
-                    className="block h-full rounded-full bg-sky-500"
-                    style={{ width: `${Math.max(1, (row.value / total) * 100)}%` }}
-                  />
-                </span>
-              </li>
-            ))}
-          </ul>
+          <ShareDonut
+            center={compact.format(total)}
+            caption="tokens"
+            format={(value) => compact.format(value)}
+            shares={rows.map((row) => ({
+              key: row.key,
+              label: row.label,
+              note: row.models.join(", "),
+              value: row.tokens,
+              color: chartConfig[row.key].color,
+            }))}
+          />
         )}
       </CardContent>
     </Card>

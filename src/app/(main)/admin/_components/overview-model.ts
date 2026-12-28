@@ -1,3 +1,4 @@
+import type { StageRunCounts } from "@/components/runs-by-stage-chart";
 import type { AdminOverviewData, MonitoringService } from "@/lib/api/services/admin-monitoring-types";
 import type {
   EmbeddingSettings,
@@ -123,31 +124,95 @@ export function changeText(value: number | null, previous: number | null | undef
     : `${percent > 0 ? "+" : "−"}${Math.abs(percent)}% on the ${period} before`;
 }
 
-export interface TokenBar {
-  start: string;
-  tokens: number;
-}
+/** What tokens are spent on. The ledger books them by the model's role; people know the work, not the role. */
+export const PURPOSES = [
+  { key: "assistant", label: "Assistant", roles: ["assistant"] },
+  { key: "stage", label: "Stage work", roles: ["stage"] },
+  { key: "review", label: "Review", roles: ["critic", "review"] },
+  { key: "other", label: "Other", roles: [] as string[] },
+] as const;
+
+export type Purpose = (typeof PURPOSES)[number]["key"];
+
+const purposeOf = (role: string): Purpose =>
+  PURPOSES.find((purpose) => (purpose.roles as readonly string[]).includes(role))?.key ?? "other";
+
+export type TokenBar = { start: string } & Record<Purpose, number>;
 
 /** Above this many days a bar is a week: a year of single days is too thin to read. */
 const MAX_DAY_BARS = 100;
+const ROLE_SERIES = "token_usage:";
 
 export function tokenBars(data: AdminOverviewData | undefined): { unit: "day" | "week"; bars: TokenBar[] } | null {
-  const series = data?.series.find((item) => item.key === "token_usage");
-  if (!series?.available) return null;
-  const days = series.points.map((point) => ({ start: point.timestamp, tokens: point.value ?? 0 }));
+  const total = data?.series.find((item) => item.key === "token_usage");
+  if (!data || !total?.available) return null;
+  const days = total.points.map(
+    (point): TokenBar => ({ start: point.timestamp, assistant: 0, stage: 0, review: 0, other: point.value ?? 0 }),
+  );
+  for (const series of data.series) {
+    if (!series.key.startsWith(ROLE_SERIES)) continue;
+    const purpose = purposeOf(series.key.slice(ROLE_SERIES.length));
+    if (purpose === "other") continue;
+    series.points.forEach((point, index) => {
+      const day = days[index];
+      if (!day) return;
+      day[purpose] += point.value ?? 0;
+      day.other = Math.max(0, day.other - (point.value ?? 0));
+    });
+  }
   if (days.length <= MAX_DAY_BARS) return { unit: "day", bars: days };
   const bars: TokenBar[] = [];
-  for (let index = 0; index < days.length; index += 7) {
-    const week = days.slice(index, index + 7);
-    bars.push({ start: week[0].start, tokens: week.reduce((sum, day) => sum + day.tokens, 0) });
-  }
+  days.forEach((day, index) => {
+    if (index % 7 === 0) {
+      bars.push({ ...day });
+      return;
+    }
+    const week = bars[bars.length - 1];
+    for (const { key } of PURPOSES) week[key] += day[key];
+  });
   return { unit: "week", bars };
 }
 
-/** "cx/gpt-6-luna (stage)" as the model and what it is used for. */
-export function modelLabel(label: string) {
-  const match = /^(.*) \(([^)]+)\)$/.exec(label);
-  if (!match) return { model: label, role: null };
-  const role = match[2].replaceAll("_", " ");
-  return { model: match[1], role: role.charAt(0).toUpperCase() + role.slice(1) };
+/** What each purpose used in the range, and the models that did it, largest first. */
+export function tokenPurposes(data: AdminOverviewData | undefined) {
+  const found = data?.breakdowns.find((item) => item.key === "token_usage_by_model" && item.available);
+  const models = new Map<Purpose, Map<string, number>>();
+  for (const item of found?.items ?? []) {
+    if (item.value <= 0) continue;
+    const at = item.id.indexOf(":");
+    const purpose = purposeOf(item.id.slice(0, Math.max(0, at)));
+    // "cx/gpt-6-luna": the part before the slash is the route to the model
+    const name =
+      item.id
+        .slice(at + 1)
+        .split("/")
+        .at(-1) ?? item.id;
+    const used = models.get(purpose) ?? new Map<string, number>();
+    models.set(purpose, used.set(name, (used.get(name) ?? 0) + item.value));
+  }
+  return PURPOSES.flatMap(({ key, label }) => {
+    const used = [...(models.get(key) ?? [])].sort((a, b) => b[1] - a[1]);
+    if (used.length === 0) return [];
+    return [{ key, label, tokens: used.reduce((sum, [, value]) => sum + value, 0), models: used.map(([n]) => n) }];
+  });
+}
+
+const STAGE_KINDS = ["data", "question", "design", "execution"] as const;
+
+/** The runs of the platform by stage and how they stand; null when the backend does not send them. */
+export function stageCounts(data: AdminOverviewData | undefined): StageRunCounts[] | null {
+  const found = data?.breakdowns.find((item) => item.key === "runs_by_stage" && item.available);
+  if (!found) return null;
+  const values = new Map(found.items.map((item) => [item.id, item.value]));
+  const of = (kind: string, state: string) => values.get(`${kind}:${state}`) ?? 0;
+  return STAGE_KINDS.map((kind) => ({
+    kind,
+    completed: of(kind, "completed"),
+    working: of(kind, "working"),
+    // open and nothing works in it
+    waiting: of(kind, "open"),
+    // the backend counts a failed run with those that were stopped
+    failed: 0,
+    ended: of(kind, "ended"),
+  }));
 }

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AdminOverviewData, MonitoringService } from "@/lib/api/services/admin-monitoring-types";
 import type { EmbeddingSettings, ModelProfile, ProviderMetrics } from "@/lib/api/services/fetch-admin";
 
-import { attentionItems, changeText, modelLabel, tokenBars } from "./overview-model";
+import { attentionItems, changeText, stageCounts, tokenBars, tokenPurposes } from "./overview-model";
 
 vi.mock("@/lib/api/core", () => ({ default: {} }));
 
@@ -62,10 +62,21 @@ describe("attentionItems", () => {
 
 describe("tokenBars", () => {
   it("keeps days for a short range and sums weeks for a long one", () => {
-    expect(tokenBars(overview([1, 2, 3]))).toMatchObject({ unit: "day", bars: [{ tokens: 1 }, {}, {}] });
+    expect(tokenBars(overview([1, 2, 3]))).toMatchObject({ unit: "day", bars: [{ other: 1 }, {}, {}] });
     const weeks = tokenBars(overview(Array(120).fill(1)));
     expect(weeks?.unit).toBe("week");
-    expect(weeks?.bars.map((bar) => bar.tokens)).toEqual([...Array(17).fill(7), 1]);
+    expect(weeks?.bars.map((bar) => bar.other)).toEqual([...Array(17).fill(7), 1]);
+  });
+
+  it("splits a bar by what the tokens were spent on; roles nobody knows are the rest", () => {
+    const data = overview([10, 20]);
+    const roles = { assistant: [4, 5], critic: [1, 2], review: [1, 3], tutor: [4, 10] };
+    for (const [role, values] of Object.entries(roles))
+      data.series.push({ ...overview(values).series[0], key: `token_usage:${role}` });
+    expect(tokenBars(data)?.bars).toMatchObject([
+      { assistant: 4, stage: 0, review: 2, other: 4 },
+      { assistant: 5, stage: 0, review: 5, other: 10 },
+    ]);
   });
 
   it("is null when the backend does not send the series", () => {
@@ -80,7 +91,33 @@ it("writes the change as a percentage, or a multiple when it is many times more"
   expect(changeText(100, 0, "4 weeks")).toBeNull();
 });
 
-it("splits a model from what it is used for", () => {
-  expect(modelLabel("cx/gpt-6-luna (stage)")).toEqual({ model: "cx/gpt-6-luna", role: "Stage" });
-  expect(modelLabel("gpt-6")).toEqual({ model: "gpt-6", role: null });
+const breakdown = (key: string, values: Record<string, number>) =>
+  ({
+    breakdowns: [
+      { key, available: true, items: Object.entries(values).map(([id, value]) => ({ id, label: id, value })) },
+    ],
+  }) as unknown as AdminOverviewData;
+
+it("groups the models by what they are used for, without the route in their name", () => {
+  const data = breakdown("token_usage_by_model", {
+    "critic:cx/luna": 5,
+    "assistant:cx/terra": 30,
+    "review:luna": 2,
+    "review:cx/sol": 4,
+    "lead:cx/luna": 1,
+    "stage:cx/luna": 0,
+  });
+  expect(tokenPurposes(data).map(({ key, tokens, models }) => [key, tokens, models])).toEqual([
+    ["assistant", 30, ["terra"]],
+    ["review", 11, ["luna", "sol"]],
+    ["other", 1, ["luna"]],
+  ]);
+});
+
+it("counts the runs of every stage, and says when it cannot", () => {
+  const stages = stageCounts(breakdown("runs_by_stage", { "data:completed": 3, "data:open": 1, "design:working": 2 }));
+  expect(stages?.map((stage) => stage.kind)).toEqual(["data", "question", "design", "execution"]);
+  expect(stages?.[0]).toMatchObject({ completed: 3, waiting: 1, working: 0, ended: 0 });
+  expect(stages?.[2].working).toBe(2);
+  expect(stageCounts(breakdown("other", {}))).toBeNull();
 });
