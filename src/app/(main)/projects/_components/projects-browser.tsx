@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { cn } from "cn";
+import { formatDistanceToNowStrict } from "date-fns";
 import {
   Archive,
   Bell,
@@ -468,12 +469,15 @@ export function ProjectsBrowser({
 
       {/* 2-Column Vercel Shell: Left Rail + Right Main Projects */}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[268px_minmax(0,1fr)]">
-        {/* Left Rail */}
-        <aside className="order-2 flex flex-col gap-4 lg:sticky lg:top-6 lg:order-1" aria-label="Workspace overview">
+        {/* Left Rail. On a phone its two cards stand around the projects: what waits on the user comes first. */}
+        <aside
+          className="contents lg:sticky lg:top-6 lg:order-1 lg:flex lg:flex-col lg:gap-4"
+          aria-label="Workspace overview"
+        >
           {/* 1. Overview: how the projects split by status, each row a filter. */}
           <section
             aria-labelledby="projects-overview-heading"
-            className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4"
+            className="order-3 flex flex-col gap-3 rounded-xl border border-border bg-card p-4 lg:order-none"
           >
             <div className="flex items-baseline justify-between gap-2">
               <h2 id="projects-overview-heading" className="font-medium text-muted-foreground text-xs">
@@ -540,7 +544,10 @@ export function ProjectsBrowser({
           {/* 2. What waits on the user: reviews and invitations. */}
           <section
             aria-labelledby="projects-alerts-heading"
-            className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-4"
+            className={cn(
+              "flex flex-col gap-2.5 rounded-xl border border-border bg-card p-4 lg:order-none",
+              waitingCount > 0 ? "order-first" : "order-2",
+            )}
           >
             <div className="flex items-center justify-between gap-2">
               <h2 id="projects-alerts-heading" className="font-medium text-muted-foreground text-xs">
@@ -594,6 +601,11 @@ export function ProjectsBrowser({
                           <span className="size-1.5 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
                           <span className="line-clamp-2 min-w-0 break-words">{project.note}</span>
                         </span>
+                        {project.since && (
+                          <span className="mt-0.5 block text-muted-foreground text-xs">
+                            Waiting for {formatDistanceToNowStrict(new Date(project.since))}
+                          </span>
+                        )}
                       </span>
                       <ChevronRight
                         className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"

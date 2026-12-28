@@ -1124,6 +1124,21 @@ export const fetchDesign = {
     data<{ id: string; turn_id: string }[]>(
       apiService.get<ApiResult<{ id: string; turn_id: string }[]>>(`${base(projectId, workspaceId)}/sessions/waiting`),
     ),
+  /** The assistant's conversations about a design that wait for another member. */
+  waitingForOthers: (projectId: string, workspaceId: string, designId: string) =>
+    data<{ id: string; turn_id: string; asked_user_id: string | null }[]>(
+      apiService.get<ApiResult<{ id: string; turn_id: string; asked_user_id: string | null }[]>>(
+        `${base(projectId, workspaceId)}/sessions/waiting`,
+        { design_id: designId, others: true },
+      ),
+    ),
+  /** Take back what the assistant waits on another member for: nothing is applied, and the run can be finished. */
+  dismissWaiting: (projectId: string, workspaceId: string, designId: string, sessionId: string) =>
+    data<null>(
+      apiService.post<ApiResult<null>>(
+        `${base(projectId, workspaceId)}/designs/${encodeURIComponent(designId)}/sessions/${encodeURIComponent(sessionId)}/dismiss`,
+      ),
+    ),
   /** Approve or reject a call that waits for the researcher; the turn goes on. */
   decide: (projectId: string, workspaceId: string, sessionId: string, callId: string, approve: boolean) =>
     data<{ turn_id: string }>(

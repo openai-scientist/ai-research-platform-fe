@@ -52,6 +52,7 @@ import { designUrl, NO_RUN, stageUrl } from "@/lib/projects/project-url";
 import { useAppSelector } from "@/lib/redux/hooks";
 import { selectAuth } from "@/lib/redux/slices/auth-slice";
 import { ApiError } from "@/types/api";
+import { ProjectRole } from "@/types/enums";
 
 import { DataStudioSkeleton } from "../../workspaces/_components/data-studio/data-studio";
 import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
@@ -63,7 +64,7 @@ import { PulseDot } from "../run-studio/run-bits";
 import type { WorkspaceProps } from "../workspace-ui";
 import { type SectionKey, sectionOf } from "./decision-sections";
 import { DecisionsDialog } from "./decisions-dialog";
-import { mayChangeDesign, questionKeyOf, waitsForLine } from "./design-access";
+import { mayChangeDesign, questionKeyOf, takeOverLine, waitsForLine } from "./design-access";
 import { APPROVE_TITLE_ID, DesignApproveBody } from "./design-approve-gate";
 import { DesignAside, designRecords, workingActors } from "./design-aside";
 import { AskContext, type Focus, questionFor } from "./design-ask";
@@ -105,6 +106,7 @@ import { TeachButton, WhyButton } from "./design-teach";
 import { criticTurns, fixTurns, lastStart, reviewTurns, Transcript } from "./design-transcript";
 import { questionRestored } from "./restore-question";
 import { useMyApprovals } from "./use-my-approvals";
+import { WaitingOnMember } from "./waiting-on-member";
 
 const WHY_FIELD: Partial<Record<DesignView, string>> = {
   draft: "estimand",
@@ -437,6 +439,9 @@ function DesignWorkspace({
     const member = members.data?.data.find((m) => m.user_id === id);
     return member ? [member.display_name?.trim() || member.email] : [];
   });
+  const managers = (members.data?.data ?? [])
+    .filter((m) => m.role === ProjectRole.ProjectManager)
+    .map((m) => m.display_name?.trim() || m.email);
   const editable =
     canWrite &&
     mayChange === true &&
@@ -833,7 +838,18 @@ function DesignWorkspace({
                     <Notice icon={<Info className="size-4" />}>{notice}</Notice>
                   )}
                   {canWrite && mayChange === false && members.data && (
-                    <Notice icon={<Info className="size-4" />}>{waitsForLine(waitsFor)}</Notice>
+                    <Notice icon={<Info className="size-4" />}>
+                      {waitsForLine(waitsFor)}
+                      <span className="mt-0.5 block text-muted-foreground">{takeOverLine(managers)}</span>
+                    </Notice>
+                  )}
+                  {canWrite && mayChange === true && (
+                    <WaitingOnMember
+                      projectId={projectId}
+                      workspaceId={workspaceId}
+                      designId={design.id}
+                      records={mine}
+                    />
                   )}
                   {design.status === "rejected" && latest?.reason && (
                     <Notice

@@ -12,8 +12,9 @@ export const LEGAL_UPDATED = "October 20, 2026";
 export function LegalPage({
   title,
   dated = true,
+  updated = LEGAL_UPDATED,
   children,
-}: Readonly<{ title: string; dated?: boolean; children: ReactNode }>) {
+}: Readonly<{ title: string; dated?: boolean; updated?: string; children: ReactNode }>) {
   return (
     <main className="mx-auto w-full max-w-3xl px-4 py-12 sm:px-6">
       <Link href="/" className="mb-10 inline-flex items-center gap-2 font-medium text-foreground">
@@ -21,7 +22,7 @@ export function LegalPage({
         {APP_CONFIG.name}
       </Link>
       <h1 className="font-semibold text-3xl tracking-tight">{title}</h1>
-      {dated && <p className="mt-2 text-muted-foreground text-sm">Last updated {LEGAL_UPDATED}</p>}
+      {dated && <p className="mt-2 text-muted-foreground text-sm">Last updated {updated}</p>}
       <div className="mt-8 space-y-6 text-sm leading-relaxed [&_h2]:mt-8 [&_h2]:font-semibold [&_h2]:text-base [&_h2]:text-foreground [&_li]:mt-1 [&_ul]:list-disc [&_ul]:pl-5">
         {children}
       </div>

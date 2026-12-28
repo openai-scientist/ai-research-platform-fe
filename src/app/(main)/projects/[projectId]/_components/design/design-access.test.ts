@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { mayChangeDesign, waitsForLine } from "./design-access";
+import type { StudyRecordItem } from "@/lib/api/services/fetch-design";
+
+import { mayChangeDesign, takeOverLine, undecidedCalls, waitsForLine } from "./design-access";
 
 const given = { question_key: "q:1", assignee_user_id: "me", due: null, by: "pm", seq: 1 };
 const base = { canManage: false, userId: "me", createdBy: "linh", questionKey: "q:1", assignments: [] };
@@ -28,5 +30,24 @@ describe("waitsForLine", () => {
       "Only Linh Research or a Project Manager can change this design.",
     );
     expect(waitsForLine([])).toBe("Only a Project Manager can change this design.");
+  });
+
+  it("says how to take the design over", () => {
+    expect(takeOverLine(["Minh PM"])).toContain("ask Minh PM to assign its question to you");
+    expect(takeOverLine([])).toContain("ask a Project Manager to assign");
+  });
+});
+
+describe("undecidedCalls", () => {
+  const record = (kind: string, payload: object) => ({ kind, payload }) as unknown as StudyRecordItem;
+  const asked = record("approval.requested", { call_id: "c", turn_id: "t" });
+  const paused = record("turn.finished", { turn_id: "t", status: "waiting_approval" });
+
+  it("waits while its turn is paused, and no more once decided or dismissed", () => {
+    expect(undecidedCalls([asked, paused])).toHaveLength(1);
+    expect(undecidedCalls([asked, paused, record("approval.decided", { call_id: "c" })])).toHaveLength(0);
+    expect(
+      undecidedCalls([asked, paused, record("turn.finished", { turn_id: "t", status: "cancelled" })]),
+    ).toHaveLength(0);
   });
 });

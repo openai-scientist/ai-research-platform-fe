@@ -33,8 +33,24 @@ export function waitsForLine(names: readonly string[]) {
   return `Only ${list} can change this design.`;
 }
 
-/** The assistant's calls that nobody has approved or rejected yet. */
+/** How a member takes over a design they may not change: a Project Manager gives them its question. */
+export function takeOverLine(managers: readonly string[]) {
+  const who = managers.length ? managers.join(" or ") : "a Project Manager";
+  return `To take it over, ask ${who} to assign its question to you, with the Assign button on the Design page.`;
+}
+
+/** The assistant's calls that nobody has approved or rejected yet; a turn that ended otherwise waits no more. */
 export function undecidedCalls(records: readonly StudyRecordItem[]) {
   const decided = new Set(records.filter((r) => r.kind === "approval.decided").map((r) => String(r.payload.call_id)));
-  return records.filter((r) => r.kind === "approval.requested" && !decided.has(String(r.payload.call_id)));
+  const ended = new Set(
+    records
+      .filter((r) => r.kind === "turn.finished" && r.payload.status !== "waiting_approval")
+      .map((r) => String(r.payload.turn_id)),
+  );
+  return records.filter(
+    (r) =>
+      r.kind === "approval.requested" &&
+      !decided.has(String(r.payload.call_id)) &&
+      !ended.has(String(r.payload.turn_id)),
+  );
 }

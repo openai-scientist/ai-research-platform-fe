@@ -25,7 +25,7 @@ const STATUS: Record<string, string> = {
   draft: "Just started",
   data_ready: "Data ready",
   researching: "Researching",
-  needs_review: "Needs review",
+  needs_review: "Waiting for approval",
   completed: "Completed",
 };
 

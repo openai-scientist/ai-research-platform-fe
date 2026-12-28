@@ -22,6 +22,8 @@ export interface WaitingProject {
   /** The one thing that waits, or how many do. */
   note: string;
   count: number;
+  /** When the oldest approval this person owes someone was asked for; null when nobody waits for one. */
+  since: string | null;
 }
 
 /** A design is titled by its research question alone, so its stage is said first. */
@@ -33,20 +35,40 @@ const DESIGN_STEPS: Record<string, string> = {
 const noteOf = ({ kind, title, data }: PlatformInboxItem) =>
   kind === "design" ? `${DESIGN_STEPS[data.step ?? ""] ?? "Design to review"}: ${title}` : title;
 
-/** What waits, by project, the project with the newest item first. Invitations have their own row. */
+/** Someone else cannot go on until this person approves it. */
+const isApproval = (item: PlatformInboxItem) =>
+  (item.kind === "handoff" || item.kind === "design") && item.data.step === "decide";
+
+function noteOfAll(waiting: readonly PlatformInboxItem[], approvals: number) {
+  if (waiting.length === 1) return noteOf(waiting[0]);
+  const rest = waiting.length - approvals;
+  if (approvals === 0) return `${rest} things wait for you`;
+  return rest === 0 ? `${approvals} wait for your approval` : `${approvals} to approve, ${rest} more`;
+}
+
+/**
+ * What waits, by project. First the projects where someone waits for an approval, the longest wait on top; then
+ * the project with the newest item. Invitations have their own row.
+ */
 export function waitingProjects(items: readonly PlatformInboxItem[]): WaitingProject[] {
   const found = new Map<string, PlatformInboxItem[]>();
   for (const item of items) {
     if (!item.project_id || item.kind === "project_invitation") continue;
     found.set(item.project_id, [...(found.get(item.project_id) ?? []), item]);
   }
-  return [...found].map(([id, waiting]) => ({
-    id,
-    slug: waiting[0].data.project_slug ?? null,
-    name: waiting[0].project_name ?? "Project",
-    note: waiting.length === 1 ? noteOf(waiting[0]) : `${waiting.length} things wait for you`,
-    count: waiting.length,
-  }));
+  const projects = [...found].map(([id, waiting]) => {
+    const asked = waiting.filter(isApproval).map((item) => item.created_at);
+    return {
+      id,
+      slug: waiting[0].data.project_slug ?? null,
+      name: waiting[0].project_name ?? "Project",
+      note: noteOfAll(waiting, asked.length),
+      count: waiting.length,
+      since: asked.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null,
+    };
+  });
+  const rank = (project: WaitingProject) => (project.since ? Date.parse(project.since) : Number.POSITIVE_INFINITY);
+  return projects.sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)));
 }
 
 export const fetchInbox = {

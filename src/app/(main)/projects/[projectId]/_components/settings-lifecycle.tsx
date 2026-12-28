@@ -97,7 +97,7 @@ export function StatusRow({ project }: { project: ProjectItem }) {
                 </Button>
               }
             >
-              <OpenWork project={project} />
+              <OpenWork project={project} before="complete" />
             </ConfirmDialog>
           ))}
       </div>
@@ -305,7 +305,9 @@ export function SettingsDangerZone({ project, userId }: { project: ProjectItem; 
                     Archive
                   </Button>
                 }
-              />
+              >
+                <OpenWork project={project} before="archive" />
+              </ConfirmDialog>
             }
           />
         )}

@@ -41,8 +41,7 @@ export function handoffNext(link: Link, viewer: HandoffViewer, stage: string): H
       ? act(`Hand off to ${stage} again`, before)
       : act(`Hand off to ${stage}`, `Ask the Project Manager to approve this run for ${stage}.`);
   }
-  if (state === "submitted")
-    return wait(`Waiting for the Project Manager. ${stage} can start once it is approved and accepted.`);
+  if (state === "submitted") return wait(`Waiting for the Project Manager. ${stage} can start once it is approved.`);
   if (state === "approved") return wait("Approved. The person who asked for it still has to accept it.");
   if (state === "changes_requested")
     return wait("The Project Manager asked for changes. The person who sent it works on them.");

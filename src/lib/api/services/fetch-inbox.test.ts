@@ -22,8 +22,28 @@ describe("waitingProjects", () => {
       item("handoff", "a", "Handoff from Data run #002 to Hypothesis"),
     ]);
     expect(found).toEqual([
-      { id: "a", slug: "slug-a", name: "Project a", note: "2 things wait for you", count: 2 },
-      { id: "b", slug: "slug-b", name: "Project b", note: "Design to review: Hours help", count: 1 },
+      { id: "a", slug: "slug-a", name: "Project a", note: "2 things wait for you", count: 2, since: null },
+      { id: "b", slug: "slug-b", name: "Project b", note: "Design to review: Hours help", count: 1, since: null },
+    ]);
+  });
+
+  it("puts the approval that waits longest first, before what only this person goes on with", () => {
+    const asked = (kind: string, project: string, step: string, day: string) => ({
+      ...item(kind, project, `${project}-${day}`),
+      created_at: `2026-12-${day}T00:00:00Z`,
+      data: { step },
+    });
+    const found = waitingProjects([
+      asked("stage_run", "own", "continue", "27"),
+      asked("handoff", "new", "decide", "26"),
+      asked("handoff", "old", "decide", "25"),
+      asked("design", "old", "decide", "20"),
+      asked("design", "old", "revise", "10"),
+    ]);
+    expect(found.map((p) => [p.id, p.note, p.since?.slice(0, 10)])).toEqual([
+      ["old", "2 to approve, 1 more", "2026-12-20"],
+      ["new", "new-26", "2026-12-26"],
+      ["own", "own-27", undefined],
     ]);
   });
 

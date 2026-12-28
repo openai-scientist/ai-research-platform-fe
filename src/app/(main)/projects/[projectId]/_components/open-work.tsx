@@ -13,8 +13,13 @@ import { openWork } from "./open-work-model";
 
 const SHOWN = 5;
 
-/** The runs and requests still open, read before a project is marked as completed. They do not stop it. */
-export function OpenWork({ project }: { project: ProjectRef }) {
+const AFTER = {
+  complete: "You can complete the project anyway. This work stays open and can still be finished.",
+  archive: "You can archive the project anyway. Nobody can go on with this work until the project is restored.",
+};
+
+/** The runs and requests still open, read before a project is completed or archived. They do not stop it. */
+export function OpenWork({ project, before }: { project: ProjectRef; before: keyof typeof AFTER }) {
   const history = useQuery({
     queryKey: ["stage-history", project.id],
     queryFn: ({ signal }) => stageRuns.history(project.id, signal),
@@ -40,9 +45,7 @@ export function OpenWork({ project }: { project: ProjectRef }) {
         ))}
       </ul>
       {rows.length > SHOWN && <p className="text-muted-foreground text-xs">and {rows.length - SHOWN} more</p>}
-      <p className="text-muted-foreground text-xs">
-        You can complete the project anyway. This work stays open and can still be finished.
-      </p>
+      <p className="text-muted-foreground text-xs">{AFTER[before]}</p>
     </section>
   );
 }

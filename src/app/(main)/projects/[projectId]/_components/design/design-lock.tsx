@@ -176,7 +176,7 @@ export function LockStream({
     handLine = "Not handed off yet: it goes together with the other designs of this question, once each is locked.";
     handState = "now";
   } else if (locked && handOn === "asked") {
-    handLine = "Handed off. Execution can run it once the request is approved and accepted.";
+    handLine = "Handed off. Execution can run it once the Project Manager approves the request.";
     handState = "now";
   } else if (locked && handOn === "stopped") {
     handLine =
