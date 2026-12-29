@@ -12,6 +12,7 @@ import {
   type PlanGate,
   sizeGate,
   waitingGates,
+  withOnlyLevel,
   withProposedSize,
 } from "./design-gate-queue";
 import type { Build, BuildStep } from "./design-stream";
@@ -101,6 +102,14 @@ describe("the size a hypothesis names", () => {
     expect(withProposedSize(named, "sesoi", { sesoi_unknown: true })).toEqual({ sesoi_unknown: true });
     expect(withProposedSize(named, "metric", {})).toEqual({});
     expect(withProposedSize({ ...named, decisions: { ...decisions, sesoi: 2 } }, "sesoi", {})).toEqual({});
+  });
+});
+
+describe("the level of a plan that cannot confirm", () => {
+  it("is set to exploring, the one answer that lets the plan go on", () => {
+    expect(withOnlyLevel("level", {})).toEqual({ level: "exploration" });
+    expect(withOnlyLevel("level", { level: "confirmation" })).toEqual({ level: "confirmation" });
+    expect(withOnlyLevel("metric", {})).toEqual({});
   });
 });
 

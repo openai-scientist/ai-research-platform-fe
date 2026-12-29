@@ -123,7 +123,8 @@ export function InputsStep({
   const q = design.question;
   const ceiling = design.protocol?.ceiling;
   // already chosen, it can still be read and left
-  const closed = ceiling?.level === "exploration" && draft.decisions.level !== "confirmation";
+  const explores = q.question_type === "explore" || q.question_type === "cluster";
+  const closed = (explores || ceiling?.level === "exploration") && draft.decisions.level !== "confirmation";
   return (
     <div className="@container flex flex-col gap-5">
       {facts && (
@@ -192,7 +193,13 @@ export function InputsStep({
             </FieldLabel>
           ))}
         </RadioGroup>
-        {ceiling && (
+        {explores && (
+          <FieldDescription>
+            <span className="font-medium text-foreground">Confirmation is not possible for this plan.</span> It looks
+            for a pattern, so what it finds is a lead. To confirm it, test it again on other data.
+          </FieldDescription>
+        )}
+        {ceiling && !explores && (
           <FieldDescription>
             <span className="font-medium text-foreground">
               {ceiling.level === "confirmation" ? "Confirmation is possible." : "Confirmation is not possible yet."}

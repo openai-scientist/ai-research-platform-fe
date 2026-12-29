@@ -140,6 +140,14 @@ export function withProposedSize(
   return typeof value === "number" ? { ...typed, sesoi: value } : typed;
 }
 
+/**
+ * What is typed in the gate, with the level filled in: a plan stops at its level only when it cannot be a
+ * confirmation, so exploring is the one answer that lets it go on.
+ */
+export function withOnlyLevel(ask: Ask | null, typed: Partial<Decisions>): Partial<Decisions> {
+  return ask === "level" && !("level" in typed) ? { ...typed, level: "exploration" } : typed;
+}
+
 /** The answers given in the gate that are what an agent proposed: the record says so. */
 export function acceptedIn(design: Pick<Design, "suggestions">, typed: Partial<Decisions>): string[] {
   return Object.entries(typed)

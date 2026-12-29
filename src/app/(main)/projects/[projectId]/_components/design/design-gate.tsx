@@ -22,6 +22,7 @@ import {
   type PlanGate,
   sizeGate,
   waitingGates,
+  withOnlyLevel,
   withProposedSize,
 } from "./design-gate-queue";
 import { metricMeaning, words } from "./design-labels";
@@ -210,7 +211,7 @@ export function DesignGateBody({
   onRest?: () => void;
 }) {
   const ask = asks(gate);
-  const given = withProposedSize(design, ask, typed);
+  const given = withOnlyLevel(ask, withProposedSize(design, ask, typed));
   const draft: Draft = { decisions: gateAnswer(design, given), accepted: acceptedIn(design, given) };
   const changed = JSON.stringify(draft.decisions) !== JSON.stringify(gateAnswer(design, {}));
   return (
