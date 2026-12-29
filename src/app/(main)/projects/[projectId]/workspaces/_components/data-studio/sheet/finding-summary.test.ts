@@ -106,6 +106,12 @@ describe("outcomeEvidence", () => {
     expect(got && outcomeHeadline(got)).toBe("1 of 2 columns show a link with score");
   });
 
+  it("leaves out a column that only names a record", () => {
+    const got = outcomeEvidence(diagnose(relation("hours"), reference), "score", new Set(["group"]));
+    expect(got && outcomeHeadline(got)).toBe("1 of 1 column shows a link with score");
+    expect(got?.notCompared.map((item) => item.column)).toEqual(["student_id", "group"]);
+  });
+
   it("says nothing when the run recorded no relation", () => {
     expect(outcomeEvidence(diagnose(relation("hours")), "score")).toBeNull();
     expect(outcomeEvidence(diagnose(reference), null)).toBeNull();

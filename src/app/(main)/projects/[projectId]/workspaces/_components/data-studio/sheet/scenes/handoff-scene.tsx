@@ -429,16 +429,14 @@ export function HandoffScene({
     constraints,
   ]);
 
-  // a column that only names the record, or one whose values are hidden as personal, explains nothing
-  const identifiers = useMemo(() => {
-    const found = new Set(
-      (recordedLinks?.notCompared ?? []).filter((item) => item.reason === "identifier").map((item) => item.column),
-    );
-    for (const { cells } of controller.sheetData.rows) {
-      for (const cell of cells) if (cell.displayValue === "[REDACTED]") found.add(cell.column);
-    }
-    return found;
-  }, [recordedLinks?.notCompared, controller.sheetData.rows]);
+  const identifiers = useMemo(
+    () =>
+      new Set([
+        ...controller.identifiers,
+        ...(recordedLinks?.notCompared ?? []).filter((item) => item.reason === "identifier").map((item) => item.column),
+      ]),
+    [recordedLinks?.notCompared, controller.identifiers],
+  );
 
   const columnRoles = useMemo(() => {
     const names =
@@ -469,7 +467,7 @@ export function HandoffScene({
       if (timeCols.has(name) || meaning?.role === "time") {
         return { name, kind: "time" as const, label: "Time index", note: meaning?.meaning ?? "Chronological ordering" };
       }
-      if (identifiers.has(name) || meaning?.role === "identifier") {
+      if (identifiers.has(name)) {
         return {
           name,
           kind: "identifier" as const,
@@ -600,9 +598,7 @@ export function HandoffScene({
     inputs: columnRoles
       .filter((c) => c.kind === "predictor" || (c.kind === "time" && !identifiers.has(c.name)))
       .map((c) => c.name),
-    linked: (recordedLinks?.links ?? [])
-      .filter((link) => link.linked && !identifiers.has(link.column))
-      .map((link) => link.column),
+    linked: (recordedLinks?.links ?? []).filter((link) => link.linked).map((link) => link.column),
     rules: groupedConstraints,
     // a step left open: what is open says more than that it is
     notPassed: blockedChecks.map((check) =>

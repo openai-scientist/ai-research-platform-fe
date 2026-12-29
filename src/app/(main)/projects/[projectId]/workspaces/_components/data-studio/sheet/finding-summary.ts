@@ -69,6 +69,8 @@ function measureOf(effect: unknown): OutcomeLink["measure"] {
 export function outcomeEvidence(
   diagnose: StudioSummaryDiagnose | null | undefined,
   outcome: string | null | undefined,
+  /** Columns that only name a record: they are no candidate for a link, even where one was computed. */
+  identifiers: ReadonlySet<string> = new Set(),
 ): OutcomeEvidence | null {
   if (!outcome) return null;
   const results = recordedResults(diagnose).filter((item) => item.columns?.includes(outcome));
@@ -88,7 +90,7 @@ export function outcomeEvidence(
   const links: OutcomeLink[] = [];
   for (const [column, entry] of Object.entries(columns)) {
     const test = isRecord(entry) ? entry.values : null;
-    if (!isRecord(test) || typeof test.value !== "number") continue;
+    if (!isRecord(test) || typeof test.value !== "number" || identifiers.has(column)) continue;
     if (typeof test.n === "number") rows = Math.max(rows ?? 0, test.n);
     const measure = measureOf(test.effect);
     const size = Math.abs(test.value);
@@ -108,10 +110,15 @@ export function outcomeEvidence(
     outcome,
     rows,
     links,
-    notCompared: skipped
-      .filter(isRecord)
-      .map((item) => ({ column: String(item.column ?? ""), reason: String(item.reason ?? "").replaceAll("_", " ") }))
-      .filter((item) => item.column),
+    notCompared: [
+      ...skipped
+        .filter(isRecord)
+        .map((item) => ({ column: String(item.column ?? ""), reason: String(item.reason ?? "").replaceAll("_", " ") }))
+        .filter((item) => item.column),
+      ...Object.keys(columns)
+        .filter((column) => identifiers.has(column))
+        .map((column) => ({ column, reason: "identifier" })),
+    ],
   };
 }
 

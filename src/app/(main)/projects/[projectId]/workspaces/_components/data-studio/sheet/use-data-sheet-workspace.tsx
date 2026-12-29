@@ -2417,9 +2417,19 @@ export function useDataSheetWorkspace({
     (studioSummaryQuery.data?.review?.publication.published ? "Published dataset" : "Workspace table");
   const verifyView = verifyResult ? viewVerification(verifyResult) : null;
   const studioSummary = studioSummaryQuery.data;
+  // a column that only names the record, or one whose values are hidden as personal, explains nothing
+  const identifiers = useMemo(() => {
+    const found = new Set(
+      (dictionaryQuery.data?.columns ?? []).filter((item) => item.role === "identifier").map((item) => item.column),
+    );
+    for (const { cells } of sheetData.rows) {
+      for (const cell of cells) if (cell.displayValue === "[REDACTED]") found.add(cell.column);
+    }
+    return found;
+  }, [dictionaryQuery.data?.columns, sheetData.rows]);
   const recordedLinks = useMemo(
-    () => outcomeEvidence(studioSummary?.diagnose, declaredOutcome),
-    [studioSummary?.diagnose, declaredOutcome],
+    () => outcomeEvidence(studioSummary?.diagnose, declaredOutcome, identifiers),
+    [studioSummary?.diagnose, declaredOutcome, identifiers],
   );
 
   let eyebrow = mode.eyebrowPrefix;
@@ -2672,6 +2682,7 @@ export function useDataSheetWorkspace({
     studioSummaryLoading: studioSummaryQuery.isPending,
     studioSummaryError: studioSummaryQuery.error,
     recordedLinks,
+    identifiers,
     /** Set when the saved results could not be read: nothing may then read as zero. */
     resultsUnavailable: !studioSummary && isDswReadFailure(studioSummaryQuery.error),
     retryResults: () => void studioSummaryQuery.refetch(),
