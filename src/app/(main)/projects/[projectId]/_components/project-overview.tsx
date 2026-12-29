@@ -59,9 +59,9 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
   // The one black button is the next step below.
   const header = (
     <div className="flex flex-col items-start justify-between gap-4 lg:flex-row lg:items-end">
-      <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 max-w-full flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="font-heading text-3xl tracking-tight">{project.name}</h1>
+          <h1 className="wrap-anywhere min-w-0 font-heading text-3xl tracking-tight">{project.name}</h1>
           <ProjectStatusBadge status={project.status} />
         </div>
         <p className="line-clamp-2 max-w-3xl text-muted-foreground text-sm" title={objective}>

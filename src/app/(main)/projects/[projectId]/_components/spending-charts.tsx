@@ -45,7 +45,7 @@ export function BudgetMeter({
           <>
             <p className="text-3xl tabular-nums tracking-tight">
               {partial && <span className="text-base text-muted-foreground">at least </span>}
-              {percent.toFixed(1)}%
+              {percent >= 1000 ? "Over 1,000%" : `${percent.toFixed(1)}%`}
             </p>
             <div
               className="relative h-3 overflow-hidden rounded-full bg-muted"

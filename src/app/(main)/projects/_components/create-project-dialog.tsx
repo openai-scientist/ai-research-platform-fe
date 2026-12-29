@@ -1,5 +1,7 @@
 "use client";
 
+import { useDeferredValue } from "react";
+
 import { useRouter } from "next/navigation";
 
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -20,7 +22,7 @@ import {
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { useCreateProjectMutation } from "@/hooks/use-projects-query";
+import { useCreateProjectMutation, useProjectsQuery } from "@/hooks/use-projects-query";
 import { projectUrl } from "@/lib/projects/project-url";
 
 const formSchema = z.object({
@@ -47,6 +49,14 @@ export function CreateProjectDialog({
     resolver: zodResolver(formSchema),
     defaultValues: { name: "", description: "" },
   });
+
+  // two projects may share a name; the person should know before there are two
+  const name = useDeferredValue(form.watch("name")).trim();
+  const namesakes = useProjectsQuery(
+    { q: name, limit: 20 },
+    { enabled: open && name.length >= 3, placeholderData: (previous) => previous },
+  );
+  const taken = (namesakes.data?.data ?? []).some((project) => project.name.toLowerCase() === name.toLowerCase());
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
@@ -94,7 +104,13 @@ export function CreateProjectDialog({
                     placeholder="e.g. Protein Folding Study"
                     autoComplete="off"
                     aria-invalid={fieldState.invalid}
+                    aria-describedby={taken ? "project-name-taken" : undefined}
                   />
+                  {taken && (
+                    <FieldDescription id="project-name-taken" role="status">
+                      You already have a project with this name. You can still use it.
+                    </FieldDescription>
+                  )}
                 </Field>
               )}
             />
