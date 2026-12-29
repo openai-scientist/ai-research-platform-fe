@@ -17,6 +17,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
+import { useProjectPapersQuery } from "@/hooks/use-papers";
 import { useProjectDocumentsQuery } from "@/hooks/use-project-files-query";
 import { dswDictionaryContextDocuments, type SourceDocumentItem } from "@/lib/api/services/dsw";
 import { fetchProjectFiles, type ProjectFileItem } from "@/lib/api/services/fetch-project-files";
@@ -46,8 +47,13 @@ export function AttachDocumentButtons({
   // Documents already in the project, so a data dictionary uploaded there is not uploaded again.
   const projectDocuments = useProjectDocumentsQuery(projectId);
   const hashes = new Set(attached.map((doc) => doc.file_sha256));
+  // one the platform could not open has no text to give the run
+  const papers = useProjectPapersQuery(projectId);
+  const unreadable = new Set(
+    (papers.data?.items ?? []).filter((paper) => paper.status === "failed").map((paper) => paper.project_file_id),
+  );
   const offered = (projectDocuments.data ?? []).filter(
-    (file) => READABLE.test(file.filename) && !hashes.has(file.sha256),
+    (file) => READABLE.test(file.filename) && !hashes.has(file.sha256) && !unreadable.has(file.id),
   );
 
   const attach = async (load: () => File | Promise<File>) => {
