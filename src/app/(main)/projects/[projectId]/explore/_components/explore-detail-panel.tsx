@@ -457,7 +457,6 @@ export function ExploreDetailPanel({
   sourcesByVersion,
   sourcesLoading,
   sourcesError,
-  sourceActionError = null,
   loadedVersionIds,
   datasetResources,
   papersEnabled = false,
@@ -547,7 +546,6 @@ export function ExploreDetailPanel({
   sourcesByVersion: ReadonlyMap<string, ExploreSource>;
   sourcesLoading: boolean;
   sourcesError: StudioInlineError | null;
-  sourceActionError?: StudioInlineError | null;
   loadedVersionIds: readonly string[];
   datasetResources?: Record<string, string[]>;
   columnsByVersion: ReadonlyMap<string, readonly string[]>;
@@ -1106,7 +1104,6 @@ export function ExploreDetailPanel({
           </div>
 
           {sourcesError && <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />}
-          {sourceActionError && <StudioErrorAlert error={sourceActionError} onAction={onErrorAction} />}
 
           <ExploreSourcePicker
             projectId={projectId}

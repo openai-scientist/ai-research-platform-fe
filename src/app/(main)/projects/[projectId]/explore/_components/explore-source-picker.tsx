@@ -61,6 +61,7 @@ import {
 } from "../../_components/document-classification-control";
 import {
   documentIndexingAvailability,
+  documentReadError,
   isTableReference,
   TABLE_INDEX_FAILURE_GUIDANCE,
 } from "../../_components/project-document-library";
@@ -650,7 +651,7 @@ export function InlineTablePreviewItem({
           <TablePreviewSample
             projectId={projectId}
             source={activeVersion}
-            cachedColumns={columnsByVersion?.get(activeVersion.version_id)}
+            cachedColumns={activeVersion.column_names ?? columnsByVersion?.get(activeVersion.version_id)}
           />
         </div>
       )}
@@ -1420,9 +1421,7 @@ function PaperCheckboxRow({
 
       {paper.status === "failed" && (
         <div className="mt-0.5 flex flex-wrap items-center gap-2 pl-9.5">
-          <p className="min-w-0 flex-1 text-[11px] text-destructive leading-snug">
-            {paper.error?.trim() || "This document could not be read."}
-          </p>
+          <p className="min-w-0 flex-1 text-[11px] text-destructive leading-snug">{documentReadError(paper.error)}</p>
           {isTableReference(filename) && (
             <p className="basis-full text-[11px] text-muted-foreground">{TABLE_INDEX_FAILURE_GUIDANCE}</p>
           )}

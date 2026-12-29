@@ -679,7 +679,6 @@ describe("Explore UI rendering", () => {
           reason: null,
           error: null,
           onClearContext: () => undefined,
-          onErrorAction: () => undefined,
           onSubmit: () => undefined,
           onStop: () => undefined,
         }),
@@ -710,7 +709,6 @@ describe("Explore UI rendering", () => {
         reason: { text: "You have read-only access and cannot ask questions.", tone: "muted" },
         error: null,
         onClearContext: () => undefined,
-        onErrorAction: () => undefined,
         onSubmit: () => undefined,
         onStop: () => undefined,
       }),
@@ -733,13 +731,12 @@ describe("Explore UI rendering", () => {
         reason: null,
         error: err,
         onClearContext: () => undefined,
-        onErrorAction: () => undefined,
         onSubmit: () => undefined,
         onStop: () => undefined,
       }),
     );
-    expect(activeHtml).toContain("FORMULATOR_OFF");
-    expect(activeHtml).toContain("Data Formulator has no model configured.");
+    // what went wrong is said in a toast, not in the composer
+    expect(activeHtml).not.toContain("FORMULATOR_OFF");
 
     const workingFloatingHtml = renderToStaticMarkup(
       createElement(ExploreComposer, {
@@ -755,7 +752,6 @@ describe("Explore UI rendering", () => {
         reason: null,
         error: null,
         onClearContext: () => undefined,
-        onErrorAction: () => undefined,
         onSubmit: () => undefined,
         onStop: () => undefined,
       }),
@@ -1234,7 +1230,6 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
           reason: null,
           error: null,
           onClearContext: () => undefined,
-          onErrorAction: () => undefined,
           onLoadVersion: () => undefined,
           onRemoveVersion: () => undefined,
           onTabPrompt: () => undefined,
@@ -1664,7 +1659,6 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
           },
         ],
         sourcesError: null,
-        askError: null,
         ingestJobs: [],
         canAsk: true,
         busyVersionId: null,

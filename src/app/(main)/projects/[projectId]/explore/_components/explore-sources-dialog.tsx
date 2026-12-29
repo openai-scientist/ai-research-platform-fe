@@ -40,7 +40,6 @@ export interface ExploreSourcesPickerSharedProps {
   loadedPaperFileIds: readonly string[];
   projectDocuments?: readonly ProjectFileItem[];
   sourcesError: StudioInlineError | null;
-  askError: StudioInlineError | null;
   ingestJobs: readonly ExploreIngestJob[];
   canAsk: boolean;
   busyVersionId: string | null;
@@ -116,7 +115,6 @@ export function ExploreSourcesPanelBody({
   loadedPaperFileIds,
   projectDocuments = [],
   sourcesError,
-  askError,
   ingestJobs,
   canAsk,
   busyVersionId,
@@ -518,7 +516,6 @@ export function ExploreSourcesPanelBody({
             <div data-sources-overlay-body="true" className={scrollClassName}>
               <div className="flex min-w-0 flex-col gap-2.5">
                 {sourcesError && <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />}
-                {askError && <StudioErrorAlert error={askError} onAction={onErrorAction} />}
                 {ingestJobs.length > 0 && (
                   <ExploreIngestList jobs={ingestJobs} onRetry={onRetryIngest} onDismiss={onDismissIngest} />
                 )}

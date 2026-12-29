@@ -111,7 +111,6 @@ export function ExploreFixture() {
           reason={null}
           error={null}
           onClearContext={noop}
-          onErrorAction={noop}
           onSubmit={noop}
           onStop={noop}
         />

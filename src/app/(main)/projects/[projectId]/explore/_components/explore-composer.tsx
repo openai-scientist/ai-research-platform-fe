@@ -47,8 +47,7 @@ import type { ExploreSource, ExploreSuggestionItem } from "@/lib/api/services/fe
 import type { ExploreAskScope, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
 import { ChatComposerForm, ChatComposerInput, ChatComposerToolbar } from "../../_components/chat-primitives";
-import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
-import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
+import type { StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import type { ComposerReason } from "../../workspaces/_components/data-studio/studio-model";
 import { resolveSourceMention } from "./explore-mention";
 import {
@@ -180,7 +179,6 @@ export function ExploreComposer({
   onPickSuggestion,
   onOpenSources,
   onClearContext,
-  onErrorAction,
   onLoadVersion,
   onRemoveVersion,
   onRemovePaper,
@@ -238,7 +236,6 @@ export function ExploreComposer({
   onPickSuggestion?: (text: string) => void;
   onOpenSources?: (mode?: "open" | "toggle") => void;
   onClearContext: () => void;
-  onErrorAction: (action: StudioErrorAction) => void;
   onLoadVersion?: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion?: (source: ExploreSource) => Promise<void> | void;
   onRemovePaper?: (paper: PaperIndexItem) => Promise<void> | void;
@@ -462,8 +459,6 @@ export function ExploreComposer({
         isEntry || isFloating ? "w-full" : "border-t bg-background px-3 pt-2.5 pb-3",
       )}
     >
-      {error && <StudioErrorAlert error={error} onAction={onErrorAction} />}
-
       {mention && (
         <section
           aria-label="Matching sources"

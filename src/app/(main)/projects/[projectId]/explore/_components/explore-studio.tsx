@@ -61,6 +61,7 @@ import {
   useProjectDocumentsQuery,
   useRequestDocumentClassificationMutation,
 } from "@/hooks/use-project-files-query";
+import { TOKEN_LIMIT_EVENT } from "@/lib/api/core";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import { requestContentName } from "@/lib/api/services/content-name-suggestion";
 import {
@@ -3334,6 +3335,14 @@ export function ExploreStudio({
   const loadedAskFailure: ExploreAskFailure | null =
     askFailure ?? (askError ? { question: null, parentId: null, error: askError } : null);
 
+  // what went wrong is said once, in a toast; a spent token budget opens its own dialog
+  const failure = loadedAskFailure?.error ?? null;
+  useEffect(() => {
+    if (!failure) return;
+    if (failure.code === "PROJECT_BUDGET_EXCEEDED") window.dispatchEvent(new Event(TOKEN_LIMIT_EVENT));
+    else toast.error(failure.title, { description: failure.message });
+  }, [failure]);
+
   const formulatorUnavailable = askError?.code === "FORMULATOR_OFF" || askFailure?.error.code === "FORMULATOR_OFF";
   const papersUnavailable =
     !papersEnabled || askError?.code === "PAPERS_OFF" || askFailure?.error.code === "PAPERS_OFF";
@@ -3512,7 +3521,6 @@ export function ExploreStudio({
       sourcesByVersion={sourcesByVersion}
       sourcesLoading={sourcesQuery.isPending}
       sourcesError={sourcesError}
-      sourceActionError={askError}
       loadedVersionIds={activeVersionIds}
       datasetResources={activeDatasetResources}
       columnsByVersion={columnsByVersion}
@@ -3586,7 +3594,6 @@ export function ExploreStudio({
     loadedPaperFileIds: activePaperFileIds,
     projectDocuments,
     sourcesError,
-    askError,
     ingestJobs,
     canAsk,
     busyVersionId,
@@ -4057,7 +4064,6 @@ export function ExploreStudio({
                       : undefined
                   }
                   onClearContext={() => undefined}
-                  onErrorAction={handleErrorAction}
                   onLoadVersion={
                     canAsk
                       ? (source) => {
@@ -4229,7 +4235,6 @@ export function ExploreStudio({
                       : undefined
                   }
                   onClearContext={() => setFollowUpStepId(null)}
-                  onErrorAction={handleErrorAction}
                   onLoadVersion={
                     canAsk
                       ? (source) => {

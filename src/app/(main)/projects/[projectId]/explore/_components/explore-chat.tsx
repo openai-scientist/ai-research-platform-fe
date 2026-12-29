@@ -10,6 +10,7 @@ import {
   BarChart3,
   Check,
   ChevronRight,
+  CircleAlert,
   Clock,
   Code2,
   Copy,
@@ -37,7 +38,7 @@ import type { ExploreAskScope, PaperCitation, PaperIndexItem } from "@/lib/api/s
 
 import { ChatCopyButton, ChatProgressToggle, UserQuestionBubble } from "../../_components/chat-primitives";
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
-import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
+import { StudioErrorActions } from "../../workspaces/_components/data-studio/studio-error-alert";
 import { AskChart } from "./ask-chart";
 import { CHART_KIND_LABEL, planChart } from "./ask-chart-spec";
 import { ChartThumb } from "./chart-thumb";
@@ -1376,19 +1377,17 @@ export function ExploreChat({
                     parentNumber={askFailure.parentId ? (numberById.get(askFailure.parentId) ?? null) : null}
                   />
                 )}
-                <div className="flex min-w-0 flex-col gap-1.5">
-                  <StudioErrorAlert error={askFailure.error} onAction={onAskErrorAction} />
+                {/* what went wrong is said in a toast; here stays what can be done about it */}
+                <div className="flex min-w-0 flex-wrap items-center gap-2 text-muted-foreground text-xs">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-muted/70 px-2.5 py-1">
+                    <CircleAlert className="size-3" aria-hidden="true" />
+                    {askFailure.question ? "Not answered" : "Not done"}
+                  </span>
+                  <StudioErrorActions actions={askFailure.error.actions} onAction={onAskErrorAction} />
                   {onDismissAskFailure && !askFailure.error.actions.some((a) => a.label === "Dismiss") && (
-                    <button
-                      type="button"
-                      onClick={onDismissAskFailure}
-                      className={cn(
-                        "w-fit cursor-pointer rounded-xs px-1 text-muted-foreground text-xs hover:text-foreground",
-                        FOCUS,
-                      )}
-                    >
+                    <Button type="button" size="xs" variant="ghost" onClick={onDismissAskFailure}>
                       Dismiss
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>

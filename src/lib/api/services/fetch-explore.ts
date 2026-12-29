@@ -48,6 +48,7 @@ export const exploreSourceSchema = z.object({
   version_label: z.string(),
   rows: z.number().nullable(),
   columns: z.number(),
+  column_names: z.array(z.string()).optional(),
   source_kind: z.string(),
   readable: z.boolean(),
   reason: z.string().nullable(),
@@ -69,8 +70,9 @@ export interface ExploreSource {
   version_id: string;
   version_label: string;
   rows: number | null;
-  /** Column count (the backend returns `len(column_names)` rather than column names). */
   columns: number;
+  /** Absent on an older API, which sends the count alone. */
+  column_names?: string[];
   source_kind: ExploreSourceKind;
   readable: boolean;
   reason: string | null;

@@ -414,7 +414,7 @@ describe("Data studio UI rendering", () => {
         onStop: () => undefined,
       }),
     );
-    expect(errorHtml).toContain("AGENT_UNAVAILABLE");
+    expect(errorHtml).not.toContain("AGENT_UNAVAILABLE");
     expect(errorHtml).toContain("No agent model configured on this server.");
     expect(errorHtml).toContain("Check again");
   });
