@@ -35,6 +35,8 @@ export const projectKeys = {
   all: ["projects"] as const,
   lists: () => ["projects", "list"] as const,
   list: (params?: ProjectListParams) => ["projects", "list", params] as const,
+  /** Under the lists, so that whatever renews them renews it. */
+  progress: () => ["projects", "list", "progress"] as const,
   details: () => ["projects", "detail"] as const,
   detail: (id: string) => ["projects", "detail", id] as const,
   memberLists: (id: string) => ["projects", "detail", id, "members"] as const,

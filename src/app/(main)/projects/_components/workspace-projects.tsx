@@ -5,8 +5,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { keepPreviousData, useQueryClient } from "@tanstack/react-query";
-import { cn } from "cn";
-import { Mail } from "lucide-react";
+import { FolderPlus, Mail } from "lucide-react";
 import { toast } from "sonner";
 
 import { PageNav, useLoadAll, useLocalPages } from "@/components/page-nav";
@@ -17,14 +16,16 @@ import { useApiQuery } from "@/hooks/use-api";
 import { useCurrentUserQuery } from "@/hooks/use-auth-query";
 import { useInvitationsQuery } from "@/hooks/use-invitations-query";
 import { useArchiveProjectMutation, useInfiniteProjects, useRestoreProjectMutation } from "@/hooks/use-projects-query";
-import { inboxKeys, invitationKeys } from "@/lib/api/query-keys";
+import { inboxKeys, invitationKeys, projectKeys } from "@/lib/api/query-keys";
 import { fetchInbox, waitingProjects } from "@/lib/api/services/fetch-inbox";
-import type { ProjectItem } from "@/lib/api/services/fetch-project";
+import { fetchProject, type ProjectItem } from "@/lib/api/services/fetch-project";
 
 import { CreateProjectDialog } from "./create-project-dialog";
+import { filterProjects, NO_FILTERS, type ProjectFilters } from "./project-filters";
 import { ProjectInvitations } from "./project-invitations";
-import { ProjectsBrowser, type ProjectsViewMode, projectShowOptions, projectSortOptions } from "./projects-browser";
-import { ProjectsSkeleton } from "./projects-skeleton";
+import { ProjectsBrowser } from "./projects-browser";
+import { ProjectFoldersSkeleton } from "./projects-skeleton";
+import { ProjectsToolbar, type ProjectsViewMode } from "./projects-toolbar";
 
 export function WorkspaceProjects({
   canCreate,
@@ -45,10 +46,7 @@ export function WorkspaceProjects({
   const [activeView, setActiveView] = useState<ProjectsViewMode>("grid");
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [status, setStatus] = useState("all");
-  const [show, setShow] = useState("all");
-  const [sort, setSort] = useState("activity");
-  const [tag, setTag] = useState("all");
+  const [filters, setFilters] = useState(NO_FILTERS);
   const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -71,31 +69,22 @@ export function WorkspaceProjects({
 
   useLoadAll(query);
 
-  const filtersActive = debouncedSearch !== "" || status !== "all" || show !== "all" || tag !== "all";
-  const tagOptions = [
-    { label: "All tags", value: "all" },
-    ...[...new Set(query.projects.flatMap((project) => project.tags))]
-      .sort((a, b) => a.localeCompare(b))
-      .map((name) => ({ label: name, value: name })),
-  ];
-
-  const visible = query.projects
-    .filter((project) => status === "all" || project.status === status)
-    .filter((project) => show !== "shared" || (userId !== undefined && project.owner_user_id !== userId))
-    .filter((project) => tag === "all" || project.tags.includes(tag))
-    .sort((a, b) =>
-      sort === "name" ? a.name.localeCompare(b.name) : Date.parse(b.updated_at) - Date.parse(a.updated_at),
-    );
+  const invitations = useInvitationsQuery({ limit: 1, offset: 0 });
+  const inbox = useApiQuery(inboxKeys.all, (signal) => fetchInbox.getList(signal), { refetchInterval: 60_000 });
+  const progress = useApiQuery(projectKeys.progress(), (signal) => fetchProject.progress(signal), {
+    refetchInterval: 60_000,
+  });
+  const invited = invitations.data?.meta.pagination?.total ?? 0;
+  const waiting = new Map(waitingProjects(inbox.data?.data ?? []).map((item) => [item.id, item.count]));
+  const progressOf = progress.data && new Map(progress.data.map((item) => [item.project_id, item]));
+  const visible = filterProjects(query.projects, filters, { waiting, progress: progressOf, userId });
+  const filtered = Object.entries(NO_FILTERS).some(([key, value]) => filters[key as keyof ProjectFilters] !== value);
+  const tags = [...new Set(query.projects.flatMap((project) => project.tags))].sort((a, b) => a.localeCompare(b));
 
   const paged = useLocalPages(visible, {
     pageSize: 24,
-    resetKey: `${debouncedSearch}|${status}|${show}|${sort}|${tag}`,
+    resetKey: [debouncedSearch, ...Object.values(filters)].join("|"),
   });
-
-  const invitations = useInvitationsQuery({ limit: 1, offset: 0 });
-  const inbox = useApiQuery(inboxKeys.all, (signal) => fetchInbox.getList(signal), { refetchInterval: 60_000 });
-  const count = invitations.data?.meta.pagination?.total;
-  const waiting = (count ?? 0) > 0;
 
   function changeInvitationsOpen(open: boolean) {
     if (!open && invitationsBusy) return;
@@ -113,10 +102,7 @@ export function WorkspaceProjects({
   function resetFilters() {
     setSearch("");
     setDebouncedSearch("");
-    setStatus("all");
-    setShow("all");
-    setTag("all");
-    setSort("activity");
+    setFilters(NO_FILTERS);
   }
 
   async function handleArchive(project: ProjectItem) {
@@ -144,60 +130,54 @@ export function WorkspaceProjects({
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-8">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-4">
+        <h1 className="font-(family-name:--font-lora) mr-auto text-3xl tracking-tight">Projects</h1>
+        <div className="max-sm:order-last max-sm:w-full">
+          <ProjectsToolbar
+            search={search}
+            onSearchChange={setSearch}
+            filters={filters}
+            onFiltersChange={setFilters}
+            tags={tags}
+            filtered={filtered}
+            onReset={resetFilters}
+            activeView={activeView}
+            onActiveViewChange={setActiveView}
+          />
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-9 bg-card"
+          onClick={() => changeInvitationsOpen(true)}
+          aria-label={`Open project invitations, ${invited} pending`}
+        >
+          <Mail data-icon="inline-start" aria-hidden="true" />
+          <span className="max-sm:hidden">Invitations</span>
+          {invited > 0 && <Badge className="bg-amber-400 text-black tabular-nums">{invited}</Badge>}
+        </Button>
+        {canCreate && (
+          <Button type="button" className="h-9" onClick={() => setCreateOpen(true)}>
+            <FolderPlus data-icon="inline-start" aria-hidden="true" />
+            New project
+          </Button>
+        )}
+      </div>
       {query.isPending ? (
-        <ProjectsSkeleton />
+        <ProjectFoldersSkeleton />
       ) : (
         <ProjectsBrowser
           activeView={activeView}
-          onActiveViewChange={setActiveView}
-          allProjects={query.projects}
           projects={paged.rows}
-          totalFilteredCount={visible.length}
-          userId={userId}
+          progress={progress.isError ? null : progressOf}
+          waiting={waiting}
           canCreateProject={canCreate}
-          onCreateProject={() => setCreateOpen(true)}
+          filtersActive={debouncedSearch !== "" || filtered}
+          onReset={resetFilters}
           onArchiveProject={(project) => void handleArchive(project)}
           onRestoreProject={(project) => void handleRestore(project)}
           busyProjectId={busyProjectId}
-          filtersActive={filtersActive}
-          waiting={waitingProjects(inbox.data?.data ?? [])}
-          pendingInvitationsCount={count ?? 0}
-          onOpenInvitations={() => changeInvitationsOpen(true)}
-          toolbarControls={{
-            search: { value: search, onChange: setSearch },
-            status: { value: status, onChange: setStatus },
-            show: { value: show, onChange: setShow, options: projectShowOptions },
-            tag: { value: tag, onChange: setTag, options: tagOptions },
-            sort: { value: sort, onChange: setSort, options: projectSortOptions },
-            onReset: resetFilters,
-          }}
-          secondaryAction={
-            <Button
-              type="button"
-              variant="outline"
-              className={cn(
-                "relative h-9 whitespace-nowrap bg-card",
-                waiting && "border-primary/50 bg-primary/5 font-medium text-foreground hover:bg-primary/10",
-              )}
-              onClick={() => changeInvitationsOpen(true)}
-              aria-label={
-                count === undefined ? "Open project invitations" : `Open project invitations, ${count} pending`
-              }
-            >
-              <Mail data-icon="inline-start" aria-hidden="true" />
-              Invitations
-              <Badge variant={waiting ? "default" : "secondary"} className="tabular-nums">
-                {count ?? (invitations.isPending ? "…" : "—")}
-              </Badge>
-              {waiting && (
-                <span aria-hidden="true" className="absolute -top-1 -right-1 flex size-3">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary/50 motion-reduce:animate-none" />
-                  <span className="relative inline-flex size-3 rounded-full bg-primary" />
-                </span>
-              )}
-            </Button>
-          }
           footer={<PageNav paged={paged} noun="projects" />}
         />
       )}

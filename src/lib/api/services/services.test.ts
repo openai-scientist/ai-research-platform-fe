@@ -42,6 +42,13 @@ interface Contract {
 // These give back the data itself, or nothing.
 const unwrapped: Contract[] = [
   {
+    name: "how far my projects are",
+    method: "get",
+    url: "/projects/progress",
+    call: () => fetchProject.progress(signal),
+    signal,
+  },
+  {
     name: "set the token ceiling of a project",
     method: "put",
     url: "/admin/projects/project%20%2F1/token-ceiling",
