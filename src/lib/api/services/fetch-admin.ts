@@ -41,6 +41,10 @@ export interface ProjectUsageItem {
   /** Model tokens (input and output) the project used in the window. */
   tokens_used: number;
   last_used_at: string | null;
+  /** The most tokens the project may use in a month. */
+  token_ceiling: number;
+  /** Null while the project follows the platform's default. */
+  own_token_ceiling: number | null;
   /** The active Project Managers, the owner first. Absent from a backend that does not send them yet. */
   managers?: ProjectManagerRef[];
 }
@@ -67,6 +71,9 @@ export interface AdminProjectDetails {
   runs: number;
   storage_bytes: number;
   tokens: TokenAllowance;
+  token_ceiling: number;
+  /** Null while the project follows the platform's default. */
+  own_token_ceiling: number | null;
 }
 
 /** `q` searches project names; `from` and `to` choose which usage is counted. */
@@ -80,7 +87,12 @@ export interface ProjectUsageParams extends TimeRangeParams {
  */
 export interface PlatformSettings {
   allowed_signup_domains: string[];
+  /** What the budget accounts of the research engine count in. No screen edits it. */
   credits_per_million_tokens: number;
+  /** The most tokens a project may use in a month, unless it has its own ceiling. */
+  project_token_ceiling: number;
+  /** The average price in US dollars, for the estimated cost only. 0 when nobody entered one. */
+  usd_per_million_tokens: number;
 }
 
 /** The JSON schema of the settings and the defaults the backend fills in. */
@@ -432,6 +444,12 @@ export const fetchAdmin = {
   giveProjectOwner: async (projectId: string, userId: string): Promise<void> => {
     await apiService.post<ApiResult<null>>(`/admin/projects/${encodeURIComponent(projectId)}/owner`, {
       user_id: userId,
+    });
+  },
+  /** The most tokens the project may use in a month; null puts it back on the platform's default. */
+  setTokenCeiling: async (projectId: string, tokenCeiling: number | null): Promise<void> => {
+    await apiService.put<ApiResult<unknown>>(`/admin/projects/${encodeURIComponent(projectId)}/token-ceiling`, {
+      token_ceiling: tokenCeiling,
     });
   },
   getProjectUsage: async (params?: ProjectUsageParams, signal?: AbortSignal): Promise<ProjectUsageListResponse> => {

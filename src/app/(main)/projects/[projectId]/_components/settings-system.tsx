@@ -1,17 +1,29 @@
 "use client";
 
 import { Switch } from "@/components/ui/switch";
+import { useApiQuery } from "@/hooks/use-api";
+import { workspaceKeys } from "@/lib/api/query-keys";
+import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
 
 import { useProjectSettings } from "./settings-api";
 import { ChoiceRow, DraftTab, NumberRow, SwitchRow, TextRow, useDraft } from "./settings-kit";
 import { SettingsGroup } from "./settings-panel";
 
-/** A monthly ceiling on what the project's runs may spend, with an early warning. */
+const AT_LIMIT_HINTS: Record<string, string> = {
+  stop: "No new run or step can start until next month or a higher limit. A step already running finishes.",
+  pause: "The saved pause policy currently acts as stop. Select a supported option to replace it.",
+  notify: "Managers get a notification and the work goes on, up to the ceiling. There it stops.",
+};
+
+/** How many tokens the project may use in a month, under the ceiling an administrator set, with an early warning. */
 export function SettingsSpending({ readOnly }: { readOnly: boolean }) {
-  const { snapshot } = useProjectSettings();
+  const { project, snapshot } = useProjectSettings();
+  const allowance = useApiQuery(workspaceKeys.allowance(project.id), (signal) =>
+    fetchWorkspaceSettings.allowance(project.id, signal),
+  );
+  const ceiling = allowance.data?.token_ceiling;
   const unsupported = (field: string) => readOnly || !snapshot.capabilities[`spending.${field}`]?.supported;
   const draft = useDraft("spending", {
-    capped: false,
     tokenLimit: "100000000",
     warnAt: "80",
     atLimit: "stop",
@@ -28,67 +40,58 @@ export function SettingsSpending({ readOnly }: { readOnly: boolean }) {
       onDiscard={draft.discard}
       onSave={draft.save}
       validate={() => {
-        if (v.capped && !(Number(v.tokenLimit) > 0)) return "Enter a monthly token limit above 0.";
+        if (!(Number(v.tokenLimit) > 0)) return "Enter a monthly token limit above 0.";
+        if (ceiling && Number(v.tokenLimit) > ceiling)
+          return `The limit can be at most ${ceiling.toLocaleString("en-US")} tokens a month.`;
         if (v.billingEmail && !/^\S+@\S+\.\S+$/.test(v.billingEmail)) return "Enter a valid billing email.";
       }}
     >
       <SettingsGroup title="Monthly limit">
-        <SwitchRow
-          id="spending-cap"
-          field="capped"
-          label="Limit monthly spending"
-          hint="How many AI tokens this project may use in a month. It starts again on the 1st. A step already running can go slightly over."
-          checked={v.capped}
-          onChange={set("capped")}
-          disabled={unsupported("capped")}
+        <NumberRow
+          id="spending-limit"
+          field="tokenLimit"
+          label="Limit"
+          unit="tokens per month"
+          hint={
+            <>
+              {Number(v.tokenLimit) > 0 && `${Number(v.tokenLimit).toLocaleString("en-US")} tokens. `}
+              {ceiling && `At most ${ceiling.toLocaleString("en-US")}, the ceiling an administrator set. `}
+              It starts again on the 1st.
+            </>
+          }
+          value={String(v.tokenLimit)}
+          onChange={set("tokenLimit")}
+          disabled={unsupported("token_limit")}
         />
-        {v.capped && (
-          <>
-            <NumberRow
-              id="spending-limit"
-              field="tokenLimit"
-              label="Limit"
-              unit="tokens per month"
-              hint={Number(v.tokenLimit) > 0 ? `${Number(v.tokenLimit).toLocaleString("en-US")} tokens` : undefined}
-              value={String(v.tokenLimit)}
-              onChange={set("tokenLimit")}
-              disabled={unsupported("token_limit")}
-            />
-            <ChoiceRow
-              id="spending-warn"
-              field="warnAt"
-              label="Warn at"
-              value={v.warnAt}
-              onChange={set("warnAt")}
-              disabled={unsupported("warn_at")}
-              options={["50", "75", "80", "90"].map((percent) => ({
-                value: percent,
-                label: `${percent}% of the limit`,
-              }))}
-            />
-            <ChoiceRow
-              id="spending-at-limit"
-              field="atLimit"
-              label="At the limit"
-              value={v.atLimit}
-              onChange={set("atLimit")}
-              disabled={unsupported("at_limit")}
-              hint={
-                v.atLimit === "pause"
-                  ? "The saved pause policy currently acts as stop. Select a supported option to replace it."
-                  : "No new run or step can start until next month or a higher limit. A step already running finishes."
-              }
-              wide
-              options={[
-                { value: "stop", label: "Stop new work at the limit" },
-                ...(v.atLimit === "pause"
-                  ? [{ value: "pause", label: "Legacy pause (acts as stop)", disabled: true }]
-                  : []),
-                { value: "notify", label: "Only notify managers" },
-              ]}
-            />
-          </>
-        )}
+        <ChoiceRow
+          id="spending-warn"
+          field="warnAt"
+          label="Warn at"
+          value={v.warnAt}
+          onChange={set("warnAt")}
+          disabled={unsupported("warn_at")}
+          options={["50", "75", "80", "90"].map((percent) => ({
+            value: percent,
+            label: `${percent}% of the limit`,
+          }))}
+        />
+        <ChoiceRow
+          id="spending-at-limit"
+          field="atLimit"
+          label="At the limit"
+          value={v.atLimit}
+          onChange={set("atLimit")}
+          disabled={unsupported("at_limit")}
+          hint={AT_LIMIT_HINTS[v.atLimit]}
+          wide
+          options={[
+            { value: "stop", label: "Stop new work at the limit" },
+            ...(v.atLimit === "pause"
+              ? [{ value: "pause", label: "Legacy pause (acts as stop)", disabled: true }]
+              : []),
+            { value: "notify", label: "Only notify managers" },
+          ]}
+        />
       </SettingsGroup>
       <SettingsGroup title="Billing">
         <TextRow

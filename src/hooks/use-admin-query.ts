@@ -70,16 +70,20 @@ export function useProjectUsageQuery(params?: ProjectUsageParams, options?: ApiQ
   return useApiQuery(adminKeys.usage(params), (signal) => fetchAdmin.getProjectUsage(params, signal), options);
 }
 export function useProjectAdminDetails(projectId: string, enabled: boolean) {
-  return useApiQuery(
-    adminKeys.project(projectId),
-    (signal) => fetchAdmin.getProjectDetails(projectId, signal),
-    { enabled },
-  );
+  return useApiQuery(adminKeys.project(projectId), (signal) => fetchAdmin.getProjectDetails(projectId, signal), {
+    enabled,
+  });
 }
 export function useGiveProjectOwnerMutation() {
   return useApiMutation(
     (data: { projectId: string; userId: string }) => fetchAdmin.giveProjectOwner(data.projectId, data.userId),
     [adminKeys.all, projectKeys.all],
+  );
+}
+export function useSetTokenCeilingMutation() {
+  return useApiMutation(
+    (data: { projectId: string; ceiling: number | null }) => fetchAdmin.setTokenCeiling(data.projectId, data.ceiling),
+    [adminKeys.all],
   );
 }
 export function useUpdateUserStatusMutation() {

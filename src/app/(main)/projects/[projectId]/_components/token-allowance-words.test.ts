@@ -7,6 +7,7 @@ const allowance = {
   resets_at: "2027-01-01T12:00:00Z",
   tokens_used: 750_000,
   token_limit: 1_000_000,
+  token_ceiling: 3_000_000,
   remaining: 250_000,
   used_percent: 75,
   status: "within_budget",
@@ -28,8 +29,7 @@ describe("token allowance", () => {
       percent: 100,
     });
   });
-  it("says nothing without a limit or a full count", () => {
-    expect(allowanceWords({ ...allowance, token_limit: null, remaining: null, used_percent: null })).toBeNull();
+  it("says nothing without a full count", () => {
     expect(allowanceWords({ ...allowance, remaining: null, used_percent: null, status: "unknown" })).toBeNull();
   });
 });

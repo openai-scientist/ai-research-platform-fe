@@ -6,13 +6,18 @@ import { askAgainAt, higherLimits } from "./token-request-model";
 
 describe("higherLimits", () => {
   it("offers readable limits above the current one", () => {
-    expect(higherLimits(100_000_000).map((step) => step.value)).toEqual([125_000_000, 150_000_000, 200_000_000]);
-    expect(higherLimits(1_234_567).map((step) => step.value)).toEqual([1_550_000, 1_860_000, 2_470_000]);
+    expect(higherLimits(100_000_000, 300_000_000).map((step) => step.value)).toEqual([
+      125_000_000, 150_000_000, 200_000_000,
+    ]);
+    expect(higherLimits(1_234_567, 300_000_000).map((step) => step.value)).toEqual([1_550_000, 1_860_000, 2_470_000]);
   });
 
-  it("stops at the highest limit a project can have", () => {
-    expect(higherLimits(900_000_000)).toEqual([{ label: "+25%", value: 1_000_000_000 }]);
-    expect(higherLimits(1_000_000_000)).toEqual([]);
+  it("stops at the ceiling of the administrator", () => {
+    expect(higherLimits(200_000_000, 300_000_000)).toEqual([
+      { label: "+25%", value: 250_000_000 },
+      { label: "Highest", value: 300_000_000 },
+    ]);
+    expect(higherLimits(300_000_000, 300_000_000)).toEqual([]);
   });
 });
 

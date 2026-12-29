@@ -19,8 +19,9 @@ import {
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { useApiMutation } from "@/hooks/use-api";
+import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { TOKEN_LIMIT_EVENT } from "@/lib/api/core";
+import { workspaceKeys } from "@/lib/api/query-keys";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
 import { projectUrl } from "@/lib/projects/project-url";
@@ -40,6 +41,12 @@ export function TokenLimitDialog({ project }: { project: ProjectItem }) {
   const ask = useApiMutation((text: string) => fetchWorkspaceSettings.requestTokens(project.id, text));
 
   const requests = useTokenRequests(project.id, open && !manager);
+  const allowance = useApiQuery(
+    workspaceKeys.allowance(project.id),
+    (signal) => fetchWorkspaceSettings.allowance(project.id, signal),
+    { enabled: open && manager },
+  ).data;
+  const atCeiling = allowance !== undefined && allowance.token_limit >= allowance.token_ceiling;
   const last = requests.data?.[0];
   const againAt = askAgainAt(last);
   const asks = !manager && !requests.isLoading && !againAt;
@@ -59,6 +66,8 @@ export function TokenLimitDialog({ project }: { project: ProjectItem }) {
             The agents of this project stop until next month, or until the limit is raised. Everything done so far is
             kept.
             {!manager && " Only a Project Manager can raise the limit."}
+            {atCeiling &&
+              " The limit is already at the project's ceiling: ask an administrator of the platform to raise that first."}
           </DialogDescription>
         </DialogHeader>
         {!manager && last && last.status !== "approved" && (
@@ -96,7 +105,9 @@ export function TokenLimitDialog({ project }: { project: ProjectItem }) {
           </DialogClose>
           {manager ? (
             <Button asChild onClick={() => setOpen(false)}>
-              <Link href={projectUrl(project, "/settings?tab=spending")}>Change the limit</Link>
+              <Link href={projectUrl(project, "/settings?tab=spending")}>
+                {atCeiling ? "Open spending" : "Change the limit"}
+              </Link>
             </Button>
           ) : asks ? (
             <Button

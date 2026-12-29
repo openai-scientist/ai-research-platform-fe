@@ -42,7 +42,6 @@ export interface ReadinessFacts {
   unhealthyConnectionIds: Fact<string[]>;
   settings: Fact<{ model: string; concurrentLimit: number | null }>;
   spending: Fact<{
-    capped: boolean;
     remaining: number | null;
     /** The backend reports the budget in tokens; older responses are in US dollars. */
     unit: "usd" | "tokens";
@@ -194,15 +193,12 @@ function modelRow(fact: ReadinessFacts["settings"]): ReadinessRow {
 function budgetRow(base: string, fact: ReadinessFacts["spending"], viewer: Viewer): ReadinessRow {
   const title = "Budget";
   if (fact.state !== "ready") return unknownRow("budget", title, fact);
-  const { capped, remaining, unit, enforced, exceeded, limit, used, warnPercent } = fact.value;
+  const { remaining, unit, enforced, exceeded, limit, used, warnPercent } = fact.value;
   // Only a project manager sets the budget and can open Settings.
   const review = viewer.manager ? [{ label: "Review spending", href: `${base}/settings?tab=spending` }] : [];
   const askManager = viewer.manager ? "" : " Ask a project manager to adjust the budget.";
   // The run's cost is not estimated yet, so only what is left this month can be compared.
   const estimate = "Run estimate not available yet.";
-  if (!capped) {
-    return { id: "budget", title, status: "ready", reason: `No monthly limit is set. ${estimate}`, actions: [] };
-  }
   if (remaining === null && !exceeded && limit != null && used != null && limit > 0) {
     // Older runs are not counted yet, so what is left is not known, but what is already counted is. That is
     // nothing to act on until it nears the warning level; the usage can't be completed from here.

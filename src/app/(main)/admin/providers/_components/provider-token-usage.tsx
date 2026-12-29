@@ -21,7 +21,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { useProjectUsageQuery } from "@/hooks/use-admin-query";
 import type { ProjectUsageItem } from "@/lib/api/services/fetch-admin";
 
-import { CREDIT_RATE_ID, parseWholeNumber } from "../../_components/platform-settings/platform-settings-model";
+import { estimatedCost, formatPrice } from "../../_components/admin-api-utils";
 import { usePlatformSettings } from "../../_components/platform-settings/use-platform-settings";
 import { useAdminAccess } from "../../_components/use-admin-access";
 import { DAY_MS } from "./provider-data";
@@ -44,26 +44,58 @@ function currentMonth() {
 
 const grouped = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
-/** The credit rate with its editor in a popover, so the month's usage stays in view. Save writes it at once. */
-function CreditRateCard({ settings }: { readonly settings: ReturnType<typeof usePlatformSettings> }) {
+/** The two numbers an administrator sets here, each in its own card. */
+const NUMBERS = {
+  price: {
+    title: "Token price",
+    what: "An average over the models, to estimate the cost.",
+    hint: "In US dollars per million tokens. Only for the estimated cost: it never stops any work.",
+    label: "US dollars per million tokens",
+    unit: "per 1M tokens",
+    shown: (value: string) => (Number(value) > 0 ? formatPrice(Number(value)) : "Not set"),
+    typed: (text: string) => text.replace(/[^\d.]/g, ""),
+    written: (value: string) => value,
+  },
+  ceiling: {
+    title: "Token ceiling",
+    what: "The most a project may use in a month.",
+    hint: "Project Managers set their limit under it. A project with its own ceiling keeps that one.",
+    label: "Tokens a project may use in a month",
+    unit: "tokens a month",
+    shown: (value: string) => compact.format(Number(value)),
+    typed: (text: string) => text.replace(/\D/g, "").slice(0, 10),
+    written: grouped,
+  },
+} as const;
+
+/** One number with its editor in a popover, so the month's usage stays in view. Save writes it at once. */
+function NumberCard({ scope }: { readonly scope: keyof typeof NUMBERS }) {
+  const settings = usePlatformSettings(scope);
   const [open, setOpen] = useState(false);
-  const saved = parseWholeNumber(settings.saved?.creditRate ?? "");
-  const draft = settings.form?.creditRate ?? "";
-  const next = parseWholeNumber(draft);
+  const words = NUMBERS[scope];
+  const id = `platform-${scope}`;
   const close = () => {
     settings.discard();
     setOpen(false);
   };
+  if (!settings.saved)
+    return (
+      <Skeleton
+        role="status"
+        aria-label={`Loading the ${words.title.toLowerCase()}`}
+        className="h-44 w-full rounded-xl"
+      />
+    );
 
   return (
     <Card className="h-full">
       <CardHeader>
-        <CardTitle>Credit rate</CardTitle>
-        <CardDescription>What a million tokens (input and output) cost.</CardDescription>
+        <CardTitle>{words.title}</CardTitle>
+        <CardDescription>{words.what}</CardDescription>
         <CardAction>
           <Popover open={open} onOpenChange={(value) => (value ? setOpen(true) : close())}>
             <PopoverTrigger asChild>
-              <Button type="button" variant="ghost" size="icon-sm" aria-label="Edit credit rate">
+              <Button type="button" variant="ghost" size="icon-sm" aria-label={`Edit the ${words.title.toLowerCase()}`}>
                 <Pencil />
               </Button>
             </PopoverTrigger>
@@ -73,37 +105,33 @@ function CreditRateCard({ settings }: { readonly settings: ReturnType<typeof use
                 className="flex flex-col gap-3"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (!settings.save(() => setOpen(false))) document.getElementById(CREDIT_RATE_ID)?.focus();
+                  if (!settings.save(() => setOpen(false))) document.getElementById(id)?.focus();
                 }}
               >
                 <PopoverHeader>
-                  <PopoverTitle>Credit rate</PopoverTitle>
-                  <PopoverDescription>A change applies to usage recorded from now on.</PopoverDescription>
+                  <PopoverTitle>{words.title}</PopoverTitle>
+                  <PopoverDescription>{words.hint}</PopoverDescription>
                 </PopoverHeader>
                 <InputGroup>
+                  {scope === "price" && (
+                    <InputGroupAddon>
+                      <InputGroupText>$</InputGroupText>
+                    </InputGroupAddon>
+                  )}
                   <InputGroupInput
-                    id={CREDIT_RATE_ID}
-                    inputMode="numeric"
+                    id={id}
+                    inputMode={scope === "price" ? "decimal" : "numeric"}
                     autoComplete="off"
                     className="min-w-0 font-medium tabular-nums"
-                    aria-label="Credits per million tokens"
+                    aria-label={words.label}
                     aria-invalid={settings.problem !== null}
-                    value={/^\d+$/.test(draft) ? grouped(draft) : draft}
-                    onChange={(event) => settings.edit({ creditRate: event.target.value.replace(/[^\d]/g, "") })}
+                    value={words.written(settings.form?.[scope] ?? "")}
+                    onChange={(event) => settings.edit({ [scope]: words.typed(event.target.value) })}
                   />
                   <InputGroupAddon align="inline-end">
-                    <InputGroupText>credits</InputGroupText>
+                    <InputGroupText>{words.unit}</InputGroupText>
                   </InputGroupAddon>
                 </InputGroup>
-                <p className="text-muted-foreground text-xs tabular-nums">
-                  {saved === null ? "Not set" : `Now ${compact.format(saved)}`}
-                  {next !== null && next !== saved && (
-                    <>
-                      {" → "}
-                      <span className="font-medium text-foreground">{compact.format(next)}</span>
-                    </>
-                  )}
-                </p>
                 <div className="flex justify-end gap-2">
                   <Button type="button" variant="ghost" size="sm" disabled={settings.pending} onClick={close}>
                     Cancel
@@ -119,21 +147,23 @@ function CreditRateCard({ settings }: { readonly settings: ReturnType<typeof use
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col justify-center gap-1">
-        <span className="font-heading font-semibold text-4xl tabular-nums leading-none">
-          {saved === null ? "—" : compact.format(saved)}
+        <span className="font-heading font-semibold text-3xl tabular-nums leading-none">
+          {words.shown(settings.saved[scope])}
         </span>
-        <span className="text-muted-foreground text-sm">credits per 1M tokens</span>
+        <span className="text-muted-foreground text-sm">
+          {Number(settings.saved[scope]) > 0 ? words.unit : "Enter a price to see the cost"}
+        </span>
       </CardContent>
     </Card>
   );
 }
 
 /** What the platform used this month. */
-function MonthCard({ used, rate, loading }: { used: number | null; rate: number | null; loading: boolean }) {
+function MonthCard({ used, price, loading }: { used: number | null; price: number | undefined; loading: boolean }) {
   const month = currentMonth();
   const facts = [
-    { label: "Credits", value: used === null || rate === null ? null : (used / 1_000_000) * rate },
-    { label: "Average per day", value: used === null ? null : used / month.daysGone },
+    { label: "Estimated cost", value: estimatedCost(used, price) },
+    { label: "Average per day", value: used === null ? "—" : compact.format(used / month.daysGone) },
   ];
   return (
     <Card className="h-full">
@@ -162,7 +192,7 @@ function MonthCard({ used, rate, loading }: { used: number | null; rate: number 
               {facts.map((fact) => (
                 <div key={fact.label} className="flex flex-col">
                   <dt className="text-muted-foreground text-xs">{fact.label}</dt>
-                  <dd className="font-medium tabular-nums">{fact.value === null ? "—" : compact.format(fact.value)}</dd>
+                  <dd className="font-medium tabular-nums">{fact.value}</dd>
                 </div>
               ))}
             </dl>
@@ -234,9 +264,9 @@ function TopProjects({
   );
 }
 
-/** This month's tokens, who used them, and the rate that turns them into credits. */
+/** This month's tokens, who used them, with the price that estimates their cost and the ceiling of a project. */
 export function TokenUsageSettings() {
-  const settings = usePlatformSettings("credit-rate");
+  const settings = usePlatformSettings("price");
   const { enabled } = useAdminAccess();
   const [month] = useState(currentMonth);
   const usage = useProjectUsageQuery(
@@ -264,19 +294,16 @@ export function TokenUsageSettings() {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-8">
+        <div className="min-w-0 lg:col-span-6">
           <MonthCard
             used={used}
-            rate={parseWholeNumber(settings.saved?.creditRate ?? "")}
+            price={settings.query.data?.data.usd_per_million_tokens}
             loading={!settings.saved || usage.isPending}
           />
         </div>
-        <div className="min-w-0 lg:col-span-4">
-          {settings.saved ? (
-            <CreditRateCard settings={settings} />
-          ) : (
-            <Skeleton role="status" aria-label="Loading credit rate" className="h-44 w-full rounded-xl" />
-          )}
+        <div className="grid min-w-0 gap-4 sm:grid-cols-2 lg:col-span-6">
+          <NumberCard scope="price" />
+          <NumberCard scope="ceiling" />
         </div>
       </div>
       <TopProjects

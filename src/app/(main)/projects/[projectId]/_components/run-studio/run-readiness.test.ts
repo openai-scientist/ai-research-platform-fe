@@ -11,7 +11,7 @@ const ready: ReadinessFacts = {
   datasets: { state: "ready", value: [{ name: "Survey 2024", ready: true, connectionId: null }] },
   unhealthyConnectionIds: { state: "ready", value: [] },
   settings: { state: "ready", value: { model: "default", concurrentLimit: null } },
-  spending: { state: "ready", value: { capped: true, remaining: 3, unit: "usd", enforced: true, exceeded: false } },
+  spending: { state: "ready", value: { remaining: 3, unit: "usd", enforced: true, exceeded: false } },
   activeRuns: { state: "ready", value: 0 },
 };
 
@@ -118,7 +118,7 @@ describe("evaluateReadiness", () => {
     const broken: ReadinessFacts = {
       ...manager(ready),
       datasets: { state: "ready", value: [] },
-      spending: { state: "ready", value: { capped: true, remaining: 0, unit: "usd", enforced: true, exceeded: true } },
+      spending: { state: "ready", value: { remaining: 0, unit: "usd", enforced: true, exceeded: true } },
     };
     expect(listed(broken)).toEqual(["dataset", "budget"]);
   });
@@ -128,7 +128,7 @@ describe("evaluateReadiness", () => {
       ...ready,
       spending: {
         state: "ready",
-        value: { capped: true, remaining: 24_500_000, unit: "tokens", enforced: true, exceeded: false },
+        value: { remaining: 24_500_000, unit: "tokens", enforced: true, exceeded: false },
       },
     };
     expect(row(facts, "budget")?.reason).toContain("24.5M tokens left");
@@ -137,7 +137,7 @@ describe("evaluateReadiness", () => {
   it("blocks only an enforced exhausted budget", () => {
     const spent = (enforced: boolean): ReadinessFacts => ({
       ...manager(ready),
-      spending: { state: "ready", value: { capped: true, remaining: 0, unit: "usd", enforced, exceeded: true } },
+      spending: { state: "ready", value: { remaining: 0, unit: "usd", enforced, exceeded: true } },
     });
     expect(row(spent(true), "budget")?.status).toBe("blocked");
     expect(row(spent(false), "budget")?.status).toBe("attention");
@@ -152,7 +152,7 @@ describe("evaluateReadiness", () => {
   it("shows the budget to a project manager", () => {
     const spent: ReadinessFacts = {
       ...ready,
-      spending: { state: "ready", value: { capped: true, remaining: 0, unit: "usd", enforced: true, exceeded: true } },
+      spending: { state: "ready", value: { remaining: 0, unit: "usd", enforced: true, exceeded: true } },
     };
     const pm = row(manager(spent), "budget");
     expect(pm?.actions[0]?.label).toBe("Review spending");
@@ -162,7 +162,7 @@ describe("evaluateReadiness", () => {
         ...spent,
         spending: {
           state: "ready",
-          value: { capped: true, remaining: null, unit: "usd", enforced: true, exceeded: false },
+          value: { remaining: null, unit: "usd", enforced: true, exceeded: false },
         },
       },
       "budget",
@@ -177,7 +177,7 @@ describe("evaluateReadiness", () => {
       project: { state: "ready", value: { status: ProjectStatus.Archived, role: ProjectRole.ProjectManager } },
       settings: { state: "ready", value: { model: "default", concurrentLimit: 1 } },
       activeRuns: { state: "ready", value: 1 },
-      spending: { state: "ready", value: { capped: true, remaining: 0, unit: "usd", enforced: true, exceeded: true } },
+      spending: { state: "ready", value: { remaining: 0, unit: "usd", enforced: true, exceeded: true } },
     };
     for (const role of [ProjectRole.Researcher, UNKNOWN_ROLE]) {
       expect(hrefs(asRole(worst, role)).filter((href) => href.includes("/settings"))).toEqual([]);
@@ -226,7 +226,6 @@ describe("budget with a partly counted month", () => {
     spending: {
       state: "ready",
       value: {
-        capped: true,
         remaining: null,
         unit: "tokens",
         enforced: true,

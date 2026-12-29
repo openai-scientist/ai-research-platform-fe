@@ -25,7 +25,7 @@ import { fetchAdmin, type ProjectUsageItem } from "@/lib/api/services/fetch-admi
 
 import { timeAgo } from "../../../projects/[projectId]/_components/dataset-format";
 import { AdminRefresh } from "../../_components/admin-api-table";
-import { ADMIN_PAGE_SIZE, formatTimestamp } from "../../_components/admin-api-utils";
+import { ADMIN_PAGE_SIZE, estimatedCost, formatPrice, formatTimestamp } from "../../_components/admin-api-utils";
 import { AdminPageHeader } from "../../_components/admin-primitives";
 import { useAdminAccess } from "../../_components/use-admin-access";
 
@@ -81,7 +81,7 @@ const OTHER_SHADE = { light: "var(--color-zinc-300)", dark: "var(--color-zinc-30
 function TokensByProject({
   items,
   total,
-  rate,
+  price,
   partial,
   rangeLabel,
   loading,
@@ -89,7 +89,7 @@ function TokensByProject({
 }: {
   readonly items: readonly ProjectUsageItem[];
   readonly total: number;
-  readonly rate: number | undefined;
+  readonly price: number | undefined;
   readonly partial: boolean;
   readonly rangeLabel: string;
   readonly loading: boolean;
@@ -158,7 +158,6 @@ function TokensByProject({
                         hideLabel
                         formatter={(value, _name, item) => {
                           const tokensValue = Number(value);
-                          const creditsValue = typeof rate === "number" ? (tokensValue / 1_000_000) * rate : null;
                           return (
                             <>
                               <span
@@ -170,7 +169,7 @@ function TokensByProject({
                                 <span className="text-muted-foreground">{String(item.payload?.label ?? "")}</span>
                                 <span className="font-medium font-mono text-foreground tabular-nums">
                                   {compact.format(tokensValue)}
-                                  {creditsValue !== null && ` · ${compact.format(creditsValue)} cr`}
+                                  {price ? ` · ${estimatedCost(tokensValue, price)}` : ""}
                                 </span>
                               </span>
                             </>
@@ -250,12 +249,11 @@ export function AdminUsageScreen() {
   // Totals come from the first hundred projects by tokens, which holds the whole platform in practice.
   const totals = useProjectUsageQuery({ ...timeWindow, limit: 100, offset: 0 }, { enabled });
   const settings = useApiQuery(adminKeys.settings(), (signal) => fetchAdmin.getSettings(signal), { enabled });
-  const rate = settings.data?.data.credits_per_million_tokens;
+  const price = settings.data?.data.usd_per_million_tokens;
 
   const all = totals.data?.data ?? [];
   const tokens = all.reduce((sum, item) => sum + item.tokens_used, 0);
   const active = all.filter((item) => item.tokens_used > 0).length;
-  const credits = typeof rate === "number" ? (tokens / 1_000_000) * rate : null;
   const partial = (totals.data?.meta.pagination?.total ?? 0) > all.length;
   const rows = usage.data?.data ?? [];
   const loadingTotals = !enabled || totals.isPending;
@@ -270,9 +268,9 @@ export function AdminUsageScreen() {
       caption: `${rangeLabel}${partial ? " · top 100 projects" : ""}`,
     },
     {
-      label: "Credits",
-      value: credits === null ? "—" : compact.format(credits),
-      caption: typeof rate === "number" ? `At ${compact.format(rate)} per 1M tokens` : "Credit rate not set",
+      label: "Estimated cost",
+      value: estimatedCost(tokens, price),
+      caption: price ? `At ${formatPrice(price)} per 1M tokens` : "No price entered yet",
     },
     { label: "Active projects", value: count.format(active), caption: "With token use" },
     {
@@ -286,7 +284,7 @@ export function AdminUsageScreen() {
     <div className="flex min-w-0 flex-col gap-4">
       <AdminPageHeader
         title="Usage & Cost"
-        description="Tokens and credits by project, counted by when they were used."
+        description="Tokens and their estimated cost by project, counted by when they were used."
         actions={
           <AdminRefresh
             busy={!enabled || usage.isFetching}
@@ -353,7 +351,7 @@ export function AdminUsageScreen() {
             <Tile
               key={tile.label}
               {...tile}
-              loading={loadingTotals || (tile.label === "Credits" && settings.isPending)}
+              loading={loadingTotals || (tile.label === "Estimated cost" && settings.isPending)}
             />
           ))}
         </div>
@@ -361,7 +359,7 @@ export function AdminUsageScreen() {
           <TokensByProject
             items={all}
             total={tokens}
-            rate={rate}
+            price={price}
             partial={partial}
             rangeLabel={rangeLabel}
             loading={loadingTotals}
@@ -378,8 +376,8 @@ export function AdminUsageScreen() {
                 <TableHead className="pl-4">Project</TableHead>
                 <TableHead className="text-right">Tokens</TableHead>
                 <TableHead className="hidden text-right sm:table-cell">Share</TableHead>
-                <TableHead className="text-right">Credits</TableHead>
-                <TableHead className="pr-4 text-right">Last used</TableHead>
+                <TableHead className="pr-4 text-right sm:pr-2">Estimated cost</TableHead>
+                <TableHead className="hidden pr-4 text-right sm:table-cell">Last used</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -407,7 +405,7 @@ export function AdminUsageScreen() {
                 const manager = item.managers?.[0]?.display_name;
                 return (
                   <TableRow key={item.project_id} className={cn(item.tokens_used === 0 && "text-muted-foreground")}>
-                    <TableCell className="max-w-72 pl-4">
+                    <TableCell className="max-w-36 pl-4 sm:max-w-72">
                       <div className="flex min-w-0 flex-col">
                         <span className="flex min-w-0 items-center gap-2">
                           <span className="truncate font-medium text-foreground" title={item.project_name}>
@@ -428,12 +426,10 @@ export function AdminUsageScreen() {
                     <TableCell className="hidden text-right text-muted-foreground tabular-nums sm:table-cell">
                       {item.tokens_used && tokens ? `${Math.round((item.tokens_used / tokens) * 100)}%` : "—"}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {typeof rate === "number" && item.tokens_used
-                        ? compact.format((item.tokens_used / 1_000_000) * rate)
-                        : "—"}
+                    <TableCell className="pr-4 text-right tabular-nums sm:pr-2">
+                      {item.tokens_used ? estimatedCost(item.tokens_used, price) : "—"}
                     </TableCell>
-                    <TableCell className="pr-4 text-right text-muted-foreground text-sm">
+                    <TableCell className="hidden pr-4 text-right text-muted-foreground text-sm sm:table-cell">
                       {item.last_used_at ? (
                         <span title={formatTimestamp(item.last_used_at)}>{timeAgo(item.last_used_at)}</span>
                       ) : (

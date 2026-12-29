@@ -13,7 +13,7 @@ import { workspaceKeys } from "@/lib/api/query-keys";
 import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
 
 import { SettingsSpending } from "./settings-system";
-import { BudgetMeter } from "./spending-charts";
+import { BudgetMeter, UsageByMember } from "./spending-charts";
 import { OpenTokenRequests } from "./token-request-dialog";
 import { WorkspaceMonthPicker } from "./workspace-month-picker";
 import { timeZoneLabel, workspaceMonth } from "./workspace-settings-format";
@@ -23,7 +23,6 @@ const BUDGET_LABELS = {
   within_budget: "Within budget",
   warning: "Near limit",
   exceeded: "Limit reached",
-  uncapped: "No monthly limit",
   unknown: "Budget usage incomplete",
 };
 const tokens = (value: number | null | undefined) =>
@@ -101,7 +100,7 @@ export function WorkspaceSpending({
                 {
                   label: "Budget remaining",
                   value: tokens(budget?.remaining ?? null),
-                  hint: budget?.capped ? "" : "No monthly limit set",
+                  hint: budget ? `of ${tokens(budget.token_limit)} this month` : "Only the current month has a budget",
                 },
               ].map((metric) => (
                 <Card key={metric.label}>
@@ -123,6 +122,7 @@ export function WorkspaceSpending({
                 statusLabel={budget.status === "unknown" ? null : BUDGET_LABELS[budget.status]}
               />
             )}
+            {usage.coverage.status !== "unavailable" && <UsageByMember members={usage.by_member} />}
             <Card>
               <CardHeader>
                 <CardTitle>Usage by model</CardTitle>

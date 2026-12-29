@@ -74,7 +74,7 @@ const usedColor = (percent: number) => {
   return percent >= 80 ? "var(--color-amber-400)" : "var(--color-violet-500)";
 };
 
-/** The month's tokens against the limit of the project. Not shown where there is no limit. */
+/** The month's tokens against the limit of the project. Not shown until the month is counted. */
 function useAllowance(projectId: string) {
   return useQuery({
     queryKey: workspaceKeys.allowance(projectId),

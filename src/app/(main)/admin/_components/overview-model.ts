@@ -126,7 +126,7 @@ export function changeText(value: number | null, previous: number | null | undef
 
 /** What tokens are spent on. The ledger books them by the model's role; people know the work, not the role. */
 export const PURPOSES = [
-  { key: "assistant", label: "Assistant", roles: ["assistant"] },
+  { key: "assistant", label: "Assistant", roles: ["assistant", "explore"] },
   { key: "stage", label: "Stage work", roles: ["stage"] },
   { key: "review", label: "Review", roles: ["critic", "review"] },
   { key: "other", label: "Other", roles: [] as string[] },

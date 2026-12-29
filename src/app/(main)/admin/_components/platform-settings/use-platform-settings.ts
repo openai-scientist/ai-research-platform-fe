@@ -19,10 +19,16 @@ import {
   toForm,
 } from "./platform-settings-model";
 
+const SAVED: Record<SettingsScope, string> = {
+  "sign-up": "Sign-up domains saved.",
+  price: "Token price saved.",
+  ceiling: "Default token ceiling saved.",
+};
+
 /**
- * The platform settings for one screen. Settings edits who may sign up and Models & Providers edits the credit rate,
- * but the API takes the whole object, so a save reads the settings again and changes only this screen's field. Both
- * screens share one query, so a save on either refreshes the other.
+ * The platform settings for one form. Settings edits who may sign up, Models & Providers the price of tokens and the
+ * ceiling of projects, but the API takes the whole object, so a save reads the settings again and changes only this
+ * form's field. The forms share one query, so a save in one refreshes the others.
  */
 export function usePlatformSettings(scope: SettingsScope) {
   const client = useQueryClient();
@@ -64,7 +70,7 @@ export function usePlatformSettings(scope: SettingsScope) {
         onSuccess: (response) => {
           client.setQueryData(adminKeys.settings(), response);
           setDraft(null);
-          toast.success("Platform settings saved.");
+          toast.success(SAVED[scope]);
           onSaved?.();
         },
       });

@@ -105,6 +105,7 @@ export const ACTIONS: Record<string, string> = {
   "project.settings_updated": "changed project settings",
   "project.tokens_requested": "asked for more tokens",
   "project.tokens_decided": "answered a request for tokens",
+  "project.token_ceiling_set": "changed the token ceiling as a Platform Admin",
   "project.member_invited": "invited a member",
   "project.member_added": "joined a project",
   "project.created": "created a project",

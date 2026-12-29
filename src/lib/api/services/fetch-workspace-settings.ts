@@ -65,15 +65,17 @@ export interface SpendingUsage {
     output_tokens: number | null;
   };
   budget: {
-    capped: boolean;
-    /** The monthly limit in tokens. */
-    token_limit?: number | null;
+    /** The monthly limit in tokens, never above the ceiling. */
+    token_limit: number;
+    /** The most the limit can be; only an administrator changes it. */
+    token_ceiling: number;
     /** Tokens left this month; null when coverage is partial. Only the null case was seen live. */
     remaining: number | null;
     used_percent: number | null;
     warning_percent: number;
-    status: "within_budget" | "warning" | "exceeded" | "uncapped" | "unknown";
+    status: "within_budget" | "warning" | "exceeded" | "unknown";
     at_limit: "stop" | "pause" | "notify";
+    /** Whether the agents stop at the limit; with `notify` they go on past it, up to the ceiling. */
     enforced: boolean;
     reason_code: string | null;
   } | null;
@@ -85,16 +87,30 @@ export interface SpendingUsage {
     output_tokens: number | null;
     tokens: number | null;
   }[];
+  /** Who used the most comes first. */
+  by_member: MemberUsage[];
+}
+export interface MemberUsage {
+  /** Null for the tokens used before it was kept who used them. */
+  user_id: string | null;
+  /** "Unknown" without a user. */
+  display_name: string;
+  avatar_url: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  tokens: number;
 }
 /** This month's tokens against the project's limit, for every member. The numbers are null where they are not known. */
 export interface TokenAllowance {
   month: string;
   resets_at: string;
   tokens_used: number | null;
-  token_limit: number | null;
+  token_limit: number;
+  /** The most the limit can be; only an administrator changes it. */
+  token_ceiling: number;
   remaining: number | null;
   used_percent: number | null;
-  status: "within_budget" | "warning" | "exceeded" | "uncapped" | "unknown";
+  status: "within_budget" | "warning" | "exceeded" | "unknown";
   /** Whether the agents stop at the limit. */
   stops: boolean;
 }
@@ -113,7 +129,7 @@ export interface TokenRequest {
   decided_at: string | null;
   /** Why it was turned down. */
   reason: string | null;
-  /** The limit an approval set; null when the limit was lifted instead. */
+  /** The limit an approval set; null when the project now goes on past its limit. */
   token_limit: number | null;
 }
 export type TokenRequestDecision =

@@ -19,6 +19,7 @@ import type { AdminProjectDetails, ProjectUsageItem } from "@/lib/api/services/f
 
 import { formatCompactTokens, formatJoinedDate } from "../../_components/admin-api-utils";
 import { ChangeOwnerDialog } from "./change-owner-dialog";
+import { TokenCeilingDialog } from "./token-ceiling-dialog";
 
 const STATUS: Record<string, string> = {
   archived: "Archived",
@@ -40,9 +41,7 @@ function formatBytes(bytes: number) {
 function tokenWords({ tokens }: AdminProjectDetails) {
   if (tokens.tokens_used === null) return "Not counted this month";
   const used = formatCompactTokens(tokens.tokens_used);
-  return tokens.token_limit === null
-    ? `${used} used, no limit`
-    : `${used} of ${formatCompactTokens(tokens.token_limit)} used`;
+  return `${used} of ${formatCompactTokens(tokens.token_limit)} used`;
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -73,6 +72,12 @@ function Details({ details }: { details: AdminProjectDetails }) {
       </Row>
       <Row label="Stage">{STATUS[details.status] ?? details.status}</Row>
       <Row label="Tokens this month">{tokenWords(details)}</Row>
+      <Row label="Token ceiling">
+        {formatCompactTokens(details.token_ceiling)} a month
+        <span className="block text-muted-foreground text-xs">
+          {details.own_token_ceiling === null ? "The platform's default" : "Set for this project"}
+        </span>
+      </Row>
       <Row label="Work">
         {count(details.datasets, "dataset")}, {count(details.runs, "run")}
       </Row>
@@ -120,6 +125,7 @@ export function ProjectDetailsDialog({ project }: { project: ProjectUsageItem })
           </Button>
         )}
         <DialogFooter className="flex-row justify-end">
+          {details.data && <TokenCeilingDialog project={details.data} />}
           <ChangeOwnerDialog project={project} />
         </DialogFooter>
       </DialogContent>

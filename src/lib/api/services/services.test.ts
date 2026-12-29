@@ -27,6 +27,8 @@ const signal = new AbortController().signal;
 const platformSettings: PlatformSettings = {
   allowed_signup_domains: ["example.com"],
   credits_per_million_tokens: 1_000_000,
+  project_token_ceiling: 300_000_000,
+  usd_per_million_tokens: 2.5,
 };
 interface Contract {
   name: string;
@@ -39,6 +41,13 @@ interface Contract {
 }
 // These give back the data itself, or nothing.
 const unwrapped: Contract[] = [
+  {
+    name: "set the token ceiling of a project",
+    method: "put",
+    url: "/admin/projects/project%20%2F1/token-ceiling",
+    call: () => fetchAdmin.setTokenCeiling(p, 50_000_000),
+    body: { token_ceiling: 50_000_000 },
+  },
   {
     name: "give a project a new owner",
     method: "post",

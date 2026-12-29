@@ -33,7 +33,7 @@ import {
 import { getProjectAccess } from "@/lib/auth/project-access";
 
 import { timeAgo } from "./dataset-format";
-import { higherLimits, MAX_TOKEN_LIMIT } from "./token-request-model";
+import { higherLimits } from "./token-request-model";
 import { usageBarClass } from "./usage-tone";
 
 const full = new Intl.NumberFormat("en-US");
@@ -76,7 +76,7 @@ function MonthUsage({ used, limit, percent }: { used: number | null; limit: numb
 function answerOf(request: TokenRequest) {
   const who = request.decided_by ?? "A Project Manager";
   if (request.status === "rejected") return `${who} turned it down: ${request.reason}`;
-  if (request.token_limit === null) return `${who} took the monthly limit away.`;
+  if (request.token_limit === null) return `${who} agreed: the work goes on past the limit.`;
   return `${who} raised the limit to ${full.format(request.token_limit)} tokens a month.`;
 }
 
@@ -84,15 +84,18 @@ function Decide({
   projectId,
   request,
   limit,
+  ceiling,
   onClose,
 }: {
   projectId: string;
   request: TokenRequest;
   limit: number;
+  /** The most the limit can be. */
+  ceiling: number;
   onClose: () => void;
 }) {
   const client = useQueryClient();
-  const choices = higherLimits(limit);
+  const choices = higherLimits(limit, ceiling);
   const [value, setValue] = useState(String(choices[0]?.value ?? ""));
   const [reason, setReason] = useState("");
   const [turningDown, setTurningDown] = useState(false);
@@ -125,8 +128,8 @@ function Decide({
       toast.error(`Enter a limit above the current ${full.format(limit)} tokens.`);
       return;
     }
-    if (next > MAX_TOKEN_LIMIT) {
-      toast.error(`The highest limit is ${full.format(MAX_TOKEN_LIMIT)} tokens.`);
+    if (next > ceiling) {
+      toast.error(`The highest limit is ${full.format(ceiling)} tokens. Only an administrator can raise that.`);
       return;
     }
     send({ decision: "approve", token_limit: next });
@@ -166,6 +169,22 @@ function Decide({
       </>
     );
 
+  if (limit >= ceiling)
+    return (
+      <>
+        <p className="text-muted-foreground text-sm">
+          The limit is already at the project's ceiling. Ask an administrator of the platform to raise the ceiling, then
+          come back to this request.
+        </p>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setTurningDown(true)}>
+            Turn down
+          </Button>
+          <Button onClick={onClose}>Close</Button>
+        </DialogFooter>
+      </>
+    );
+
   return (
     <>
       <Field>
@@ -201,7 +220,7 @@ function Decide({
             <InputGroupText>tokens a month</InputGroupText>
           </InputGroupAddon>
         </InputGroup>
-        <FieldDescription>It stays for the coming months, until someone changes it in Settings.</FieldDescription>
+        <FieldDescription>{`At most ${full.format(ceiling)}. It stays for the coming months, until someone changes it in Settings.`}</FieldDescription>
       </Field>
       <DialogFooter>
         <Button variant="outline" disabled={decide.isPending} onClick={() => setTurningDown(true)}>
@@ -234,7 +253,6 @@ export function TokenRequestDialog({
   const userId = useCurrentUserQuery().data?.user.id;
   const request = requests.data?.find((item) => item.id === requestId);
   const spent = allowance.data;
-  const limit = spent?.token_limit ?? null;
   const open = request?.status === "open";
   const decides = open && Boolean(project && getProjectAccess(project.my_role, project.status).canManage);
   const own = request?.requested_by_user_id === userId;
@@ -267,8 +285,8 @@ export function TokenRequestDialog({
               {request.message && (
                 <blockquote className="wrap-break-word border-l-2 pl-3 text-sm">{request.message}</blockquote>
               )}
-              {open && limit !== null && (
-                <MonthUsage used={spent?.tokens_used ?? null} limit={limit} percent={spent?.used_percent ?? null} />
+              {open && spent && (
+                <MonthUsage used={spent.tokens_used} limit={spent.token_limit} percent={spent.used_percent} />
               )}
               {!open && <p className="wrap-break-word text-sm">{answerOf(request)}</p>}
               {open && !decides && (
@@ -277,8 +295,14 @@ export function TokenRequestDialog({
             </>
           )
         )}
-        {!loading && request && decides && limit !== null ? (
-          <Decide projectId={projectId} request={request} limit={limit} onClose={onClose} />
+        {!loading && request && decides && spent ? (
+          <Decide
+            projectId={projectId}
+            request={request}
+            limit={spent.token_limit}
+            ceiling={spent.token_ceiling}
+            onClose={onClose}
+          />
         ) : (
           <DialogFooter>
             <Button variant="outline" onClick={onClose}>

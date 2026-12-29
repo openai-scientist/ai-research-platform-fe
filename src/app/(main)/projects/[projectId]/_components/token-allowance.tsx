@@ -11,7 +11,7 @@ import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-setti
 import { allowanceWords } from "./token-allowance-words";
 import { usageBarClass } from "./usage-tone";
 
-/** What is left of the project's tokens this month, for everyone who works in it. Hidden where there is no limit. */
+/** What is left of the project's tokens this month, for everyone who works in it. Hidden until the month is counted. */
 export function TokenAllowance({ projectId }: { projectId: string }) {
   // A small extra: when it cannot be read it stays away, without a toast on every page.
   const allowance = useQuery({

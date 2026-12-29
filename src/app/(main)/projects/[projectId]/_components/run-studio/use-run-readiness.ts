@@ -85,7 +85,6 @@ export function useRunReadiness(projectId: string, enabled = true): Readiness {
       spending: fact(spending, ({ data }) => {
         const budget = data.budget;
         return {
-          capped: Boolean(budget?.capped),
           remaining: budget?.remaining != null ? Number(budget.remaining) : null,
           unit: "tokens",
           enforced: Boolean(budget?.enforced),

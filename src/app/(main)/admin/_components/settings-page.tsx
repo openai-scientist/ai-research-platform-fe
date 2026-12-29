@@ -31,7 +31,7 @@ export function AdminSettings() {
         actions={settings.dirty && <Badge variant="outline">Unsaved changes</Badge>}
       />
       <p className="text-muted-foreground text-sm">
-        Models, keys and the credit rate are managed in{" "}
+        Models, keys, the token price and the token ceiling are managed in{" "}
         <Link href="/admin/providers" className="font-medium text-foreground underline underline-offset-4">
           Models &amp; Providers
         </Link>
