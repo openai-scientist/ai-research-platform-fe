@@ -40,9 +40,7 @@ describe("findingWords", () => {
       findingWords(
         "Intake: a seal over rows that change along the file keeps their order, or says why (not known yet: not settled: student_id) (not met when the study moved to Understand)",
       ),
-    ).toBe(
-      "nobody settled whether the rows kept aside should follow the order of the file (student_id changes along it)",
-    );
+    ).toBe("the data changes along the file (student_id), so check that the rows kept aside are like the rest");
     expect(findingWords("Left open: multivariate_outlier (found again after the recipe) x2")).toBe(
       "Left open: rows with an unusual mix of values (found again after the recipe, 2 times)",
     );
@@ -54,7 +52,7 @@ describe("findingWords", () => {
         "Open when the study moved on (1): Intake: a seal over rows that change along the file keeps their order, or says why (not known yet: not settled: student_id)",
       ),
     ).toBe(
-      "Left open when the run moved on: Intake: nobody settled whether the rows kept aside should follow the order of the file (student_id changes along it)",
+      "Left open when the run moved on: Intake: the data changes along the file (student_id), so check that the rows kept aside are like the rest",
     );
   });
 

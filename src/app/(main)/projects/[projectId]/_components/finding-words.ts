@@ -123,10 +123,10 @@ export function findingWords(raw: string): string {
       .replace(
         /\ba seal over rows that change along the file keeps their order, or says why(?: \(not known yet: not settled: ([^)]*)\))?/gi,
         (_, column?: string) =>
-          `nobody settled whether the rows kept aside should follow the order of the file${column ? ` (${column} changes along it)` : ""}`,
+          `the data changes along the file${column ? ` (${column})` : ""}, so check that the rows kept aside are like the rest`,
       )
       // which step it was left at adds nothing
-      .replace(/^[A-Z][a-z]+: (?=nobody settled )/, "")
+      .replace(/^[A-Z][a-z]+: (?=the data changes along )/, "")
       .replace(/ \(not known yet: not settled: ([^)]*)\)/g, " (not settled for $1)")
       .replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (code) => FINDING_WORDS[code] ?? code)
   );

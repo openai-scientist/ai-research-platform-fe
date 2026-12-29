@@ -106,7 +106,7 @@ describe("verification", () => {
       reason: "They may be distinct records.",
     });
     expect(open.title).toBe(
-      "Nobody settled whether the rows kept aside should follow the order of the file (student_id changes along it)",
+      "The data changes along the file (student_id), so check that the rows kept aside are like the rest",
     );
     expect(bare.title).toBe("An earlier step was left with something open");
   });

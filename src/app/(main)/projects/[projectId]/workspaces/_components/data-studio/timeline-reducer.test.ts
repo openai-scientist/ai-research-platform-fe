@@ -901,3 +901,29 @@ describe("a question left for later", () => {
     expect(state.deferredMoves).toEqual([]);
   });
 });
+
+describe("a turn that asked for more tokens", () => {
+  it("is no longer open once the same agent started a new one", () => {
+    const paused = [
+      makeRecord(1, "turn.started", { turn_id: "t-1", role: "critic", text: "{}" }),
+      makeRecord(2, "approval.requested", {
+        call_id: "c-1",
+        role: "critic",
+        tool: "data_read",
+        reason: "budget",
+        arguments: {},
+      }),
+    ].reduce(reduceStudyRecord, INITIAL_TIMELINE_STATE);
+    expect(paused.pendingCallIds).toEqual(["c-1"]);
+    const open = (state: typeof paused) =>
+      state.items.filter((item) => item.kind === "approval_request" && item.state === "open").length;
+    expect(open(paused)).toBe(1);
+
+    const other = reduceStudyRecord(paused, makeRecord(3, "turn.started", { turn_id: "t-2", role: "assistant" }));
+    expect(open(other)).toBe(1);
+
+    const again = reduceStudyRecord(paused, makeRecord(3, "turn.started", { turn_id: "t-3", role: "critic" }));
+    expect(open(again)).toBe(0);
+    expect(again.pendingCallIds).toEqual([]);
+  });
+});

@@ -1150,7 +1150,8 @@ export function HswHypothesesTab({
                   className={cn("size-1.5 shrink-0 rounded-full bg-sky-500", !reducedMotion && "animate-pulse")}
                   aria-hidden
                 />
-                The agent is still working on the hypotheses. They can change, and more can be added.
+                The agent is still working on the hypotheses. This can take several minutes: they can change, and more
+                can be added.
               </div>
             )}
           </div>

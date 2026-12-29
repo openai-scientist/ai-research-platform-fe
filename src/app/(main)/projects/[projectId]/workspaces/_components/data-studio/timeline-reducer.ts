@@ -1557,6 +1557,21 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
       const turnId = asString(p.turn_id);
       const rawText = asString(p.text);
       const turnActor = actorFromRole(asString(p.role));
+      // a new turn of the same agent does the work its paused one asked tokens for
+      const settled = next.items.filter(
+        (item): item is ApprovalRequestItem =>
+          item.kind === "approval_request" &&
+          item.reason === "budget" &&
+          item.state === "open" &&
+          item.actor === turnActor,
+      );
+      if (settled.length > 0) {
+        next = {
+          ...next,
+          items: next.items.filter((item) => !settled.some((old) => old.id === item.id)),
+          pendingCallIds: next.pendingCallIds.filter((id) => !settled.some((old) => old.callId === id)),
+        };
+      }
       next = {
         ...next,
         turnStatus: "working",

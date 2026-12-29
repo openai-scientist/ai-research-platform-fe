@@ -319,7 +319,16 @@ function ConfirmationNote({ text }: { text: string }) {
 }
 
 /** The answer of Explore this run is started to test. */
-function FindingNote({ finding, prepareHref }: { finding: Finding; prepareHref: string | null }) {
+function FindingNote({
+  finding,
+  prepareHref,
+  otherData,
+}: {
+  finding: Finding;
+  prepareHref: string | null;
+  /** Another dataset is ready to test it on. */
+  otherData: boolean;
+}) {
   return (
     <div className="flex flex-col gap-1 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-xs leading-relaxed">
       <p className="text-muted-foreground">From Explore{finding.dataset && ` · ${finding.dataset}`}</p>
@@ -336,7 +345,7 @@ function FindingNote({ finding, prepareHref }: { finding: Finding; prepareHref: 
           <Link href={prepareHref} className="underline underline-offset-4">
             Prepare it first
           </Link>
-          , or test the finding on the data chosen below.
+          {otherData ? ", or test the finding on the data chosen below." : " to test the finding on it."}
         </p>
       )}
     </div>
@@ -1168,6 +1177,13 @@ export function StartRunDialog({
     !linksQuery.isPending &&
     !stageHistoryQuery.isPending &&
     !acceptedDataLinkItems.some((item) => isAbout(item, initialDatasetId));
+  const prepareHref = findingElsewhere
+    ? withStageQuery(stageUrl(projectRefOf(projectId), "data"), {
+        new: "1",
+        dataset: initialDatasetId,
+        finding: initialFinding,
+      })
+    : null;
 
   return (
     <>
@@ -1299,18 +1315,7 @@ export function StartRunDialog({
               >
                 {/* DATA STAGE WIZARD */}
                 {step === 0 && finding && (
-                  <FindingNote
-                    finding={finding}
-                    prepareHref={
-                      findingElsewhere
-                        ? withStageQuery(stageUrl(projectRefOf(projectId), "data"), {
-                            new: "1",
-                            dataset: initialDatasetId,
-                            finding: initialFinding,
-                          })
-                        : null
-                    }
-                  />
+                  <FindingNote finding={finding} prepareHref={prepareHref} otherData={acceptedDataLinks.length > 0} />
                 )}
 
                 {isData && step === 0 && (
@@ -2252,8 +2257,10 @@ export function StartRunDialog({
             </Button>
 
             {hasWizard && (
-              <span className="ml-auto text-muted-foreground text-xs max-sm:hidden">
-                Step {step + 1} of {steps.length}
+              <span className="ml-auto text-muted-foreground text-xs">
+                <span className="max-sm:hidden">
+                  Step {step + 1} of {steps.length}
+                </span>
               </span>
             )}
 
@@ -2264,8 +2271,10 @@ export function StartRunDialog({
             )}
             {isQuestion && !linksQuery.isPending && acceptedDataLinks.length === 0 ? (
               <Button asChild>
-                <Link href={withStageQuery(stageUrl(projectRefOf(projectId), "data"), { tab: "handoffs" })}>
-                  Go to Data handoffs
+                <Link
+                  href={prepareHref ?? withStageQuery(stageUrl(projectRefOf(projectId), "data"), { tab: "handoffs" })}
+                >
+                  {prepareHref ? "Prepare this dataset" : "Go to Data handoffs"}
                   <ArrowRight />
                 </Link>
               </Button>

@@ -294,7 +294,13 @@ export function useDataSheetWorkspace({
   const dictionaryQuery = useDswDictionaryQuery(
     projectId,
     workspaceId,
-    sheetActive && checked && (activePhase === "understand" || activePhase === "survey" || activePhase === "handoff"),
+    sheetActive &&
+      checked &&
+      (activePhase === "understand" ||
+        activePhase === "survey" ||
+        activePhase === "handoff" ||
+        // the question asks for a document: say which ones it has already
+        Boolean(openAsk && asksForDocument(openAsk.question))),
   );
   const contextQuery = useDswContextQuery(
     projectId,
