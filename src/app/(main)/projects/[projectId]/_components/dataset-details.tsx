@@ -74,7 +74,7 @@ import {
   type DatasetVersionItem,
   fetchDatasets,
 } from "@/lib/api/services/fetch-datasets";
-import { versionColumnCount } from "@/lib/dataset-version-size";
+import { versionColumnCount, versionShape } from "@/lib/dataset-version-size";
 import { displayDatasetName } from "@/lib/display-filename";
 import { projectUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
 import { ProjectRole, ProjectStatus } from "@/types/enums";
@@ -487,11 +487,9 @@ export function DatasetDetails({
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-sm tabular-nums">
                 <span>v{resolvedLatest.version_number}</span>
                 <Dot />
-                <span>{resolvedLatest.row_count.toLocaleString("en-US")} rows</span>
-                <Dot />
                 {/* A multi-file dataset is analysed as its combined table: its width, not the main file's. */}
                 <span>
-                  {versionColumnCount(resolvedLatest)} columns
+                  {versionShape(resolvedLatest)}
                   {resolvedLatest.layout === "package" &&
                     versionColumnCount(resolvedLatest) !== resolvedLatest.column_names.length &&
                     " after joining"}

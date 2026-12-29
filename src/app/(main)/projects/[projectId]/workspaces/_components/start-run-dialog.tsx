@@ -51,6 +51,7 @@ import { useApiQuery } from "@/hooks/use-api";
 import { useWorkspaceSchemaQuery } from "@/hooks/use-data-studio";
 import { useDatasetDetailQuery, useInfiniteDatasets, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
 import { exploreKeys } from "@/hooks/use-explore";
+import { useProjectPapersQuery } from "@/hooks/use-papers";
 import { useProjectDocumentsQuery } from "@/hooks/use-project-files-query";
 import { invalidateWorkspaceConfig } from "@/hooks/use-workspace-configuration";
 import { dswHandoff } from "@/lib/api/services/dsw";
@@ -67,7 +68,7 @@ import {
 } from "@/lib/api/services/hsw";
 import { type RunPreview, type RunSplit, type RunStart, type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 import { workspaceConfigurationApi } from "@/lib/api/services/workspace-configuration";
-import { versionColumnCount } from "@/lib/dataset-version-size";
+import { versionShape } from "@/lib/dataset-version-size";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { projectUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
 import { workspaceLabel } from "@/lib/projects/stage-name";
@@ -692,7 +693,11 @@ export function StartRunDialog({
     }
   };
 
-  const documentCount = useProjectDocumentsQuery(projectId, open && isQuestion).data?.length ?? 0;
+  // a document that could not be read is no help to the agent
+  const documents = useProjectDocumentsQuery(projectId, open && isQuestion).data ?? [];
+  const papers = useProjectPapersQuery(projectId, open && isQuestion).data?.items ?? [];
+  const unread = new Set(papers.filter((paper) => paper.status === "failed").map((paper) => paper.project_file_id));
+  const documentCount = documents.filter((file) => !unread.has(file.id)).length;
   const asked = useDatasetDetailQuery(projectId, initialDatasetId ?? "", { enabled: open && isData }).data?.data;
   const askedTaken = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: chosen once, when the dataset is known
@@ -1381,15 +1386,7 @@ export function StartRunDialog({
                               <CommandGroup>
                                 {datasets.datasets.map((dataset) => {
                                   const v = dataset.latest_version;
-                                  const meta = v
-                                    ? [
-                                        `v${v.version_number}`,
-                                        typeof v.row_count === "number" ? `${numFmt.format(v.row_count)} rows` : null,
-                                        versionColumnCount(v) ? `${versionColumnCount(v)} cols` : null,
-                                      ]
-                                        .filter(Boolean)
-                                        .join(" · ")
-                                    : "Ready";
+                                  const meta = v ? [`v${v.version_number}`, versionShape(v)].join(" · ") : "Ready";
                                   return (
                                     <CommandItem
                                       key={dataset.id}
@@ -1444,12 +1441,7 @@ export function StartRunDialog({
                               ? "Loading versions…"
                               : selectedVersion
                                 ? [
-                                    typeof selectedVersion.row_count === "number"
-                                      ? `${numFmt.format(selectedVersion.row_count)} rows`
-                                      : null,
-                                    versionColumnCount(selectedVersion) > 0
-                                      ? `${versionColumnCount(selectedVersion)} columns`
-                                      : null,
+                                    versionShape(selectedVersion),
                                     selectedVersion.layout === "package" ? "collection" : selectedVersion.kind,
                                   ]
                                     .filter(Boolean)

@@ -210,8 +210,10 @@ export function ColumnSummary({ column }: { column: ProfileColumn }) {
   } else {
     const items: { label: string; count: number; tone?: "empty" | "other" }[] = [];
     if (column.missing > 0) items.push({ label: "[empty]", count: column.missing, tone: "empty" });
+    // three lines fit: every answer when there are that few, else two and what is left
+    const lines = items.length + column.unique <= 3 ? 3 : 2;
     for (const item of column.top ?? []) {
-      if (items.length >= 2) break;
+      if (items.length >= lines) break;
       items.push({ label: item.value, count: item.count });
     }
     const shown = items.reduce((sum, item) => sum + item.count, 0);

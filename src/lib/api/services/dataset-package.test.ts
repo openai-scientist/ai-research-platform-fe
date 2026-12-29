@@ -2367,7 +2367,7 @@ describe("relation diagram model from suggest payload (chains, stacks, check sug
       uploadBytes: 112 * 1024 * 1024,
     });
     expect(interruptedUpload.code).toBe("UPLOAD_INTERRUPTED");
-    expect(interruptedUpload.message).toContain("112 MiB");
+    expect(interruptedUpload.message).toContain("112 MB");
     expect(interruptedUpload.message).toContain("upload size limit");
     expect(interruptedUpload.message).not.toContain("Unable to connect");
     expect(formatPackageError(interruptedUpload)).toBe(interruptedUpload.message);

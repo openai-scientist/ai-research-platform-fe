@@ -49,7 +49,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
-import { versionColumnCount } from "@/lib/dataset-version-size";
+import { versionShape } from "@/lib/dataset-version-size";
 import { projectUrl } from "@/lib/projects/project-url";
 
 import { useDatasetVersionPreview } from "../../../_components/dataset-sheet-utils";
@@ -442,9 +442,7 @@ export function SetupWizard({
                             )}
                           </span>
                           {version && (
-                            <span className="text-muted-foreground text-xs tabular-nums">
-                              {formatCount(version.row_count)} rows · {versionColumnCount(version)} columns
-                            </span>
+                            <span className="text-muted-foreground text-xs tabular-nums">{versionShape(version)}</span>
                           )}
                           {colMatch && (
                             <span className="truncate font-mono text-[11px] text-muted-foreground">
@@ -565,7 +563,7 @@ export function SetupWizard({
                           <span className="truncate font-medium">{item.name}</span>
                           {version && (
                             <span className="text-[11px] text-muted-foreground tabular-nums">
-                              v{version.version_number} · {formatCount(version.row_count)} rows
+                              v{version.version_number} · {versionShape(version)}
                             </span>
                           )}
                         </span>

@@ -9,6 +9,7 @@ import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import type { DocumentClassificationType } from "@/lib/api/services/fetch-project-files";
 
 import { formatPaperProgress } from "../explore/_components/explore-papers";
+import { documentReadError } from "./project-document-library";
 
 export type DocumentPaperStatusState =
   | "offline"
@@ -130,7 +131,7 @@ export function getDocumentPaperStatusMeta(input: {
   }
 
   const profileError = paper.profile_error?.trim() || null;
-  const indexError = paper.error?.trim() || null;
+  const indexError = paper.error?.trim() ? documentReadError(paper.error) : null;
 
   switch (paper.status) {
     case "ready":

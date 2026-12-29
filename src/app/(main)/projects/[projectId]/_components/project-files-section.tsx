@@ -113,7 +113,7 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
 
   const fit = useFitPageSize(
     view === "grid"
-      ? { rowHeight: GRID_ROW, chrome: GRID_CHROME, columns: gridColumns, min: 1 }
+      ? { rowHeight: GRID_ROW, chrome: GRID_CHROME, columns: gridColumns, min: 4 }
       : { rowHeight: LIST_ROW, chrome: LIST_CHROME },
   );
   const kind = filters.kind === "all" ? undefined : filters.kind;

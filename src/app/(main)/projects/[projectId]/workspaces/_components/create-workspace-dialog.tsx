@@ -35,7 +35,7 @@ import { useCreateWorkspaceMutation, workspacesKey } from "@/hooks/use-workspace
 import { dswAgentChat, ensureWorkspaceOpened } from "@/lib/api/services/dsw";
 import { fetchDataAsk, formatJobErrorMessage, jobErrorCode, type SealMethod } from "@/lib/api/services/fetch-data-ask";
 import { type ProjectWorkspace, WORKSPACE_KIND_INFO, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
-import { versionColumnCount } from "@/lib/dataset-version-size";
+import { versionShape } from "@/lib/dataset-version-size";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
@@ -524,15 +524,7 @@ export function CreateWorkspaceDialog({
                               {datasets.map((item) => {
                                 const reason = whyUnavailable(item);
                                 const v = item.latest_version;
-                                const meta = v
-                                  ? [
-                                      `v${v.version_number}`,
-                                      typeof v.row_count === "number" ? `${formatCount(v.row_count)} rows` : null,
-                                      versionColumnCount(v) > 0 ? `${versionColumnCount(v)} cols` : null,
-                                    ]
-                                      .filter(Boolean)
-                                      .join(" · ")
-                                  : "No version";
+                                const meta = v ? [`v${v.version_number}`, versionShape(v)].join(" · ") : "No version";
                                 return (
                                   <CommandItem
                                     key={item.id}
@@ -573,10 +565,7 @@ export function CreateWorkspaceDialog({
                         <p className="truncate font-medium text-foreground text-sm">{selectedDataset.name}</p>
                         <p className="text-muted-foreground">
                           v{selectedVersion.version_number}
-                          {typeof selectedVersion.row_count === "number"
-                            ? ` · ${formatCount(selectedVersion.row_count)} rows`
-                            : ""}
-                          {columnNames.length > 0 ? ` · ${columnNames.length} columns` : ""}
+                          {` · ${versionShape(selectedVersion)}`}
                         </p>
                       </div>
                       <Badge variant="secondary" className="shrink-0 font-mono text-[11px]">

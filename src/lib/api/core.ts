@@ -27,9 +27,9 @@ function parseRetryAfter(raw: string | null | undefined): number | null {
 
 function formatUploadMegabytes(bytes: number): string {
   const mib = bytes / (1024 * 1024);
-  if (mib >= 10) return `${Math.round(mib)} MiB`;
-  if (mib >= 1) return `${mib.toFixed(1)} MiB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
+  if (mib >= 10) return `${Math.round(mib)} MB`;
+  if (mib >= 1) return `${mib.toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 /** Measures total bytes of `Blob` / `File` entries attached to a `FormData` upload payload. */

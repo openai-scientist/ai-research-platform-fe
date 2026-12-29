@@ -55,9 +55,9 @@ export function useFitPageSize({
       let top = element.getBoundingClientRect().top + window.scrollY;
       for (let parent = element.parentElement; parent; parent = parent.parentElement) top += parent.scrollTop;
       const across = columns ? Math.max(1, columns()) : 1;
-      const rows = Math.max(min, Math.floor((window.innerHeight - top - chrome) / rowHeight));
+      const rows = Math.max(1, Math.floor((window.innerHeight - top - chrome) / rowHeight));
       setSize((current) => {
-        const next = Math.min(MAX_PAGE_SIZE, rows * across);
+        const next = Math.min(MAX_PAGE_SIZE, Math.max(min, rows * across));
         return current === next ? current : next;
       });
     };

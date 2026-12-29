@@ -183,7 +183,7 @@ export default function ProjectFilePreview({
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-muted/25">
           {preview.truncated && (
             <p className="border-b bg-muted/50 px-3.5 py-2 text-muted-foreground text-xs">
-              Showing the first 512 KiB of this document. Download the original to read the complete file.
+              Showing the first 512 KB of this document. Download the original to read the complete file.
             </p>
           )}
           <pre className="min-h-0 flex-1 overflow-auto p-4 font-mono text-foreground text-xs leading-relaxed whitespace-pre-wrap break-words">

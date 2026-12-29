@@ -30,7 +30,7 @@ import {
   type PackageVersionDetailResponse,
 } from "@/lib/api/services/fetch-datasets";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
-import { versionColumnCount, versionDataBytes } from "@/lib/dataset-version-size";
+import { hasSeparateTables, versionDataBytes, versionShape } from "@/lib/dataset-version-size";
 import { displayFilename } from "@/lib/display-filename";
 
 import { resolveVersionExploreAction } from "../explore/_components/explore-url";
@@ -44,7 +44,9 @@ import { LoadMore } from "./workspace-ui";
 function changes(version: DatasetVersionItem, previous?: DatasetVersionItem) {
   if (!previous) return [];
   const out: { text: string; tone: "up" | "down" }[] = [];
-  const rows = version.row_count - previous.row_count;
+  // tables that are not joined have no count of rows to compare
+  const compared = !hasSeparateTables(version) && !hasSeparateTables(previous);
+  const rows = compared ? version.row_count - previous.row_count : 0;
   if (rows)
     out.push({
       text: `${rows > 0 ? "+" : "−"}${Math.abs(rows).toLocaleString("en-US")} rows`,
@@ -184,8 +186,7 @@ export function DatasetHistory({
                         {source(version)}
                       </p>
                       <p className="text-muted-foreground text-xs tabular-nums">
-                        {version.row_count.toLocaleString("en-US")} rows · {versionColumnCount(version)} columns ·{" "}
-                        {formatSize(versionDataBytes(version))}
+                        {versionShape(version)} · {formatSize(versionDataBytes(version))}
                       </p>
                       <VersionUploader
                         projectId={projectId}

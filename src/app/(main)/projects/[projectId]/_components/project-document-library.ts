@@ -64,5 +64,13 @@ export function isTableReference(filename: string | null | undefined): boolean {
   return /\.(csv|tsv|xlsx)$/i.test(filename ?? "");
 }
 
+/** Why a document could not be read, without the name the reader's own code has for it. */
+export function documentReadError(error: string | null | undefined): string {
+  const text = error?.trim() ?? "";
+  if (!text || /^Document indexing failed \(\w+\)$/.test(text))
+    return "We could not read this file. Check that it opens on your computer, then upload it again.";
+  return text;
+}
+
 export const TABLE_INDEX_FAILURE_GUIDANCE =
   "Check that the table is valid and within the reference limits: 5 MiB, 10,000 rows, 100 columns and 10,000 characters per cell. XLSX files also require at most 1,000 archive entries and 50 MiB expanded. Correct the file or use a Dataset for larger tables.";
