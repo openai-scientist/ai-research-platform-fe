@@ -20,8 +20,8 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from "@/
 import { Spinner } from "@/components/ui/spinner";
 import { useSetTokenCeilingMutation } from "@/hooks/use-admin-query";
 import type { AdminProjectDetails } from "@/lib/api/services/fetch-admin";
+import { groupedDigits, typedDigits } from "@/lib/number-text";
 
-import { formatTokens } from "../../_components/admin-api-utils";
 import { CEILING_PROBLEM, parseCeiling } from "../../_components/platform-settings/platform-settings-model";
 
 /** The most tokens one project may use in a month: its own number, or the platform's default. */
@@ -86,9 +86,9 @@ export function TokenCeilingDialog({ project }: { project: AdminProjectDetails }
                 inputMode="numeric"
                 autoComplete="off"
                 // read with its commas, kept without them
-                value={text ? formatTokens(Number(text)) : ""}
+                value={groupedDigits(text)}
                 disabled={change.isPending}
-                onChange={(event) => setText(event.target.value.replace(/\D/g, "").slice(0, 10))}
+                onChange={(event) => setText(typedDigits(event.target.value))}
               />
               <InputGroupAddon align="inline-end">
                 <InputGroupText>tokens a month</InputGroupText>

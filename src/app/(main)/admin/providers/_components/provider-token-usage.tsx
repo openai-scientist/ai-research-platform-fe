@@ -20,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { useProjectUsageQuery } from "@/hooks/use-admin-query";
 import type { ProjectUsageItem } from "@/lib/api/services/fetch-admin";
+import { groupedDigits, typedDigits } from "@/lib/number-text";
 
 import { estimatedCost, formatPrice } from "../../_components/admin-api-utils";
 import { usePlatformSettings } from "../../_components/platform-settings/use-platform-settings";
@@ -42,8 +43,6 @@ function currentMonth() {
   };
 }
 
-const grouped = (digits: string) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-
 /** The two numbers an administrator sets here, each in its own card. */
 const NUMBERS = {
   price: {
@@ -53,7 +52,7 @@ const NUMBERS = {
     label: "US dollars per million tokens",
     unit: "per 1M tokens",
     shown: (value: string) => (Number(value) > 0 ? formatPrice(Number(value)) : "Not set"),
-    typed: (text: string) => text.replace(/[^\d.]/g, ""),
+    typed: (text: string) => text.trim(),
     written: (value: string) => value,
   },
   ceiling: {
@@ -63,8 +62,8 @@ const NUMBERS = {
     label: "Tokens a project may use in a month",
     unit: "tokens a month",
     shown: (value: string) => compact.format(Number(value)),
-    typed: (text: string) => text.replace(/\D/g, "").slice(0, 10),
-    written: grouped,
+    typed: typedDigits,
+    written: groupedDigits,
   },
 } as const;
 

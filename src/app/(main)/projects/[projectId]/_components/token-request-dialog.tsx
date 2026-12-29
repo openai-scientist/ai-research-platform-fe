@@ -31,6 +31,7 @@ import {
   type TokenRequestDecision,
 } from "@/lib/api/services/fetch-workspace-settings";
 import { getProjectAccess } from "@/lib/auth/project-access";
+import { groupedDigits, typedDigits, wholeNumber } from "@/lib/number-text";
 
 import { timeAgo } from "./dataset-format";
 import { higherLimits } from "./token-request-model";
@@ -102,7 +103,7 @@ function Decide({
   const decide = useApiMutation((body: TokenRequestDecision) =>
     fetchWorkspaceSettings.decideTokenRequest(projectId, request.id, body),
   );
-  const next = Number(value);
+  const next = wholeNumber(value) ?? Number.NaN;
 
   const send = (body: TokenRequestDecision) =>
     decide.mutate(body, {
@@ -212,9 +213,9 @@ function Decide({
             id="token-new-limit"
             inputMode="numeric"
             // read with its commas, kept without them
-            value={value ? full.format(next) : ""}
+            value={groupedDigits(value)}
             disabled={decide.isPending}
-            onChange={(event) => setValue(event.target.value.replace(/\D/g, "").slice(0, 10))}
+            onChange={(event) => setValue(typedDigits(event.target.value))}
           />
           <InputGroupAddon align="inline-end">
             <InputGroupText>tokens a month</InputGroupText>

@@ -4,6 +4,7 @@ import { Switch } from "@/components/ui/switch";
 import { useApiQuery } from "@/hooks/use-api";
 import { workspaceKeys } from "@/lib/api/query-keys";
 import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
+import { groupedDigits, wholeNumber } from "@/lib/number-text";
 
 import { useProjectSettings } from "./settings-api";
 import { ChoiceRow, DraftTab, NumberRow, SwitchRow, TextRow, useDraft } from "./settings-kit";
@@ -40,7 +41,7 @@ export function SettingsSpending({ readOnly }: { readOnly: boolean }) {
       onDiscard={draft.discard}
       onSave={draft.save}
       validate={() => {
-        if (!(Number(v.tokenLimit) > 0)) return "Enter a monthly token limit above 0.";
+        if (!wholeNumber(String(v.tokenLimit))) return "Enter the monthly token limit as a whole number above 0.";
         if (ceiling && Number(v.tokenLimit) > ceiling)
           return `The limit can be at most ${ceiling.toLocaleString("en-US")} tokens a month.`;
         if (v.billingEmail && !/^\S+@\S+\.\S+$/.test(v.billingEmail)) return "Enter a valid billing email.";
@@ -54,7 +55,7 @@ export function SettingsSpending({ readOnly }: { readOnly: boolean }) {
           unit="tokens per month"
           hint={
             <>
-              {Number(v.tokenLimit) > 0 && `${Number(v.tokenLimit).toLocaleString("en-US")} tokens. `}
+              {wholeNumber(String(v.tokenLimit)) !== null && `${groupedDigits(String(v.tokenLimit))} tokens. `}
               {ceiling && `At most ${ceiling.toLocaleString("en-US")}, the ceiling an administrator set. `}
               It starts again on the 1st.
             </>
