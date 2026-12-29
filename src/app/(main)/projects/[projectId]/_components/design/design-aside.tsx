@@ -13,7 +13,7 @@ import { ActorAvatar, describe } from "./design-agents";
 import { agentNames, DesignNow } from "./design-aside-now";
 import { type Asked, DesignAssistant } from "./design-assistant";
 import type { PlanGate } from "./design-gate-queue";
-import { ACTORS, type Actor, actorOf, type DesignView, viewOf } from "./design-meta";
+import { ACTORS, type Actor, actorOf, type DesignView, recordedAt, viewOf } from "./design-meta";
 import type { Viewer } from "./design-steps";
 import { useMyApprovals } from "./use-my-approvals";
 import { type PersonOf, usePersonOf } from "./use-person-of";
@@ -91,11 +91,7 @@ function Activity({
                 className="ml-1.5 font-mono text-[10.5px] text-muted-foreground tabular-nums"
                 dateTime={r.created_at}
               >
-                {new Date(r.created_at).toLocaleTimeString("en-US", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  second: "2-digit",
-                })}
+                {recordedAt(r.created_at)}
               </time>
               <p className="mt-0.5 text-foreground/90 leading-relaxed">
                 {view ? (

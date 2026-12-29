@@ -1163,8 +1163,9 @@ export const fetchDesign = {
         `${base(projectId, workspaceId)}/families/${encodeURIComponent(familyKey)}/hand-on${runQuery(runId)}`,
       ),
     ),
-  streamUrl: (projectId: string, workspaceId: string) =>
-    `${projectPath(projectId)}/workspaces/${encodeURIComponent(workspaceId)}/events`,
+  /** With a run, only the records of that run. */
+  streamUrl: (projectId: string, workspaceId: string, runId?: string) =>
+    `${projectPath(projectId)}/workspaces/${encodeURIComponent(workspaceId)}/events${runId ? `?run_id=${encodeURIComponent(runId)}` : ""}`,
   download: (projectId: string, workspaceId: string, designId: string, format: ExportFormat) =>
     requestDownload(`${one(projectId, workspaceId, designId)}/export/${format}`),
 };

@@ -554,7 +554,7 @@ function DesignWorkspace({
 
   // the stream: every record of the Workspace as it commits; a record of this design reads it again
   const refetch = useRef<number | null>(null);
-  const stream = useWorkspaceStream(fetchDesign.streamUrl(projectId, workspaceId), (record) => {
+  const stream = useWorkspaceStream(fetchDesign.streamUrl(projectId, workspaceId, run?.id), (record) => {
     if (record.object_id !== design.id || record.kind === "design.dry_run_step") return;
     if (refetch.current) window.clearTimeout(refetch.current);
     refetch.current = window.setTimeout(() => {

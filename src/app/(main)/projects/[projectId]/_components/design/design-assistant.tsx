@@ -196,7 +196,11 @@ function AssistantMessage({ turn, platformTitle }: { turn: Turn | undefined; pla
   if (turn.platform && platformTitle && turn.finished) {
     return (
       <MessagePrimitive.Root className="min-w-0">
-        <Collapsible className="group overflow-hidden rounded-xl border border-border/70 bg-muted/30">
+        <Collapsible
+          // a review that ends with a question must be seen
+          defaultOpen={/\?["”’'*_)\s]*$/.test(turn.text ?? "")}
+          className="group overflow-hidden rounded-xl border border-border/70 bg-muted/30"
+        >
           <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-muted-foreground text-xs outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
             <span className="flex min-w-0 items-center gap-1.5">
               <Sparkles className="size-3 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden />

@@ -20,7 +20,7 @@ import type { PhaseKey } from "@/lib/api/services/fetch-execution";
 import { StudioAgentTabs } from "../../workspaces/_components/studio-layout";
 import { ActorAvatar } from "../design/design-agents";
 import { type Asked, type AssistantSource, DesignAssistant } from "../design/design-assistant";
-import { ACTORS, type Actor } from "../design/design-meta";
+import { ACTORS, type Actor, recordedAt } from "../design/design-meta";
 import type { PersonOf } from "../design/use-person-of";
 import { activityLines } from "./execution-activity";
 import { type Now, plain, STEP_COPY } from "./execution-model";
@@ -246,11 +246,7 @@ function Activity({ records, personOf }: { records: StudyRecordItem[]; personOf:
             <div className="min-w-0 [overflow-wrap:anywhere]">
               <b className={cn("font-semibold", ACTORS[item.actor].text)}>{item.name}</b>
               <time className="ml-1.5 font-mono text-[10.5px] text-muted-foreground tabular-nums" dateTime={item.at}>
-                {new Date(item.at).toLocaleTimeString("en-US", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  second: "2-digit",
-                })}
+                {recordedAt(item.at)}
               </time>
               <p className="mt-0.5 text-foreground/90 leading-relaxed">{item.text}</p>
             </div>

@@ -280,6 +280,14 @@ export function firstOpen(design: Design): DesignView {
   return ORDER.find((v) => v !== "plan" && stepState(design, v) !== "done") ?? "approve";
 }
 
+/** When something was recorded: the time alone today, with the day before that. */
+export function recordedAt(iso: string, now = new Date()): string {
+  const at = new Date(iso);
+  const time = at.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  if (at.toDateString() === now.toDateString()) return time;
+  return `${at.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+}
+
 export function actorOf(record: StudyRecordItem): Actor {
   const role = String(record.payload.role ?? record.actor.label ?? "");
   if (record.kind === "design.dry_run_step") {
