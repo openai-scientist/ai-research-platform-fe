@@ -26,7 +26,10 @@ export function NeedsYouNavItem({ projectId }: { projectId: string }) {
         </Link>
       </SidebarMenuButton>
       {open.length > 0 && (
-        <SidebarMenuBadge aria-label={`${open.length} waiting`} className="tabular-nums">
+        <SidebarMenuBadge
+          aria-label={`${open.length} waiting`}
+          className="rounded-full bg-amber-400 px-1.5 font-semibold text-amber-950 tabular-nums peer-hover/menu-button:text-amber-950 peer-data-active/menu-button:text-amber-950"
+        >
           {open.length}
         </SidebarMenuBadge>
       )}
