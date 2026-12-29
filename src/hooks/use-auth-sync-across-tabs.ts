@@ -12,6 +12,7 @@ import { LOGIN_PATH, ONBOARDING_PATH, SESSION_INVALID_CODES } from "@/lib/auth/a
 import { AUTH_CHANNEL, broadcastAuthChange } from "@/lib/auth/session-events";
 import { useAppDispatch } from "@/lib/redux/hooks";
 import { logout, restoreSession } from "@/lib/redux/slices/auth-slice";
+import { clearUploads } from "@/lib/uploads/upload-queue";
 
 export function useAuthSyncAcrossTabs() {
   const dispatch = useAppDispatch();
@@ -59,6 +60,7 @@ export function useAuthSyncAcrossTabs() {
       endingSession = true;
       request?.abort();
       apiService.setCsrfToken(null);
+      clearUploads();
       dispatch(logout());
       // Clearing the cache while protected observers are mounted recreates their queries and another 401.
       // Cancel requests and let the document navigation discard the old cache and Router state together.

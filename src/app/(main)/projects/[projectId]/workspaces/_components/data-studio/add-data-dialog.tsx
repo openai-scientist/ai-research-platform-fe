@@ -143,7 +143,6 @@ export function AddDataDialog({
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadName, setUploadName] = useState<string | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
 
   // Connection flow state (temporarily suspends this dialog so Radix focus traps never overlap)
@@ -175,7 +174,6 @@ export function AddDataDialog({
       setSchema(null);
       setSchemaError(null);
       setOutcome("");
-      setUploadError(null);
     }
   }, [open, initialTab]);
 
@@ -258,13 +256,12 @@ export function AddDataDialog({
     if (!file || !fileTypes.ready) return;
     const rejection = datasetFileRejection(file, fileTypes.types);
     if (rejection) {
-      setUploadError(rejection);
+      toast.error(rejection, { description: file.name });
       return;
     }
     setUploading(true);
     setUploadProgress(0);
     setUploadName(file.name);
-    setUploadError(null);
     try {
       const { data: dataset, meta } = await fetchDatasets.create(
         project.id,
@@ -283,7 +280,9 @@ export function AddDataDialog({
       toast.success(`Dataset "${dataset.name}" uploaded.`);
       setPickedDataset(dataset);
     } catch (error) {
-      setUploadError(error instanceof Error ? error.message : "Unable to upload the file. Please try again.");
+      toast.error(error instanceof Error ? error.message : "Unable to upload the file. Please try again.", {
+        description: file.name,
+      });
     } finally {
       setUploading(false);
       setUploadName(null);
@@ -350,10 +349,10 @@ export function AddDataDialog({
                     key={item.key}
                     type="button"
                     aria-current={active ? "page" : undefined}
+                    disabled={uploading}
                     onClick={() => {
                       setTab(item.key);
                       setPickedDataset(null);
-                      setUploadError(null);
                     }}
                     className={cn(
                       "flex h-8.5 shrink-0 items-center justify-start gap-2 whitespace-nowrap rounded-md px-2.5 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 sm:w-full",
@@ -496,14 +495,6 @@ export function AddDataDialog({
                             </span>
                           )}
                         </Button>
-                        {uploadError && (
-                          <div
-                            role="alert"
-                            className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-destructive text-xs"
-                          >
-                            {uploadError}
-                          </div>
-                        )}
                       </div>
                     )}
 
@@ -749,7 +740,13 @@ export function AddDataDialog({
                   {deferChecks ? "Set your goal before checks run." : "Checks run on their own after loading."}
                 </span>
                 <div className="flex items-center gap-2">
-                  <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={uploading}
+                    onClick={() => onOpenChange(false)}
+                  >
                     Cancel
                   </Button>
                   <Button

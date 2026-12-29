@@ -1012,7 +1012,6 @@ export function ExploreChat({
     pending?.requestId,
     stoppedTurn?.question,
     askFailure,
-    ingestJobs.length,
   ]);
 
   // An answer being written (or typed out) grows without a new step: keep the bottom in view
@@ -1059,6 +1058,8 @@ export function ExploreChat({
     el.scrollTo({ top: el.scrollHeight, behavior: reducedMotion ? "instant" : "smooth" });
   };
 
+  // a loaded dataset is a chip in the composer already
+  const openIngestJobs = ingestJobs.filter((job) => job.phase !== "loaded");
   const columnWidthClass = panelOpen ? "max-w-[760px]" : "max-w-[760px]";
 
   return (
@@ -1070,28 +1071,6 @@ export function ExploreChat({
           className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-5 pb-8 sm:px-6"
         >
           <div className={cn("mx-auto flex w-full min-w-0 flex-col gap-6", columnWidthClass)}>
-            {loadConfirmations.length > 0 && (
-              <div className="flex flex-col gap-1">
-                {loadConfirmations.map((item) => (
-                  <div
-                    key={item.id}
-                    className="explore-message-enter flex items-center gap-1.5 text-muted-foreground text-xs"
-                  >
-                    <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                    <span className="truncate">{item.text}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {ingestJobs.length > 0 && (
-              <ExploreIngestList
-                jobs={ingestJobs}
-                onRetry={onRetryIngest ?? (() => undefined)}
-                onDismiss={onDismissIngest ?? (() => undefined)}
-              />
-            )}
-
             {stepsLoading && steps.length === 0 && (
               <div role="status" aria-label="Loading conversation" className="flex flex-col gap-3">
                 <Skeleton className="ml-auto h-9 w-2/3 rounded-2xl" />
@@ -1432,7 +1411,28 @@ export function ExploreChat({
       </div>
 
       <div className="shrink-0 bg-gradient-to-t from-background via-background/95 to-transparent px-4 pt-3 pb-4 sm:px-6">
-        <div className={cn("mx-auto w-full", columnWidthClass)}>{composer}</div>
+        <div className={cn("mx-auto w-full", columnWidthClass)}>
+          {/* beside the composer, not in the thread: a long conversation would scroll them out of sight */}
+          {(loadConfirmations.length > 0 || openIngestJobs.length > 0) && (
+            <div className="mb-2 flex max-h-40 flex-col gap-2 overflow-y-auto p-px">
+              {loadConfirmations.map((item) => (
+                <div
+                  key={item.id}
+                  className="explore-message-enter flex items-center gap-1.5 text-muted-foreground text-xs"
+                >
+                  <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  <span className="truncate">{item.text}</span>
+                </div>
+              ))}
+              <ExploreIngestList
+                jobs={openIngestJobs}
+                onRetry={onRetryIngest ?? (() => undefined)}
+                onDismiss={onDismissIngest ?? (() => undefined)}
+              />
+            </div>
+          )}
+          {composer}
+        </div>
       </div>
     </div>
   );

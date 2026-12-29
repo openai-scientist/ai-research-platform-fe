@@ -229,6 +229,7 @@ import { ExploreSourcesDialog } from "./explore-sources-dialog";
 import { cancelAskWithFallback, generateAskRequestId, isAskCancelledError } from "./explore-timer";
 import { stripExploreBootstrapQuery } from "./explore-url";
 import { matchesClarificationSources } from "./explore-verification";
+import { finishIngestAfterLeaving } from "./finish-ingest";
 import { canFollowUpStep } from "./thread-tree";
 
 import "./explore.css";
@@ -2231,8 +2232,11 @@ export function ExploreStudio({
   );
 
   const pollAndLoadIngestJob = useCallback(
-    async (jobId: string, target: { datasetId: string; versionId: string | null }) => {
+    async (jobId: string, target: { datasetId: string; versionId: string | null; datasetName: string }) => {
       const signal = ingestAbortRef.current?.signal;
+      const finishAway = () =>
+        finishIngestAfterLeaving({ projectId, sessionId: activeSessionIdRef.current, queryClient, ...target });
+      if (signal?.aborted) return finishAway();
       try {
         const result = await pollReadableExploreSource({
           fetchSources: async (pollSignal) => {
@@ -2244,14 +2248,14 @@ export function ExploreStudio({
           versionId: target.versionId,
           signal,
         });
-        if (result.kind === "aborted") return;
+        if (result.kind === "aborted") return finishAway();
         if (result.kind === "failed") {
           dispatchIngestJob(jobId, { type: "FAILED", message: result.message });
           return;
         }
         await attachIngestedSourceToSession(jobId, result.source);
       } catch (error) {
-        if (signal?.aborted) return;
+        if (signal?.aborted) return finishAway();
         dispatchIngestJob(jobId, {
           type: "FAILED",
           message:
@@ -2272,7 +2276,6 @@ export function ExploreStudio({
           { name: job.datasetName, file: job.file },
           (progress) => dispatchIngestJob(job.id, { type: "UPLOAD_PROGRESS", progress }),
         );
-        if (signal?.aborted) return;
         const versionId = meta.upload.version_id || dataset.latest_version?.id || null;
         if (versionId && !dataset.latest_version?.name_suggestion)
           void requestContentName(projectId, "dataset", versionId, dataset.id).then((ok) => {
@@ -2285,14 +2288,13 @@ export function ExploreStudio({
           versionId,
         });
         await invalidateProjectDatasetCaches();
-        await pollAndLoadIngestJob(job.id, { datasetId: dataset.id, versionId });
+        await pollAndLoadIngestJob(job.id, { datasetId: dataset.id, versionId, datasetName: dataset.name });
       } catch (error) {
-        if (signal?.aborted) return;
-        dispatchIngestJob(job.id, {
-          type: "FAILED",
-          message:
-            error instanceof Error && error.message ? error.message : "Unable to upload the dataset. Please try again.",
-        });
+        const message =
+          error instanceof Error && error.message ? error.message : "Unable to upload the dataset. Please try again.";
+        // on another page by now: the row that would say this is gone
+        if (signal?.aborted) toast.error(message, { description: job.file.name });
+        else dispatchIngestJob(job.id, { type: "FAILED", message });
       }
     },
     [dispatchIngestJob, invalidateProjectDatasetCaches, pollAndLoadIngestJob, projectId],
@@ -2341,6 +2343,7 @@ export function ExploreStudio({
         await pollAndLoadIngestJob(job.id, {
           datasetId: dataset.id,
           versionId: dataset.latest_version?.id ?? null,
+          datasetName: dataset.name,
         });
       })();
     },
@@ -2352,7 +2355,11 @@ export function ExploreStudio({
       const next = transitionIngestJob(job, { type: "RETRY" });
       setIngestJobs((prev) => prev.map((item) => (item.id === job.id ? next : item)));
       if (next.datasetId) {
-        void pollAndLoadIngestJob(next.id, { datasetId: next.datasetId, versionId: next.versionId });
+        void pollAndLoadIngestJob(next.id, {
+          datasetId: next.datasetId,
+          versionId: next.versionId,
+          datasetName: next.datasetName,
+        });
       } else {
         void runUploadIngestJob(next);
       }

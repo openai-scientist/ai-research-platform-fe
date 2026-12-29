@@ -3,6 +3,7 @@ import { toast } from "sonner";
 
 import { PUBLIC_AUTH_PATHS, SESSION_INVALID_CODES } from "@/lib/auth/auth-config";
 import { addressScopeAt } from "@/lib/projects/address-registry";
+import { holdPage } from "@/lib/uploads/leave-guard";
 import { ApiError, type ApiFailure, type ApiResult, type RequestParams } from "@/types/api";
 
 import { getApiBaseUrl } from "./config";
@@ -511,6 +512,7 @@ export class ApiService {
     onProgress?: (progress: number) => void,
     options?: RequestOptions,
   ): Promise<AxiosResponse<T>> {
+    const release = holdPage();
     return this.request<T>({
       ...options,
       method: "POST",
@@ -523,7 +525,7 @@ export class ApiService {
           onProgress?.(Math.min(100, Math.round(progress * 100)));
         }
       },
-    });
+    }).finally(release);
   }
 }
 const apiService = new ApiService(getApiBaseUrl());
