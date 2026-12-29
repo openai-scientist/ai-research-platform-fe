@@ -65,6 +65,12 @@ export function findingWords(text: string): string {
         (_, missing: string) => missing.charAt(0).toUpperCase() + missing.slice(1),
       )
       .replace(/ \(not met when the study moved to [^()]+\)$/, "")
+      // what a confirmed point of the review still needs, in a sentence of its own
+      .replace(
+        /[. ]*\(it takes ([\s\S]+)\)\s*$/,
+        (_, needs: string) =>
+          `. What it still needs: ${needs.charAt(0).toUpperCase()}${needs.slice(1).replace(/[. ]+$/, "")}.`,
+      )
       // the same finding more than once
       .replace(/\) x(\d+)(?=[,.;]|$)/g, ", $1 times)")
       // the name of a stop only points the agent at its question

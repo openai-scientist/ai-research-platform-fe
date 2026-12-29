@@ -31,7 +31,7 @@ const READINESS_GAPS: Record<string, string> = {
   outcome_checked: "The outcome was not checked after rows were kept aside",
   outcome_declared_first: "The outcome was read before it was named",
   leakage_checked: "Not every column was checked for giving the outcome away",
-  phase_exits_met: "An earlier step was left with something open",
+  phase_exits_met: "An earlier step still has an open point, named under Limitations",
   timing_answered: "It is not known which columns exist at prediction time",
   confirmatory_seal: "No rows are kept aside for the final test",
   seal_before_looks: "The outcome was looked at before rows were kept aside",

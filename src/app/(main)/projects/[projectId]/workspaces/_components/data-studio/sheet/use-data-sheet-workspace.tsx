@@ -91,6 +91,8 @@ import { PHASE_META_BY_KEY } from "../workflow/phase-status";
 import type { WorkflowPhaseKey } from "../workflow/types";
 import { describeDswError } from "../workflow/workflow-errors";
 import { rememberSeal } from "../workspace-adapter";
+import { asksForDocument } from "./asks-for-document";
+import { AttachDocumentRow } from "./attach-document";
 import { buildDswCollectionProvenance, parseRunPlanCombination } from "./collection-provenance";
 import { isTableWide, outcomeEvidence, outcomeHeadline } from "./finding-summary";
 import { explorationNote, isExploratoryLook, outcomeIntent } from "./outcome-intent";
@@ -1264,6 +1266,15 @@ export function useDataSheetWorkspace({
             ? (answer) => onAnswerAsk(openAsk.callId, { response: "answer", answer })
             : undefined,
         submitting: submittingCallId === openAsk.callId,
+        extraControls:
+          canWrite && asksForDocument(openAsk.question) ? (
+            <AttachDocumentRow
+              projectId={projectId}
+              workspaceId={workspaceId}
+              datasetId={datasetInfo?.datasetId}
+              attached={dictionaryQuery.data?.documents ?? []}
+            />
+          ) : undefined,
         footerActions:
           allowsDelegate || allowsDefer ? (
             <>
@@ -2265,7 +2276,7 @@ export function useDataSheetWorkspace({
     customSplitPercent,
     declaredOutcome,
     diagnoseBusy,
-    dictionaryQuery.data?.columns,
+    dictionaryQuery.data,
     schema?.columns,
     edaJob.isRunning,
     edaStory,

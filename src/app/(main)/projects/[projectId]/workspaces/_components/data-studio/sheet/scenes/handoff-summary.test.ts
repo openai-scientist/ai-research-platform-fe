@@ -40,6 +40,17 @@ describe("handoffSummary", () => {
     });
   });
 
+  it("says once what a step left open", () => {
+    const open = "Nobody settled the order of the file";
+    const { careful } = handoffSummary({
+      ...base,
+      rules: [],
+      notPassed: [open],
+      limitations: [open, "Duplicate rows"],
+    });
+    expect(careful).toEqual([`${open}.`, "One other limitation was recorded: Duplicate rows."]);
+  });
+
   it("never promises a test the data does not allow", () => {
     const { can, careful } = handoffSummary({
       ...base,

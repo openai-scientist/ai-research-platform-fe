@@ -13,6 +13,12 @@ describe("findingWords", () => {
     );
   });
 
+  it("tells what a confirmed point of the review still needs in a sentence of its own", () => {
+    expect(
+      findingWords("The rows of one student (id 7) repeat. (it takes The data owner must say which are true.)"),
+    ).toBe("The rows of one student (id 7) repeat. What it still needs: The data owner must say which are true.");
+  });
+
   it("says which rows are on both sides of the split", () => {
     expect(
       findingWords(

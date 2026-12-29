@@ -75,11 +75,13 @@ export function handoffSummary(input: HandoffSummaryInput): { can: string[]; car
     }
   }
   for (const gap of notPassed) careful.push(`${gap}.`);
-  if (limitations.length > 0) {
+  const rest = limitations.filter((text) => !notPassed.includes(text));
+  if (rest.length > 0) {
+    const other = rest.length < limitations.length ? "other " : "";
     careful.push(
-      limitations.length === 1
-        ? `One limitation was recorded: ${shortly(limitations[0])}.`
-        : `${limitations.length} limitations were recorded, among them: ${shortly(limitations[0])}.`,
+      rest.length === 1
+        ? `One ${other}limitation was recorded: ${shortly(rest[0])}.`
+        : `${rest.length} ${other}limitations were recorded, among them: ${shortly(rest[0])}.`,
     );
   }
   return { can, careful };

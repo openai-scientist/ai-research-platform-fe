@@ -6,6 +6,7 @@ import {
   englishVerdict,
   plainVerdict,
   splitLabel,
+  unlistedNotes,
   viewCompare,
   viewCondition,
   viewLimitations,
@@ -84,6 +85,45 @@ describe("verification", () => {
     expect(view.failing).toEqual(["Rebuilds from the source"]);
     expect(view.limitations.map((l) => l.kind)).toEqual(["coverage", "limitation", "finding"]);
     expect(viewLimitations([{ kind: "mystery" }])[0].kind).toBe("other");
+  });
+
+  it("names the issue that was kept and the step that was left open", () => {
+    const [kept, open, bare] = viewLimitations([
+      {
+        kind: "limitation",
+        limitation: "kept_as_is",
+        text: "rows that repeat another row exactly in the table, kept as it is: They may be distinct records.",
+      },
+      {
+        kind: "limitation",
+        limitation: "phase_exit_unmet",
+        text: "Intake: a seal over rows that change along the file keeps their order, or says why (not known yet: not settled: student_id) (not met when the study moved to Understand)",
+      },
+      { kind: "limitation", limitation: "phase_exit_unmet" },
+    ]);
+    expect(kept).toMatchObject({
+      title: "Rows that repeat another row exactly: kept as found",
+      reason: "They may be distinct records.",
+    });
+    expect(open.title).toBe(
+      "Nobody settled whether the rows kept aside should follow the order of the file (student_id changes along it)",
+    );
+    expect(bare.title).toBe("An earlier step was left with something open");
+  });
+
+  it("leaves out the notes the list of limitations says already", () => {
+    const listed = [{ title: "Values far from all the others in sleep_hours: kept as found" }];
+    expect(
+      unlistedNotes(
+        [
+          { why: "values far from all the others in sleep_hours, kept as it is: Could be valid." },
+          { why: "values far from all the others in absences, kept as it is: Could be valid." },
+          { reason: "one row per student was not checked" },
+          {},
+        ],
+        listed,
+      ),
+    ).toHaveLength(2);
   });
 
   it("splits the label tail", () => {

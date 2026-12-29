@@ -34,12 +34,13 @@ import {
   type StudioLimitationItem,
 } from "@/lib/api/services/dsw";
 
+import { findingWords } from "../../../../../_components/finding-words";
 import { WorkspaceAskButton } from "../../../workspace-ask";
 import { currentHandoffForVersion, deriveReadinessView } from "../../readiness-model";
 import { SplitBasis } from "../../split-basis";
 import { stripInternalIdsFromCopy } from "../../timeline-reducer";
 import { versionLabel } from "../../workflow/phase-5-treat/treat-model";
-import { UNIT_UNKNOWN_TITLE, viewLimitations } from "../../workflow/phase-7-verify/verify-model";
+import { UNIT_UNKNOWN_TITLE, unlistedNotes, viewLimitations } from "../../workflow/phase-7-verify/verify-model";
 import { formatConstraintValue } from "../../workflow/phase-8-handoff/handoff-helpers";
 import { PurposeViewsCard } from "../../workflow/phase-8-handoff/purpose-views-card";
 import { useSealCounts } from "../../workspace-adapter";
@@ -109,6 +110,7 @@ interface ParsedLimitationRow {
   title: string;
   note: string | null;
   columns: string[];
+  code?: string | null;
 }
 
 function parseLimitationEntry(item: StudioLimitationItem, index: number): ParsedLimitationRow {
@@ -126,7 +128,7 @@ function parseLimitationEntry(item: StudioLimitationItem, index: number): Parsed
       key: `${source}-${index}`,
       source,
       sourceLabel: srcLabel,
-      title: detail.trim(),
+      title: findingWords(detail.trim()),
       note: null,
       columns: [],
     };
@@ -141,14 +143,19 @@ function parseLimitationEntry(item: StudioLimitationItem, index: number): Parsed
     if (rec.kind === "finding" || rec.kind === "coverage" || rec.kind === "limitation") {
       const parsed = viewLimitations([rec])[0];
       if (parsed) {
-        const cleanTitle = (rec.kind === "finding" && rawCheck ? plainCheckName(rawCheck) : parsed.title)
-          .replace(/\s+left unresolved$/i, "")
-          .replaceAll("_", " ")
-          .trim()
-          .replace(/^\w/, (c) => c.toUpperCase());
+        // a limitation comes in words, and may name a column as it is written
+        const cleanTitle =
+          rec.kind === "limitation"
+            ? parsed.title
+            : (rec.kind === "finding" && rawCheck ? plainCheckName(rawCheck) : parsed.title)
+                .replace(/\s+left unresolved$/i, "")
+                .replaceAll("_", " ")
+                .trim()
+                .replace(/^\w/, (c) => c.toUpperCase());
         const checkText =
           rawCheck && rec.kind !== "finding" ? (CHECK_SUBTITLE_LABELS[rawCheck] ?? humanizeKey(rawCheck)) : null;
         const noteParts = [
+          parsed.reason,
           checkText && checkText.toLowerCase() !== cleanTitle.toLowerCase() ? checkText : null,
           notRechecked ? "Not checked again after cleaning" : null,
         ].filter(Boolean);
@@ -159,6 +166,7 @@ function parseLimitationEntry(item: StudioLimitationItem, index: number): Parsed
           title: cleanTitle || "Recorded limitation",
           note: noteParts.length > 0 ? noteParts.join(" · ") : null,
           columns: rawCols,
+          code: parsed.code,
         };
       }
     }
@@ -421,6 +429,17 @@ export function HandoffScene({
     constraints,
   ]);
 
+  // a column that only names the record, or one whose values are hidden as personal, explains nothing
+  const identifiers = useMemo(() => {
+    const found = new Set(
+      (recordedLinks?.notCompared ?? []).filter((item) => item.reason === "identifier").map((item) => item.column),
+    );
+    for (const { cells } of controller.sheetData.rows) {
+      for (const cell of cells) if (cell.displayValue === "[REDACTED]") found.add(cell.column);
+    }
+    return found;
+  }, [recordedLinks?.notCompared, controller.sheetData.rows]);
+
   const columnRoles = useMemo(() => {
     const names =
       schema && schema.columns.length > 0
@@ -450,9 +469,25 @@ export function HandoffScene({
       if (timeCols.has(name) || meaning?.role === "time") {
         return { name, kind: "time" as const, label: "Time index", note: meaning?.meaning ?? "Chronological ordering" };
       }
+      if (identifiers.has(name) || meaning?.role === "identifier") {
+        return {
+          name,
+          kind: "identifier" as const,
+          label: "Identifier",
+          note: meaning?.meaning ?? "Names a record, so it predicts nothing",
+        };
+      }
       return { name, kind: "predictor" as const, label: "Predictor", note: meaning?.meaning ?? "Eligible predictor" };
     });
-  }, [schema, controller.sheetData.headers, forbiddenColumns, dictionary?.columns, constraints, declaredOutcome]);
+  }, [
+    schema,
+    controller.sheetData.headers,
+    forbiddenColumns,
+    dictionary?.columns,
+    constraints,
+    declaredOutcome,
+    identifiers,
+  ]);
 
   const timeIndexCol = useMemo(() => columnRoles.find((c) => c.kind === "time")?.name ?? null, [columnRoles]);
   const allowedCount = useMemo(
@@ -469,18 +504,21 @@ export function HandoffScene({
       key: `${lv.key}-${idx}`,
       source: "verification",
       sourceLabel: "Verification",
-      title: lv.title
-        .replace(/\s+left unresolved$/i, "")
-        .replaceAll("_", " ")
-        .replace(/^\w/, (c) => c.toUpperCase()),
-      note: lv.detail,
+      title:
+        lv.kind === "limitation"
+          ? lv.title
+          : lv.title
+              .replace(/\s+left unresolved$/i, "")
+              .replaceAll("_", " ")
+              .replace(/^\w/, (c) => c.toUpperCase()),
+      note: lv.kind === "limitation" ? (lv.reason ?? null) : lv.detail,
       columns: [],
+      code: lv.code,
     }));
   }, [reviewSummary?.limitations.items, verification?.limitations]);
 
   const totalLimitations = reviewSummary?.limitations.total ?? parsedLimitations.length;
-  const scopedLimitations = reviewSummary?.readiness.scoped ?? [];
-  const scopedLimitationsCount = reviewSummary?.limitations.scoped_total ?? scopedLimitations.length;
+  const otherNotes = unlistedNotes(reviewSummary?.readiness.scoped ?? [], parsedLimitations);
 
   const approvedStepsCount =
     studioSummary?.treat.steps.filter((s) => s.state === "approved").length ??
@@ -551,10 +589,7 @@ export function HandoffScene({
     .flatMap((tier) => tier.checks)
     .filter((check) => check.status === "blocked");
   const unitOpen = blockedChecks.some((check) => check.name === "unit_known");
-  // a column that only names the record explains nothing
-  const identifiers = new Set(
-    (recordedLinks?.notCompared ?? []).filter((item) => item.reason === "identifier").map((item) => item.column),
-  );
+  const leftOpen = parsedLimitations.find((item) => item.code === "phase_exit_unmet")?.title;
   const summary = handoffSummary({
     level: reviewSummary?.readiness.assessed
       ? (reviewSummary.readiness.level?.toLowerCase() ?? null)
@@ -563,11 +598,16 @@ export function HandoffScene({
     totalRows,
     outcome: declaredOutcome ?? null,
     inputs: columnRoles
-      .filter((c) => (c.kind === "predictor" || c.kind === "time") && !identifiers.has(c.name))
+      .filter((c) => c.kind === "predictor" || (c.kind === "time" && !identifiers.has(c.name)))
       .map((c) => c.name),
-    linked: (recordedLinks?.links ?? []).filter((link) => link.linked).map((link) => link.column),
+    linked: (recordedLinks?.links ?? [])
+      .filter((link) => link.linked && !identifiers.has(link.column))
+      .map((link) => link.column),
     rules: groupedConstraints,
-    notPassed: blockedChecks.map((check) => readinessGap(check.name)),
+    // a step left open: what is open says more than that it is
+    notPassed: blockedChecks.map((check) =>
+      check.name === "phase_exits_met" && leftOpen ? stripInternalIdsFromCopy(leftOpen) : readinessGap(check.name),
+    ),
     // the open check already says it
     limitations: parsedLimitations
       .filter((item) => !(unitOpen && item.title === UNIT_UNKNOWN_TITLE))
@@ -1230,10 +1270,10 @@ export function HandoffScene({
                       <TableHead className="h-9 pl-5 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
                         Limitation
                       </TableHead>
-                      <TableHead className="h-9 w-64 font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                      <TableHead className="hidden h-9 w-64 sm:table-cell font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
                         Affected columns
                       </TableHead>
-                      <TableHead className="h-9 w-28 pr-5 text-right font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                      <TableHead className="hidden h-9 w-28 pr-5 sm:table-cell text-right font-mono font-normal text-[10.5px] text-muted-foreground uppercase tracking-wider">
                         Source
                       </TableHead>
                     </TableRow>
@@ -1241,23 +1281,27 @@ export function HandoffScene({
                   <TableBody>
                     {parsedLimitations.map((item) => (
                       <TableRow key={item.key} className="border-border/60 hover:bg-muted/20">
-                        <TableCell className="whitespace-normal py-3 pl-5">
+                        <TableCell className="whitespace-normal py-3 pl-5 max-sm:pr-5">
                           <div className="font-medium text-foreground">{stripInternalIdsFromCopy(item.title)}</div>
                           {item.note && (
                             <div className="mt-0.5 text-[11px] text-muted-foreground">
                               {stripInternalIdsFromCopy(item.note)}
                             </div>
                           )}
+                          <div className="mt-1 font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere] sm:hidden">
+                            {item.columns.length > 0 ? formatColList(item.columns) : "Dataset-level"} ·{" "}
+                            {item.sourceLabel}
+                          </div>
                         </TableCell>
                         <TableCell
-                          className="max-w-64 py-3 font-mono text-[11.5px] text-muted-foreground"
+                          className="hidden max-w-64 py-3 sm:table-cell font-mono text-[11.5px] text-muted-foreground"
                           title={item.columns.join(", ") || "Dataset-level"}
                         >
                           <span className="block whitespace-normal [overflow-wrap:anywhere]">
                             {item.columns.length > 0 ? formatColList(item.columns) : "Dataset-level"}
                           </span>
                         </TableCell>
-                        <TableCell className="py-3 pr-5 text-right font-mono text-[11px] text-muted-foreground">
+                        <TableCell className="hidden py-3 pr-5 sm:table-cell text-right font-mono text-[11px] text-muted-foreground">
                           {item.sourceLabel}
                         </TableCell>
                       </TableRow>
@@ -1267,16 +1311,12 @@ export function HandoffScene({
               </div>
             )}
 
-            {scopedLimitationsCount > 0 && (
+            {otherNotes.length > 0 && (
               <div className="border-border/70 border-t bg-muted/20 px-5 py-3 text-xs">
-                <div className="font-medium text-foreground">Scoped readiness notes ({scopedLimitationsCount})</div>
+                <div className="font-medium text-foreground">Other notes ({otherNotes.length})</div>
                 <ul className="mt-1.5 list-disc space-y-1 pl-4 text-muted-foreground">
-                  {scopedLimitations.map((sc, i) => (
-                    <li key={i}>
-                      {stripInternalIdsFromCopy(
-                        String(sc.why ?? sc.reason ?? sc.text ?? sc.name ?? "Review in Step 8"),
-                      )}
-                    </li>
+                  {otherNotes.map((note) => (
+                    <li key={note}>{stripInternalIdsFromCopy(note)}</li>
                   ))}
                 </ul>
               </div>

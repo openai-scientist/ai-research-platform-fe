@@ -1,26 +1,15 @@
 "use client";
 
-import { useRef, useState } from "react";
-
-import { useQueryClient } from "@tanstack/react-query";
-import { FileText, FolderOpen, Quote, Upload } from "lucide-react";
+import { FileText, Quote } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import { useApiQuery } from "@/hooks/use-api";
-import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
-import { dswCritiqueKey, invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
-import { useProjectDocumentsQuery } from "@/hooks/use-project-files-query";
+import { useDataRunScope } from "@/hooks/use-data-run-scope";
+import { dswCritiqueKey } from "@/hooks/use-dsw-workflow";
 import {
   type CleanVersionItem,
   type CoverageCard,
@@ -28,18 +17,14 @@ import {
   type DataHandoffDocument,
   type DataProgressResponse,
   type DictionaryResponse,
-  dswDictionaryContextDocuments,
   dswFindingsCoverageCardsCritique,
   type EdaItem,
   type EdaStoryResult,
   type FindingItem,
   type OutcomeViewResponse,
 } from "@/lib/api/services/dsw";
-import { fetchProjectFiles, type ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 
 import { plainDomain } from "../../question-studio/plain-copy";
-import type { StudioInlineError } from "../data-studio-errors";
-import { StudioErrorAlert } from "../studio-error-alert";
 import { dswTone } from "../studio-tone";
 import { CoveragePanel } from "../workflow/phase-4-diagnose/coverage-panel";
 import { CritiquePanel } from "../workflow/phase-4-diagnose/critique-panel";
@@ -47,7 +32,7 @@ import { formatFindingKind } from "../workflow/phase-4-diagnose/diagnose-model";
 import { EdaChartRenderer } from "../workflow/phase-6-eda/eda-chart-renderer";
 import { FeaturesPatternsPanel } from "../workflow/phase-6-eda/features-patterns-panel";
 import { ComparePanel } from "../workflow/phase-7-verify/compare-panel";
-import { describeDswError } from "../workflow/workflow-errors";
+import { AttachDocumentButtons } from "./attach-document";
 import { PublishVersionDialogBody } from "./publish-version-dialog-body";
 
 export type ActiveSheetInspector =
@@ -60,8 +45,6 @@ export type ActiveSheetInspector =
   | { kind: "handoff_publish" }
   | null;
 
-const ACCEPTED_DOC_TYPES = ".txt,.md,.markdown,.html,.htm,.pdf";
-const READABLE_DOC = /\.(txt|md|markdown|html?|pdf)$/i;
 const numFmt = new Intl.NumberFormat("en-US");
 
 export function SheetInspectorDialog({
@@ -108,11 +91,6 @@ export function SheetInspectorDialog({
   edaRunning: boolean;
 }) {
   const getDataRunId = useDataRunScope();
-  const queryClient = useQueryClient();
-  const fileRef = useRef<HTMLInputElement | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
-  const [uploadError, setUploadError] = useState<StudioInlineError | null>(null);
 
   const critiqueRun = getDataRunId(projectId, workspaceId);
   const critiqueQuery = useApiQuery(
@@ -125,48 +103,6 @@ export function SheetInspectorDialog({
       refetchOnWindowFocus: false,
     },
   );
-
-  // Documents already in the project, so a data dictionary uploaded there is not uploaded again.
-  const projectDocuments = useProjectDocumentsQuery(projectId, canWrite && inspector?.kind === "documents_context");
-  const attachedHashes = new Set(dictionary?.documents.map((doc) => doc.file_sha256));
-  const attachableDocuments = (projectDocuments.data ?? []).filter(
-    (file) => READABLE_DOC.test(file.filename) && !attachedHashes.has(file.sha256),
-  );
-
-  const handleAttach = async (load: () => File | Promise<File>) => {
-    if (!canWrite || uploading) return;
-    setUploading(true);
-    setUploadError(null);
-    setUploadNotice(null);
-    try {
-      const file = await load();
-      const res = await dswDictionaryContextDocuments.uploadDocument(
-        projectId,
-        workspaceId,
-        file,
-        undefined,
-        getDataRunId(projectId, workspaceId),
-      );
-      setUploadNotice(`Attached "${res.data.name}" (${numFmt.format(res.data.characters)} characters indexed).`);
-      await invalidateDswWorkspace(queryClient, projectId, workspaceId);
-    } catch (err) {
-      if (isDataRunMismatch(err)) return;
-      setUploadError(describeDswError(err, { area: "documents", projectId, datasetId }));
-    } finally {
-      setUploading(false);
-      if (fileRef.current) fileRef.current.value = "";
-    }
-  };
-
-  const handleUploadDoc = (file: File | undefined) => {
-    if (file) void handleAttach(() => file);
-  };
-
-  const handleAttachProjectDoc = (document: ProjectFileItem) =>
-    void handleAttach(async () => {
-      const { blob } = await fetchProjectFiles.download(projectId, document.id);
-      return new File([blob], document.filename, { type: document.content_type });
-    });
 
   if (!inspector) return null;
 
@@ -297,49 +233,14 @@ export function SheetInspectorDialog({
                   Source documents ({dictionary?.documents.length ?? 0})
                 </span>
                 {canWrite && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <input
-                      ref={fileRef}
-                      type="file"
-                      accept={ACCEPTED_DOC_TYPES}
-                      className="sr-only"
-                      onChange={(e) => handleUploadDoc(e.target.files?.[0])}
-                    />
-                    {attachableDocuments.length > 0 && (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button type="button" size="xs" variant="outline" disabled={uploading}>
-                            <FolderOpen data-icon="inline-start" />
-                            Choose from project documents
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className="max-h-72 w-72 max-w-[calc(100vw-2rem)]">
-                          <DropdownMenuLabel>Project documents</DropdownMenuLabel>
-                          {attachableDocuments.map((document) => (
-                            <DropdownMenuItem key={document.id} onSelect={() => handleAttachProjectDoc(document)}>
-                              <FileText aria-hidden="true" />
-                              <span className="truncate">{document.filename}</span>
-                            </DropdownMenuItem>
-                          ))}
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    )}
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={uploading}
-                      onClick={() => fileRef.current?.click()}
-                    >
-                      {uploading ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
-                      {uploading ? "Attaching…" : "Upload codebook / PDF"}
-                    </Button>
-                  </div>
+                  <AttachDocumentButtons
+                    projectId={projectId}
+                    workspaceId={workspaceId}
+                    datasetId={datasetId}
+                    attached={dictionary?.documents ?? []}
+                  />
                 )}
               </div>
-
-              {uploadNotice && <p className="text-emerald-700 dark:text-emerald-300">{uploadNotice}</p>}
-              {uploadError && <StudioErrorAlert error={uploadError} />}
 
               {(dictionary?.documents.length ?? 0) === 0 ? (
                 <p className="text-muted-foreground">

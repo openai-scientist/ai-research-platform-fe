@@ -25,7 +25,7 @@ import { WorkspaceAskButton } from "../../../workspace-ask";
 import { stripInternalIdsFromCopy } from "../../timeline-reducer";
 import { CritiquePanel } from "../../workflow/phase-4-diagnose/critique-panel";
 import { stepKindLabel } from "../../workflow/phase-5-treat/treat-model";
-import { splitLabel, viewLimitations } from "../../workflow/phase-7-verify/verify-model";
+import { splitLabel, unlistedNotes, viewLimitations } from "../../workflow/phase-7-verify/verify-model";
 import { plainCheckName } from "../check-names";
 import { DswLiveActionStrip, DswLiveScanBeam } from "../dsw-live-blueprints";
 import type { LiveAgentChoreography } from "../live-agent-choreography";
@@ -108,6 +108,8 @@ function groupLimitations(items: StudioLimitationItem[]): GroupedLimitation[] {
           if (checkText && checkText.toLowerCase() !== title.toLowerCase()) {
             method = checkText;
           }
+          // why an issue was kept, when it was said
+          method ??= parsed.reason ?? null;
         }
       } else {
         const candidate = rec.text ?? rec.message ?? rec.reason ?? rec.summary ?? rec.label;
@@ -700,6 +702,7 @@ export function VerifyScene({
   const critique = review?.critique ?? null;
 
   const groupedLimitations = useMemo(() => groupLimitations(limitations?.items ?? []), [limitations?.items]);
+  const otherNotes = unlistedNotes(readiness?.scoped ?? [], groupedLimitations);
 
   const readinessCounts = readiness?.counts ?? null;
   const open = useMemo(() => openPoints(readiness), [readiness]);
@@ -951,22 +954,15 @@ export function VerifyScene({
                 <p className="px-4 py-3 text-muted-foreground text-xs">No limitations recorded.</p>
               )}
 
-              {readiness && readiness.scoped.length > 0 && (
+              {otherNotes.length > 0 && (
                 <div className="border-t bg-muted/20 px-4 py-2.5 text-xs">
-                  <div className="mb-1 font-medium text-muted-foreground">
-                    Scoped readiness notes ({readiness.scoped.length})
-                  </div>
+                  <div className="mb-1 font-medium text-muted-foreground">Other notes ({otherNotes.length})</div>
                   <ul className="space-y-1 text-foreground/85">
-                    {readiness.scoped.map((sc) => {
-                      const text = stripInternalIdsFromCopy(
-                        String(sc.why ?? sc.reason ?? sc.text ?? sc.name ?? "Recorded note"),
-                      );
-                      return (
-                        <li key={text} className="leading-relaxed">
-                          • {text}
-                        </li>
-                      );
-                    })}
+                    {otherNotes.map((note) => (
+                      <li key={note} className="leading-relaxed">
+                        • {stripInternalIdsFromCopy(note)}
+                      </li>
+                    ))}
                   </ul>
                 </div>
               )}

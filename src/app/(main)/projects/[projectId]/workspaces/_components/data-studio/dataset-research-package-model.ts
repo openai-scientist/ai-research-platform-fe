@@ -8,6 +8,7 @@ import type {
   ReadinessLevel,
 } from "@/lib/api/services/dsw";
 
+import { findingWords } from "../../../_components/finding-words";
 import { plainDomain } from "../question-studio/plain-copy";
 import { deriveReadinessView } from "./readiness-model";
 import { isExploratoryLook } from "./sheet/outcome-intent";
@@ -260,7 +261,7 @@ function buildLimitations(
     }
   }
 
-  for (const note of sheet.progress.critique_limitations ?? []) {
+  for (const note of (sheet.progress.critique_limitations ?? []).map(findingWords)) {
     const trimmed = note.trim();
     if (!trimmed) continue;
     items.push({

@@ -23,6 +23,7 @@ import { useApiQuery } from "@/hooks/use-api";
 import { dswRootKey, useDswWorkingRevisionQuery } from "@/hooks/use-dsw-workflow";
 import { dswHandoff, formatReadinessLevelLabel } from "@/lib/api/services/dsw";
 
+import { findingWords } from "../../../../_components/finding-words";
 import { currentHandoffForVersion, deriveReadinessView } from "../readiness-model";
 import { SplitBasis } from "../split-basis";
 import { versionLabel } from "../workflow/phase-5-treat/treat-model";
@@ -483,10 +484,13 @@ export function DataCardDocument({
     >();
 
     for (const item of parsed) {
-      const rawTitle = (item.title || "Limitation")
-        .replace(/\s+left unresolved$/i, "")
-        .replaceAll("_", " ")
-        .trim();
+      const rawTitle =
+        item.kind === "limitation"
+          ? item.title
+          : (item.title || "Limitation")
+              .replace(/\s+left unresolved$/i, "")
+              .replaceAll("_", " ")
+              .trim();
       const title = rawTitle ? rawTitle.charAt(0).toUpperCase() + rawTitle.slice(1) : "Limitation";
       const detail = item.detail ?? "";
       const colMatch = detail.match(/columns?\s+(.+?)(?:\s*·|$)/i);
@@ -529,17 +533,20 @@ export function DataCardDocument({
     for (const text of (progress.critique_limitations ?? []).map((t) => t.trim()).filter(Boolean)) {
       map.set(`critique:${text}`, {
         key: `critique:${text}`,
-        title: text,
+        title: findingWords(text),
         count: 1,
         columns: [],
         source: "Critique",
       });
     }
 
+    const told = new Set(parsed.map((item) => item.detail));
     for (const lim of previewQuery.data?.limitations ?? []) {
+      // the verification lists it already
+      if (told.has(lim.text)) continue;
       map.set(`publish:${lim.code}:${lim.text}`, {
         key: `publish:${lim.code}:${lim.text}`,
-        title: lim.text || lim.code,
+        title: findingWords(lim.text || lim.code),
         count: 1,
         columns: [],
         source: "Publish",
