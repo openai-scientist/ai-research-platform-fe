@@ -336,6 +336,16 @@ export const dswAgentChat = {
     return response.data;
   },
 
+  /** Answers a question left for later. It starts no turn: the next one reads the answer. */
+  answerDeferred: async (
+    projectId: string,
+    workspaceId: string,
+    body: { question: string; response: "choose" | "answer"; answer: string },
+    runId?: string | null,
+  ): Promise<void> => {
+    await apiService.post(scoped(`${workspacePath(projectId, workspaceId)}/questions/deferred`, runId), body);
+  },
+
   cancelTurn: async (
     projectId: string,
     workspaceId: string,

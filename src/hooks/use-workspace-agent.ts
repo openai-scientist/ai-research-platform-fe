@@ -200,6 +200,12 @@ export interface WorkspaceAgentController {
     callId: string,
     payload: { response: "choose" | "answer" | "clarify"; answer: string } | { response: "delegate" | "defer" },
   ) => Promise<boolean>;
+  /** Answers a question left for later, then lets the agent go on with that answer. */
+  answerDeferred: (
+    question: string,
+    payload: { response: "choose" | "answer"; answer: string },
+    lockId: string,
+  ) => Promise<void>;
   /** Resolves false when the person cancelled answering another member's run: keep what they typed. */
   decideApproval: (input: { callId: string; approve: boolean; rejectReason?: string }) => Promise<boolean>;
   cancelTurn: () => Promise<void>;
@@ -613,6 +619,32 @@ export function useWorkspaceAgent({
     [canWrite, gate.confirm, projectId, reportAnswerError, resolveWaitingSession, runId, workspaceId],
   );
 
+  const answerDeferred = useCallback(
+    async (question: string, payload: { response: "choose" | "answer"; answer: string }, lockId: string) => {
+      if (!canWrite) return;
+      if (!(await gate.confirm(`the answer "${payload.answer}"`))) return;
+      setSubmittingCallId(lockId);
+      setError(null);
+      try {
+        await dswAgentChat.answerDeferred(projectId, workspaceId, { question, ...payload }, runId);
+      } catch (err) {
+        // answered in another tab, or no longer offered: the record shows what holds now
+        if (err instanceof ApiError && err.code === "NO_DEFERRED_QUESTION") {
+          toast.error(err.message);
+          void invalidateDswWorkspace(queryClient, projectId, workspaceId);
+        } else reportError(err);
+        setSubmittingCallId(null);
+        return;
+      }
+      await sendText(
+        `You asked: "${question}" My answer: "${payload.answer}". It is recorded. Go on from the current study record.`,
+        payload.answer,
+      );
+      setSubmittingCallId(null);
+    },
+    [canWrite, gate.confirm, projectId, queryClient, reportError, runId, sendText, workspaceId],
+  );
+
   const decideApproval = useCallback(
     async (input: { callId: string; approve: boolean; rejectReason?: string }) => {
       if (!canWrite) return true;
@@ -712,6 +744,7 @@ export function useWorkspaceAgent({
     tutorBusy,
     userTextOverrides,
     answerAsk,
+    answerDeferred,
     decideApproval,
     cancelTurn,
   };

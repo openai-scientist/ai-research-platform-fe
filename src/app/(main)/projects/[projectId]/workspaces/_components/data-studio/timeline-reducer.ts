@@ -166,6 +166,16 @@ export interface AskQuestionItem extends TimelineItemBase {
   answerText?: string | null;
 }
 
+/** The first question left for later that still waits, as the agent asked it last. */
+export function askLeftForLater(
+  items: readonly TimelineItem[],
+  deferredMoves: readonly string[],
+): AskQuestionItem | null {
+  if (deferredMoves.length === 0) return null;
+  const same = (text: string) => text.trim() === deferredMoves[0].trim();
+  return items.findLast((item): item is AskQuestionItem => item.kind === "ask_question" && same(item.question)) ?? null;
+}
+
 export interface ApprovalRequestItem extends TimelineItemBase {
   kind: "approval_request";
   recommended?: boolean;
@@ -2068,7 +2078,8 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
 
     case "ask.deferred": {
       const question = asString(p.question);
-      if (question && Array.isArray(p.blocks) && p.blocks.includes("propose_phase_change")) {
+      // whatever it blocks, the run cannot end without it: asked again once the agent has nothing else to do
+      if (question && Array.isArray(p.blocks) && p.blocks.length > 0) {
         next.deferredMoves = Array.from(new Set([...next.deferredMoves, question]));
       }
       pushItem({

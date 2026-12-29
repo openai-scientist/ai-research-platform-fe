@@ -68,6 +68,7 @@ import { StudioErrorAlert } from "./studio-error-alert";
 import { AgentControls } from "./studio-header";
 import { deriveSealControl, deriveStudioPhase, isStudioBroken } from "./studio-model";
 import {
+  askLeftForLater,
   type CanvasSelection,
   computeFollowState,
   deriveHeaderPhaseSummary,
@@ -468,6 +469,10 @@ export function DataStudio({
 
   // Find active open ask_question / approval_request from the timeline so decisions dock on the sheet
   const { openAsk, openApproval, openApprovals } = useOpenDecisions(agent.timeline.items);
+  const deferredAsk = useMemo(
+    () => askLeftForLater(agent.timeline.items, agent.timeline.deferredMoves),
+    [agent.timeline.items, agent.timeline.deferredMoves],
+  );
 
   const showDswPausedBanner =
     !turnRunning &&
@@ -810,6 +815,8 @@ export function DataStudio({
     isChecking,
     agentWorking: turnRunning || agent.busyAction || agent.isReplaying,
     deferredMoves: agent.timeline.deferredMoves,
+    deferredAsk,
+    onAnswerDeferred: agent.answerDeferred,
     returnReason: agent.timeline.phaseEnteredKey === activePhaseKey ? agent.timeline.returnReason : null,
     stopReason:
       dswPauseExplanation && ["failed", "interrupted", "budget"].includes(dswPauseExplanation.kind)

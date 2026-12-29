@@ -5,6 +5,7 @@ import type { DataProgressResponse, ProgressPhaseItem, StudyRecordItem } from "@
 import {
   type ApprovalRequestItem,
   type AskQuestionItem,
+  askLeftForLater,
   computeFollowState,
   deriveHeaderPhaseSummary,
   deriveUnifiedComposerReason,
@@ -860,5 +861,43 @@ describe("a run ended while a question was open", () => {
       { title: "Closed without an answer when the run ended", detail: "What is one row?" },
       { title: "Run #002 stopped.", detail: "Wrong file" },
     ]);
+  });
+});
+
+describe("a question left for later", () => {
+  const question = "Does the file order follow time?";
+  const asked = (seq: number, callId: string) =>
+    makeRecord(seq, "approval.requested", {
+      type: "approval.requested",
+      turn_id: "turn-1",
+      call_id: callId,
+      tool: "ask_researcher",
+      question,
+      kind: "fact",
+      context: { seen: "The rows are numbered.", refs: [] },
+      options: [
+        { label: "Yes", consequence: "The split follows it.", recommended: true },
+        { label: "No", consequence: "The split stays random.", recommended: false },
+      ],
+      explanation: "Only the source knows.",
+    });
+
+  it("waits whatever it blocks, and no longer once it is answered", () => {
+    let state = reduceStudyRecord(INITIAL_TIMELINE_STATE, asked(1, "q1"));
+    expect(askLeftForLater(state.items, state.deferredMoves)).toBeNull();
+
+    state = reduceStudyRecord(state, makeRecord(2, "ask.deferred", { question, blocks: ["data_settle_timing"] }));
+    expect(askLeftForLater(state.items, state.deferredMoves)?.options.map((o) => o.label)).toEqual(["Yes", "No"]);
+
+    state = reduceStudyRecord(state, makeRecord(3, "ask.resolved", { question, answer: "Yes", was_deferred: true }));
+    expect(askLeftForLater(state.items, state.deferredMoves)).toBeNull();
+  });
+
+  it("does not wait when it blocks nothing", () => {
+    const state = reduceStudyRecord(
+      reduceStudyRecord(INITIAL_TIMELINE_STATE, asked(1, "q1")),
+      makeRecord(2, "ask.deferred", { question, blocks: [] }),
+    );
+    expect(state.deferredMoves).toEqual([]);
   });
 });

@@ -163,6 +163,13 @@ export interface UseDataSheetWorkspaceOptions {
   /** Why the agent's last turn broke off, when it did not end by itself. */
   stopReason?: string | null;
   deferredMoves: readonly string[];
+  /** The first question left for later, as the agent asked it. */
+  deferredAsk?: AskQuestionItem | null;
+  onAnswerDeferred?: (
+    question: string,
+    payload: { response: "choose" | "answer"; answer: string },
+    lockId: string,
+  ) => void;
   onOpenAddData: (tab?: AddDataTab) => void;
   onOpenSeal: () => void;
 }
@@ -207,6 +214,8 @@ export function useDataSheetWorkspace({
   returnReason,
   stopReason = null,
   deferredMoves,
+  deferredAsk = null,
+  onAnswerDeferred,
   onOpenAddData,
   onOpenSeal,
 }: UseDataSheetWorkspaceOptions) {
@@ -1344,6 +1353,30 @@ export function useDataSheetWorkspace({
       }
       onGuideAgent?.(context.join("\n"), "Continue with Data agent");
     };
+    // a question left for later is put again as it was asked: told to reopen it, the agent may only repeat it as
+    // text, and the run then has nowhere to answer
+    const idle = Boolean(onGuideAgent) && !agentWorking && !advancingPhase;
+    if (deferredAsk && onAnswerDeferred && idle && (sealed || activePhase !== "intake")) {
+      const lockId = `deferred-${deferredAsk.callId}`;
+      const { question } = deferredAsk;
+      return {
+        id: lockId,
+        kicker: `Data agent asks you again · ${agentPhaseLabel}`,
+        question,
+        context: ["You left this for later, and the run needs the answer to go on.", deferredAsk.contextSeen]
+          .filter(Boolean)
+          .join(" "),
+        options: deferredAsk.options.map((opt, idx) => ({
+          id: `${lockId}-${idx}`,
+          label: opt.label,
+          consequence: opt.consequence,
+          recommended: opt.recommended,
+          onPick: () => onAnswerDeferred(question, { response: "choose", answer: opt.label }, lockId),
+        })),
+        onCustomAnswer: (answer) => onAnswerDeferred(question, { response: "answer", answer }, lockId),
+        submitting: submittingCallId === lockId,
+      };
+    }
     const continueGate = (): DockedDecisionSpec | null => {
       if (!canWrite || !onGuideAgent || agentWorking || advancingPhase) return null;
       const meta = PHASE_META_BY_KEY[current.key];
@@ -2261,6 +2294,8 @@ export function useDataSheetWorkspace({
     returnReason,
     stopReason,
     deferredMoves,
+    deferredAsk,
+    onAnswerDeferred,
     pendingPatterns,
     registry.data,
     registry.isFetching,
