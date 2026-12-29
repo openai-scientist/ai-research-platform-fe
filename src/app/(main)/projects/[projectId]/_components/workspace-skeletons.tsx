@@ -245,17 +245,14 @@ function OverviewBlocks() {
         <Skeleton className="h-80 w-full rounded-xl" />
         <Skeleton className="h-80 w-full rounded-xl" />
       </div>
-      <div className="grid items-start gap-6 xl:grid-cols-3">
-        <div className="flex flex-col gap-6 rounded-xl bg-card p-5 ring-1 ring-foreground/10 xl:col-span-2">
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <div className="flex flex-col gap-4 rounded-xl bg-card p-4 ring-1 ring-foreground/10">
           <Skeleton className="h-5 w-40" />
-          {keys(2).map((key) => (
-            <div key={key} className="flex flex-col gap-5">
-              <Skeleton className="h-6 w-4/5" />
-              <Skeleton className="h-16 w-full" />
-            </div>
+          {keys(3).map((key) => (
+            <Skeleton key={key} className="h-14 w-full" />
           ))}
         </div>
-        <Skeleton className="h-96 w-full rounded-xl" />
+        <Skeleton className="h-80 w-full rounded-xl" />
       </div>
     </>
   );

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 
+import { cn } from "cn";
 import { BookOpenText, MessageCircleQuestionMark, RotateCcw, Upload } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -176,10 +177,8 @@ export function ProjectOverview({ project: initialProject }: { readonly project:
         spendingHref={access.canAccessSettings ? `${baseUrl}/settings?tab=spending` : undefined}
       />
 
-      <div className="grid items-start gap-6 xl:grid-cols-3">
-        <div className="min-w-0 xl:col-span-2">
-          <OverviewStudies project={project} waiting={waiting} canStart={canWrite && !completed} />
-        </div>
+      <div className={cn("grid gap-6", recentActivity && "xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]")}>
+        <OverviewStudies project={project} waiting={waiting} canStart={canWrite && !completed} />
         {recentActivity}
       </div>
     </div>
