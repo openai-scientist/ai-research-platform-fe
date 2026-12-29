@@ -4,6 +4,7 @@ import { type FormEvent, useState } from "react";
 
 import { toast } from "sonner";
 
+import { Disclosure } from "@/components/disclosure";
 import { SuggestionInput } from "@/components/suggestion-input";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -181,10 +182,7 @@ export function MonitoringFilters({
           <FieldDescription id="monitor-event-type-hint">Choose one or type an exact event type.</FieldDescription>
         </Field>
       </FieldGroup>
-      <details>
-        <summary className="w-fit cursor-pointer rounded-sm text-sm text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring">
-          Correlation filters
-        </summary>
+      <Disclosure title="Correlation filters" triggerClassName="text-muted-foreground text-sm">
         <FieldGroup className="mt-3 grid grid-cols-2 gap-3">
           {(["request_id", "trace_id", "project_id", "run_id"] as const).map((key) => (
             <Field key={key}>
@@ -195,7 +193,7 @@ export function MonitoringFilters({
             </Field>
           ))}
         </FieldGroup>
-      </details>
+      </Disclosure>
       <AdminTimeFilters
         prefix="monitor"
         placeholder="Last 90 minutes"

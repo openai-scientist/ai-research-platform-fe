@@ -1,8 +1,8 @@
 "use client";
 
+import { SelectField } from "@/components/select-field";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 
 import { TITLE_MAX } from "./new-design-draft";
 
@@ -69,22 +69,16 @@ export function FileInputFields({
       {doc && doc.body.hypotheses.length > 1 && (
         <Field>
           <FieldLabel htmlFor="design-hypothesis">Hypothesis</FieldLabel>
-          <NativeSelect
+          <SelectField
             id="design-hypothesis"
-            className="w-full"
             value={hypothesis}
             disabled={disabled}
-            onChange={(e) => onHypothesis(e.target.value)}
-          >
-            <NativeSelectOption value={ALL}>
-              All {doc.body.hypotheses.length} hypotheses, read together
-            </NativeSelectOption>
-            {doc.body.hypotheses.map((h, index) => (
-              <NativeSelectOption key={h.id} value={h.id}>
-                H{index + 1} only: {h.statement}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+            options={[
+              { value: ALL, label: `All ${doc.body.hypotheses.length} hypotheses, read together` },
+              ...doc.body.hypotheses.map((h, index) => ({ value: h.id, label: `H${index + 1} only: ${h.statement}` })),
+            ]}
+            onChange={onHypothesis}
+          />
         </Field>
       )}
     </FieldGroup>

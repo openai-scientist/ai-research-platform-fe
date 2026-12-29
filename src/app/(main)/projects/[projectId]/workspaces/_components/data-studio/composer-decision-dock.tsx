@@ -9,6 +9,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { RunAnswerNotice } from "@/components/run-answer-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
@@ -275,9 +276,12 @@ function QuestionCorrectionPreviewBlock({
       </div>
 
       {unchangedKeys.length > 0 && changedKeys.length > 0 && (
-        <details className="group rounded-lg border border-border/75 bg-muted/20 text-xs">
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-3 py-2 font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-            <ChevronRight className="size-3.5 shrink-0 transition-transform group-open:rotate-90" aria-hidden />
+        <Collapsible className="group rounded-lg border border-border/75 bg-muted/20 text-xs">
+          <CollapsibleTrigger className="flex w-full cursor-pointer text-left outline-none items-center gap-1.5 rounded-lg px-3 py-2 font-medium text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            <ChevronRight
+              className="size-3.5 shrink-0 transition-transform group-data-[state=open]:rotate-90"
+              aria-hidden
+            />
             <span>Unchanged fields</span>
             <Badge variant="secondary" className="ml-0.5 h-4.5 px-1.5 font-mono text-[10px]">
               {unchangedKeys.length}
@@ -285,20 +289,22 @@ function QuestionCorrectionPreviewBlock({
             <span className="truncate font-normal text-[11px] opacity-80">
               · {unchangedKeys.map(formatCorrectionFieldLabel).join(", ")}
             </span>
-          </summary>
-          <dl className="divide-y divide-border/60 border-border/70 border-t px-3 py-1">
-            {unchangedKeys.map((key) => (
-              <div key={key} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[8.5rem_1fr]">
-                <dt className="font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider">
-                  {formatCorrectionFieldLabel(key)}
-                </dt>
-                <dd className="min-w-0 text-muted-foreground">
-                  {renderCorrectionFieldValue(proposed[key] ?? current[key], current[key], "proposed")}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </details>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <dl className="divide-y divide-border/60 border-border/70 border-t px-3 py-1">
+              {unchangedKeys.map((key) => (
+                <div key={key} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[8.5rem_1fr]">
+                  <dt className="font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider">
+                    {formatCorrectionFieldLabel(key)}
+                  </dt>
+                  <dd className="min-w-0 text-muted-foreground">
+                    {renderCorrectionFieldValue(proposed[key] ?? current[key], current[key], "proposed")}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </CollapsibleContent>
+        </Collapsible>
       )}
     </div>
   );
@@ -386,10 +392,10 @@ function QuestionChoicePreviewBlock({
       </div>
 
       {points.length > 0 && (
-        <details className="group rounded-lg border border-amber-500/30 bg-amber-500/[0.04]">
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-3 py-2 font-medium text-amber-950 focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-100 [&::-webkit-details-marker]:hidden">
+        <Collapsible className="group rounded-lg border border-amber-500/30 bg-amber-500/[0.04]">
+          <CollapsibleTrigger className="flex w-full cursor-pointer text-left outline-none items-center gap-1.5 rounded-lg px-3 py-2 font-medium text-amber-950 focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-100">
             <ChevronRight
-              className="size-3.5 shrink-0 text-amber-700 transition-transform group-open:rotate-90 dark:text-amber-300"
+              className="size-3.5 shrink-0 text-amber-700 transition-transform group-data-[state=open]:rotate-90 dark:text-amber-300"
               aria-hidden
             />
             <span>Key concerns</span>
@@ -402,49 +408,53 @@ function QuestionChoicePreviewBlock({
             <span className="min-w-0 flex-1 truncate font-normal text-[11px] text-muted-foreground">
               · {points[0]?.text}
             </span>
-          </summary>
-          <ol className="divide-y divide-border/60 border-amber-500/20 border-t px-3 py-1">
-            {points.map((point, index) => (
-              <li key={point.text} className="flex items-start gap-2 py-2 text-foreground/90">
-                <span className="mt-0.5 grid size-4.5 shrink-0 place-items-center rounded-full bg-amber-500/15 font-mono font-semibold text-[10px] text-amber-900 tabular-nums dark:text-amber-200">
-                  {index + 1}
-                </span>
-                <span className="min-w-0 leading-relaxed">{point.text}</span>
-              </li>
-            ))}
-          </ol>
-        </details>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <ol className="divide-y divide-border/60 border-amber-500/20 border-t px-3 py-1">
+              {points.map((point, index) => (
+                <li key={point.text} className="flex items-start gap-2 py-2 text-foreground/90">
+                  <span className="mt-0.5 grid size-4.5 shrink-0 place-items-center rounded-full bg-amber-500/15 font-mono font-semibold text-[10px] text-amber-900 tabular-nums dark:text-amber-200">
+                    {index + 1}
+                  </span>
+                  <span className="min-w-0 leading-relaxed">{point.text}</span>
+                </li>
+              ))}
+            </ol>
+          </CollapsibleContent>
+        </Collapsible>
       )}
 
       {alternatives.length > 0 && (
-        <details className="group rounded-lg border bg-muted/20">
-          <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-lg px-3 py-2 font-medium focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+        <Collapsible className="group rounded-lg border bg-muted/20">
+          <CollapsibleTrigger className="flex w-full cursor-pointer text-left outline-none items-center gap-1.5 rounded-lg px-3 py-2 font-medium focus-visible:ring-2 focus-visible:ring-ring">
             <ChevronRight
-              className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-90"
+              className="size-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90"
               aria-hidden
             />
             <span>Other open questions</span>
             <Badge variant="secondary" className="ml-0.5 h-4.5 px-1.5 font-mono text-[10px]">
               {alternatives.length}
             </Badge>
-          </summary>
-          <ul className="divide-y border-t">
-            {alternatives.map((alt) => (
-              <li key={alt.id} className="flex min-w-0 flex-col gap-2 p-3">
-                <p className="font-medium">
-                  {alt.text}
-                  {alt.papersCount > 0 && (
-                    <Badge className="ml-1" variant="outline">
-                      {alt.papersCount} {alt.papersCount === 1 ? "study" : "studies"}
-                    </Badge>
-                  )}
-                </p>
-                {alt.whyNot && <p className="text-muted-foreground">{alt.whyNot}</p>}
-                <QuestionEvidence refs={alt.refs} challenge={alt.challenge} />
-              </li>
-            ))}
-          </ul>
-        </details>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <ul className="divide-y border-t">
+              {alternatives.map((alt) => (
+                <li key={alt.id} className="flex min-w-0 flex-col gap-2 p-3">
+                  <p className="font-medium">
+                    {alt.text}
+                    {alt.papersCount > 0 && (
+                      <Badge className="ml-1" variant="outline">
+                        {alt.papersCount} {alt.papersCount === 1 ? "study" : "studies"}
+                      </Badge>
+                    )}
+                  </p>
+                  {alt.whyNot && <p className="text-muted-foreground">{alt.whyNot}</p>}
+                  <QuestionEvidence refs={alt.refs} challenge={alt.challenge} />
+                </li>
+              ))}
+            </ul>
+          </CollapsibleContent>
+        </Collapsible>
       )}
 
       {choice.untakenPapersCount > 0 && (

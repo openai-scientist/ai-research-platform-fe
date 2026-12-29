@@ -7,6 +7,7 @@ import { ArrowLeft, Grid2X2, List, Plug, Search, Upload, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
@@ -384,13 +385,13 @@ export function ExploreSourcesPanelBody({
         <div className="flex shrink-0 items-center gap-2 px-3 pt-2.5 pb-1.5">
           <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full bg-muted/65 px-3 ring-1 ring-transparent transition-colors focus-within:bg-background focus-within:ring-border">
             <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <input
+            <Input
               type="search"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
-              className="min-w-0 flex-1 bg-transparent text-foreground text-xs outline-none placeholder:text-muted-foreground sm:text-[13px]"
+              className="h-auto flex-1 rounded-none border-0 bg-transparent! p-0 text-foreground text-xs focus-visible:ring-0 md:text-xs sm:text-[13px] md:text-[13px] [&::-webkit-search-cancel-button]:hidden"
             />
             {searchQuery && (
               <Button

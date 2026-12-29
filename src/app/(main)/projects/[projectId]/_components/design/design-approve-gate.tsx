@@ -2,6 +2,7 @@
 
 import { ArrowRight, Lock, Undo2 } from "lucide-react";
 
+import { Disclosure } from "@/components/disclosure";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
@@ -103,16 +104,17 @@ export function DesignApproveBody({
               </div>
             )}
             {brief.open.length > 0 && (
-              <details className="text-[13px]">
-                <summary className="cursor-pointer font-medium">
-                  Read the {brief.open.length === 1 ? "point" : `${brief.open.length} points`} left without an answer
-                </summary>
+              <Disclosure
+                className="text-[13px]"
+                triggerClassName="font-medium"
+                title={`Read the ${brief.open.length === 1 ? "point" : `${brief.open.length} points`} left without an answer`}
+              >
                 <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 text-muted-foreground leading-snug">
                   {brief.open.map((text) => (
                     <li key={text}>{text}</li>
                   ))}
                 </ul>
-              </details>
+              </Disclosure>
             )}
           </DecisionSummary>
         </div>

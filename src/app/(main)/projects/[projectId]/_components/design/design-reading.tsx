@@ -9,6 +9,7 @@ import { cn } from "cn";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { useApiMutation } from "@/hooks/use-api";
 import { useFamilyQuery } from "@/hooks/use-design-query";
@@ -475,10 +476,17 @@ export function FamilyCard({
       </div>
       <fieldset className="flex flex-col gap-2" disabled={!canEdit}>
         <legend className="mb-1 font-medium text-sm">How they make one conclusion</legend>
-        <div className="grid gap-2 md:grid-cols-3">
+        <RadioGroup
+          aria-label="How they make one conclusion"
+          value={combine ?? ""}
+          onValueChange={(value) => setChoice(value as FamilyCombine)}
+          disabled={!canEdit}
+          className="md:grid-cols-3"
+        >
           {family.options.map((o) => (
             <label
               key={o.value}
+              htmlFor={`family-${key}-${o.value}`}
               className={cn(
                 "flex cursor-pointer flex-col gap-1 rounded-xl p-3 ring-1 transition-colors",
                 combine === o.value
@@ -488,20 +496,13 @@ export function FamilyCard({
               )}
             >
               <span className="flex items-center gap-2 font-medium text-sm">
-                <input
-                  type="radio"
-                  name={`family-${key}`}
-                  value={o.value}
-                  checked={combine === o.value}
-                  onChange={() => setChoice(o.value)}
-                  className="accent-foreground"
-                />
+                <RadioGroupItem id={`family-${key}-${o.value}`} value={o.value} />
                 {COMBINE_LABEL[o.value]}
               </span>
               <span className="text-muted-foreground text-xs leading-relaxed">{o.text}</span>
             </label>
           ))}
-        </div>
+        </RadioGroup>
         {combine === "separate" && (
           <Textarea
             value={why}

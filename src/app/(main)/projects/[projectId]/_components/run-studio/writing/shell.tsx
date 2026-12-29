@@ -9,6 +9,7 @@ import { type ComponentType, type ReactNode, useEffect, useLayoutEffect, useRef,
 import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
 
+import { SelectField } from "@/components/select-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -16,7 +17,6 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -232,22 +232,17 @@ function Toolbar() {
         </Button>
         <span className="flex items-center gap-1.5 whitespace-nowrap text-muted-foreground text-xs max-xl:hidden">
           <label htmlFor="asw-review-mode">Review mode</label>
-          <NativeSelect
+          <SelectField
             id="asw-review-mode"
             size="sm"
-            className="text-foreground"
+            className="w-fit text-foreground"
             value={S.mode}
-            onChange={(e) => {
-              S.mode = e.target.value;
+            options={Object.entries(REVIEW_MODES).map(([value, mode]) => ({ value, label: mode.n }))}
+            onChange={(mode) => {
+              S.mode = mode;
               emit();
             }}
-          >
-            {Object.entries(REVIEW_MODES).map(([k, m]) => (
-              <NativeSelectOption key={k} value={k}>
-                {m.n}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+          />
         </span>
         <span className="flex items-center gap-2 whitespace-nowrap text-xs max-lg:hidden">
           <Switch

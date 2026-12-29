@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 
 import { Lock } from "lucide-react";
 
+import { Disclosure } from "@/components/disclosure";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -167,13 +168,12 @@ export function SetupSealStep({
                 </dd>
               </div>
             </dl>
-            <details className="border-b pb-3 text-sm">
-              <summary className="cursor-pointer font-medium">Advanced settings</summary>
+            <Disclosure title="Advanced settings" className="border-b pb-3 text-sm" triggerClassName="font-medium">
               <p className="mt-2 text-muted-foreground text-xs">Column exclusions are optional and stored locally.</p>
               <Button variant="outline" size="sm" className="mt-2" onClick={() => setExclusionsOpen(true)}>
                 Review exclusions
               </Button>
-            </details>
+            </Disclosure>
             <div className="flex flex-col gap-2">
               <Label htmlFor="seal-outcome">Outcome for prediction</Label>
               <Select

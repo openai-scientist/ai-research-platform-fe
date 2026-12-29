@@ -9,6 +9,7 @@ import { motion } from "motion/react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Spinner } from "@/components/ui/spinner";
 import { invalidateHswWorkspace, useHswMutationScope } from "@/hooks/use-hsw-workflow";
 import {
@@ -1230,43 +1231,48 @@ export function HswHandoffTab({
               </dl>
 
               {phaseSummaries.length > 0 && (
-                <details className="group px-4 py-2.5 text-xs">
-                  <summary className="flex cursor-pointer list-none items-center justify-between font-medium text-muted-foreground transition-colors hover:text-foreground [&::-webkit-details-marker]:hidden">
+                <Collapsible className="group px-4 py-2.5 text-xs">
+                  <CollapsibleTrigger className="flex w-full cursor-pointer text-left outline-none items-center justify-between font-medium text-muted-foreground transition-colors hover:text-foreground">
                     <span>Stage audit trail ({phaseSummaries.length})</span>
-                    <ChevronDown className="size-3.5 transition-transform group-open:rotate-180" aria-hidden />
-                  </summary>
-                  <ol className="relative mt-3 ml-2 flex flex-col gap-3 border-l border-border/80 pl-4 pt-0.5">
-                    {phaseSummaries.map((s, idx) => {
-                      const summaryText = s.summary ?? s.text ?? "";
-                      const phaseKey = s.phase as QuestionPhaseKey;
-                      const stepNum = String(idx + 1).padStart(2, "0");
-                      return (
-                        <li key={`sum-${s.phase}-${idx}`} className="relative flex flex-col gap-0.5">
-                          <span
-                            aria-hidden
-                            className="absolute -left-[21px] top-1 grid size-2.5 place-items-center rounded-full bg-teal-600 ring-2 ring-card dark:bg-teal-400"
-                          />
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="flex items-center gap-1.5">
-                              <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                                {stepNum}
+                    <ChevronDown
+                      className="size-3.5 transition-transform group-data-[state=open]:rotate-180"
+                      aria-hidden
+                    />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <ol className="relative mt-3 ml-2 flex flex-col gap-3 border-l border-border/80 pl-4 pt-0.5">
+                      {phaseSummaries.map((s, idx) => {
+                        const summaryText = s.summary ?? s.text ?? "";
+                        const phaseKey = s.phase as QuestionPhaseKey;
+                        const stepNum = String(idx + 1).padStart(2, "0");
+                        return (
+                          <li key={`sum-${s.phase}-${idx}`} className="relative flex flex-col gap-0.5">
+                            <span
+                              aria-hidden
+                              className="absolute -left-[21px] top-1 grid size-2.5 place-items-center rounded-full bg-teal-600 ring-2 ring-card dark:bg-teal-400"
+                            />
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="flex items-center gap-1.5">
+                                <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                                  {stepNum}
+                                </span>
+                                <span className="font-medium text-xs text-foreground capitalize">{s.phase}</span>
                               </span>
-                              <span className="font-medium text-xs text-foreground capitalize">{s.phase}</span>
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onNavigate(phaseKey)}
-                              className="cursor-pointer font-mono text-[10.5px] text-muted-foreground transition-colors hover:text-foreground"
-                            >
-                              Open
-                            </button>
-                          </div>
-                          <p className="text-[11.5px] text-muted-foreground leading-relaxed">{summaryText}</p>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </details>
+                              <button
+                                type="button"
+                                onClick={() => onNavigate(phaseKey)}
+                                className="cursor-pointer font-mono text-[10.5px] text-muted-foreground transition-colors hover:text-foreground"
+                              >
+                                Open
+                              </button>
+                            </div>
+                            <p className="text-[11.5px] text-muted-foreground leading-relaxed">{summaryText}</p>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </CollapsibleContent>
+                </Collapsible>
               )}
             </div>
           </section>

@@ -4,6 +4,8 @@ import { useState } from "react";
 
 import { toast } from "sonner";
 
+import { DateField } from "@/components/date-field";
+import { SelectField } from "@/components/select-field";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,8 +17,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useApiMutation } from "@/hooks/use-api";
@@ -112,13 +112,15 @@ export function CompareDialog({
           ).map(([id, label, value, set, options]) => (
             <Field key={id} className="gap-1.5">
               <FieldLabel htmlFor={id}>{label}</FieldLabel>
-              <NativeSelect id={id} value={value} onChange={(e) => set(e.target.value)}>
-                {options.map((d) => (
-                  <NativeSelectOption key={d.id} value={d.id}>
-                    {d.title} (v{d.version}){d.run ? ` · ${runLabel(d.run)}` : ""}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+              <SelectField
+                id={id}
+                value={value}
+                options={options.map((d) => ({
+                  value: d.id,
+                  label: `${d.title} (v${d.version})${d.run ? ` · ${runLabel(d.run)}` : ""}`,
+                }))}
+                onChange={set}
+              />
             </Field>
           ))}
         </div>
@@ -202,20 +204,19 @@ export function AssignDialog({
         <FieldGroup className="gap-4">
           <Field className="gap-1.5">
             <FieldLabel htmlFor="assignee">Member who designs it</FieldLabel>
-            <NativeSelect id="assignee" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
-              {writers.map((m) => (
-                <NativeSelectOption key={m.user_id} value={m.user_id}>
-                  {m.display_name ?? m.email}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+            <SelectField
+              id="assignee"
+              value={assignee}
+              options={writers.map((m) => ({ value: m.user_id, label: m.display_name ?? m.email }))}
+              onChange={setAssignee}
+            />
             <FieldDescription>
               They may then change the designs of this question; a new assignment replaces this one.
             </FieldDescription>
           </Field>
           <Field className="gap-1.5">
             <FieldLabel htmlFor="due">Due (optional)</FieldLabel>
-            <Input id="due" type="date" value={due} onChange={(e) => setDue(e.target.value)} className="w-44" />
+            <DateField id="due" value={due} onChange={setDue} />
           </Field>
         </FieldGroup>
         <DialogFooter>

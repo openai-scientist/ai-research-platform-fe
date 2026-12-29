@@ -7,9 +7,10 @@ import { ArrowRight, Check, CircleAlert, Pencil, RotateCw } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { ThinkingOrb } from "thinking-orbs";
 
+import { SelectField } from "@/components/select-field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import type { Decisions, Design, Protocol, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
@@ -132,10 +133,16 @@ export function MechanismForm({ draft, set }: { draft: Draft; set(patch: Partial
   const d = draft.decisions;
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid gap-2 md:grid-cols-3">
+      <RadioGroup
+        aria-label="Why values are missing"
+        value={d.missing_mechanism ?? ""}
+        onValueChange={(value) => set({ missing_mechanism: value as Decisions["missing_mechanism"] })}
+        className="md:grid-cols-3"
+      >
         {MECHANISMS.map((m) => (
           <label
             key={m.value}
+            htmlFor={`missing-${m.value}`}
             className={cn(
               "flex cursor-pointer flex-col gap-1 rounded-xl p-3 ring-1 transition-colors",
               d.missing_mechanism === m.value
@@ -144,19 +151,13 @@ export function MechanismForm({ draft, set }: { draft: Draft; set(patch: Partial
             )}
           >
             <span className="flex items-center gap-2 font-medium text-sm">
-              <input
-                type="radio"
-                name="missing-mechanism"
-                checked={d.missing_mechanism === m.value}
-                onChange={() => set({ missing_mechanism: m.value })}
-                className="accent-foreground"
-              />
+              <RadioGroupItem id={`missing-${m.value}`} value={m.value} />
               {m.label}
             </span>
             <span className="text-muted-foreground text-xs leading-relaxed">{m.hint}</span>
           </label>
         ))}
-      </div>
+      </RadioGroup>
       <Textarea
         value={d.missing_reason ?? ""}
         onChange={(e) => set({ missing_reason: e.target.value })}
@@ -192,17 +193,12 @@ export function SubgroupForm({
           key={ids[i] ?? g.column}
           className="grid gap-2 rounded-xl bg-muted/40 p-3 md:grid-cols-[12rem_minmax(0,1fr)]"
         >
-          <NativeSelect
+          <SelectField
             aria-label="Subgroup column"
             value={g.column}
-            onChange={(e) => update(i, { column: e.target.value })}
-          >
-            {usable.map((c) => (
-              <NativeSelectOption key={c.name} value={c.name}>
-                {c.name}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+            options={usable.map((c) => ({ value: c.name, label: c.name }))}
+            onChange={(column) => update(i, { column })}
+          />
           <Input
             aria-label="Why the effect may differ"
             value={g.reason}

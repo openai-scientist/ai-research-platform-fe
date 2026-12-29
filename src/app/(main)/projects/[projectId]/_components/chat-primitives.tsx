@@ -7,6 +7,7 @@ import { Check, Copy, CornerDownRight } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 
 export function ChatUserBubble({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
@@ -51,10 +52,10 @@ export function ChatComposerForm({ className, ...props }: ComponentProps<"form">
 
 export function ChatComposerInput({ className, ...props }: ComponentProps<"textarea">) {
   return (
-    <textarea
+    <Textarea
       {...props}
       className={cn(
-        "block w-full resize-none bg-transparent text-foreground text-sm leading-6 outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-75",
+        "field-sizing-fixed block min-h-0 resize-none rounded-none border-0 bg-transparent! p-0 text-foreground text-sm leading-6 focus-visible:ring-0 disabled:opacity-75",
         className,
       )}
     />

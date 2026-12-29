@@ -7,6 +7,7 @@ import { ArrowRight, History, Plus, Search, X } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
 import { projectRefOf } from "@/lib/projects/project-ref";
@@ -131,13 +132,13 @@ export function RunsSidebar({
           <div className="flex shrink-0 items-center gap-2 px-3.5 pb-3">
             <div className="flex h-7.5 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-border/80 bg-muted/35 px-2 transition-[background-color,border-color,box-shadow] focus-within:border-foreground/30 focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/20">
               <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <input
+              <Input
                 type="search"
                 value={search}
                 onChange={(event) => onSearch(event.target.value)}
                 placeholder="Search runs…"
                 aria-label="Search runs"
-                className="min-w-0 flex-1 bg-transparent text-foreground text-xs outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
+                className="h-auto flex-1 rounded-none border-0 bg-transparent! p-0 text-foreground text-xs focus-visible:ring-0 md:text-xs [&::-webkit-search-cancel-button]:hidden"
               />
             </div>
             {canWrite && (

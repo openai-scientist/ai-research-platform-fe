@@ -8,6 +8,7 @@ import { motion, useReducedMotion } from "motion/react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Progress } from "@/components/ui/progress";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
@@ -457,27 +458,32 @@ export function CritiqueStep({
       )}
 
       {passed.length > 0 && (
-        <details className="group/passed text-sm">
-          <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-md font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <Collapsible className="group/passed text-sm">
+          <CollapsibleTrigger className="flex w-fit cursor-pointer items-center gap-2 rounded-md font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
             <CircleCheck className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
             {passed.length === 1 ? "1 check passes" : `${passed.length} checks pass`}
             <ChevronDown
-              className="size-3.5 text-muted-foreground transition-transform group-open/passed:rotate-180"
+              className="size-3.5 text-muted-foreground transition-transform group-data-[state=open]/passed:rotate-180"
               aria-hidden
             />
-          </summary>
-          <ul className="mt-3 grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
-            {passed.map((i) => (
-              <li key={i.id} className="flex gap-2">
-                <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
-                <span className="min-w-0">
-                  <span className="text-muted-foreground">{i.ref}: </span>
-                  {pointText(i.text)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </details>
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <ul className="mt-3 grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
+              {passed.map((i) => (
+                <li key={i.id} className="flex gap-2">
+                  <CircleCheck
+                    className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                    aria-hidden
+                  />
+                  <span className="min-w-0">
+                    <span className="text-muted-foreground">{i.ref}: </span>
+                    {pointText(i.text)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </CollapsibleContent>
+        </Collapsible>
       )}
 
       {(sent || !listed) && (

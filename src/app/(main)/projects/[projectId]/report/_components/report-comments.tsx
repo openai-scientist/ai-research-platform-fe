@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import {
   useAddReportComment,
   useDeleteReportComment,
@@ -131,15 +132,14 @@ function Comment({
           <p className="whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">{comment.body}</p>
         ) : (
           <div className="flex flex-col gap-2 pt-1">
-            <textarea
+            <Textarea
               aria-label="Edit comment"
               value={draft}
               maxLength={COMMENT_LENGTH}
               disabled={edit.isPending}
               // focus follows the person who chose Edit
-              // biome-ignore lint/a11y/noAutofocus: the field replaces the button that was pressed
               autoFocus
-              className="field-sizing-content max-h-40 w-full resize-none border-foreground/30 border-b bg-transparent pb-1.5 text-base leading-relaxed outline-none focus:border-foreground md:text-sm"
+              className="max-h-40 min-h-0 resize-none rounded-none border-0 border-foreground/30 border-b bg-transparent! px-0 pt-0 pb-1.5 leading-relaxed focus-visible:border-foreground focus-visible:ring-0"
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
@@ -331,7 +331,7 @@ export function ReportComments({
             <label htmlFor={id} className="sr-only">
               Write a comment
             </label>
-            <textarea
+            <Textarea
               ref={field}
               id={id}
               rows={1}
@@ -339,7 +339,7 @@ export function ReportComments({
               maxLength={COMMENT_LENGTH}
               placeholder="Add a comment…"
               disabled={add.isPending}
-              className="field-sizing-content max-h-32 min-h-10 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-2 text-base leading-6 outline-none placeholder:text-current/65 disabled:opacity-60 md:text-sm md:leading-6"
+              className="max-h-32 min-h-10 min-w-0 flex-1 resize-none rounded-none border-0 bg-transparent! px-1.5 leading-6 placeholder:text-current/65 focus-visible:ring-0 disabled:opacity-60 md:leading-6"
               onFocus={() => setOpen(true)}
               // a press outside closes the conversation and can leave the focus here, so a press opens it again
               onClick={() => setOpen(true)}

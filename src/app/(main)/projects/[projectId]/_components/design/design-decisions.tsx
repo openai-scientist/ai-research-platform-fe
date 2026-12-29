@@ -4,12 +4,13 @@ import type { Dispatch, ReactNode, SetStateAction } from "react";
 
 import { Sparkles, Trash2 } from "lucide-react";
 
+import { Disclosure } from "@/components/disclosure";
+import { SelectField } from "@/components/select-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Slider } from "@/components/ui/slider";
 import { Textarea } from "@/components/ui/textarea";
@@ -285,6 +286,17 @@ export function proposalWhy(why: string): string {
 }
 
 const OPS: RowFilter["op"][] = ["==", "!=", ">", ">=", "<", "<="];
+const BEFORE: { value: VariableAnswer["before"]; label: string }[] = [
+  { value: "yes", label: "There before the exposure" },
+  { value: "no", label: "Came after it" },
+  { value: "unknown", label: "Not sure when" },
+];
+const CHANGED_BY_EXPOSURE: { value: VariableAnswer["changed_by_exposure"]; label: string }[] = [
+  { value: "no", label: "The exposure cannot change it" },
+  { value: "yes", label: "The exposure changes it" },
+  { value: "maybe", label: "It might" },
+  { value: "unknown", label: "Not sure" },
+];
 
 function parseValue(text: string): unknown {
   const n = Number(text);
@@ -341,34 +353,25 @@ export function DecisionsStep({
           onChange={(e) => update({}, e.target.value)}
         />
         <div className="grid grid-cols-[1fr_auto_1fr] gap-2">
-          <NativeSelect
+          <SelectField
             aria-label="Column"
             value={filter.column}
             disabled={!editable}
-            onChange={(e) => update({ column: e.target.value })}
-          >
-            {!filter.column && <NativeSelectOption value="">Choose a column</NativeSelectOption>}
-            {sideColumns(
+            placeholder="Choose a column"
+            options={sideColumns(
               usable.map((c) => c.name),
               filter.column,
-            ).map((name) => (
-              <NativeSelectOption key={name} value={name}>
-                {name}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-          <NativeSelect
+            ).map((name) => ({ value: name, label: name }))}
+            onChange={(column) => update({ column })}
+          />
+          <SelectField
             aria-label="Comparison"
+            className="w-17"
             value={filter.op}
             disabled={!editable}
-            onChange={(e) => update({ op: e.target.value as RowFilter["op"] })}
-          >
-            {OPS.map((op) => (
-              <NativeSelectOption key={op} value={op}>
-                {op}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+            options={OPS.map((op) => ({ value: op, label: op }))}
+            onChange={(op) => op && update({ op })}
+          />
           <Input
             aria-label="Value"
             value={String(filter.value ?? "")}
@@ -468,43 +471,31 @@ export function DecisionsStep({
   const outcomeField = (
     <Field className="gap-1.5">
       <FieldLabel htmlFor="outcome">Outcome</FieldLabel>
-      <NativeSelect
+      <SelectField
         id="outcome"
         value={d.outcome ?? ""}
         disabled={!editable || qtype === "cluster"}
-        onChange={(e) => set({ outcome: e.target.value || null })}
-      >
-        <NativeSelectOption value="">None</NativeSelectOption>
-        {design.data.columns.map((c) => (
-          <NativeSelectOption key={c.name} value={c.name}>
-            {c.name}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
+        placeholder="None"
+        clearLabel="None"
+        options={design.data.columns.map((c) => ({ value: c.name, label: c.name }))}
+        onChange={(outcome) => set({ outcome: outcome || null })}
+      />
       <FieldDescription>The data stage declared {design.data.outcome ?? "no outcome"}.</FieldDescription>
     </Field>
   );
   const metricField = qtype !== "explore" && (
     <Field className="gap-1.5">
       <FieldLabel htmlFor="metric">The one metric that decides</FieldLabel>
-      <NativeSelect
+      <SelectField
         id="metric"
         value={d.primary_metric ?? ""}
         disabled={!editable}
-        onChange={(e) => set({ primary_metric: e.target.value || null })}
-      >
-        <NativeSelectOption value="">Choose</NativeSelectOption>
-        {metrics.offered.map((m) => (
-          <NativeSelectOption key={m} value={m}>
-            {words(m)}
-          </NativeSelectOption>
-        ))}
-        {metrics.locked.map(([m]) => (
-          <NativeSelectOption key={m} value={m} disabled>
-            {words(m)} (not offered)
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
+        options={[
+          ...metrics.offered.map((m) => ({ value: m, label: words(m) })),
+          ...metrics.locked.map(([m]) => ({ value: m, label: `${words(m)} (not offered)`, disabled: true })),
+        ]}
+        onChange={(metric) => set({ primary_metric: metric || null })}
+      />
       <Suggestion
         design={design}
         field="primary_metric"
@@ -513,10 +504,10 @@ export function DecisionsStep({
         onUse={use}
       />
       {metrics.locked.length > 0 && (
-        <details className="text-muted-foreground text-sm">
-          <summary className="w-fit cursor-pointer rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-            Why not {metrics.locked.map(([m]) => words(m)).join(" or ")}?
-          </summary>
+        <Disclosure
+          title={`Why not ${metrics.locked.map(([m]) => words(m)).join(" or ")}?`}
+          className="text-muted-foreground text-sm"
+        >
           <ul className="mt-1.5 flex flex-col gap-1.5">
             {metrics.locked.map(([m, why]) => (
               <li key={m}>
@@ -524,7 +515,7 @@ export function DecisionsStep({
               </li>
             ))}
           </ul>
-        </details>
+        </Disclosure>
       )}
     </Field>
   );
@@ -582,29 +573,22 @@ export function DecisionsStep({
       {variables.map((v, i) => (
         <div key={v.column} className="flex flex-col gap-2 py-2 sm:flex-row sm:items-center">
           <span className="min-w-28 font-medium text-sm">{v.column}</span>
-          <NativeSelect
+          <SelectField
             aria-label={`Was ${v.column} there before the exposure?`}
+            className="sm:w-56"
             value={v.before}
             disabled={!editable}
-            onChange={(e) => setVariable(i, { before: e.target.value as VariableAnswer["before"] })}
-          >
-            <NativeSelectOption value="yes">There before the exposure</NativeSelectOption>
-            <NativeSelectOption value="no">Came after it</NativeSelectOption>
-            <NativeSelectOption value="unknown">Not sure when</NativeSelectOption>
-          </NativeSelect>
-          <NativeSelect
+            options={BEFORE}
+            onChange={(before) => before && setVariable(i, { before })}
+          />
+          <SelectField
             aria-label={`Can the exposure change ${v.column}?`}
+            className="sm:w-60"
             value={v.changed_by_exposure}
             disabled={!editable}
-            onChange={(e) =>
-              setVariable(i, { changed_by_exposure: e.target.value as VariableAnswer["changed_by_exposure"] })
-            }
-          >
-            <NativeSelectOption value="no">The exposure cannot change it</NativeSelectOption>
-            <NativeSelectOption value="yes">The exposure changes it</NativeSelectOption>
-            <NativeSelectOption value="maybe">It might</NativeSelectOption>
-            <NativeSelectOption value="unknown">Not sure</NativeSelectOption>
-          </NativeSelect>
+            options={CHANGED_BY_EXPOSURE}
+            onChange={(answer) => answer && setVariable(i, { changed_by_exposure: answer })}
+          />
           {editable && (
             <Button
               variant="ghost"
@@ -618,24 +602,16 @@ export function DecisionsStep({
         </div>
       ))}
       {editable && candidates.length > 0 && (
-        <NativeSelect
+        <SelectField
           aria-label="Add a variable"
-          value=""
           className="sm:w-64"
-          onChange={(e) =>
-            e.target.value &&
-            set({
-              variables: [...variables, { column: e.target.value, before: "unknown", changed_by_exposure: "unknown" }],
-            })
+          value=""
+          placeholder="Add a variable…"
+          options={candidates.map((c) => ({ value: c.name, label: c.name }))}
+          onChange={(column) =>
+            column && set({ variables: [...variables, { column, before: "unknown", changed_by_exposure: "unknown" }] })
           }
-        >
-          <NativeSelectOption value="">Add a variable…</NativeSelectOption>
-          {candidates.map((c) => (
-            <NativeSelectOption key={c.name} value={c.name}>
-              {c.name}
-            </NativeSelectOption>
-          ))}
-        </NativeSelect>
+        />
       )}
     </FieldSet>
   );
@@ -732,19 +708,14 @@ export function DecisionsStep({
   const basisField = !d.sesoi_unknown && (
     <Field className="gap-1.5">
       <FieldLabel htmlFor="sesoi-basis">Where the smallest difference comes from</FieldLabel>
-      <NativeSelect
+      <SelectField
         id="sesoi-basis"
         value={d.sesoi_basis ?? ""}
         disabled={!editable}
-        onChange={(e) => set({ sesoi_basis: (e.target.value || null) as Decisions["sesoi_basis"] })}
-      >
-        <NativeSelectOption value="">Choose</NativeSelectOption>
-        {Object.entries(standard?.sesoi_bases ?? {}).map(([k, text]) => (
-          <NativeSelectOption key={k} value={k}>
-            {text}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
+        clearLabel={d.sesoi_basis ? "Not decided yet" : undefined}
+        options={Object.entries(standard?.sesoi_bases ?? {}).map(([value, label]) => ({ value, label }))}
+        onChange={(basis) => set({ sesoi_basis: (basis || null) as Decisions["sesoi_basis"] })}
+      />
       <Input
         aria-label="The source of the smallest difference"
         value={d.sesoi_source ?? ""}
@@ -870,20 +841,13 @@ function IntercurrentField({
             placeholder="e.g. Still enrolled at the data cut"
             onChange={(e) => onChange(value.map((y, j) => (j === i ? { ...y, event: e.target.value } : y)))}
           />
-          <NativeSelect
+          <SelectField
             aria-label="How it is handled"
             value={x.strategy}
             disabled={!editable}
-            onChange={(e) =>
-              onChange(value.map((y, j) => (j === i ? { ...y, strategy: e.target.value as IntercurrentStrategy } : y)))
-            }
-          >
-            {STRATEGIES.map((st) => (
-              <NativeSelectOption key={st.value} value={st.value}>
-                {st.label}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
+            options={STRATEGIES}
+            onChange={(strategy) => strategy && onChange(value.map((y, j) => (j === i ? { ...y, strategy } : y)))}
+          />
           {editable && (
             <Button
               variant="ghost"

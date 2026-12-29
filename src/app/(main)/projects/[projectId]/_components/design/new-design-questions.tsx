@@ -1,8 +1,8 @@
 "use client";
 
+import { SelectField } from "@/components/select-field";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import type { HandoffDraft } from "@/lib/api/services/fetch-design";
 
@@ -33,11 +33,7 @@ export function MissingQuestions({
   onChange: (form: DraftForm) => void;
 }) {
   if (!fields.length) return null;
-  const columns = (draft.fields.data?.dictionary ?? []).map((c) => (
-    <NativeSelectOption key={c.name} value={c.name}>
-      {c.name}
-    </NativeSelectOption>
-  ));
+  const columns = (draft.fields.data?.dictionary ?? []).map((c) => ({ value: c.name, label: c.name }));
 
   return (
     <FieldGroup className="gap-4">
@@ -73,15 +69,13 @@ export function MissingQuestions({
           return (
             <Field key={field} className="gap-1.5">
               <FieldLabel htmlFor={control.id}>{prefix}Which column is the outcome?</FieldLabel>
-              <NativeSelect
+              <SelectField
                 {...control}
-                className="w-full"
                 value={h.outcome}
-                onChange={(e) => set({ outcome: e.target.value })}
-              >
-                <NativeSelectOption value="">Choose a column</NativeSelectOption>
-                {columns}
-              </NativeSelect>
+                placeholder="Choose a column"
+                options={columns}
+                onChange={(outcome) => set({ outcome })}
+              />
             </Field>
           );
         }
@@ -90,16 +84,14 @@ export function MissingQuestions({
             <Field key={field} className="gap-1.5">
               <FieldLabel htmlFor={control.id}>{prefix}Which two groups are compared?</FieldLabel>
               <div className="grid gap-2 sm:grid-cols-3">
-                <NativeSelect
+                <SelectField
                   {...control}
-                  className="w-full"
                   aria-label={`${prefix}Column that splits the groups`}
                   value={h.groupColumn}
-                  onChange={(e) => set({ groupColumn: e.target.value })}
-                >
-                  <NativeSelectOption value="">Split by column</NativeSelectOption>
-                  {columns}
-                </NativeSelect>
+                  placeholder="Split by column"
+                  options={columns}
+                  onChange={(groupColumn) => set({ groupColumn })}
+                />
                 <Input
                   aria-label={`${prefix}Value of the first group`}
                   placeholder="Value of one group"

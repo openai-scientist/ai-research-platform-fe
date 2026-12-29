@@ -45,6 +45,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
@@ -926,7 +927,7 @@ export function SetupWizard({
             </div>
 
             <div className="px-4 pt-3 pb-2.5">
-              <textarea
+              <Textarea
                 id="setup-purpose"
                 rows={3}
                 disabled={!canWrite || busy}
@@ -943,7 +944,7 @@ export function SetupWizard({
                     ? `e.g., Which customer attributes best predict ${flow.outcome} without target leakage?`
                     : `e.g., What patterns, anomalies, or key drivers exist across ${activeSelection.datasetName}?`
                 }
-                className="field-sizing-content block max-h-48 min-h-20 w-full resize-none bg-transparent text-foreground text-sm leading-relaxed outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                className="block max-h-48 min-h-20 resize-none rounded-none border-0 bg-transparent! p-0 text-foreground text-sm leading-relaxed focus-visible:ring-0 disabled:opacity-60"
               />
             </div>
 
