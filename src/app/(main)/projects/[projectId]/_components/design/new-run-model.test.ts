@@ -118,6 +118,14 @@ describe("what is compared, in a sentence", () => {
     expect(as({ questionType: "describe" })).toBe("How large is *final score*, and how precisely can that be said?");
   });
 
+  it("names the hypothesis that is explored and not tested", () => {
+    const draft = draftWith();
+    draft.hypotheses[0].statement = "Sleep moves with the score.";
+    const form = initialForm(draft);
+    form.hypotheses[A] = { ...form.hypotheses[A], questionType: "explore" };
+    expect(read(sentence(draft, form, A))).toBe("Explored, not tested: *Sleep moves with the score*.");
+  });
+
   it("says whether the rows kept aside can still confirm a result", () => {
     const draft = draftWith();
     expect(sealedLine(draft)).toBe("64 rows are kept unopened and are used once, at the end, to confirm the result.");

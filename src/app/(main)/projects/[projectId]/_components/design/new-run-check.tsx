@@ -108,6 +108,13 @@ export function CheckAndStart({
                   </Button>
                 )}
               </p>
+              {form.hypotheses[first].questionType === "predict" &&
+                draft.hypotheses.some((h) => h.as_prediction && comparison.ids.includes(h.id)) && (
+                  <p className="text-pretty text-muted-foreground text-xs">
+                    The relation is tested by what it adds to a prediction. The result does not say which way it goes,
+                    or that one causes the other.
+                  </p>
+                )}
               {open && (
                 <ComparisonPicture
                   id={first}

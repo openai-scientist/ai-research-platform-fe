@@ -706,6 +706,8 @@ export interface HandoffDraft {
     /** The columns the hypothesis predicts with, and those of them it takes as already known. */
     predictors?: string[];
     baseline?: string[];
+    /** True for a relation tested by what it adds to a prediction. */
+    as_prediction?: boolean;
   }[];
   fields: {
     data: DraftData | null;

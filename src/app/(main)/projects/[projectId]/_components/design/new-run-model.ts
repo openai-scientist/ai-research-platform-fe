@@ -140,6 +140,11 @@ export function sentence(draft: HandoffDraft, form: DraftForm, id: string): Piec
   }
   if (h.questionType === "describe") return ["How large is ", outcome, ", and how precisely can that be said?"];
   if (h.questionType === "cluster") return ["Are there stable groups in the data?"];
+  const statement = draft.hypotheses
+    .find((x) => x.id === id)
+    ?.statement?.trim()
+    .replace(/[.?!]+$/, "");
+  if (statement) return ["Explored, not tested: ", { strong: statement }, "."];
   return ["Which relations in the data deserve a hypothesis?"];
 }
 
