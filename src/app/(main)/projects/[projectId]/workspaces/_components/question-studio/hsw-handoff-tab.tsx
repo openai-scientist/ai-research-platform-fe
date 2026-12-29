@@ -39,6 +39,7 @@ import {
   useProgressiveCount,
 } from "./hsw-live-effects";
 import { ReadinessRingSvg } from "./hsw-visuals";
+import { unitAfter } from "./plain-copy";
 
 const CRITIQUE_GATE_COPY: Record<string, { title: string; detail: string }> = {
   critique: {
@@ -971,7 +972,7 @@ export function HswHandoffTab({
                         {h.sesoi && typeof h.sesoi.value === "number" && (
                           <span className="rounded-full bg-muted px-2 py-px font-mono text-[11px] text-muted-foreground tabular-nums">
                             Smallest effect that matters: {h.sesoi.value}
-                            {h.sesoi.metric ? ` · ${h.sesoi.metric.split("(")[0]?.trim()}` : ""}
+                            {h.sesoi.metric ? ` ${unitAfter(h.sesoi.value, h.sesoi.metric.split("(")[0].trim())}` : ""}
                           </span>
                         )}
                       </div>

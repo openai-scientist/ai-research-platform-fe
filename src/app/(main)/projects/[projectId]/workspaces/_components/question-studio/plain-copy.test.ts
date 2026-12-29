@@ -2,7 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import type { HswStudioReview } from "@/lib/api/services/hsw";
 
-import { canvasCopy, ethicsStatus, objectionReply, plainLimitation, reviewCopy, termNotes } from "./plain-copy";
+import {
+  canvasCopy,
+  ethicsStatus,
+  objectionReply,
+  plainLimitation,
+  reviewCopy,
+  termNotes,
+  unitAfter,
+} from "./plain-copy";
 
 describe("plainLimitation", () => {
   it("keeps what is missing and drops the rule it is filed under", () => {
@@ -79,5 +87,28 @@ describe("objectionReply", () => {
   it("takes only a fix as settled", () => {
     expect(objectionReply("fixed").settled).toBe(true);
     expect(objectionReply("confirmed")).toEqual({ label: "Accepted, not solved", settled: false });
+  });
+});
+
+describe("unitAfter", () => {
+  it("says one of a unit in the singular", () => {
+    expect(unitAfter(1, "exam score points per study hour")).toBe("exam score point per study hour");
+    expect(unitAfter(1, "points of exam_score")).toBe("point of exam_score");
+    expect(unitAfter(2, "exam score points per study hour")).toBe("exam score points per study hour");
+    expect(unitAfter(1, "ms")).toBe("ms");
+    expect(unitAfter(1, "mean loss")).toBe("mean loss");
+  });
+});
+
+describe("what the checks wrote", () => {
+  it("counts the ethics questions in one way", () => {
+    expect(reviewCopy("5 of five items unanswered")).toBe("Ethics questions without an answer: 5 of 5");
+  });
+
+  it("names a step that changed nothing", () => {
+    expect(plainLimitation("Question: Define the questions: it added nothing to the study")).toEqual({
+      step: "Question",
+      text: 'The step "Define the questions" changed nothing in the study',
+    });
   });
 });

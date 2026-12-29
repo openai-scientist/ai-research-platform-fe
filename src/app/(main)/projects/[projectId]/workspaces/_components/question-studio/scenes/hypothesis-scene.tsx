@@ -18,6 +18,7 @@ import type { LiveAgentChoreography } from "../../data-studio/sheet/live-agent-c
 import { stripInternalIdsFromCopy } from "../../data-studio/timeline-reducer";
 import { HswHypothesesTab } from "../hsw-hypotheses-tab";
 import type { HswLiveFeedData } from "../hsw-live-effects";
+import { unitAfter } from "../plain-copy";
 import { formatVariableRoleLabel, HswDetailDialog, humanizeHswKey, shortSourceCite } from "./scene-shared";
 
 function formatSesoiSummary(sesoi: HswStudioHypothesis["sesoi"]): string | null {
@@ -25,7 +26,7 @@ function formatSesoiSummary(sesoi: HswStudioHypothesis["sesoi"]): string | null 
   const val = sesoi.value !== null && sesoi.value !== undefined ? String(sesoi.value) : null;
   const metric = sesoi.metric?.trim() || null;
   if (!val && !metric) return null;
-  return [val, val === "1" ? metric?.replace(/^([a-z]+?)s\b(?= of\b|$)/i, "$1") : metric].filter(Boolean).join(" ");
+  return [val, metric && unitAfter(val, metric)].filter(Boolean).join(" ");
 }
 
 function formatLookedLabel(looked: HswStudioHypothesis["looked"], look: string | null): string | null {

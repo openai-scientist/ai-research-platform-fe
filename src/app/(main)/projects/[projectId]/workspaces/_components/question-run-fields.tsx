@@ -280,8 +280,9 @@ export function QuestionRunFields({
             </RadioGroup>
             {value.text.trim() && !FAMILIES_WITHOUT_DOMAIN.has(value.family) && (
               <FieldDescription>
-                A {family.label.toLowerCase()} question is saved once you confirm what the data is about in the Context
-                step. Until then the agent keeps it and proposes it as yours.
+                {/^[aeiou]/i.test(family.label) ? "An" : "A"} {family.label.toLowerCase()} question is saved once you
+                confirm what the data is about in the Context step. Until then the agent keeps it and proposes it as
+                yours.
               </FieldDescription>
             )}
           </Field>

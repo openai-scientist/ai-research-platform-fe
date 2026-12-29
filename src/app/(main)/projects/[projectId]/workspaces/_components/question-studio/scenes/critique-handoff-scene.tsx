@@ -1350,8 +1350,8 @@ export function HandoffScene({
             ? `${critiqueAnswered} of ${critiqueObjections.length} objections answered`
             : "Not run"}
           {critiqueStale ? (
-            <span className="ml-1.5 font-medium text-amber-800 dark:text-amber-300">
-              ·{" "}
+            <span className="font-medium text-amber-800 dark:text-amber-300">
+              {" · "}
               {publishedWithRepairs
                 ? "The reviewer has not read the last fixes"
                 : finished

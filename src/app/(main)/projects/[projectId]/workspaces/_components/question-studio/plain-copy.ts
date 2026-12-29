@@ -16,11 +16,18 @@ const RECORD_NAMES: Record<string, string> = {
 
 const sentence = (text: string) => text.replace(/^[a-z]/, (c) => c.toUpperCase());
 
+/** A unit as it is said after an amount: "1 exam score point per study hour", "2 exam score points per study hour". */
+export function unitAfter(value: number | string | null | undefined, unit: string): string {
+  if (Number(value) !== 1) return unit;
+  return unit.replace(/^((?:[\w-]+ )*?[a-z]{2,}[^s\W])s(?= (?:per|of|in|on)\b| *$)/i, "$1");
+}
+
 /** What the agents and the platform wrote for the record, with every internal id and field name said in words. */
 export function reviewCopy(text: string): string {
   return (
     stripInternalIdsFromCopy(
       text
+        .replace(/\b(\d+) of five items unanswered\b/i, "Ethics questions without an answer: $1 of 5")
         // an id in brackets only points at a record, the sentence reads without it
         .replace(/\s*\((?:[a-z]+-[a-f0-9]{8,}(?:@\d+)?(?:,\s*)?)+\)/gi, "")
         .replace(
@@ -102,6 +109,7 @@ export function plainLimitation(text: string): { step: string | null; text: stri
   const missing = /\((?:fail|left open|not met)\s*:\s*([\s\S]+?)\)?\s*$/i.exec(body ?? "")?.[1];
   const said = reviewCopy(missing ?? body ?? "")
     .replace(/^Challenge point \d+ remains/i, "One point of the reviewer remains")
+    .replace(/^(.+): it added nothing to the study$/i, 'The step "$1" changed nothing in the study')
     .trim();
   return { step, text: sentence(said) };
 }

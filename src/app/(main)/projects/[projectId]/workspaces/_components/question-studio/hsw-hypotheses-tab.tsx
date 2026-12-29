@@ -21,6 +21,7 @@ import { stripInternalIdsFromCopy } from "../data-studio/timeline-reducer";
 import { WorkspaceAskButton } from "../workspace-ask";
 import { WithdrawHypothesisDialog, WriteHypothesisDialog } from "./hsw-dialogs";
 import { type HswLiveFeedData, LiveResultTicker, LiveScanBeam } from "./hsw-live-effects";
+import { unitAfter } from "./plain-copy";
 
 const INTERNAL_ID_PATTERN = /^[a-z_]+-[a-f0-9]{8,}$/i;
 
@@ -757,7 +758,9 @@ function HypothesisCard({
                     </span>
                     <strong className="font-bold">{h.sesoi.value}</strong>
                     {h.sesoi.metric && (
-                      <span className="text-[10.5px] text-teal-800/85 dark:text-teal-300/90">· {h.sesoi.metric}</span>
+                      <span className="text-[10.5px] text-teal-800/85 dark:text-teal-300/90">
+                        {unitAfter(h.sesoi.value, h.sesoi.metric)}
+                      </span>
                     )}
                   </span>
                 )}

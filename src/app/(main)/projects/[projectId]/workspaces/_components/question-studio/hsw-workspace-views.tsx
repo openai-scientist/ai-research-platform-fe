@@ -87,7 +87,7 @@ import { useStudioPanel } from "../studio-layout";
 import type { StudioStep } from "../studio-steps";
 import { WorkspaceConfigSettings } from "../workspace-config-settings";
 import { parseCarriedLimitation, renderLimitationHighlights } from "./hsw-handoff-tab";
-import { plainDomain } from "./plain-copy";
+import { plainDomain, unitAfter } from "./plain-copy";
 import { formatClaimCeiling } from "./scenes/scene-shared";
 
 export function formatRunTag(number: number): string {
@@ -1367,7 +1367,7 @@ function HswHandoffDetailDialogBody({
                         {h.sesoi && typeof h.sesoi.value === "number" && (
                           <span className="rounded-full border border-teal-600/30 bg-teal-500/10 px-2 py-px font-mono text-[10px] text-teal-800 tabular-nums dark:text-teal-300">
                             Smallest effect that matters: {h.sesoi.value}
-                            {h.sesoi.metric ? ` ${h.sesoi.metric}` : ""}
+                            {h.sesoi.metric ? ` ${unitAfter(h.sesoi.value, h.sesoi.metric)}` : ""}
                           </span>
                         )}
                         <span
