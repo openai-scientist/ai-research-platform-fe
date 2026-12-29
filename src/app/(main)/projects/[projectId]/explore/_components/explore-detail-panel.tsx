@@ -11,6 +11,7 @@ import {
   BarChart3,
   BookOpen,
   Database,
+  EyeOff,
   FileText,
   Lock,
   Maximize2,
@@ -181,6 +182,7 @@ function SessionDataTableView({
     : (nonEmpty(table.dataset_name, source?.dataset_name, table.table) ?? "Table");
   const showAlias = Boolean(table.table && table.table !== displayName);
   const hiddenColumns = useMemo(() => table.columns.filter((col) => col.hidden), [table.columns]);
+  const personalColumns = table.columns.filter((col) => col.personal && !col.hidden);
   const visibleColumns = useMemo<ExploreSessionDataColumn[]>(() => {
     const nonHidden = table.columns.filter((col) => !col.hidden);
     if (nonHidden.length > 0) return nonHidden;
@@ -311,15 +313,25 @@ function SessionDataTableView({
                     key={col.name}
                     className="inline-flex items-center gap-1.5 rounded-md bg-card px-2 py-1 text-foreground text-xs ring-1 ring-border"
                   >
+                    {col.personal && <EyeOff className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />}
                     <span className="font-mono">{col.name}</span>
-                    {col.dtype && (
-                      <span className={cn("text-[10px]", getDtypeBadgeTone(col.dtype))}>{dtypeWords(col.dtype)}</span>
+                    {col.personal ? (
+                      <span className="text-[10px] text-muted-foreground">personal</span>
+                    ) : (
+                      col.dtype && (
+                        <span className={cn("text-[10px]", getDtypeBadgeTone(col.dtype))}>{dtypeWords(col.dtype)}</span>
+                      )
                     )}
                   </span>
                 ),
               )}
             </div>
           </TooltipProvider>
+          {personalColumns.length > 0 && (
+            <p className="text-pretty text-muted-foreground text-xs">
+              Personal values are hidden. Here and in the answers, a code such as hidden-1 stands for each one.
+            </p>
+          )}
         </section>
       )}
 

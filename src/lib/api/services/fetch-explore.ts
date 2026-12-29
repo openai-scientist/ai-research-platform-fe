@@ -564,12 +564,15 @@ export const exploreSessionDataColumnSchema = z.object({
   name: z.string(),
   dtype: z.string().optional().default(""),
   hidden: z.boolean().optional().default(false),
+  personal: z.boolean().optional(),
 });
 
 export interface ExploreSessionDataColumn {
   name: string;
   dtype: string;
   hidden: boolean;
+  /** Its personal values are replaced by codes. */
+  personal?: boolean;
 }
 
 export const exploreSessionDataTableSchema = z.object({
