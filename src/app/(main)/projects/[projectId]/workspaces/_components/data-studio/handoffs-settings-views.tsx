@@ -128,18 +128,6 @@ function readinessSentence(status: string, label: string): string {
   return label;
 }
 
-/** The verification line in plain words: "Not clean v2: not met rerun (why); changed: …" reads
- * "Not met yet: why". */
-export function plainVerification(text: string): string {
-  const body = text
-    .replace(/^(?:not clean|checks still open on) v\d+:\s*/i, "")
-    .split(/;\s*changed:/i)[0]
-    .trim();
-  const unmet = body.match(/^not met [\w-]+ \((.+)\)$/i);
-  if (unmet) return `Not met yet: ${unmet[1].charAt(0).toUpperCase()}${unmet[1].slice(1)}.`;
-  return body.charAt(0).toUpperCase() + body.slice(1);
-}
-
 function buildDswHandoffEntries(
   projectId: string,
   summary: WorkspaceSummary,
@@ -183,8 +171,11 @@ function buildDswHandoffEntries(
     });
   }
 
+  // the workspace's own record reads the newest run: beside real runs it is that run a second time
+  const hasRuns = (stageRunsList ?? []).some((run) => run.workspace_id === summary.home.id);
   for (const run of summary.runs) {
     if (!run.handedOff || seen.has(run.run.id) || seenTags.has(run.tag)) continue;
+    if (run.legacy && hasRuns) continue;
     seen.add(run.run.id);
     const pubLabel = outputOf(summary, run.run.id) ?? "Published version";
     out.push({
@@ -860,7 +851,7 @@ export function HandoffDetailDialog({
                 </span>
                 <span className="min-w-0 text-muted-foreground">
                   {verification?.clean === false
-                    ? plainVerification(verificationDetail)
+                    ? sentenceStart(findingWords(verificationDetail))
                     : "The cleaned data passed every check."}
                 </span>
               </div>

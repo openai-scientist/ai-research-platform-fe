@@ -57,4 +57,32 @@ describe("findingWords", () => {
       "Left open when the run moved on: Intake: nobody settled whether the rows kept aside should follow the order of the file (student_id changes along it)",
     );
   });
+
+  it("says a note written for the agent as the reader needs it", () => {
+    expect(
+      findingWords(
+        "gap 1: written before sourcecard-1a2b, sourcecard-3c4d, sourcecard-5e6f: write it again with replaces if one of these changes it",
+      ),
+    ).toContain("Gap 1 was written before 3 more papers were kept, and nobody checked whether that changes it");
+    expect(findingWords("explore the data: it added nothing to the study")).toBe(
+      'The step "Explore the data" changed nothing in the study',
+    );
+    expect(findingWords("Not clean v2: not met rerun (the analysis was not run again)")).toBe(
+      "This check is not met yet: the analysis was not run again",
+    );
+    expect(findingWords("not settled: student_id")).toBe("A decision about student_id is still open");
+    expect(findingWords("Intake: every decision was made (unknown: not settled: student_id)")).toBe(
+      "A decision about student_id is still open",
+    );
+    expect(findingWords("1 timing question open")).toBe("1 question about timing is still open");
+    expect(findingWords("3 timing questions open")).toBe("3 questions about timing are still open");
+  });
+
+  it("counts the points left open and names the first", () => {
+    const said = findingWords("3 phase conditions not met when the study moved on: the order is unknown");
+    expect(said).toBe("3 points were left open when the run moved on. The first: The order is unknown");
+    expect(findingWords("1 phase condition not met when the study moved on: the order is unknown")).toBe(
+      "The order is unknown",
+    );
+  });
 });

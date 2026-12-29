@@ -7,6 +7,9 @@ import type {
   ScopedReadinessLevel,
 } from "@/lib/api/services/dsw";
 
+import { findingWords } from "../../../_components/finding-words";
+import { stripInternalIdsFromCopy } from "./timeline-reducer";
+
 export const READINESS_TIERS = [
   { key: "exploration", label: "Exploration" },
   { key: "analysis", label: "Analysis" },
@@ -108,6 +111,12 @@ export function deriveReadinessView(readiness: Readiness | null | undefined): Re
     scoped,
     primaryReason,
   };
+}
+
+/** Why a readiness check is not met, in a sentence without the platform's notation. */
+export function openReason(why: string): string {
+  const said = findingWords(stripInternalIdsFromCopy(why));
+  return said.charAt(0).toUpperCase() + said.slice(1);
 }
 
 export function formatLimitationRecord(record: Record<string, unknown>): {

@@ -42,10 +42,53 @@ const FINDING_WORDS: Record<string, string> = {
   zero_inflation: "a very large share of zeros",
 };
 
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** What a gap in the literature was not compared with: "sourcecard-1…, sourcecard-2…, new criteria". */
+function keptSince(list: string): string {
+  const items = list.split(/,\s*/).filter(Boolean);
+  const papers = items.filter((item) => item !== "new criteria").length;
+  return [
+    papers > 0 ? `${papers} more ${papers === 1 ? "paper was" : "papers were"} kept` : null,
+    papers < items.length ? "the rules for choosing papers changed" : null,
+  ]
+    .filter(Boolean)
+    .join(" and ");
+}
+
+/** Notes the platform writes to its agent (which call to make, which rule was not met), as the reader needs them. */
+function notesForAgents(text: string): string {
+  return text
+    .replace(
+      /(?:\b(?:gap[ -]([\w-]+)|the gap|the record): )?\bwritten before ([^:]+): write it again with replaces if one of these changes it/gi,
+      (_, name: string | undefined, list: string) =>
+        `${name && /^\d{1,3}$/.test(name) ? `Gap ${name}` : "A gap in the literature"} was written before ${keptSince(list)}, and nobody checked whether that changes it`,
+    )
+    .replace(
+      /^(?:[A-Z][a-z]+: )?([^:]+): it added nothing to the study\.?$/i,
+      (_, step: string) => `The step "${upper(step.trim())}" changed nothing in the study`,
+    )
+    .replace(
+      /^(?:not clean|checks still open on) v\d+: not met [\w-]+ \(([\s\S]+?)\)(?:;\s*changed:[\s\S]*)?$/i,
+      (_, check: string) => `This check is not met yet: ${check}`,
+    )
+    .replace(/^not settled: ([^:]+)$/i, (_, columns: string) => `A decision about ${columns} is still open`)
+    .replace(/^(\d+) timing questions? open$/i, (_, n: string) =>
+      n === "1" ? "1 question about timing is still open" : `${n} questions about timing are still open`,
+    );
+}
+
+const PHASES_LEFT = /^(\d+) phase conditions? not met when the study moved on: ([\s\S]+)$/i;
+
 /** A sentence without the codes of the data checks; the names of columns stay. */
-export function findingWords(text: string): string {
+export function findingWords(raw: string): string {
+  const left = PHASES_LEFT.exec(raw);
+  if (left) {
+    const first = upper(findingWords(left[2]));
+    return left[1] === "1" ? first : `${left[1]} points were left open when the run moved on. The first: ${first}`;
+  }
   return (
-    text
+    notesForAgents(raw)
       // what the assistant settled in the researcher's place, under the name of the field
       .replace(
         /\b(?!Chosen\b)([a-z]+(?:_[a-z]+)*)(?: \([^)]*\))?: decided by the assistant, not by the researcher: (['"])([\s\S]+?)\2, because /gi,
@@ -61,10 +104,10 @@ export function findingWords(text: string): string {
       )
       // a check of a step that was not met: what is missing says it, the rule itself does not
       .replace(
-        /^(?!Open when)[A-Z][^:]{2,60}: [\s\S]+ \((?:not met|not known yet): ([^()]+)\)$/,
-        (_, missing: string) => missing.charAt(0).toUpperCase() + missing.slice(1),
+        /^(?!Open when)[A-Z][^:]{2,60}: [\s\S]+ \((?:not met|not known yet|unknown): ([^()]+)\)$/,
+        (_, missing: string) => upper(notesForAgents(missing)),
       )
-      .replace(/ \(not met when the study moved to [^()]+\)$/, "")
+      .replace(/ \(not met when the study moved to [^()]+\)?$/, "")
       // what a confirmed point of the review still needs, in a sentence of its own
       .replace(
         /[. ]*\(it takes ([\s\S]+)\)\s*$/,

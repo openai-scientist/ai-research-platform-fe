@@ -36,7 +36,7 @@ import {
 
 import { findingWords } from "../../../../../_components/finding-words";
 import { WorkspaceAskButton } from "../../../workspace-ask";
-import { currentHandoffForVersion, deriveReadinessView } from "../../readiness-model";
+import { currentHandoffForVersion, deriveReadinessView, openReason } from "../../readiness-model";
 import { SplitBasis } from "../../split-basis";
 import { stripInternalIdsFromCopy } from "../../timeline-reducer";
 import { versionLabel } from "../../workflow/phase-5-treat/treat-model";
@@ -1458,7 +1458,7 @@ export function HandoffScene({
                         <div className="min-w-0 flex-1">
                           <div className="font-medium text-foreground">{readinessCheckName(c.name)}</div>
                           {c.why && c.status !== "passed" && (
-                            <p className="text-muted-foreground">{stripInternalIdsFromCopy(c.why)}</p>
+                            <p className="text-muted-foreground">{openReason(c.why)}</p>
                           )}
                         </div>
                       </li>
@@ -1482,9 +1482,7 @@ export function HandoffScene({
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="font-medium text-foreground">{readinessCheckName(c.name)}</div>
-                          {c.why && !c.holds && (
-                            <p className="text-muted-foreground">{stripInternalIdsFromCopy(c.why)}</p>
-                          )}
+                          {c.why && !c.holds && <p className="text-muted-foreground">{openReason(c.why)}</p>}
                         </div>
                       </li>
                     ))}

@@ -43,6 +43,7 @@ import {
   currentHandoffForVersion,
   deriveReadinessView,
   formatLimitationRecord,
+  openReason,
   type ReadinessStatus,
 } from "../../readiness-model";
 import { StudioErrorAlert } from "../../studio-error-alert";
@@ -332,7 +333,9 @@ export function PublishReadinessCard({
                                 )}
                                 <div className="flex min-w-0 flex-col">
                                   <span className="font-mono text-[11px] text-foreground">{cond.name}</span>
-                                  <span className="text-muted-foreground leading-snug">{cond.why}</span>
+                                  <span className="text-muted-foreground leading-snug">
+                                    {cond.holds ? cond.why : openReason(cond.why)}
+                                  </span>
                                 </div>
                               </li>
                             ))}

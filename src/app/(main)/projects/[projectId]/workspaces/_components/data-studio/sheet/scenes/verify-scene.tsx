@@ -22,6 +22,7 @@ import {
 } from "@/lib/api/services/dsw";
 
 import { WorkspaceAskButton } from "../../../workspace-ask";
+import { openReason } from "../../readiness-model";
 import { stripInternalIdsFromCopy } from "../../timeline-reducer";
 import { CritiquePanel } from "../../workflow/phase-4-diagnose/critique-panel";
 import { stepKindLabel } from "../../workflow/phase-5-treat/treat-model";
@@ -172,7 +173,7 @@ function CheckList({ checks }: { checks: StudioReviewSummary["verification"]["ch
             {humanizeCheck(item.name)}
             {/* A passed check says it all in its name; the reason matters where one did not pass. */}
             {item.why && item.status !== "passed" && (
-              <p className="text-muted-foreground text-xs leading-relaxed">{stripInternalIdsFromCopy(item.why)}</p>
+              <p className="text-muted-foreground text-xs leading-relaxed">{openReason(item.why)}</p>
             )}
           </div>
           <CheckResult status={item.status} />

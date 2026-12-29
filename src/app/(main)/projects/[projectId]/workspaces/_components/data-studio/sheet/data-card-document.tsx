@@ -24,7 +24,7 @@ import { dswRootKey, useDswWorkingRevisionQuery } from "@/hooks/use-dsw-workflow
 import { dswHandoff, formatReadinessLevelLabel } from "@/lib/api/services/dsw";
 
 import { findingWords } from "../../../../_components/finding-words";
-import { currentHandoffForVersion, deriveReadinessView } from "../readiness-model";
+import { currentHandoffForVersion, deriveReadinessView, openReason } from "../readiness-model";
 import { SplitBasis } from "../split-basis";
 import { versionLabel } from "../workflow/phase-5-treat/treat-model";
 import { viewLimitations } from "../workflow/phase-7-verify/verify-model";
@@ -833,7 +833,11 @@ export function DataCardDocument({
                     </span>
                     <div className="min-w-0">
                       <div className="font-medium text-foreground">{humanizeCondition(cond.name)}</div>
-                      {cond.why && <div className="text-[11px] text-muted-foreground leading-snug">{cond.why}</div>}
+                      {cond.why && (
+                        <div className="text-[11px] text-muted-foreground leading-snug">
+                          {cond.holds ? cond.why : openReason(cond.why)}
+                        </div>
+                      )}
                     </div>
                   </li>
                 ))}

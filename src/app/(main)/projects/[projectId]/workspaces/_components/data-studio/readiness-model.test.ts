@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Readiness } from "@/lib/api/services/dsw";
 
-import { deriveReadinessView, formatLimitationRecord } from "./readiness-model";
+import { deriveReadinessView, formatLimitationRecord, openReason } from "./readiness-model";
 
 describe("readiness-model", () => {
   it("falls back to Not assessed when readiness is missing or has no evaluated conditions", () => {
@@ -162,5 +162,9 @@ describe("readiness-model", () => {
       text: "phase exit unmet",
     });
     expect(formatLimitationRecord({})).toBeNull();
+  });
+
+  it("says why a check is not met without the platform's notation", () => {
+    expect(openReason("2 timing questions open")).toBe("2 questions about timing are still open");
   });
 });
