@@ -457,6 +457,16 @@ describe("step helpers, thread chain, and composer reasons", () => {
     expect(chain[1].narration).toBeNull();
     expect(stepExplanation(steps[1])).toBe("Class 1 averages 13.7% alcohol.");
     expect(stepTitle(makeStep("c", null))).toBe("avg by cls");
+    // bars that lie flat have the names on y: the title still says the measure first
+    const flat = makeStep("f", null, {
+      columns: ["exam_score", "student_id"],
+      rows: [
+        { student_id: "S001", exam_score: 71 },
+        { student_id: "S002", exam_score: 64 },
+      ],
+      chart: { chart_type: "Bar Chart", encodings: { x: "exam_score", y: "student_id" }, config: {} },
+    });
+    expect(stepTitle(flat)).toBe("Exam score by student id");
     expect(readableTitle("reaction_ms by office")).toBe("Reaction (ms) by office");
     expect(readableTitle("sleep_hours, age")).toBe("Sleep hours, age");
     expect(readableTitle("Mean reaction_ms by office", { field_display_names: { reaction_ms: "Reaction time" } })).toBe(

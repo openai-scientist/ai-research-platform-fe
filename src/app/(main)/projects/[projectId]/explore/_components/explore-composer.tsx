@@ -59,7 +59,13 @@ import {
   readableTitle,
   resolveAutoSelectedCollectionResource,
 } from "./explore-model";
-import { formatCheckedSourcesPlaceholder, getPaperDisplayTitle, isPaperSelectable } from "./explore-papers";
+import {
+  formatCheckedSourcesPlaceholder,
+  getPaperDisplayTitle,
+  isPaperSelectable,
+  paperFileName,
+  paperFileNames,
+} from "./explore-papers";
 import { ExploreTablePickerList } from "./explore-source-picker";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
@@ -322,14 +328,13 @@ export function ExploreComposer({
       .filter(
         (paper) =>
           isPaperSelectable(paper) &&
-          (getPaperDisplayTitle(paper).toLowerCase().includes(query) ||
-            (paper.filename ?? "").toLowerCase().includes(query)),
+          (getPaperDisplayTitle(paper).toLowerCase().includes(query) || paperFileNames(paper).includes(query)),
       )
       .map((paper) => ({
         kind: "paper" as const,
         paper,
         title: getPaperDisplayTitle(paper),
-        detail: paper.filename ?? "",
+        detail: paperFileName(paper),
       }));
     return { start: match.index + match[1].length, end: caret, options: [...datasets, ...documents].slice(0, 20) };
   }, [caret, dismissedForDraft, draft, inputDisabled, papers, sources, sourcesOpen]);

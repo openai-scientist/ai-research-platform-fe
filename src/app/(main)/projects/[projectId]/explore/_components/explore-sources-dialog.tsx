@@ -20,7 +20,13 @@ import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studi
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
 import { filterExploreSourceGroups, groupExploreSources, MAX_EXPLORE_TABLES } from "./explore-model";
-import { formatPaperProfilePreviewLine, getPaperDisplayTitle, isPaperSelectable } from "./explore-papers";
+import {
+  formatPaperProfilePreviewLine,
+  getPaperDisplayTitle,
+  isPaperSelectable,
+  paperFileName,
+  paperFileNames,
+} from "./explore-papers";
 import { ExploreSourcePicker } from "./explore-source-picker";
 
 export type ExploreSourcesTab = "datasets" | "documents";
@@ -243,7 +249,7 @@ export function ExploreSourcesPanelBody({
     const matchedIds = new Set<string>();
     for (const paper of visiblePapers) {
       const title = getPaperDisplayTitle(paper).toLowerCase();
-      const filename = paper.filename?.toLowerCase() ?? "";
+      const filename = paperFileNames(paper);
       const preview = formatPaperProfilePreviewLine(paper)?.toLowerCase() ?? "";
       if (title.includes(needle) || filename.includes(needle) || preview.includes(needle)) {
         matchedIds.add(paper.project_file_id);
@@ -734,9 +740,10 @@ export function ExploreSourcesPanelBody({
                   </div>
                 ) : (
                   <div className="flex flex-col gap-3 text-muted-foreground text-sm">
-                    {preview.paper.filename && preview.paper.filename !== getPaperDisplayTitle(preview.paper) && (
-                      <p className="break-all">{preview.paper.filename}</p>
-                    )}
+                    {paperFileName(preview.paper) &&
+                      paperFileName(preview.paper) !== getPaperDisplayTitle(preview.paper) && (
+                        <p className="break-all">{paperFileName(preview.paper)}</p>
+                      )}
                     {preview.paper.doi && <p className="break-all">DOI {preview.paper.doi}</p>}
                     <p className="capitalize">{preview.paper.status}</p>
                     {preview.paper.profile_preview?.field && <p>{preview.paper.profile_preview.field}</p>}

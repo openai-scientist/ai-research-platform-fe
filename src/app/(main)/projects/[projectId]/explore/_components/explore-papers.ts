@@ -356,6 +356,16 @@ export function hasStepSourcesChanged(
   return false;
 }
 
+/** The file name the researcher knows: the one it was uploaded with, not the one it was given from its content. */
+export function paperFileName(paper: Pick<PaperIndexItem, "filename" | "uploaded_filename">): string {
+  return paper.uploaded_filename?.trim() || paper.filename?.trim() || "";
+}
+
+/** Both names of the file, in small letters, to search in. */
+export function paperFileNames(paper: Pick<PaperIndexItem, "filename" | "uploaded_filename">): string {
+  return `${paper.filename ?? ""} ${paper.uploaded_filename ?? ""}`.toLowerCase();
+}
+
 export function getPaperDisplayTitle(
   paper:
     | Pick<PaperIndexItem, "title" | "filename" | "project_file_id" | "profile_preview" | "display_name">

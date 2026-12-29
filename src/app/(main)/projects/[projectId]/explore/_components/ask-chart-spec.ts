@@ -108,6 +108,22 @@ export const CHART_SORT_LABEL: Record<ChartSort, string> = {
 };
 
 /** The column an encoding points at: Data Formulator writes it as a name, or as `{ field }`. */
+/**
+ * What a chart shows, in the order it is said: "exam score by student id" even when the bars lie flat and the names
+ * stand on the y axis.
+ */
+export function axesInWords(x: string, y: string, rows: readonly AskRow[] = [], names = { x, y }): string {
+  const values = (key: string) => rows.map((row) => row[key]).filter((value) => value !== null && value !== undefined);
+  const xs = values(x);
+  const ys = values(y);
+  const flat =
+    ys.length > 0 &&
+    xs.length > 0 &&
+    ys.every((value) => typeof value === "string" && !Number.isFinite(Number(value))) &&
+    xs.every((value) => typeof value === "number");
+  return flat ? `${names.x} by ${names.y}` : `${names.y} by ${names.x}`;
+}
+
 export function encodedField(value: unknown): string | null {
   if (typeof value === "string") return value || null;
   if (value && typeof value === "object" && "field" in value) {

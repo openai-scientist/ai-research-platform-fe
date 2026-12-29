@@ -35,6 +35,12 @@ export interface DocumentUploadToastCopy {
   description?: string;
 }
 
+/** Why the check failed, unless all the server kept is the name of an error in its code. */
+function checkError(error: string | null | undefined): string | null {
+  const said = error?.trim();
+  return said && !/^Classification failed \(/.test(said) ? said : null;
+}
+
 /**
  * Formats a truthful toast after uploading documents into the canonical Documents repository.
  * Never claims paper indexing started unless the backend explicitly reports confirmed paper status.
@@ -443,8 +449,8 @@ function DocumentClassificationDialogBody({
 
             {activeClassification?.status === "failed" && (
               <p className="text-destructive text-xs leading-relaxed">
-                {activeClassification.error?.trim() ||
-                  "Automatic document type check failed. You can retry or choose manually below."}
+                {checkError(activeClassification.error) ??
+                  "The type of this file could not be checked. Try again, or choose it below."}
               </p>
             )}
 
@@ -818,7 +824,7 @@ export function DocumentClassificationRow({
 
       {classification?.status === "failed" && confirmedType === null && (
         <p className="pl-9.5 text-[11px] text-destructive leading-snug">
-          {classification.error?.trim() || "Automatic check failed. Retry or confirm manually."}
+          {checkError(classification.error) ?? "The type of this file could not be checked. Try again, or choose it."}
         </p>
       )}
 

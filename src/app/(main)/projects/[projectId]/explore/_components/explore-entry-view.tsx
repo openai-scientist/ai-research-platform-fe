@@ -542,7 +542,10 @@ export function ExploreEntryView({
                   </div>
 
                   <div className="flex min-w-0 flex-col gap-1.5">
-                    <p className="text-foreground text-sm leading-relaxed">{turn.assistantText}</p>
+                    {/* with nothing to pick, the empty list below says so */}
+                    {(turn.kind !== "sources" || sources.length > 0) && (
+                      <p className="text-foreground text-sm leading-relaxed">{turn.assistantText}</p>
+                    )}
 
                     {turn.kind === "sources" ? (
                       <ExploreTablePickerList

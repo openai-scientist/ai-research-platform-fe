@@ -17,8 +17,9 @@ import {
 } from "recharts";
 
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
+import type { AskRow } from "@/lib/api/services/fetch-data-ask";
 
-import type { ChartPlan } from "./ask-chart-spec";
+import { axesInWords, type ChartPlan } from "./ask-chart-spec";
 import { trendWords } from "./chart-trend";
 
 /**
@@ -215,7 +216,13 @@ export function AskChart({
     </>
   );
   const stackId = plan.stacked ? "stack" : undefined;
-  const label = plan.kind === "hist" ? `How ${xAxisTitle} is spread` : `${yAxisTitle} by ${xAxisTitle}`;
+  const label =
+    plan.kind === "hist"
+      ? `How ${xAxisTitle} is spread`
+      : axesInWords(plan.xKey, plan.yKey, plan.kind === "box" ? [] : (plan.data as AskRow[]), {
+          x: xAxisTitle,
+          y: yAxisTitle,
+        });
 
   const drawn = () => {
     if (plan.kind === "box")

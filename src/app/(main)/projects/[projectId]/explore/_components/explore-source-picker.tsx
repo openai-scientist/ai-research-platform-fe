@@ -94,6 +94,8 @@ import {
   getPaperStatusMeta,
   isPaperSelectable,
   PAPER_AI_NOTICE,
+  paperFileName,
+  paperFileNames,
 } from "./explore-papers";
 import { ExploreSourceThumbnail } from "./explore-source-thumbnail";
 import type { ColumnMark } from "./thread-tree";
@@ -740,7 +742,7 @@ export function ExploreTablePickerList({
           <Empty className="border-0 bg-transparent p-4">
             <EmptyHeader>
               <Database className="size-5 text-muted-foreground" aria-hidden="true" />
-              <EmptyTitle className="text-sm">No platform datasets available</EmptyTitle>
+              <EmptyTitle className="text-sm">This project has no dataset yet</EmptyTitle>
               <EmptyDescription className="text-xs">
                 {canAsk && (onUploadFile || onImportFromConnection)
                   ? "Upload a file or import from a data connection to add a dataset and load it here."
@@ -1294,7 +1296,7 @@ function PaperCheckboxRow({
 }) {
   // The content-based name (display_name) when the paper has one; the original file name stays below it.
   const title = getPaperDisplayTitle(paper);
-  const filename = paper.filename?.trim();
+  const filename = paperFileName(paper);
   const meta = getPaperStatusMeta(paper);
   const checkboxDisabled = !canAsk || busy || (!isChecked && !meta.checkable);
   const canRemoveIndex =
@@ -1602,7 +1604,7 @@ export function ExploreSourcePicker({
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
-      const filename = paper.filename?.toLowerCase() ?? "";
+      const filename = paperFileNames(paper);
       const preview = formatPaperProfilePreviewLine(paper)?.toLowerCase() ?? "";
       return title.includes(needle) || filename.includes(needle) || preview.includes(needle);
     });

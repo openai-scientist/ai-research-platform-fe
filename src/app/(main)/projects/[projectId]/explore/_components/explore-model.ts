@@ -17,7 +17,7 @@ import {
   formatColumnTypeMark,
   isNumericType,
 } from "../../workspaces/_components/data-studio/studio-model";
-import { encodedField } from "./ask-chart-spec";
+import { axesInWords, encodedField } from "./ask-chart-spec";
 import { DEFAULT_SESSION_TITLE, formatDatasetNamesTitle, resolveSessionDatasetNames } from "./explore-session-history";
 import { buildStepTree, type ColumnMark, goalText, type StepNode } from "./thread-tree";
 
@@ -825,7 +825,7 @@ const clip = (text: string): string => (text.length > MAX_TITLE ? `${text.slice(
  */
 export function stepTitle(
   step: Pick<ExploreStep, "refined_goal" | "chart" | "columns"> &
-    Partial<Pick<ExploreStep, "kind" | "report" | "question">>,
+    Partial<Pick<ExploreStep, "kind" | "report" | "question" | "rows">>,
 ): string {
   if (step.kind === "paper_answer") {
     if (step.question?.trim()) return clip(step.question.trim());
@@ -850,7 +850,7 @@ export function stepTitle(
   // A box plot summed up by the server names its middle values on y; what it measures is in its config.
   const measure = step.chart?.config?.measure;
   const y = typeof measure === "string" ? measure : encodedField(step.chart?.encodings?.y);
-  if (x && y) return clip(readableTitle(`${y} by ${x}`, goal));
+  if (x && y) return clip(readableTitle(axesInWords(x, y, step.rows), goal));
   if (step.columns.length > 0) {
     const shown = step.columns.slice(0, 3).join(", ");
     return clip(readableTitle(`Table · ${shown}${step.columns.length > 3 ? "…" : ""}`, goal));
