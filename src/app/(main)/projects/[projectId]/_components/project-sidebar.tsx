@@ -2,60 +2,18 @@
 
 import type { ComponentProps } from "react";
 
-import Link from "next/link";
-import { usePathname } from "next/navigation";
-
 import { AppSidebar } from "@/app/(main)/dashboard/_components/sidebar/app-sidebar";
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarSeparator, useSidebar } from "@/components/ui/sidebar";
 import { useProjectAccess } from "@/hooks/use-project-access";
 import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { AuthUser } from "@/lib/auth/auth-config";
 import type { ProjectSummary } from "@/lib/projects/project-data";
-import { getProjectFooterItems, getProjectSidebarItems } from "@/navigation/sidebar/project-sidebar-items";
-import type { NavMainLinkItem } from "@/navigation/sidebar/sidebar-items";
+import { getProjectSidebarItems } from "@/navigation/sidebar/project-sidebar-items";
 import { ApiError } from "@/types/api";
 
 import { NeedsYouNavItem } from "../workspaces/_components/workspace-modules";
 import { ProjectSwitcher } from "./project-switcher";
 import { TokenAllowance } from "./token-allowance";
-
-function ProjectSidebarFooter({ items }: { readonly items: readonly NavMainLinkItem[] }) {
-  const pathname = usePathname();
-  const { isMobile, setOpenMobile } = useSidebar();
-
-  if (items.length === 0) return null;
-
-  return (
-    <>
-      <SidebarSeparator className="mx-0" />
-      <SidebarMenu>
-        {items.map((item) => {
-          const Icon = item.icon;
-          const isActive =
-            pathname === item.url || (item.activeMatch === "prefix" && pathname.startsWith(`${item.url}/`));
-
-          return (
-            <SidebarMenuItem key={item.id}>
-              <SidebarMenuButton asChild tooltip={item.title} isActive={isActive}>
-                <Link
-                  href={item.url}
-                  prefetch={false}
-                  onClick={() => {
-                    if (isMobile) setOpenMobile(false);
-                  }}
-                >
-                  {Icon && <Icon />}
-                  <span>{item.title}</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          );
-        })}
-      </SidebarMenu>
-    </>
-  );
-}
 
 export function ProjectSidebar({
   activeProject,
@@ -81,25 +39,17 @@ export function ProjectSidebar({
   const barred =
     access.data?.data.permissions.can_read_raw_datasets === false ||
     (access.error instanceof ApiError && [403, 404].includes(access.error.status));
-  const items = getProjectSidebarItems(activeProject.id).map((group) => ({
+  const items = getProjectSidebarItems(activeProject.id, currentRole).map((group) => ({
     ...group,
     items: group.items.filter((item) => item.id !== "project-datasets" || !barred),
   }));
-  const footerItems = getProjectFooterItems(activeProject.id, currentRole);
 
   return (
     <AppSidebar
       header={<ProjectSwitcher activeProject={current} canCreate={canCreate} projects={projects} />}
       items={items}
-      groupMenuAfter={{
-        1: <NeedsYouNavItem projectId={activeProject.id} />,
-      }}
-      footer={
-        <>
-          <TokenAllowance projectId={activeProject.id} />
-          <ProjectSidebarFooter items={footerItems} />
-        </>
-      }
+      menuAfter={{ "project-overview": <NeedsYouNavItem projectId={activeProject.id} /> }}
+      footer={<TokenAllowance projectId={activeProject.id} />}
       showQuickCreate={false}
       user={{ ...user, avatar: "" }}
       variant={variant}

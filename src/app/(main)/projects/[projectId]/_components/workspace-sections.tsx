@@ -8,7 +8,7 @@ export const WORKSPACE_SECTIONS: Record<
   { title: string; description: string; readOnlyDescription?: string; managerOnly?: boolean }
 > = {
   connections: {
-    title: "Data Connections",
+    title: "Data connections",
     description: "Connect the places your research data lives, then import the tables and sheets you need.",
     readOnlyDescription: "The data connections this project reads from.",
   },

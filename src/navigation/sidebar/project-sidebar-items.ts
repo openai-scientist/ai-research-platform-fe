@@ -9,6 +9,7 @@ import {
   Play,
   Plug,
   Settings,
+  Table2,
   Telescope,
   Users,
 } from "lucide-react";
@@ -17,11 +18,10 @@ import { projectRefOf } from "@/lib/projects/project-ref";
 import { projectUrl } from "@/lib/projects/project-url";
 import { ProjectRole } from "@/types/enums";
 
-import type { NavGroup, NavMainLinkItem } from "./sidebar-items";
+import type { NavGroup } from "./sidebar-items";
 
-export const PROJECT_RESEARCH_GROUP_ID = 2;
-
-export function getProjectSidebarItems(projectId: string): NavGroup[] {
+/** From the top: where the project stands, what the research draws on, the research from first look to report, its settings. */
+export function getProjectSidebarItems(projectId: string, role: ProjectRole | null): NavGroup[] {
   const baseUrl = projectUrl(projectRefOf(projectId));
 
   return [
@@ -30,16 +30,25 @@ export function getProjectSidebarItems(projectId: string): NavGroup[] {
       items: [{ id: "project-overview", title: "Overview", url: baseUrl, icon: LayoutDashboard }],
     },
     {
-      id: PROJECT_RESEARCH_GROUP_ID,
-      label: "RESEARCH",
+      id: 2,
+      label: "SOURCES",
       items: [
+        { id: "project-datasets", title: "Datasets", url: `${baseUrl}/datasets`, icon: Table2, activeMatch: "prefix" },
+        { id: "project-files", title: "Documents", url: `${baseUrl}/files`, icon: FileText, activeMatch: "prefix" },
         {
-          id: "project-explore",
-          title: "Explore",
-          url: `${baseUrl}/explore`,
-          icon: Telescope,
+          id: "project-connections",
+          title: "Data connections",
+          url: `${baseUrl}/connections`,
+          icon: Plug,
           activeMatch: "prefix",
         },
+      ],
+    },
+    {
+      id: 3,
+      label: "RESEARCH",
+      items: [
+        { id: "project-explore", title: "Explore", url: `${baseUrl}/explore`, icon: Telescope, activeMatch: "prefix" },
         {
           id: "project-data",
           title: "Data preparation",
@@ -54,20 +63,8 @@ export function getProjectSidebarItems(projectId: string): NavGroup[] {
           icon: Lightbulb,
           activeMatch: "prefix",
         },
-        {
-          id: "project-design",
-          title: "Design",
-          url: `${baseUrl}/design`,
-          icon: FlaskConical,
-          activeMatch: "prefix",
-        },
-        {
-          id: "project-execution",
-          title: "Execution",
-          url: `${baseUrl}/execution`,
-          icon: Play,
-          activeMatch: "prefix",
-        },
+        { id: "project-design", title: "Design", url: `${baseUrl}/design`, icon: FlaskConical, activeMatch: "prefix" },
+        { id: "project-execution", title: "Execution", url: `${baseUrl}/execution`, icon: Play, activeMatch: "prefix" },
         {
           id: "project-report",
           title: "Research report",
@@ -78,39 +75,17 @@ export function getProjectSidebarItems(projectId: string): NavGroup[] {
       ],
     },
     {
-      id: 3,
-      label: "LIBRARY",
+      id: 4,
+      label: "PROJECT",
       items: [
-        {
-          id: "project-datasets",
-          title: "Datasets",
-          url: `${baseUrl}/datasets`,
-          icon: Database,
-          activeMatch: "prefix",
-        },
-        {
-          id: "project-connections",
-          title: "Data Connections",
-          url: `${baseUrl}/connections`,
-          icon: Plug,
-          activeMatch: "prefix",
-        },
-        { id: "project-files", title: "Documents", url: `${baseUrl}/files`, icon: FileText, activeMatch: "prefix" },
+        // A Project Manager has the members and the log in Settings; a Researcher has them as pages of their own.
+        ...(role === ProjectRole.ProjectManager
+          ? [{ id: "project-settings", title: "Settings", url: `${baseUrl}/settings`, icon: Settings }]
+          : [{ id: "project-members", title: "Members", url: `${baseUrl}/members`, icon: Users }]),
+        ...(role === ProjectRole.Researcher
+          ? [{ id: "project-activity", title: "Activity", url: `${baseUrl}/activity`, icon: History }]
+          : []),
       ],
     },
-  ];
-}
-
-export function getProjectFooterItems(projectId: string, role: ProjectRole | null): NavMainLinkItem[] {
-  const baseUrl = projectUrl(projectRefOf(projectId));
-
-  return [
-    ...(role === ProjectRole.ProjectManager
-      ? [{ id: "project-settings", title: "Settings", url: `${baseUrl}/settings`, icon: Settings }]
-      : [{ id: "project-members", title: "Members", url: `${baseUrl}/members`, icon: Users }]),
-    // A Project Manager reads the log in Settings; a Researcher has it as a page of its own.
-    ...(role === ProjectRole.Researcher
-      ? [{ id: "project-activity", title: "Activity", url: `${baseUrl}/activity`, icon: History }]
-      : []),
   ];
 }

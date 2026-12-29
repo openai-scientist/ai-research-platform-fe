@@ -1,5 +1,7 @@
 "use client";
 
+import { Fragment } from "react";
+
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -37,7 +39,7 @@ import type {
 } from "@/navigation/sidebar/sidebar-items";
 
 interface NavMainProps {
-  readonly groupMenuAfter?: Partial<Record<number, React.ReactNode>>;
+  readonly menuAfter?: Readonly<Record<string, React.ReactNode>>;
   readonly items: readonly NavGroup[];
   readonly showQuickCreate?: boolean;
 }
@@ -84,7 +86,7 @@ function hasSubItems(item: NavMainItem): item is NavMainParentItem {
   return Boolean(item.subItems?.length);
 }
 
-export function NavMain({ groupMenuAfter, items, showQuickCreate = true }: NavMainProps) {
+export function NavMain({ menuAfter, items, showQuickCreate = true }: NavMainProps) {
   const path = usePathname();
 
   const isItemActive = (item: NavMainItem) => {
@@ -140,15 +142,16 @@ export function NavMain({ groupMenuAfter, items, showQuickCreate = true }: NavMa
           <SidebarGroupContent>
             <SidebarMenu>
               {group.items.map((item) => (
-                <NavItem
-                  key={item.id}
-                  item={item}
-                  isItemActive={isItemActive}
-                  isSubItemActive={isSubItemActive}
-                  isSubmenuOpen={isSubmenuOpen}
-                />
+                <Fragment key={item.id}>
+                  <NavItem
+                    item={item}
+                    isItemActive={isItemActive}
+                    isSubItemActive={isSubItemActive}
+                    isSubmenuOpen={isSubmenuOpen}
+                  />
+                  {menuAfter?.[item.id]}
+                </Fragment>
               ))}
-              {groupMenuAfter?.[group.id]}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

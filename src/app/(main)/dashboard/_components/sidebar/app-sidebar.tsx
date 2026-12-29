@@ -27,8 +27,8 @@ interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
   readonly brandLabel?: string;
   /** Sidebar items rendered in the footer above the user menu. */
   readonly footer?: React.ReactNode;
-  /** Extra menu items rendered inside specific navigation groups by group ID. */
-  readonly groupMenuAfter?: Partial<Record<number, React.ReactNode>>;
+  /** Extra menu items, by the ID of the item each stands below. */
+  readonly menuAfter?: Readonly<Record<string, React.ReactNode>>;
   readonly header?: React.ReactNode;
   readonly homeUrl?: string;
   readonly items?: readonly NavGroup[];
@@ -44,7 +44,7 @@ interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
 export function AppSidebar({
   brandLabel = APP_CONFIG.shortName,
   footer,
-  groupMenuAfter,
+  menuAfter,
   header,
   homeUrl = "/dashboard/default",
   items: customItems,
@@ -82,7 +82,7 @@ export function AppSidebar({
         )}
       </SidebarHeader>
       <SidebarContent>
-        <NavMain items={items} groupMenuAfter={groupMenuAfter} showQuickCreate={showQuickCreate} />
+        <NavMain items={items} menuAfter={menuAfter} showQuickCreate={showQuickCreate} />
       </SidebarContent>
       <SidebarFooter>
         {footer}

@@ -186,7 +186,7 @@ export function StartRunDatasetSource({
             }}
           >
             <Plug data-icon="inline-start" />
-            Import from Data Connections
+            Import from data connections
           </Button>
         </div>
       </section>
