@@ -287,12 +287,21 @@ export function ExecutionRingCard({
   );
 }
 
-/** Semantic verdict badge metadata for a backend decision conclusion. */
-export function verdictMeta(conclusion: string | undefined): {
+/** Semantic verdict badge metadata for a backend decision conclusion. `sides`: one estimate is higher or lower, not
+ * better or worse. */
+export function verdictMeta(
+  conclusion: string | undefined,
+  sides = false,
+): {
   label: string;
   tone: ChipTone;
   plotTone: "good" | "bad" | "warn" | "neutral";
 } {
+  if (sides && conclusion?.startsWith("better"))
+    return conclusion === "better_meaningful"
+      ? { label: "Higher · Meaningful", tone: "emerald", plotTone: "neutral" }
+      : { label: "Higher · Size unclear", tone: "sky", plotTone: "neutral" };
+  if (sides && conclusion === "worse") return { label: "Lower", tone: "rose", plotTone: "neutral" };
   switch (conclusion) {
     case "better_meaningful":
       return { label: "Better · Meaningful", tone: "emerald", plotTone: "good" };

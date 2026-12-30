@@ -68,7 +68,7 @@ export function initialForm(draft: HandoffDraft): DraftForm {
       prediction: handed?.prediction ?? "",
       outcome: fields.outcome?.column ?? "",
       horizon: fields.outcome?.horizon ?? "",
-      contrast: fields.contrast.text,
+      contrast: fields.contrast.text ?? "",
       direction: fields.direction,
       population: fields.population.text,
       groupColumn: a?.column ?? "",
@@ -82,6 +82,12 @@ export function initialForm(draft: HandoffDraft): DraftForm {
     priorKnowledge: draft.fields.researcher.prior_knowledge,
     intendedUse: draft.fields.researcher.intended_use ?? "",
   };
+}
+
+/** Whether a hypothesis is tested as more against less of one amount: it has no two groups to name. */
+export function byAmount(draft: HandoffDraft, form: DraftForm, id: string): boolean {
+  const fields = draft.fields.hypotheses.find((h) => h.id === id);
+  return fields?.contrast.kind === "amount" && form.hypotheses[id].questionType === fields.question_type;
 }
 
 /** The columns a prediction may read: those the hypothesis names, less any the plan would refuse. */
@@ -148,7 +154,9 @@ function hypothesisFields(
   const { groups: draftGroups, text: draftText, kind: draftKind, ...rest } = fields.contrast;
   // arms, sets and groups belong to the kind they were written for
   const contrast: Record<string, unknown> = { ...(kind === draftKind ? rest : {}), kind };
-  contrast.text = kind === "none" ? (type === fields.question_type ? draftText : NO_COMPARISON) : form.contrast.trim();
+  if (kind === "none") contrast.text = type === fields.question_type ? draftText : NO_COMPARISON;
+  else if (kind !== "amount") contrast.text = form.contrast.trim();
+  else if (draftText) contrast.text = draftText;
   const compared = kind === "models" ? comparison(columns, form.baseline) : null;
   if (compared) {
     contrast.text = compared.text;
@@ -160,7 +168,7 @@ function hypothesisFields(
       ];
     }
   }
-  if (type === "compare_groups") {
+  if (type === "compare_groups" && kind !== "amount") {
     const column = data.dictionary.find((c) => c.name === form.groupColumn);
     const unchanged =
       draftGroups &&
@@ -235,10 +243,12 @@ export function formProblems(draft: HandoffDraft, form: DraftForm, chosen: reado
     if (h.prediction.trim().length < 3) add("prediction", "Say what it expects to see.");
     if (needsOutcome(h.questionType) && !names.has(h.outcome)) add("outcome", "Choose the outcome column.");
     const columns = readColumns(draft, form, id);
+    const amount = byAmount(draft, form, id);
     if (columns.length) {
       if (!comparison(columns, h.baseline)) add("baseline", "Choose at least one column that is new.");
-    } else if (isComparative(h.questionType) && h.contrast.trim().length < 3) add("contrast", "Say what is compared.");
-    if (h.questionType === "compare_groups") {
+    } else if (!amount && isComparative(h.questionType) && h.contrast.trim().length < 3)
+      add("contrast", "Say what is compared.");
+    if (!amount && h.questionType === "compare_groups") {
       if (!names.has(h.groupColumn)) add("groups", "Choose the column that splits the two groups.");
       else if (!h.groupA.trim() || !h.groupB.trim()) add("groups", "Give the value of each group.");
       else if (h.groupA.trim() === h.groupB.trim()) add("groups", "The two groups need different values.");

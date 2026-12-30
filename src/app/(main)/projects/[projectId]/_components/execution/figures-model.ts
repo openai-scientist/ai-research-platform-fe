@@ -1,6 +1,6 @@
 import type { ExecutionContents, ExecutionDesign, ExecutionFigure, Part } from "@/lib/api/services/fetch-execution";
 
-import { configName, inSentence, metricOf, plain } from "./execution-model";
+import { comparisonName, configName, metricOf, plain } from "./execution-model";
 
 /* The figures the locked plan asked for, from the numbers the backend already made for them. */
 
@@ -24,6 +24,8 @@ function comparisonOf(result: unknown, design: ExecutionDesign | undefined) {
       .split("/")
       .at(-1) ?? "";
   const [compared = "", reference = ""] = key.split("-");
+  // one estimate: named by what it is of
+  if (!reference) return { key, compared: design?.estimand?.contrast ?? compared, reference: "" };
   return { key, compared: nameOf(design, compared), reference: nameOf(design, reference) };
 }
 
@@ -44,6 +46,7 @@ export interface FlowStep {
 
 const LEFT: Record<string, { label: string; why: string }> = {
   outside_groups: { label: "In the groups compared", why: "in neither group" },
+  exposure_missing: { label: "With a known amount", why: "with no amount" },
   outcome_missing: { label: "With a known outcome", why: "with no outcome" },
 };
 
@@ -144,7 +147,7 @@ export function foldRows(
     const won = points.filter((p) => p.better).length;
     return {
       key,
-      label: `${compared} against ${inSentence(reference)}`,
+      label: comparisonName({ compared, reference }),
       reading: `${compared} did better on ${won} of ${points.length} test splits.`,
       points,
       mean: points.reduce((sum, p) => sum + p.difference, 0) / points.length,
@@ -210,7 +213,7 @@ export function otherAnalyses(figure: ExecutionFigure, design: ExecutionDesign |
     const estimate = num(r.estimate);
     if (estimate === null || !r.result) continue;
     const { key, compared, reference } = comparisonOf(r.result, design);
-    const group = groups.get(key) ?? { key, label: `${compared} against ${inSentence(reference)}`, rows: [] };
+    const group = groups.get(key) ?? { key, label: comparisonName({ compared, reference }), rows: [] };
     const main = r.analysis === "main";
     const name = main ? "Main analysis" : plain(String(r.name ?? r.analysis).replaceAll("_", " "));
     const row = {
@@ -262,7 +265,7 @@ export function numbersTable(figure: ExecutionFigure, design: ExecutionDesign | 
     if (column === "config") return nameOf(design, text);
     if (column === "result") {
       const { compared, reference } = comparisonOf(text, design);
-      return `${compared} against ${inSentence(reference)}`;
+      return comparisonName({ compared, reference });
     }
     if (column === "metric") return metricOf(text).short;
     return plain(text.replaceAll("_", " "));

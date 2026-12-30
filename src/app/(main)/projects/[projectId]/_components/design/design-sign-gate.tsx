@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { cn } from "cn";
-import { CircleCheck, CircleDashed, CircleX, Send, TriangleAlert } from "lucide-react";
+import { CircleCheck, CircleDashed, CircleDot, CircleX, Send, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -13,13 +13,14 @@ import type { Design } from "@/lib/api/services/fetch-design";
 
 import { WeakPoints } from "../../workspaces/_components/decision-summary";
 import { designBrief } from "./design-brief";
-import { words } from "./design-labels";
-import { CLEARLY, offeredStatement, planStatement, unusedSize, type Verdict, verdicts } from "./design-sign";
+import { ChosenByAssistant } from "./design-chosen";
+import { CLEARLY, offeredStatement, planStatement, readOn, unusedSize, type Verdict, verdicts } from "./design-sign";
 
 export const SIGN_TITLE_ID = "design-sign-title";
 
 const MARK: Record<Verdict["key"], { icon: typeof CircleCheck; tone: string }> = {
   fits: { icon: CircleCheck, tone: "text-emerald-700 dark:text-emerald-400" },
+  fits_side: { icon: CircleDot, tone: "text-teal-700 dark:text-teal-400" },
   against: { icon: CircleX, tone: "text-rose-700 dark:text-rose-400" },
   not_settled: { icon: CircleDashed, tone: "text-amber-700 dark:text-amber-400" },
 };
@@ -46,9 +47,8 @@ export function DesignSignBody({
   const rows = verdicts(design);
   // how the hypotheses of one study share the chance of a false claim
   const shared = design.protocol?.readings?.find((r) => r.id.startsWith("family_"));
-  const metric = words(design.protocol?.analysis.primary_metric);
   const sesoi = design.decisions?.sesoi;
-  const cannotHold = rows.length > 0 && !rows.some((r) => r.key === "fits");
+  const cannotHold = rows.length > 0 && !rows.some((r) => r.key === "fits" || r.key === "fits_side");
   const unused = unusedSize(design);
   let warning: string | null = null;
   if (unused !== null)
@@ -91,13 +91,15 @@ export function DesignSignBody({
 
           {weak.length > 0 && <WeakPoints lines={weak} />}
 
+          <ChosenByAssistant design={design} />
+
           {rows.length > 0 && (
             <section
               aria-label="What each result will mean"
               className="flex flex-col gap-3 rounded-xl border border-border/80 p-3.5 text-[13px]"
             >
               <p className="text-muted-foreground text-xs">
-                Read on the difference in {metric.toLowerCase() || "the main measure"}
+                Read on {readOn(design)}
                 {sesoi !== null && sesoi !== undefined && `, smallest difference that matters: ${sesoi}`}
               </p>
               <ul className="flex flex-col gap-3">

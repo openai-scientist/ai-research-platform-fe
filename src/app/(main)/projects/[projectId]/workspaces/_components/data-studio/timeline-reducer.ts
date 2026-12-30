@@ -91,7 +91,17 @@ export interface ApprovalStep {
   cellsChanged: number;
 }
 
+/** A change of what a plan answers, as the server words it: what was asked, what it becomes, and both outcomes. */
+export interface ChangeCard {
+  changes: { what: string; from: string; to: string }[];
+  why: string | null;
+  recommended: "approve" | "decline" | null;
+  approve: string | null;
+  decline: string | null;
+}
+
 export interface ApprovalPreviewInfo {
+  change?: ChangeCard;
   steps?: ApprovalStep[];
   metrics: ApprovalPreviewMetric[];
   fromPhase?: string;
@@ -150,6 +160,43 @@ export interface ToolCardItem extends TimelineItemBase {
   artifactPhase?: WorkflowPhaseKey;
 }
 
+export interface AskEvidence {
+  says: string;
+  /** Where it comes from, in a few words. */
+  source: string | null;
+}
+
+/** Numbers a question rests on: amounts side by side, or an estimate with its range beside a mark. */
+export interface AskPicture {
+  form: "bars" | "range";
+  title: string;
+  unit: string | null;
+  items: { label: string; value: number; low: number | null; high: number | null; standsOut: boolean }[];
+  mark: number | null;
+  markLabel: string | null;
+}
+
+export function parseAskPicture(raw: unknown): AskPicture | null {
+  const picture = asRecord(raw);
+  const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+  const items = (Array.isArray(picture?.items) ? picture.items : []).flatMap((entry) => {
+    const item = asRecord(entry);
+    const value = number(item?.value);
+    const label = asString(item?.label)?.trim();
+    if (!label || value === null) return [];
+    return [{ label, value, low: number(item?.low), high: number(item?.high), standsOut: item?.stands_out === true }];
+  });
+  if (!picture || !items.length) return null;
+  return {
+    form: picture.form === "range" ? "range" : "bars",
+    title: asString(picture.title) ?? "",
+    unit: asString(picture.unit)?.trim() || null,
+    items,
+    mark: number(picture.mark),
+    markLabel: asString(picture.mark_label)?.trim() || null,
+  };
+}
+
 export interface AskQuestionItem extends TimelineItemBase {
   kind: "ask_question";
   callId: string;
@@ -160,6 +207,13 @@ export interface AskQuestionItem extends TimelineItemBase {
   explanation: string | null;
   safeDefault: string | null;
   options: AskQuestionOption[];
+  /** More than one option may be taken. */
+  several?: boolean;
+  /** What the reading of the agent rests on, said for the person. */
+  evidence?: AskEvidence[];
+  /** What could make that reading wrong. */
+  unsure?: string | null;
+  picture?: AskPicture | null;
   responses: string[];
   state: "open" | "answered";
   responseKind?: ApprovalResponseKind | string | null;
@@ -1026,9 +1080,11 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
   const proposed = asRecord(obj.proposed) ?? asString(obj.proposed);
   const questionCorrection = current && proposed ? { current, proposed } : undefined;
 
+  const change = parseChangeCard(obj.card) ?? undefined;
+
   const metrics: ApprovalPreviewMetric[] = [];
   for (const [key, value] of Object.entries(obj)) {
-    if (isHiddenPreviewKey(key)) continue;
+    if (isHiddenPreviewKey(key) || key === "card") continue;
     if (questionChoice && key === "reason") continue;
     if (papers.length > 0 && key === "papers") continue;
     if (key === "steps") continue;
@@ -1051,6 +1107,7 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
 
   if (
     metrics.length === 0 &&
+    !change &&
     !fromPhase &&
     !toPhase &&
     (!openExits || openExits.length === 0) &&
@@ -1070,8 +1127,28 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
     openExits,
     questionChoice,
     questionCorrection,
+    ...(change ? { change } : {}),
     ...(papers.length > 0 ? { papers } : {}),
     ...(steps.length > 0 ? { steps } : {}),
+  };
+}
+
+function parseChangeCard(raw: unknown): ChangeCard | null {
+  const card = asRecord(raw);
+  if (!card || !Array.isArray(card.changes)) return null;
+  const changes = card.changes.flatMap((value) => {
+    const row = asRecord(value);
+    const what = asString(row?.what);
+    return what ? [{ what, from: asString(row?.from) ?? "not set", to: asString(row?.to) ?? "none" }] : [];
+  });
+  if (changes.length === 0) return null;
+  const { recommended } = card;
+  return {
+    changes,
+    why: asString(card.why),
+    recommended: recommended === "approve" || recommended === "decline" ? recommended : null,
+    approve: asString(card.approve),
+    decline: asString(card.decline),
   };
 }
 
@@ -1927,6 +2004,14 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
           explanation: asString(p.explanation),
           safeDefault: asString(p.safe_default) ?? asString(args?.safe_default),
           options,
+          several: (asString(p.pick) ?? asString(args?.pick)) === "several" && options.length > 1,
+          evidence: (Array.isArray(ctxObj?.evidence) ? ctxObj.evidence : []).flatMap((entry) => {
+            const said = asRecord(entry);
+            const says = asString(said?.says)?.trim();
+            return says ? [{ says, source: asString(said?.source)?.trim() || null }] : [];
+          }),
+          unsure: asString(ctxObj?.unsure)?.trim() || null,
+          picture: parseAskPicture(p.picture ?? args?.picture),
           responses,
           state: "open",
         });

@@ -219,6 +219,12 @@ export function formatCoverageReason(reason: string): string {
   return reason.replace(/_/g, " ");
 }
 
+/** A point somebody still has to answer; nothing is asked of a minor one. */
+export function isUnanswered({ status, point }: CritiqueDisagreement): boolean {
+  if (status !== "open" || !point || point.closed || point.level === "minor") return false;
+  return point.answer === null || (point.answer === "fixed" && point.closed === false);
+}
+
 export function formatDisagreementKind(kind: CritiqueDisagreement["kind"]): string {
   switch (kind) {
     case "missed":
@@ -227,6 +233,8 @@ export function formatDisagreementKind(kind: CritiqueDisagreement["kind"]): stri
       return "Step disagreement";
     case "conclusion":
       return "Conclusion sensitivity";
+    default:
+      return "Point of the review";
   }
 }
 
@@ -413,8 +421,8 @@ export function summarizeCritique(critique: CritiqueResponse | undefined): Criti
   const list = critique.critique?.disagreements ?? [];
   return {
     state: critique.state,
-    openUndecided: list.filter((d) => d.status === "open" && !d.resolved).length,
-    resolvedCount: list.filter((d) => Boolean(d.resolved)).length,
+    openUndecided: list.filter(isUnanswered).length,
+    resolvedCount: list.filter((d) => Boolean(d.point?.closed || d.point?.answer)).length,
     unreproducedCount: list.filter((d) => d.status === "unreproduced").length,
     rejectedCount: list.filter((d) => d.status === "rejected").length,
     totalDisagreements: list.length,
@@ -617,10 +625,10 @@ export function describeDiagnoseError(
         actions: [{ kind: "retry", label: "Refresh critique" }],
       };
 
-    case "ALREADY_DECIDED":
+    case "POINT_NOT_OPEN":
       return {
         code,
-        title: "Disagreement already decided",
+        title: "This point takes no answer",
         message,
         actions: [{ kind: "retry", label: "Refresh critique" }],
       };

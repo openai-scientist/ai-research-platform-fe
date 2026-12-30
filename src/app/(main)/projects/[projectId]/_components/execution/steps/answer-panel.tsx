@@ -59,7 +59,9 @@ export function AnswerPanel({
   const said = byEvidence(answers, read).flatMap(({ evidence }) =>
     spoken(evidence).flatMap((c) => {
       const main = c.confirmation ?? c.lead;
-      return main ? [{ id: c.id, tone: verdictMeta(main.decision?.conclusion).tone, ...finding(c, main, state) }] : [];
+      return main
+        ? [{ id: c.id, tone: verdictMeta(main.decision?.conclusion, !c.reference).tone, ...finding(c, main, state) }]
+        : [];
     }),
   );
   return (

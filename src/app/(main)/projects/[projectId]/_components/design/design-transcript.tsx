@@ -3,17 +3,16 @@
 import type { ReactNode } from "react";
 
 import { cn } from "cn";
-import { Check, CircleSlash, Wrench } from "lucide-react";
+import { CircleSlash, Wrench } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ThinkingOrb } from "thinking-orbs";
 
-import { Button } from "@/components/ui/button";
-import type { Design, StepReview, StreamDelta, StudyRecordItem } from "@/lib/api/services/fetch-design";
+import type { Design, StreamDelta, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { AskButton } from "./design-ask";
-import { problemCount, words } from "./design-labels";
+import { words } from "./design-labels";
 
 /* What the agents said to each other, as they said it: every call an agent makes carries its words (a proposal
    with its reason and source, a note, a challenge with its target and weight, a critique item with the rule it
@@ -150,7 +149,7 @@ const START: Record<Speaker, string> = {
   methodologist: "Reads the plan, part by part",
   skeptic: "Reads the methodologist's proposals",
   critic: "Reads the plan alone: not the chat, not the agents' reasoning",
-  assistant: "Takes the failed dry run",
+  assistant: "Takes up the plan",
 };
 
 function shown(value: unknown): string {
@@ -317,18 +316,7 @@ function Points({ entries }: { entries: readonly Entry[] }) {
 }
 
 /** One thing an agent said or did. */
-function Said({
-  entry: e,
-  check,
-  over,
-  onUse,
-}: {
-  entry: Entry;
-  check?: StepReview["proposals"][number]["checks"];
-  /** The debate has ended: a proposal can be used. */
-  over: boolean;
-  onUse?(field: string, value: unknown): void;
-}) {
+function Said({ entry: e }: { entry: Entry }) {
   return (
     <div className={cn("flex flex-col gap-1.5 rounded-2xl px-3.5 py-2.5 text-sm ring-1", WHO[e.who].bubble)}>
       <div className="flex flex-wrap items-center gap-1.5">
@@ -353,47 +341,6 @@ function Said({
         </div>
       )}
       {e.meta && <span className="text-muted-foreground text-xs">{e.meta}</span>}
-      {/* a proposal the platform did not take has no verdict of its own */}
-      {check && !e.refused && (
-        <span className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span
-            className={cn(
-              "flex items-center gap-1 rounded-full px-2 py-0.5",
-              check.valid
-                ? "bg-emerald-500/12 text-emerald-800 dark:text-emerald-200"
-                : "bg-rose-500/12 text-rose-800 dark:text-rose-200",
-            )}
-          >
-            {check.valid ? <Check className="size-3" aria-hidden /> : <CircleSlash className="size-3" aria-hidden />}
-            {check.valid ? "The plan stays valid with it" : (check.message ?? "Does not fit the plan")}
-          </span>
-          {Boolean(check.removes?.length) && (
-            <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-800 dark:text-emerald-200">
-              {problemCount("Solves", check.removes)}
-            </span>
-          )}
-          {Boolean(check.adds?.length) && (
-            <span className="rounded-full bg-rose-500/10 px-2 py-0.5 text-rose-800 dark:text-rose-200">
-              {problemCount("Adds", check.adds)}
-            </span>
-          )}
-        </span>
-      )}
-      {e.kind === "propose" && over && (
-        <span className="flex flex-wrap items-center justify-end gap-2">
-          <AskButton focus={{ kind: "proposal", label: e.head, text: e.body ?? "" }} label="Ask about it" />
-          {onUse && !e.refused && check?.valid !== false && e.field && (
-            <Button
-              size="sm"
-              className="h-7 bg-blue-600 text-white hover:bg-blue-700"
-              onClick={() => onUse(e.field as string, e.value)}
-            >
-              <Check data-icon="inline-start" />
-              Use it
-            </Button>
-          )}
-        </span>
-      )}
       {e.kind === "challenge" && (
         <AskButton focus={{ kind: "challenge", label: e.head, text: e.body ?? "" }} label="Ask about it" />
       )}
@@ -401,35 +348,32 @@ function Said({
   );
 }
 
-/** The debate of a stage, as it happens. ``review``: the latest review of the plan, for the code's check of each
-    proposal; ``onUse``: the researcher uses a proposal. */
+/** The work of a stage, as it happens. ``latest``: only the last moves while it goes on, and what it summed up once
+    it is over; the whole of it stays in the Activity tab. */
 export function Transcript({
   title,
   records,
   live,
   sinceSeq,
   filter,
-  review,
-  editable,
-  onUse,
   empty,
   side,
+  latest,
 }: {
   title: string;
   records: StudyRecordItem[];
   live: Record<string, StreamDelta & { full: string }>;
   sinceSeq: number;
   filter: TurnFilter;
-  review?: StepReview;
-  editable?: boolean;
-  onUse?(field: string, value: unknown): void;
   empty?: string;
   side?: ReactNode;
+  latest?: number;
 }) {
   const still = useReducedMotion();
   const { entries, running } = transcriptOf(records, live, sinceSeq, filter);
-  if (!entries.length && !empty) return null;
-  const checks = new Map((review?.proposals ?? []).map((p) => [p.field, p.checks]));
+  let shown = entries;
+  if (latest) shown = running ? entries.slice(-latest) : entries.filter((e) => e.kind === "answer").slice(-1);
+  if (!shown.length && !empty) return null;
   return (
     <section
       aria-label={title}
@@ -446,9 +390,9 @@ export function Transcript({
         )}
         <span className="ml-auto">{side}</span>
       </div>
-      {!entries.length && <p className="text-muted-foreground text-sm">{empty}</p>}
+      {!shown.length && <p className="text-muted-foreground text-sm">{empty}</p>}
       <ol className="flex flex-col gap-4">
-        {spokenIn(entries).map((group) => {
+        {spokenIn(shown).map((group) => {
           const { who, at, blocks } = group;
           const right = who === "skeptic";
           return (
@@ -482,15 +426,7 @@ export function Transcript({
                       </span>
                     );
                   if (block.length > 1) return <Points key={e.key} entries={block} />;
-                  return (
-                    <Said
-                      key={e.key}
-                      entry={e}
-                      check={e.kind === "propose" && e.field ? checks.get(e.field) : undefined}
-                      over={!running}
-                      onUse={editable ? onUse : undefined}
-                    />
-                  );
+                  return <Said key={e.key} entry={e} />;
                 })}
               </div>
             </motion.li>
@@ -518,9 +454,24 @@ export function criticTurns(design: Design): TurnFilter {
   return (_role, text) => (text.startsWith(tag) && text.includes("\nProtocol:") ? "critic" : null);
 }
 
+/** The assistant working on this design by itself: mending a failed rehearsal, or going on with the plan. */
+export function workTurns(design: Design): TurnFilter {
+  const before = reviewTurns(design);
+  return (role, text) => {
+    // plans from before the assistant worked alone were read by two agents: that debate stays readable
+    const read = before(role, text);
+    if (read) return read;
+    return role === "assistant" && text.startsWith("[platform]") ? "assistant" : null;
+  };
+}
+
 /** The assistant fixing this design's failed dry run. */
 export function fixTurns(design: Design): TurnFilter {
-  return (_role, text) => (text.includes(`(id ${design.id}): [dry run failed]`) ? "assistant" : null);
+  return (_role, text) =>
+    text.includes(`(id ${design.id}): [dry run failed]`) ||
+    (text.startsWith("[platform] The rehearsal of the plan") && text.includes(`(id ${design.id})`))
+      ? "assistant"
+      : null;
 }
 
 /** Where the latest run of the turns ``filter`` keeps began: its transcript starts there. */

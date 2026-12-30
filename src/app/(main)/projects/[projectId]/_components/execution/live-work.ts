@@ -237,14 +237,16 @@ function reviewerWork(records: readonly StudyRecordItem[]): LiveWork {
   }
   const done = new Set<string>(read ? ["read"] : []);
   if (points.length) done.add("weigh");
-  const latest = text(points.at(-1)?.args.short);
+  const latest = text(points.at(-1)?.args.short) ?? text(points.at(-1)?.args.text);
   return {
     task: "review",
     points: points.flatMap((p) => text(p.args.short) ?? text(p.args.text) ?? []),
     choreography: told(
       "Critic",
       action,
-      latest ? `Latest: ${latest}` : "A second AI that did not write the conclusion. You can answer each point.",
+      latest
+        ? `Latest: ${latest}`
+        : "A second AI that did not write the conclusion. The assistant answers each point, and you weigh them.",
       stagesOf(
         [
           { key: "read", label: "Read the work" },

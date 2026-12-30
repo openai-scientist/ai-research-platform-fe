@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { HandoverRow, ResearchReport } from "@/lib/api/services/fetch-research";
 
-import { chancesOnce, changes, executionUse, limitsByTheme, once, say, stageUse } from "./report-model";
+import { chancesOnce, changes, executionUse, limitsByStage, once, say, stageUse } from "./report-model";
 
 describe("the words of the report", () => {
   it("leaves out codes and names of fields", () => {
@@ -96,34 +96,34 @@ describe("the stages", () => {
 });
 
 describe("the limits", () => {
-  it("groups them by theme, once each", () => {
+  it("groups them by the stage that wrote them down, once each, the nearest to the answer first", () => {
     const report = {
       limitations: {
         rows: [
-          { source: "plan", text: "No copies. 4 rows look the same.", theme: "read it as written: no theme fits" },
-          { source: "dry_run", text: "No copies.", theme: "the unit of observation and repeated rows" },
+          { source: "plan", text: "No copies. 4 rows look the same.", born: "data" },
+          { source: "dry_run", text: "No copies.", born: "design" },
+          { source: "plan", text: "The sealed rows were opened.", born: "design" },
+          { source: "level", text: "The sealed rows were opened.", born: "question" },
           {
-            source: "plan",
-            text: "The sealed rows were opened.",
-            theme: "the sealed rows: exploration, not confirmation",
-          },
-          {
-            source: "level",
-            text: "The sealed rows were opened.",
-            theme: "the sealed rows: exploration, not confirmation",
+            source: "question",
+            text: "Challenge point 0 on, not resolved: The margin is too strong.",
+            born: "question",
           },
         ],
       },
       first_screen: { answer: [], stages: [{ kind: "execution", made: true, usable_for: "exploration" }] },
     } as unknown as ResearchReport;
     expect(executionUse(report)).toBe("exploration");
-    expect(limitsByTheme(report)).toEqual([
-      { title: "Why this is a lead, not proof", items: ["The rows kept aside were opened."] },
-      { title: "Other limits", items: ["4 rows look the same."] },
+    expect(limitsByStage(report)).toEqual([
+      { title: "From the plan", items: ["The rows kept aside were opened."] },
+      {
+        title: "From the question and the papers read",
+        items: ["A reviewer's point is still open: The margin is too strong."],
+      },
+      { title: "From the data", items: ["4 rows look the same."] },
     ]);
     // a confirmed answer is no lead, whatever the development rows are worth
     report.first_screen.answer = [{ answer: "holds", level: "confirmation" }] as never;
     expect(executionUse(report)).toBe("confirmation");
-    expect(limitsByTheme(report)[0].title).toBe("About the rows kept aside");
   });
 });

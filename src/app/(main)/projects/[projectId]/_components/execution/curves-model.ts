@@ -114,6 +114,13 @@ export interface GroupSpread {
   bins: { from: number; to: number; share: number | null }[];
 }
 
+/** Groups cut from an amount are named by where they end; each is read better with where it starts too. */
+function ranges(groups: GroupSpread[]): GroupSpread[] {
+  const ends = groups.map((g) => /^(.+) up to (-?[\d.]+)$/.exec(g.name));
+  if (groups.length < 2 || ends.some((m) => !m || m[1] !== ends[0]?.[1])) return groups;
+  return groups.map((g, i) => (i ? { ...g, name: `${ends[i]?.[1]} ${ends[i - 1]?.[2]} to ${ends[i]?.[2]}` } : g));
+}
+
 export function groupSpreads(figure: ExecutionFigure, part: Part): GroupSpread[] {
   const groups = new Map<string, GroupSpread>();
   for (const r of figure.rows ?? []) {
@@ -125,7 +132,7 @@ export function groupSpreads(figure: ExecutionFigure, part: Part): GroupSpread[]
     else group.share = num(r.share);
     groups.set(name, group);
   }
-  return [...groups.values()].filter((g) => g.share !== null || g.bins.length);
+  return ranges([...groups.values()].filter((g) => g.share !== null || g.bins.length));
 }
 
 /* ---- how alike the groups are ---- */

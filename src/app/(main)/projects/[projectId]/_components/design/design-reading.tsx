@@ -40,6 +40,11 @@ const FIT: Record<Reading["hypothesis"], { label: string; tone: string; bar: str
     tone: "bg-emerald-500/12 text-emerald-800 dark:text-emerald-200",
     bar: "var(--color-emerald-500)",
   },
+  fits_side: {
+    label: "On the predicted side, size open",
+    tone: "bg-teal-500/12 text-teal-800 dark:text-teal-200",
+    bar: "var(--color-teal-500)",
+  },
   against: {
     label: "Against the prediction",
     tone: "bg-rose-500/12 text-rose-800 dark:text-rose-200",
@@ -63,6 +68,7 @@ const INTERVAL: Record<string, [number, number]> = {
   better_meaningful: [1.2, 1.8],
   better_size_unclear: [0.35, 1.45],
   equivalent: [-0.6, 0.6],
+  worse_meaningful: [-1.8, -1.2],
   worse: [-1.6, -0.35],
   inconclusive: [-0.8, 1.5],
 };

@@ -56,10 +56,32 @@ export interface ResearchColumn {
   entered_the_model: boolean;
 }
 
-export interface ReportSection {
-  title: string;
-  stage: WorkspaceKind | null;
-  sentences: { text: string; unsourced: boolean }[];
+/** What a stage says of itself in its first lines; each kind fills its own fields. */
+export interface StageHeadline {
+  domain?: string | null;
+  row_is?: string | null;
+  collected_by?: string | null;
+  time_and_place?: string | null;
+  not_known?: { what: string; implication: string | null }[];
+  rows?: number | null;
+  columns?: number | null;
+  rows_kept_aside?: number | null;
+  why_it_matters?: string | null;
+  estimand?: {
+    population?: string | null;
+    unit?: string | null;
+    summary?: string | null;
+    falsification?: string | null;
+  } | null;
+  sesoi?: number | null;
+}
+
+/** One stage of the study: what it made, and what it concluded with why. */
+export interface ResearchFlow {
+  kind: WorkspaceKind;
+  made: boolean;
+  headline: StageHeadline | null;
+  concluded: { text: string; why: string | null; importance: number }[];
 }
 
 export interface ResearchReport {
@@ -76,8 +98,9 @@ export interface ResearchReport {
   breaks: ResearchBreak[];
   handovers: ResearchHandover[];
   columns: { rows: ResearchColumn[] };
-  limitations: { rows: (Limitation & { theme: string })[] };
-  report: { sections: Record<"introduction" | "methods" | "results" | "discussion", ReportSection[]> };
+  /** `born`: the stage that wrote it down first. */
+  limitations: { rows: (Limitation & { born: WorkspaceKind | null })[] };
+  flow: ResearchFlow[];
 }
 
 /** A run as the list of studies names it. */

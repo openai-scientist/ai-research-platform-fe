@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { expect, it, vi } from "vitest";
 
-import type { ReportSection, ResearchReport, Study, StudyLine } from "@/lib/api/services/fetch-research";
+import type { ResearchFlow, ResearchReport, Study, StudyLine } from "@/lib/api/services/fetch-research";
 
 import { LONG, shortened } from "./paper-model";
 import { loadFonts, ReportPdf, type ReportPdfInput } from "./report-pdf";
@@ -19,12 +19,14 @@ const stage = (kind: string, number: number) => ({
   workspace: { id: kind, kind, name: kind, primary: true },
 });
 
-const section = (title: string, length: number): ReportSection => ({
-  title,
-  stage: "data",
-  sentences: Array.from({ length }, (_, i) => ({
-    text: `Dòng ${i} của ${title}: β → χ² ≥ 0, ${"một câu dài để sang trang mới ".repeat(12)}`,
-    unsourced: i % 2 === 0,
+const said = (kind: ResearchFlow["kind"], length: number): ResearchFlow => ({
+  kind,
+  made: true,
+  headline: kind === "data" ? { rows: 423, columns: 8, rows_kept_aside: 85, row_is: "Một học sinh" } : null,
+  concluded: Array.from({ length }, (_, i) => ({
+    text: `Dòng ${i} của ${kind}: β → χ² ≥ 0, ${"một câu dài để sang trang mới ".repeat(12)}`,
+    why: i % 2 === 0 ? "Vì vậy." : null,
+    importance: 4,
   })),
 });
 
@@ -44,14 +46,7 @@ function input(facts: number): ReportPdfInput {
     report: {
       first_screen: { answer: [], decides: null, not_usable_for: [], stages: [] },
       breaks: [],
-      report: {
-        sections: {
-          introduction: [section("Introduction", facts)],
-          methods: [section("The data", facts), section("The plan", facts)],
-          results: [],
-          discussion: [section("Discussion", facts)],
-        },
-      },
+      flow: [said("data", facts), said("question", facts), said("design", facts)],
       limitations: { rows: [] },
       columns: { rows: [] },
       handovers: [],

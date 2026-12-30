@@ -3,7 +3,7 @@ import type { CritiqueItem, DesignStatus, DesignStep, QuestionType } from "@/lib
 import { findingWords } from "../finding-words";
 
 export const QUESTION_TYPES: Record<QuestionType, { label: string; hint: string }> = {
-  compare_groups: { label: "Compare two groups", hint: "Is the outcome different between two groups?" },
+  compare_groups: { label: "Compare", hint: "Is the outcome different between two groups, or with more of an amount?" },
   compare_methods: { label: "Compare methods", hint: "Does one way of modelling beat another?" },
   ablation: {
     label: "Ablation",
@@ -194,6 +194,10 @@ const DECISIONS: Record<string, string> = {
   outcome: "The outcome",
   primary_metric: "The one metric that decides",
   groups: "The two groups",
+  exposure: "The amount it is read against",
+  diagram: "The causal diagram",
+  prior_evidence: "What published studies found",
+  missing_reason: "Why values are missing, in your words",
   arms: "What you compare",
   feature_sets: "The sets of columns compared",
   full_against_baseline: "Compare the full model with a guess that uses no column",
@@ -266,6 +270,11 @@ export function isRequired(item: Pick<Point, "id" | "blocking">): boolean {
 export function isSettled(item: Point): boolean {
   if (item.id === PROMISE_ITEM) return item.resolution === "limit";
   return item.blocking ? item.resolution === "fixed" : item.resolution !== null;
+}
+
+/** The assistant gave this answer: nobody is to read it as the researcher's own. */
+export function answeredByAssistant(item: Pick<CritiqueItem, "resolution" | "by">): boolean {
+  return item.resolution !== null && Boolean(item.by) && item.by !== "the researcher";
 }
 
 /** The points of a review that did not pass: those that hold up the submission, and those that may be left. */

@@ -28,6 +28,7 @@ import {
 } from "./execution-gate-queue";
 import {
   hypothesisTag,
+  isEstimate,
   itemText,
   keptAside,
   memberName,
@@ -267,7 +268,9 @@ function ConclusionBody({
       note={
         early
           ? `The ${kept} rows kept aside stay closed, so this is a lead, not a confirmed result. You can still open them later in this run.`
-          : "Check first that the comparisons answer this hypothesis: a plan can compare models without testing what the hypothesis claims."
+          : isEstimate(contents?.designs.find((d) => d.design === member?.design_id))
+            ? "Check first that this number answers what the hypothesis claims."
+            : "Check first that the comparisons answer this hypothesis: a plan can compare models without testing what the hypothesis claims."
       }
       onSubmit={() => void submit()}
       footer={

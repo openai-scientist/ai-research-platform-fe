@@ -90,7 +90,10 @@ export function EstimandScene({
 }) {
   const e = protocol.estimand;
   if (!e) return <Pending>This plan was written under ed-1.1, which has no estimand step.</Pending>;
-  const claim = standard?.claims?.[e.claim];
+  const gloss = standard?.claims?.[e.claim];
+  const claim = design.decisions?.exposure
+    ? gloss?.replace(/whether two groups differ/i, "whether the outcome changes with the amount")
+    : gloss;
   return (
     <div className="flex flex-col gap-6">
       <Figure
@@ -191,7 +194,7 @@ function CauseNode({ data }: NodeProps<Node<CauseData>>) {
 
 const CAUSE_NODES: NodeTypes = { cause: CauseNode };
 
-function causalGraph(rows: VariableRow[]): { nodes: Node<CauseData>[]; edges: Edge[] } {
+function causalGraph(rows: VariableRow[], side: string): { nodes: Node<CauseData>[]; edges: Edge[] } {
   const group = rows.filter((r) => r.use === "group");
   const outcome = rows.find((r) => r.use === "outcome");
   const confounders = rows.filter((r) => r.role === "confounder");
@@ -216,7 +219,7 @@ function causalGraph(rows: VariableRow[]): { nodes: Node<CauseData>[]; edges: Ed
     id: exposure,
     type: "cause",
     position: { x: 30, y: 150 },
-    data: { title: group.map((g) => g.column).join(", ") || "exposure", caption: "the two sides", kind: "group" },
+    data: { title: group.map((g) => g.column).join(", ") || "exposure", caption: side, kind: "group" },
     draggable: false,
   });
   const out = outcome?.column ?? "outcome";
@@ -270,7 +273,11 @@ type Diagram = { nodes: { name: string; measured: boolean }[]; edges: [string, s
 
 /** The hypothesis's own diagram, laid out in layers from causes to effects: each node one step right of its
     latest cause. A node's colour is the plan's use of the column; a cause not in the data is dashed. */
-function diagramGraph(diagram: Diagram, rows: VariableRow[]): { nodes: Node<CauseData>[]; edges: Edge[] } {
+function diagramGraph(
+  diagram: Diagram,
+  rows: VariableRow[],
+  side: string,
+): { nodes: Node<CauseData>[]; edges: Edge[] } {
   const byName = new Map(rows.map((r) => [r.column, r]));
   const depth = new Map<string, number>();
   const parents = (n: string) => diagram.edges.filter(([, t]) => t === n).map(([f]) => f);
@@ -292,7 +299,7 @@ function diagramGraph(diagram: Diagram, rows: VariableRow[]): { nodes: Node<Caus
     const r = byName.get(name);
     if (!measured) return ["unclear", "not in the data"];
     if (!r) return ["unclear", "not in the plan"];
-    if (r.use === "group") return ["group", "the two sides"];
+    if (r.use === "group") return ["group", side];
     if (r.use === "outcome") return ["outcome", "outcome"];
     if (r.use === "adjust") return ["confounder", "adjusted for"];
     if (r.role === "mediator") return ["mediator", "on the path: left out"];
@@ -335,8 +342,11 @@ function diagramGraph(diagram: Diagram, rows: VariableRow[]): { nodes: Node<Caus
   return { nodes, edges };
 }
 
-function CausalMap({ rows, diagram }: { rows: VariableRow[]; diagram?: Diagram | null }) {
-  const { nodes, edges } = useMemo(() => (diagram ? diagramGraph(diagram, rows) : causalGraph(rows)), [rows, diagram]);
+function CausalMap({ rows, diagram, side }: { rows: VariableRow[]; diagram?: Diagram | null; side: string }) {
+  const { nodes, edges } = useMemo(
+    () => (diagram ? diagramGraph(diagram, rows, side) : causalGraph(rows, side)),
+    [rows, diagram, side],
+  );
   let tall = rows.some((r) => r.role === "unclear") ? 480 : 400;
   if (diagram) tall = 380;
   return (
@@ -388,6 +398,8 @@ export function ColumnsScene({ design, protocol }: { design: Design; protocol: P
   const rows = protocol.variables;
   if (!rows?.length) return <Pending>This plan was written under ed-1.1, which has no column step.</Pending>;
   const groups = protocol.question_type === "compare_groups";
+  // more against less of one number, not two groups
+  const amount = Boolean(design.decisions?.exposure);
   const diagram = design.question.hypothesis?.diagram as Diagram | null | undefined;
   const check = protocol.dag_check;
   const decided = rows.filter((r) => ["group", "adjust", "excluded", "split_key"].includes(r.use));
@@ -408,14 +420,14 @@ export function ColumnsScene({ design, protocol }: { design: Design; protocol: P
               : "Arrows run from cause to effect. Confounders are adjusted for; columns on the path or caused by both are left out."
           }
           legend={[
-            { label: "The two sides", swatch: "bg-sky-500/60" },
+            { label: amount ? "The amount compared" : "The two sides", swatch: "bg-sky-500/60" },
             { label: "Outcome", swatch: "bg-amber-500/70" },
             { label: "Adjusted for", swatch: "bg-emerald-500/60" },
             { label: "Left out", swatch: "bg-muted-foreground/40" },
             { label: "Not in the data", swatch: "bg-transparent ring-1 ring-dashed ring-foreground/40" },
           ]}
         >
-          <CausalMap rows={rows} diagram={diagram} />
+          <CausalMap rows={rows} diagram={diagram} side={amount ? "the amount" : "the two sides"} />
         </Figure>
       ) : (
         <Figure
@@ -451,14 +463,16 @@ export function ColumnsScene({ design, protocol }: { design: Design; protocol: P
                       r.use === "excluded" ? "bg-rose-500/12 text-rose-800 dark:text-rose-200" : "bg-background",
                     )}
                   >
-                    {USE_LABEL[r.use]}
+                    {r.use === "group" && amount ? "The amount compared" : USE_LABEL[r.use]}
                     {r.role && r.use !== "adjust" ? ` · ${r.role}` : ""}
                   </span>
                 </span>
                 <span className="text-muted-foreground text-xs leading-snug">
                   {protocol.validation.group_by.includes(r.column) && r.use === "excluded"
                     ? "It names whose row this is. It keeps the rows of one case together when they are split, and is never an input."
-                    : r.ground}
+                    : r.use === "group" && amount
+                      ? "The outcome is compared between more and less of it."
+                      : r.ground}
                 </span>
               </li>
             ))}
@@ -721,8 +735,8 @@ export function DiagnosisScene({
     equivalent: p.equivalent,
     ...(band[i] ? { low: band[i].power, range: [band[i].power, p.power] as [number, number] } : {}),
   }));
-  let verdict = "No smallest difference to judge by";
-  if (g.adequate != null) verdict = g.adequate ? "Enough power" : "Low power";
+  let verdict = sesoi == null ? "No smallest difference to judge by. " : "";
+  if (g.adequate != null) verdict = g.adequate ? "Enough power. " : "Low power. ";
   const lowAt = g.power_at_sesoi_low;
   const counts = countsText(g.inputs);
   const powerText =
@@ -750,7 +764,7 @@ export function DiagnosisScene({
       <Figure
         n={6}
         title="Operating characteristics: the chance of each conclusion, by the true difference."
-        caption={`${verdict}. ${g.note}${counts} Alpha ${g.alpha}${g.se == null ? "" : `; standard error ${g.se.toPrecision(3)}`}.${band.length ? " The shaded band runs from the twin's spread (solid) to a spread 1.5 times larger (dashed)." : ""}`}
+        caption={`${verdict}${g.note}${counts} Alpha ${g.alpha}${g.se == null ? "" : `; standard error ${g.se.toPrecision(3)}`}.${band.length ? " The shaded band runs from the twin's spread (solid) to a spread 1.5 times larger (dashed)." : ""}`}
         legend={Object.entries(POWER_CHART)
           .filter(([k]) => k === "power" || sesoi != null)
           .map(([k, v]) => ({ label: v.label, swatch: POWER_SWATCH[k] }))}

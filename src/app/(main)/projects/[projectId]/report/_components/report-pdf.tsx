@@ -7,10 +7,11 @@ import type { ReportApproval } from "@/lib/api/services/fetch-report-feedback";
 import type { ResearchReport, Study, StudyLine } from "@/lib/api/services/fetch-research";
 import { STAGE_NAME } from "@/lib/projects/stage-name";
 
-import { KEPT_DRAFT, metricOf, signed, verdict } from "../../_components/execution/execution-model";
+import { KEPT_DRAFT, metricOf, signed } from "../../_components/execution/execution-model";
 import type { ChipTone } from "../../_components/execution/step-parts";
-import { edgesOf, factsOf, figuresOf, shortened, summaryOf } from "./paper-model";
-import { changes, limitsByTheme, roleOf, type Said, say, warnings } from "./report-model";
+import { edgesOf, factsOf, figuresOf, shortened, summaryOf, verdictsOf } from "./paper-model";
+import { chaptersOf } from "./report-chapters";
+import { changes, limitsByStage, roleOf, type Said, say, warnings } from "./report-model";
 import {
   type Finding,
   findingsOf,
@@ -295,21 +296,23 @@ function Columns({ report }: { report: ResearchReport }) {
   const rows = report.columns.rows;
   if (!rows.length) return null;
   const cell = (width: string) => ({ width, paddingRight: 8 });
+  // an estimate has no list of inputs to tick off
+  const inputs = rows.some((c) => c.entered_the_model);
   return (
     <View wrap={rows.length > ONE_PAGE}>
-      <Heading>The columns, from the data to the model</Heading>
+      <Heading>{`The columns, from the data to the ${inputs ? "model" : "plan"}`}</Heading>
       <View style={{ ...css.row, ...css.bold, borderBottomColor: INK }}>
         <Text style={cell("26%")}>Column</Text>
         <Text style={cell("40%")}>What it is</Text>
         <Text style={cell("20%")}>In the plan</Text>
-        <Text style={cell("14%")}>In the model</Text>
+        {inputs && <Text style={cell("14%")}>In the model</Text>}
       </View>
       {rows.map((c) => (
         <View key={c.column} style={css.row} wrap={false}>
           <Text style={cell("26%")}>{c.column}</Text>
           <Text style={{ ...cell("40%"), color: QUIET }}>{c.meaning ?? ""}</Text>
           <Text style={cell("20%")}>{roleOf(c.in_plan_as)}</Text>
-          <Text style={cell("14%")}>{c.entered_the_model ? "Yes" : "No"}</Text>
+          {inputs && <Text style={cell("14%")}>{c.entered_the_model ? "Yes" : "No"}</Text>}
         </View>
       ))}
     </View>
@@ -445,10 +448,10 @@ function Tests({ study, line: reading, tests }: ReportPdfInput) {
           </Text>
         </View>
         {!state && <Text style={css.p}>Its numbers could not be loaded when this file was made.</Text>}
-        {findings.map(({ comparison, reading: read, tags }) => (
-          <Text key={comparison.id} style={css.p}>
+        {verdictsOf(findings).map(({ text, tags }) => (
+          <Text key={text} style={css.p}>
             <Tags tags={tags} />
-            {verdict(comparison, read)}
+            {text}
           </Text>
         ))}
         {figuresOf(findings).map((figure) => (
@@ -505,12 +508,11 @@ export function ReportPdf(input: ReportPdfInput) {
   const { study, line, report, project, author } = input;
   const checks = warnings(report);
   const elsewhere = new Set(checks.map((w) => w.text));
-  const { introduction, methods, results, discussion } = report.report.sections;
+  const { introduction, methods, results } = chaptersOf(report);
   const intro = factsOf(introduction, elsewhere);
   const method = factsOf(methods, elsewhere);
-  const discussed = factsOf(discussion, elsewhere);
   const recorded = line?.execution ? factsOf(results, elsewhere) : { parts: [], reworded: [] };
-  const limits: Part[] = limitsByTheme(report).map(({ title, items }) => ({
+  const limits: Part[] = limitsByStage(report).map(({ title, items }) => ({
     title,
     lines: items.map((text) => ({ text, why: null, tags: [], stage: null, unsourced: false })),
   }));
@@ -523,11 +525,10 @@ export function ReportPdf(input: ReportPdfInput) {
   const notes = [
     ...left("Introduction", intro.parts),
     ...left("Methods", method.parts),
-    ...left("Discussion", discussed.parts),
     ...left("Limits", limits, FIRST_LIMITS),
   ];
   const reworded = new Map(
-    [intro, method, discussed, recorded].flatMap((facts) => facts.reworded).map((said) => [said.text, said]),
+    [intro, method, recorded].flatMap((facts) => facts.reworded).map((said) => [said.text, said]),
   );
   if (reworded.size > 0) notes.push({ title: "How the wording changed", lines: [...reworded.values()] });
   const made = day.format(new Date());
@@ -564,7 +565,13 @@ export function ReportPdf(input: ReportPdfInput) {
           {checks.length > FIRST_CHECKS && (
             <Text style={{ ...css.quiet, marginBottom: 6 }}>{checks.length - FIRST_CHECKS} more in Appendix A.</Text>
           )}
-          <Brief parts={discussed.parts} />
+          {checks.length === 0 && (
+            <Text>
+              {line?.execution
+                ? "Nothing stands out to check."
+                : "There is nothing to discuss before the test has run."}
+            </Text>
+          )}
         </Chapter>
         <Chapter title="5  Limits">
           {limits.length > 0 ? (

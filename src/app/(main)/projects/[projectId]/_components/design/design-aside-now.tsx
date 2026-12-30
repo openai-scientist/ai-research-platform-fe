@@ -162,7 +162,8 @@ export function DesignNow({
   active,
   gate,
   gatesWaiting,
-  approvals,
+  asks,
+  onReviewAsk,
   activity,
   personOf,
   onReviewGate,
@@ -179,8 +180,9 @@ export function DesignNow({
   /** The decision of the plan in front; null when none waits or this person may not answer it. */
   gate: PlanGate | null;
   gatesWaiting: number;
-  /** The assistant's changes that wait for this person. */
-  approvals: number;
+  /** What the assistant asks this person now; its question comes before anything the plan waits for. */
+  asks: { title: string | null; count: number };
+  onReviewAsk(): void;
   activity: number;
   personOf: PersonOf;
   onReviewGate(): void;
@@ -194,10 +196,11 @@ export function DesignNow({
   const next = nextStop(design, viewer);
   const turn = next ? stepTurn(design, next.view, viewer) : null;
   const decision = gatesWaiting > 0 ? gate : null;
-  const yours = decision ? decision.message.replace(/\.$/, "") : null;
+  const asked = asks.count > 0 ? (asks.title ?? "The assistant asks you something") : null;
+  const yours = asked ?? (decision ? decision.message.replace(/\.$/, "") : null);
   const steps = designSteps(design, viewer).filter((s) => s.status !== "not_applicable");
   const done = steps.filter((s) => s.status === "done").length;
-  const pending = gatesWaiting + approvals + (!gatesWaiting && turn === "yours" ? 1 : 0);
+  const pending = gatesWaiting + asks.count + (!gatesWaiting && !asks.count && turn === "yours" ? 1 : 0);
   const stepName = (view: DesignView) => `${stepMeta(view).number}. ${stepMeta(view).label}`;
 
   const goNext = () => {
@@ -207,8 +210,8 @@ export function DesignNow({
     else onView(next.view);
   };
   const openPending = () => {
-    if (decision) onReviewGate();
-    else if (approvals) onTab("chat");
+    if (asked) onReviewAsk();
+    else if (decision) onReviewGate();
     else goNext();
   };
 
@@ -230,14 +233,15 @@ export function DesignNow({
     status = (
       <Quiet title="Locked, never handed off" detail="Its run was finished without it, so Execution cannot run it." />
     );
-  if (!decision && next?.pm) status = <Quiet title="Waiting for the Project Manager" detail={stepName(next.view)} />;
-  else if (!decision && next && viewer.closed && viewer.handOn !== "stopped")
+  if (!yours && next?.pm) status = <Quiet title="Waiting for the Project Manager" detail={stepName(next.view)} />;
+  else if (!yours && next && viewer.closed && viewer.handOn !== "stopped")
     status = <Quiet title="Not done" detail={stepName(next.view)} />;
-  else if (decision || next) {
-    const working = !decision && (active.size > 0 || turn === "working");
-    const mine = Boolean(decision) || turn === "yours";
+  else if (yours || next) {
+    const working = !yours && (active.size > 0 || turn === "working");
+    const mine = Boolean(yours) || turn === "yours";
     let lead = next?.lead ?? "Next step";
-    if (mine) lead = `Next for you · ${stepMeta(decision ? "draft" : (next as { view: DesignView }).view).label}`;
+    if (asked) lead = "The assistant asks you";
+    else if (mine) lead = `Next for you · ${stepMeta(decision ? "draft" : (next as { view: DesignView }).view).label}`;
     else if (working) lead = "Current step";
     let title = next ? (next.title ?? stepName(next.view)) : "";
     if (viewer.critic === "working" || viewer.critic === "failed") title = next?.lead ?? title;
@@ -245,7 +249,7 @@ export function DesignNow({
     status = (
       <button
         type="button"
-        onClick={() => (decision ? onReviewGate() : goNext())}
+        onClick={openPending}
         className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl bg-foreground px-3.5 py-3 text-left text-background shadow-sm outline-none transition-[transform,opacity] hover:opacity-95 focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.99]"
       >
         <span className="flex min-w-0 flex-col gap-0.5">

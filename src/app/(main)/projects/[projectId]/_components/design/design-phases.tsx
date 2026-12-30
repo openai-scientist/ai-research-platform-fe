@@ -3,34 +3,21 @@
 import type { ReactNode } from "react";
 
 import { cn } from "cn";
-import {
-  ArrowRight,
-  CircleAlert,
-  CircleCheck,
-  FileCheck,
-  MessageSquareWarning,
-  Save,
-  Sparkles,
-  TriangleAlert,
-} from "lucide-react";
+import { ArrowRight, CircleAlert, CircleCheck, TriangleAlert } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 
 import type { Decisions, Design, Problem, Protocol, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { weakness } from "../execution/plan-words";
 import { AskButton } from "./design-ask";
-import { critiqueCounts, decisionLabel, minutes, plainCodes, rowsTested, words } from "./design-labels";
+import { chosenAlone } from "./design-chosen";
+import { critiqueCounts, minutes, plainCodes, rowsTested, words } from "./design-labels";
 import { buildsOf } from "./design-stream";
 
 /* How each stage made what it hands on, the way the run's experiment design tells it: a line and counts at the top,
-   then how code built the first plan and what became of it, and what happened as the agents and you improved it,
-   read from the design's own study record. */
+   then how code built the first plan and what became of it, read from the design's own study record. */
 
 const spring = { type: "spring", stiffness: 240, damping: 28 } as const;
-
-function clock(at: string) {
-  return new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-}
 
 /* ---- the head of a stage ------------------------------------------------------------------------------------- */
 
@@ -285,99 +272,7 @@ export function FirstPlan({ records, design }: { records: StudyRecordItem[]; des
   );
 }
 
-/* ---- 2 · what happened as the agents and you improved it ----------------------------------------------------- */
-
-type Entry = { seq: number; at: string; icon: ReactNode; text: ReactNode; detail?: string; tone?: string };
-
-function changedFields(prev: Decisions | undefined, next: Decisions): string[] {
-  if (!prev) return [];
-  return COMPARED.filter((c) => said(prev, c.key) !== said(next, c.key)).map((c) => c.label.toLowerCase());
-}
-
-function saveText(prev: Decisions | undefined, changed: string[]) {
-  if (!prev) return "The first plan was drafted from the hypothesis";
-  return changed.length ? `You changed ${changed.join(", ")}` : "You saved the decisions again";
-}
-
-export function improveEntries(records: StudyRecordItem[], designId: string): Entry[] {
-  const mine = records.filter((r) => r.object_id === designId);
-  const out: Entry[] = [];
-  let prev: Decisions | undefined;
-  for (const r of mine) {
-    const p = r.payload;
-    if (r.kind === "design.decided") {
-      const next = p.decisions as Decisions;
-      const changed = changedFields(prev, next);
-      const used =
-        Array.isArray(p.accepted) && p.accepted.length
-          ? ` · used the agents' ${(p.accepted as string[]).map((x) => words(x).toLowerCase()).join(", ")}`
-          : "";
-      out.push({
-        seq: r.seq,
-        at: r.created_at,
-        icon: <Save className="size-3.5 text-foreground" aria-hidden />,
-        text: saveText(prev, changed),
-        detail: used ? used.slice(3) : undefined,
-      });
-      prev = next;
-    } else if (r.kind === "design.step_review") {
-      const n = Array.isArray(p.proposals) ? p.proposals.length : 0;
-      const c = Array.isArray(p.challenges) ? p.challenges.length : 0;
-      out.push({
-        seq: r.seq,
-        at: r.created_at,
-        icon: <Sparkles className="size-3.5 text-blue-600 dark:text-blue-400" aria-hidden />,
-        text: `The agents reviewed ${p.step === "plan" ? "the plan" : `step ${String(p.step).replace("S", "")}`}: ${n} proposal${n === 1 ? "" : "s"}, ${c} challenge${c === 1 ? "" : "s"}`,
-      });
-    } else if (r.kind === "design.suggested") {
-      out.push({
-        seq: r.seq,
-        at: r.created_at,
-        icon: <MessageSquareWarning className="size-3.5 text-blue-600 dark:text-blue-400" aria-hidden />,
-        text: `Proposed “${decisionLabel(String(p.field)).toLowerCase()}”: ${typeof p.value === "string" ? words(p.value) : JSON.stringify(p.value)}`,
-        detail: typeof p.why === "string" ? p.why : undefined,
-      });
-    } else if (r.kind === "design.deviation") {
-      out.push({
-        seq: r.seq,
-        at: r.created_at,
-        icon: <FileCheck className="size-3.5 text-amber-600" aria-hidden />,
-        text: "You changed a default of the standard, with a reason",
-      });
-    }
-  }
-  return out;
-}
-
-export function Timeline({ entries }: { entries: Entry[] }) {
-  if (!entries.length) return <p className="text-muted-foreground text-sm">Nothing recorded yet.</p>;
-  return (
-    <ol className="flex flex-col">
-      {entries.map((e) => (
-        <li key={e.seq} className="grid grid-cols-[2.75rem_1rem_minmax(0,1fr)] gap-x-2.5 border-b py-2 last:border-0">
-          <time
-            dateTime={e.at}
-            title={new Date(e.at).toLocaleString("en-US")}
-            className="pt-px text-muted-foreground text-xs tabular-nums"
-          >
-            {clock(e.at)}
-          </time>
-          <span className="mt-0.5">{e.icon}</span>
-          <span className="min-w-0 text-sm leading-relaxed">
-            <span className="font-medium">{e.text}</span>
-            {e.detail && <span className="mt-0.5 line-clamp-2 block text-muted-foreground text-xs">{e.detail}</span>}
-          </span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
 /* ---- the head of each stage: one line on how its output was made, and the counts that show it ----------------- */
-
-function mineOf(records: StudyRecordItem[], id: string) {
-  return records.filter((r) => r.object_id === id);
-}
 
 export function DraftHead({
   design,
@@ -395,15 +290,17 @@ export function DraftHead({
   const parts = build?.steps.length ?? 0;
   const waiting = build?.steps.filter((s) => s.status === "needs_you").length ?? 0;
   const used = (protocol.variables ?? []).filter((v) => !["excluded", "unused", "outcome"].includes(v.use)).length;
+  const chosen = chosenAlone(design).length;
   const rows = rowsTested(protocol.strategy, design.data.sealed_rows) ?? design.data.rows;
   return (
     <PhaseHead
-      title="How code builds the plan"
-      line={`Code reads the hypothesis, ${design.data.rows.toLocaleString("en-US")} rows of data and the standard, and builds each part of the plan in order. No model writes a number here; where a part needs you, it stops and asks.`}
+      title="How the plan is built"
+      line={`Code reads the hypothesis, ${design.data.rows.toLocaleString("en-US")} rows of data and the standard, and builds each part of the plan in order. The assistant settles what the standard leaves open and says why. What only you can decide, they ask you.`}
       counts={[
         { label: "Parts built", value: parts },
         { label: "Columns used, besides the outcome", value: used },
         { label: "Rows the test reads", value: rows.toLocaleString("en-US") },
+        ...(chosen ? [{ label: "Chosen by the assistant", value: chosen }] : []),
         // no zero here: a decision that belongs to no part can still be open
         ...(waiting
           ? [
@@ -414,32 +311,6 @@ export function DraftHead({
               },
             ]
           : []),
-      ]}
-    />
-  );
-}
-
-export function ImproveHead({ design, records }: { design: Design; records: StudyRecordItem[] }) {
-  const mine = mineOf(records, design.id);
-  const reviews = mine.filter((r) => r.kind === "design.step_review");
-  const proposals =
-    reviews.reduce((n, r) => n + (Array.isArray(r.payload.proposals) ? r.payload.proposals.length : 0), 0) +
-    mine.filter((r) => r.kind === "design.suggested").length;
-  const challenges = reviews.reduce(
-    (n, r) => n + (Array.isArray(r.payload.challenges) ? r.payload.challenges.length : 0),
-    0,
-  );
-  const saves = mine.filter((r) => r.kind === "design.decided");
-  const used = saves.reduce((n, r) => n + (Array.isArray(r.payload.accepted) ? r.payload.accepted.length : 0), 0);
-  return (
-    <PhaseHead
-      title="How the plan was improved"
-      line="A methodologist proposes changes and a skeptic on another model challenges them; code checks each proposal against the standard. You decide what changes, and only your save changes the plan."
-      counts={[
-        { label: "Proposals", value: proposals },
-        { label: "Challenges", value: challenges },
-        { label: "Proposals you used", value: used },
-        { label: "Saves after the first", value: Math.max(0, saves.length - 1) },
       ]}
     />
   );
@@ -470,8 +341,13 @@ export function CheckHead({ protocol, running }: { protocol: Protocol; running: 
       weak={dry && weak.length > 0 ? `The plan runs, but the test is weak. ${weak.join(" ")}` : undefined}
       counts={[
         { label: "Dry run", value: status, tone },
-        { label: "Configurations that ran", value: dry ? `${ok}/${dry.configs.length}` : "–" },
-        { label: "Time to fit the models", value: dry ? minutes(seconds) : "–" },
+        // a single estimate has no configurations to count
+        ...(dry && dry.configs.length === 0
+          ? []
+          : [{ label: "Configurations that ran", value: dry ? `${ok}/${dry.configs.length}` : "–" }]),
+        ...(dry && dry.configs.length === 0
+          ? []
+          : [{ label: "Time to fit the models", value: dry ? minutes(seconds) : "–" }]),
         {
           label: "Power at the margin",
           value: powerText(power, Boolean(dry)),
@@ -490,7 +366,7 @@ export function ReviewHead({ protocol }: { protocol: Protocol }) {
   return (
     <PhaseHead
       title="How the plan was reviewed"
-      line="Code runs the reporting checklists item by item; another model reads only the plan, never the chat, and notes what is weak. A point that must be fixed is fixed at its step; any other may be fixed or accepted as a limit with a reason."
+      line="Code runs the reporting checklists item by item; another model reads only the plan, never the chat, and notes what is weak. The assistant fixes the plan or says why it disagrees; you can answer any point yourself."
       counts={[
         { label: "Items checked", value: items.length },
         { label: "From the critic", value: critic },

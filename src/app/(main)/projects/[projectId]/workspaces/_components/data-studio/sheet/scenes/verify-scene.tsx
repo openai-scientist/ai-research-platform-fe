@@ -814,7 +814,6 @@ export function VerifyScene({
           variant="card"
           onDebateBusyChange={controller.onDebateBusyChange}
           critique={critiqueQuery.data}
-          repairFindings={controller.progress.open_blockers}
           isLoading={critiqueQuery.isPending}
           isError={critiqueQuery.isError}
           error={critiqueQuery.error}

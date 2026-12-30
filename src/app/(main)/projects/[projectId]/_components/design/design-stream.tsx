@@ -17,7 +17,7 @@ import type { Decisions, Design, Protocol, StudyRecordItem } from "@/lib/api/ser
 import { PART_SECTION, type SectionKey } from "./decision-sections";
 import type { DecisionsStep, Draft } from "./design-decisions";
 import { InputCard } from "./design-journey";
-import { plainCodes } from "./design-labels";
+import { plainCodes, words } from "./design-labels";
 import { FamilyCard, FigurePlanList, ReadingsTable } from "./design-reading";
 import {
   AnalysisScene,
@@ -56,6 +56,22 @@ export type BuildStep = {
 };
 
 export type Build = { id: string; at: string; steps: BuildStep[]; done: boolean; trigger: string };
+
+/** The line of a part as the plan is now. The assistant changes the plan without building it again, so the line of
+    the last build may tell of an amount or a margin the plan no longer has. */
+export function lineNow(step: Pick<BuildStep, "step" | "line">, protocol: Protocol | null): string {
+  if (!protocol) return step.line;
+  const { diagnosis: g, analysis, matrix } = protocol;
+  if (step.step === "estimand") return protocol.estimand?.summary ?? step.line;
+  if (step.step === "rule" && analysis.rule.sesoi != null) return `Meaningful beyond ${analysis.rule.sesoi}`;
+  if (step.step === "analysis" && matrix.length === 1 && matrix[0].model.startsWith("registered:"))
+    return `One estimate: ${words(analysis.primary_metric).toLowerCase()}`;
+  if (step.step === "power" && g && g.method !== "pending") {
+    if (g.power_at_sesoi != null) return `Power ${Math.round(g.power_at_sesoi * 100)}% at the margin`;
+    if (g.detectable != null) return `Detects ${g.detectable.toPrecision(3)}`;
+  }
+  return step.line;
+}
 
 /** The builds of a design's plan, oldest first, each with its parts in the order code built them. */
 export function buildsOf(records: StudyRecordItem[], designId: string): Build[] {
@@ -475,7 +491,7 @@ export function BuildStream({
           <StepCard
             key={`${build.id}-${st.step}`}
             index={i + 1}
-            step={st}
+            step={{ ...st, line: lineNow(st, protocol) }}
             changed={before?.has(st.step) && before.get(st.step) !== st.line ? before.get(st.step) : null}
             onChange={editable && section && !st.gate ? () => onChange(section) : undefined}
             gate={
@@ -644,7 +660,7 @@ export function AgentsAtWork({
 const DRY_STAGES: Record<string, string> = {
   data: "Build the twin of the data",
   sandbox: "Open the sandbox",
-  harness: "Fit each configuration on training folds",
+  harness: "Fit the analysis on the training rows",
   scorer: "Score in a separate process",
   rehearsal: "Rehearse the final test",
   program: "Run the program Execution will run",

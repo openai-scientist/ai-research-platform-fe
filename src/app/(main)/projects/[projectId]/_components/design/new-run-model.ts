@@ -1,10 +1,10 @@
 /** What the "New run" dialog says: the handoffs it offers and, in a sentence, what each hypothesis compares. */
 
-import type { HandoffDraft } from "@/lib/api/services/fetch-design";
+import type { Direction, HandoffDraft } from "@/lib/api/services/fetch-design";
 import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
 import type { ProjectDesign } from "@/lib/design-runs";
 
-import { type DraftForm, hypothesisLabel, initialForm, isComparative, readColumns } from "./new-design-draft";
+import { byAmount, type DraftForm, hypothesisLabel, initialForm, isComparative, readColumns } from "./new-design-draft";
 import { columnWords } from "./new-design-picture";
 
 /** One part of an accepted handoff, offered to be tested. */
@@ -91,6 +91,15 @@ function listed(names: readonly string[]): Piece[] {
   });
 }
 
+/** How the outcome is claimed to move with an amount. */
+const WITH_MORE: Record<Direction, string> = {
+  increase: " go up",
+  decrease: " go down",
+  no_difference: " stay about the same",
+  differ: " change",
+  none: " change",
+};
+
 /** What one hypothesis compares, as one plain sentence. */
 export function sentence(draft: HandoffDraft, form: DraftForm, id: string): Piece[] {
   const h = form.hypotheses[id];
@@ -117,6 +126,17 @@ export function sentence(draft: HandoffDraft, form: DraftForm, id: string): Piec
     if (!known.length)
       return ["Does reading ", ...listed(tested), " predict ", outcome, " better than a simple guess?"];
     return ["Does adding ", ...listed(tested), " predict ", outcome, " better than ", ...listed(known), " alone?"];
+  }
+  if (byAmount(draft, form, id)) {
+    const [amount] = draft.hypotheses.find((x) => x.id === id)?.predictors ?? [];
+    return [
+      "Does ",
+      outcome,
+      WITH_MORE[h.direction],
+      " with more ",
+      amount ? { strong: columnWords(amount) } : "of the amount",
+      "?",
+    ];
   }
   if (h.questionType === "compare_groups") {
     if (!h.groupColumn || !h.groupA.trim() || !h.groupB.trim())

@@ -1,6 +1,7 @@
 import type { ExecutionDesign, ExecutionState, SandboxRun } from "@/lib/api/services/fetch-execution";
 
-import { amount, configName, metricOf, signed } from "./execution-model";
+import { sideWords } from "../design/design-sign";
+import { amount, configName, isEstimate, metricOf, signed } from "./execution-model";
 
 /* The locked plan and what the sandbox did with it, in words a newcomer reads. */
 
@@ -26,6 +27,7 @@ export function splitText(design: ExecutionDesign): string | null {
 const HAS_SETTINGS = /^(logistic_regression|random_forest|gradient_boosting(_lags)?|svm|knn)(:|$)/;
 
 export function tuningText(design: ExecutionDesign): string | null {
+  if (isEstimate(design)) return null;
   switch (design.validation?.tuning) {
     case "none":
       return "No model is tuned: each one runs with its default settings.";
@@ -71,6 +73,7 @@ export function weakness(design: Pick<ExecutionDesign, "diagnosis" | "sample_siz
 
 const OUTCOMES = {
   fits: { label: "Supports it", tone: "emerald" },
+  fits_side: { label: "Points the predicted way", tone: "sky" },
   against: { label: "Speaks against it", tone: "rose" },
   not_settled: { label: "Settles nothing", tone: "amber" },
 } as const;
@@ -96,13 +99,18 @@ function whenRead(id: string, margin: string | null): string | null {
 }
 
 /** What each result would mean for the hypothesis, as fixed before any result. */
-export const outcomes = (design: ExecutionDesign, unit: string | null = null) =>
-  (design.readings ?? []).flatMap((r) => {
+export const outcomes = (design: ExecutionDesign, unit: string | null = null) => {
+  // two groups or an amount: higher or lower, where a comparison of models is better or worse
+  const sides = (design.readings ?? []).some((r) => r.id === "worse_meaningful");
+  return (design.readings ?? []).flatMap((r) => {
     const side = OUTCOMES[r.hypothesis as keyof typeof OUTCOMES];
     const margin = design.rule?.smallest_difference;
-    const when = whenRead(r.id, margin ? amount(margin, unit) : null);
+    const size = margin ? amount(margin, unit) : null;
+    const higher = sides ? sideWords(r.id, size) : null;
+    const when = higher ? `${higher}.` : whenRead(r.id, size);
     return side ? [{ id: r.id, name: r.conclusion.replace(/:.*$/, ""), say: when ?? capital(r.say), ...side }] : [];
   });
+};
 
 /** What the plan calls clear. */
 export const clearly = (design: ExecutionDesign) =>
@@ -228,8 +236,11 @@ export function runLog(run: SandboxRun, design: ExecutionDesign | undefined): Lo
   for (const item of result.items)
     lines.push({
       key: `item-${item.key}`,
-      text: `Compared ${name(item.compared)} with ${name(item.reference)}`,
-      value: `${signed(item.evidence.estimate)} ${metricOf(item.metric).short}`,
+      text:
+        item.compared && item.reference
+          ? `Compared ${name(item.compared)} with ${name(item.reference)}`
+          : `Worked out: ${item.label}`,
+      value: [signed(item.evidence.estimate), item.reference && metricOf(item.metric).short].filter(Boolean).join(" "),
       mark: "done",
     });
   lines.push({ key: "fixed", text: "Recorded the results. They cannot change any more.", mark: "done" });

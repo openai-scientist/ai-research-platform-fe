@@ -1,8 +1,8 @@
-import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
+import type { CritiqueResolution, Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import type { DecisionBrief } from "../../workspaces/_components/decision-summary";
 import { weakness } from "../execution/plan-words";
-import { critiqueCounts, decisionLabel, PROMISE_ITEM, pointText, words } from "./design-labels";
+import { answeredByAssistant, critiqueCounts, decisionLabel, PROMISE_ITEM, pointText, words } from "./design-labels";
 import { namesNumber } from "./design-sign";
 
 const count = (n: number) => n.toLocaleString("en-US");
@@ -52,7 +52,7 @@ const told = (value: unknown): string | null => {
 };
 
 /** A point of the review answered after the return: the last answer given to it. */
-type Answered = { id: string; fixed: boolean; reason: string };
+type Answered = { id: string; resolution: CritiqueResolution; reason: string };
 
 /** Why a plan sent again was returned before, and what was changed since; null when it never was. */
 export function sentAgain(
@@ -78,15 +78,10 @@ export function sentAgain(
   for (const r of own) {
     if (r.kind !== "design.critique_answered" || r.seq < returned.seq) continue;
     const id = String(r.payload.item_id ?? "");
-    answered.set(id, { id, fixed: r.payload.resolution === "fixed", reason: String(r.payload.reason ?? "") });
+    const resolution = (r.payload.resolution ?? "answered") as CritiqueResolution;
+    answered.set(id, { id, resolution, reason: String(r.payload.reason ?? "") });
   }
   return { reason: String(returned.payload.reason ?? ""), changes, answered: [...answered.values()] };
-}
-
-/** The saved reason is the assistant's draft, word for word: nobody is to read it as the researcher's own. */
-export function draftedReason(design: Pick<Design, "drafts">, item: { id: string; reason?: string | null }): boolean {
-  const same = (text: string | null | undefined) => (text ?? "").replace(/\s+/g, " ").trim();
-  return same(item.reason) !== "" && same(design.drafts?.[item.id]?.text) === same(item.reason);
 }
 
 /** What the Project Manager reads before locking a plan. */
@@ -116,7 +111,7 @@ export function designBrief(design: Design): DecisionBrief & {
       "the plan is locked and Execution runs exactly this version, without asking you a second time. It cannot be unlocked: a later change is recorded as a change of the plan and approved again.",
     accepted: items
       .filter((i) => i.id === PROMISE_ITEM && i.resolution === "limit")
-      .map((i) => ({ text: pointText(i.text), reason: i.reason ?? "", drafted: draftedReason(design, i) })),
+      .map((i) => ({ text: pointText(i.text), reason: i.reason ?? "", drafted: answeredByAssistant(i) })),
     open: items
       .filter((i) => i.verdict !== "pass" && i.resolution === null)
       .sort((a, b) => Number(b.source === "critic") - Number(a.source === "critic"))

@@ -10,7 +10,7 @@ export function namesNumber(text: string, value: number | null | undefined): boo
 }
 
 export interface Verdict {
-  key: "fits" | "against" | "not_settled";
+  key: "fits" | "fits_side" | "against" | "not_settled";
   title: string;
   /** The results that lead to it, as the plan fixed them. */
   when: string[];
@@ -18,6 +18,7 @@ export interface Verdict {
 
 const VERDICTS = [
   { key: "fits", title: "The hypothesis holds" },
+  { key: "fits_side", title: "It points the predicted way, its size left open" },
   { key: "against", title: "It does not hold" },
   { key: "not_settled", title: "It stays open" },
 ] as const;
@@ -45,15 +46,41 @@ function plain(reading: Reading, size: number | null | undefined): string {
   return said[reading.id] ?? reading.when;
 }
 
+/** The same results where the outcome is higher or lower, not better or worse. */
+export function sideWords(id: string, size: string | null): string | null {
+  const said: Record<string, string> = {
+    better_meaningful: `The outcome is clearly higher, by more than ${size}`,
+    better_size_unclear: `The outcome is clearly higher${size ? `, but perhaps by less than ${size}` : ""}`,
+    equivalent: `The difference is clearly smaller than ${size}, either way`,
+    worse_meaningful: `The outcome is clearly lower, by more than ${size}`,
+    worse: `The outcome is clearly lower${size ? `, but perhaps by less than ${size}` : ""}`,
+    inconclusive: "The data cannot tell either way",
+  };
+  return said[id] ?? null;
+}
+
+/** What the test is read on: "the change in exam_score with each extra hour". */
+export function readOn(design: Pick<Design, "protocol" | "decisions">): string {
+  const change = design.decisions?.exposure && design.protocol?.estimand?.contrast;
+  if (change) return clause(change);
+  const metric = words(design.protocol?.analysis.primary_metric).toLowerCase();
+  if (/difference/.test(metric)) return `the ${metric}`;
+  return `the difference in ${metric || "the main measure"}`;
+}
+
 /** What each result will be concluded as, read from the plan's own rule; empty for a plan that names none. */
 export function verdicts(design: Design): Verdict[] {
   const protocol = design.protocol;
   // two groups of rows are higher or lower, not better: their conditions stay as the rule words them
   const models = design.question?.question_type !== "compare_groups";
+  const size = design.decisions?.sesoi;
+  const say = (r: Reading) => {
+    if (models) return plain(r, size);
+    const amount = design.decisions?.exposure ? sideWords(r.id, size == null ? null : String(size)) : null;
+    return amount ?? r.when;
+  };
   return VERDICTS.flatMap(({ key, title }) => {
-    const when = (protocol?.readings ?? [])
-      .filter((r) => r.hypothesis === key)
-      .map((r) => (models ? plain(r, design.decisions?.sesoi) : r.when));
+    const when = (protocol?.readings ?? []).filter((r) => r.hypothesis === key).map(say);
     return when.length > 0 ? [{ key, title, when: [...new Set(when)] }] : [];
   });
 }
@@ -62,7 +89,6 @@ export function verdicts(design: Design): Verdict[] {
 export function planStatement(design: Design): string | null {
   const said = verdicts(design);
   if (said.length === 0) return null;
-  const metric = words(design.protocol?.analysis.primary_metric).toLowerCase();
   const sesoi = design.decisions?.sesoi;
   const of = (key: Verdict["key"]) =>
     said
@@ -77,6 +103,8 @@ export function planStatement(design: Design): string | null {
       ? `I will conclude that the hypothesis holds if ${holds}`
       : "No result of this plan can show that the hypothesis holds",
   );
+  const side = of("fits_side");
+  if (side) parts.push(`I will say that it points the predicted way, with its size left open, if ${side}`);
   if (fails) parts.push(`I will conclude that it does not hold if ${fails}`);
   const open = of("not_settled");
   if (open) parts.push(`I will call it inconclusive if ${open}`);
@@ -86,7 +114,7 @@ export function planStatement(design: Design): string | null {
     design.protocol?.level === "exploration" ? " Any result is a lead to test again, not a confirmation." : "";
   const text = parts.join(". ");
   const clearly = text.includes("clearly") ? ` ${CLEARLY}` : "";
-  return `This is read on the difference in ${metric || "the main measure"}.${size} ${text}.${clearly}${lead}`;
+  return `This is read on ${readOn(design)}.${size} ${text}.${clearly}${lead}`;
 }
 
 /**

@@ -147,6 +147,16 @@ describe("the create body", () => {
     });
   });
 
+  it("asks nothing about an amount and sends its comparison back as it came", () => {
+    const base = structuredClone(draft);
+    const [first, ...rest] = base.fields.hypotheses;
+    const amount = { ...first, question_type: "compare_groups" as const, contrast: { kind: "amount" as const } };
+    const handed = { ...base, fields: { ...base.fields, hypotheses: [amount, ...rest] } };
+    const form = initialForm(handed);
+    expect(formProblems(handed, form, [A]).filter((p) => /contrast|groups/.test(p.field))).toEqual([]);
+    expect((buildFields(handed, form, [A]) as Fields).hypotheses[0].contrast).toEqual({ kind: "amount" });
+  });
+
   it("gives a comparison a contrast and a description none", () => {
     expect(build(edited({ questionType: "describe" })).hypotheses[0].contrast).toEqual({
       kind: "none",

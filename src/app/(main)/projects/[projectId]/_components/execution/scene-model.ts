@@ -1,6 +1,6 @@
 import type { ExecutionContents, ExecutionDesign, Part, SandboxRun } from "@/lib/api/services/fetch-execution";
 
-import { amount, builtOn, configName, metricOf, unitWord } from "./execution-model";
+import { amount, builtOn, configName, isEstimate, metricOf, unitWord } from "./execution-model";
 import { testKey } from "./plan-words";
 
 /* What the picture of a test shows: its rows, its models, and what the sandbox has got to. */
@@ -41,7 +41,8 @@ export const sceneModels = (design: ExecutionDesign | undefined): SceneModel[] =
   (design?.configs ?? []).map((c) => {
     const inputs = c.columns?.length ? c.columns : (design?.features ?? []);
     let reads = `Uses ${inputs.length} inputs`;
-    if (GUESSES.has(c.model)) reads = "Always gives the same answer";
+    if (isEstimate(design)) reads = metricOf(design?.metric ?? "").short;
+    else if (GUESSES.has(c.model)) reads = "Always gives the same answer";
     else if (inputs.length <= 3) reads = `Uses ${inputs.join(", ")}`;
     return { id: c.id, name: configName(c, design?.configs), reads, baseline: c.role === "baseline" };
   });
@@ -70,13 +71,17 @@ export function resultKey(run: SandboxRun | undefined, design: ExecutionDesign |
 
 /** The unit of a score, for the measures that are in the outcome's own. */
 export function scoreUnit(design: ExecutionDesign | undefined, contents: ExecutionContents | undefined): string | null {
-  if (!design || !["rmse", "mae"].includes(design.metric)) return null;
+  if (!design || !["rmse", "mae", "mean_difference"].includes(design.metric)) return null;
   const outcome = design.estimand?.outcome ?? contents?.data?.outcome;
   return unitWord(contents?.data?.dictionary?.find((entry) => entry.column === outcome)?.unit);
 }
 
 /** The one question the numbers answer. */
 export function questionOf(design: ExecutionDesign, unit: string | null): string {
+  if (isEstimate(design)) {
+    const { contrast } = design.estimand;
+    return `How large is ${contrast.charAt(0).toLowerCase()}${contrast.slice(1).replace(/\.$/, "")}?`;
+  }
   const metric = metricOf(design.metric).short;
   const word = design.rule.higher_is_better ? "higher" : "lower";
   const margin = design.rule.smallest_difference;
@@ -173,6 +178,7 @@ export function bestModel(scores: Map<string, Score>, higher: boolean): string |
 /** What the scores show side by side. Which difference counts is for the locked rules to say, not for this. */
 export function scoresReading(run: SandboxRun | undefined, design: ExecutionDesign | undefined, unseen: boolean) {
   const scores = scoresOf(run, design);
+  if (isEstimate(design)) return "The number is worked out. How sure it is stands below.";
   if (!design || scores.size < 2) return "";
   const higher = design.rule.higher_is_better;
   const best = bestModel(scores, higher);
@@ -209,7 +215,7 @@ interface Told {
 }
 
 function trainingText({ design, part, kept }: Told): string {
-  if (!design?.configs.length) return "The locked code works out its numbers from the rows.";
+  if (!design?.configs.length || isEstimate(design)) return "The locked code works out its numbers from the rows.";
   if (part === "sealed")
     return `Each model learns from all the development rows, then predicts the ${number(kept)} rows it has never seen.`;
   const parts = design.validation?.folds ?? 0;
@@ -219,7 +225,7 @@ function trainingText({ design, part, kept }: Told): string {
 }
 
 const scoringText = ({ design }: Told) =>
-  design?.estimand?.outcome && design.configs.length
+  design?.estimand?.outcome && design.configs.length && !isEstimate(design)
     ? `The predictions are compared with the real ${design.estimand.outcome}.`
     : "The numbers are scored by a separate program.";
 

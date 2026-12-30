@@ -19,7 +19,8 @@ import { RunStarter } from "../../_components/run-starter";
 import { ChapterLink, PaperContents } from "./paper-contents";
 import { factsOf, summaryOf } from "./paper-model";
 import { Chapter, focusRing, Heading, INK, Lines, Opening, Shortened, Tag } from "./paper-parts";
-import { changes, executionUse, limitsByTheme, roleOf, say, stageUse, warnings } from "./report-model";
+import { chaptersOf, type Section } from "./report-chapters";
+import { changes, executionUse, limitsByStage, roleOf, say, stageUse, warnings } from "./report-model";
 import { openStages, rootOf, runNumber, STAGES, stageRunsOf, titleOf } from "./study-model";
 import { Tests } from "./study-tests";
 import type { TestRead } from "./use-tests";
@@ -31,8 +32,6 @@ export interface PaperProps {
   report: ResearchReport;
   tests: Map<string, TestRead>;
 }
-
-type Chapters = ResearchReport["report"]["sections"];
 
 function Summary({ report, line, tests }: Pick<PaperProps, "report" | "line" | "tests">) {
   const state = line?.execution ? tests.get(line.execution.id)?.state : undefined;
@@ -100,7 +99,7 @@ function Summary({ report, line, tests }: Pick<PaperProps, "report" | "line" | "
 }
 
 /** The facts of one chapter of the draft, under their own headings when it has several. */
-function Facts({ sections, skip }: { sections: Chapters[keyof Chapters] | undefined; skip: ReadonlySet<string> }) {
+function Facts({ sections, skip }: { sections: readonly Section[]; skip: ReadonlySet<string> }) {
   const { parts, reworded } = factsOf(sections, skip);
   return (
     <>
@@ -125,16 +124,20 @@ function Columns({ report }: { report: ResearchReport }) {
   const rows = report.columns.rows;
   if (!rows.length) return null;
   const meanings = rows.some((c) => c.meaning);
+  // an estimate reads its columns by their part in the plan: there is no list of inputs to tick off
+  const inputs = rows.some((c) => c.entered_the_model);
   return (
     <figure className="flex min-w-0 flex-col gap-2">
-      <figcaption className="font-semibold text-base">The columns, from the data to the model</figcaption>
+      <figcaption className="font-semibold text-base">
+        The columns, from the data to the {inputs ? "model" : "plan"}
+      </figcaption>
       <Table className="font-sans">
         <TableHeader>
           <TableRow>
             <TableHead className="pl-0">Column</TableHead>
             {meanings && <TableHead className="max-sm:hidden">What it is</TableHead>}
             <TableHead>In the plan</TableHead>
-            <TableHead>In the model</TableHead>
+            {inputs && <TableHead>In the model</TableHead>}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -147,9 +150,11 @@ function Columns({ report }: { report: ResearchReport }) {
                 </TableCell>
               )}
               <TableCell className="whitespace-normal text-xs">{roleOf(c.in_plan_as)}</TableCell>
-              <TableCell className={cn("text-xs", !c.entered_the_model && "text-muted-foreground")}>
-                {c.entered_the_model ? "Yes" : "No"}
-              </TableCell>
+              {inputs && (
+                <TableCell className={cn("text-xs", !c.entered_the_model && "text-muted-foreground")}>
+                  {c.entered_the_model ? "Yes" : "No"}
+                </TableCell>
+              )}
             </TableRow>
           ))}
         </TableBody>
@@ -179,7 +184,7 @@ function Fold({ title, count, open, children }: { title: string; count: string; 
 }
 
 function Limits({ report }: { report: ResearchReport }) {
-  const themes = limitsByTheme(report);
+  const themes = limitsByStage(report);
   if (!themes.length) return <p>No limits are recorded yet. They are gathered as each stage finishes.</p>;
   return (
     <div className="border-border/70 border-t">
@@ -235,7 +240,7 @@ function BetweenStages({ report }: { report: ResearchReport }) {
 }
 
 export function StudyPaper({ project, study, line, report, tests }: PaperProps) {
-  const sections = report.report.sections;
+  const sections = chaptersOf(report);
   const checks = warnings(report);
   const said = new Set(checks.map((w) => w.text));
   const root = rootOf(study);
@@ -279,7 +284,7 @@ export function StudyPaper({ project, study, line, report, tests }: PaperProps) 
         ) : (
           <p>The question has no design yet, so nothing was tested.</p>
         )}
-        {sections.results?.length > 0 && line?.execution && (
+        {sections.results.length > 0 && line?.execution && (
           <div className="border-border/70 border-t">
             <Fold title={`Everything Execution ${runNumber(line.execution)} recorded`} count="">
               <Facts sections={sections.results} skip={said} />
@@ -306,7 +311,11 @@ export function StudyPaper({ project, study, line, report, tests }: PaperProps) 
             </Shortened>
           </>
         )}
-        <Facts sections={sections.discussion} skip={said} />
+        {checks.length === 0 && (
+          <p>
+            {line?.execution ? "Nothing stands out to check." : "There is nothing to discuss before the test has run."}
+          </p>
+        )}
       </Chapter>
       <Chapter id="limits" number={5} title="Limits">
         <Limits report={report} />

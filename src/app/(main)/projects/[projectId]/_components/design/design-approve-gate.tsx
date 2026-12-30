@@ -1,18 +1,26 @@
 "use client";
 
-import { ArrowRight, Lock, Undo2 } from "lucide-react";
+import { ArrowRight, KeyRound, Lock, Undo2 } from "lucide-react";
 
 import { Disclosure } from "@/components/disclosure";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
+import type { CritiqueResolution, Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { DecisionSummary } from "../../workspaces/_components/decision-summary";
 import { designBrief, sentAgain } from "./design-brief";
+import { ChosenByAssistant } from "./design-chosen";
 import { pointText } from "./design-labels";
 import { statementSource } from "./design-sign";
 
 export const APPROVE_TITLE_ID = "design-approve-title";
+
+const ANSWER_SAID: Record<CritiqueResolution, string> = {
+  fixed: "Marked as fixed",
+  disagree: "Disagreed",
+  limit: "Accepted as a limit",
+  answered: "Answered",
+};
 
 /** The body of the gate on which a Project Manager locks a plan or returns it. */
 export function DesignApproveBody({
@@ -74,7 +82,7 @@ export function DesignApproveBody({
                         <li key={answer.id} className="flex flex-col gap-0.5">
                           {point && <span className="text-muted-foreground">{pointText(point.text)}</span>}
                           <span>
-                            {answer.fixed ? "Marked as fixed" : "Accepted as a limit"}
+                            {ANSWER_SAID[answer.resolution]}
                             {answer.reason && `: “${answer.reason}”`}
                           </span>
                         </li>
@@ -116,7 +124,14 @@ export function DesignApproveBody({
                 </ul>
               </Disclosure>
             )}
+            <ChosenByAssistant design={design} />
           </DecisionSummary>
+          {design.final_check && (
+            <p className="flex items-start gap-2 rounded-xl bg-amber-500/10 p-3.5 text-[13px] leading-snug">
+              <KeyRound className="mt-0.5 size-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />
+              {design.final_check}
+            </p>
+          )}
         </div>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-4 py-2.5">

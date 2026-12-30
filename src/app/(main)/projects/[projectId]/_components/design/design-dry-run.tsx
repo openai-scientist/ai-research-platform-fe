@@ -9,29 +9,17 @@ import { Spinner } from "@/components/ui/spinner";
 import type { Design, DryRun, Protocol, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { AskButton } from "./design-ask";
-import { Approvals } from "./design-assistant";
 import { LeakChips } from "./design-boards";
 import { modelWords } from "./design-labels";
+import { fixTurns } from "./design-transcript";
 
 function clock(at: string) {
   return new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 }
 
-/** After a failed dry run: the assistant fixing it (its change waits for you here), or a button to ask it. A plan
-    changed after its last dry run says so. */
-function FixLine({
-  projectId,
-  workspaceId,
-  design,
-  records,
-  editable,
-}: {
-  projectId: string;
-  workspaceId: string;
-  design: Design;
-  records: StudyRecordItem[];
-  editable: boolean;
-}) {
+/** After a failed dry run: the assistant fixing it, or a button to ask it. A plan changed after its last dry run says
+    so. */
+function FixLine({ design, records, editable }: { design: Design; records: StudyRecordItem[]; editable: boolean }) {
   const dry = design.protocol?.dry_run ?? null;
   const ended = records.filter((r) => r.kind === "design.dry_run" && r.object_id === design.id);
   const last = ended.at(-1);
@@ -44,12 +32,12 @@ function FixLine({
     );
   }
   if (!dry || dry.status === "passed" || !last || design.dry_run.running) return null;
+  const ofFix = fixTurns(design);
   const fix = records.find(
     (r) =>
       r.kind === "turn.started" &&
       r.seq > last.seq &&
-      typeof r.payload.text === "string" &&
-      r.payload.text.includes("[dry run failed]"),
+      ofFix(String(r.payload.role ?? ""), String(r.payload.text ?? "")) !== null,
   );
   const left = design.dry_run.budget - design.dry_run.attempts;
   if (!fix && last.actor.kind === "agent") {
@@ -72,7 +60,7 @@ function FixLine({
     if (!editable || left <= 0) return null;
     return (
       <div className="flex flex-wrap items-center gap-2 rounded-xl bg-muted/60 px-4 py-3 text-sm">
-        <span>The assistant can read the failure and fix the run function; each change waits for you.</span>
+        <span>The assistant can read the failure and mend the run function or the plan.</span>
         <AskButton focus={{ kind: "dry_run", label: "The failed dry run", text: dry.note }} label="Ask it to fix" />
       </div>
     );
@@ -81,17 +69,11 @@ function FixLine({
     (r) => r.kind === "turn.finished" && String(r.payload.turn_id) === String(fix.payload.turn_id),
   );
   const end = ends.at(-1);
-  let line = "The assistant is reading the failure and fixing the run function.";
-  if (end?.payload.status === "waiting_approval")
-    line = editable
-      ? "The assistant wrote a fix. Approve it and it runs the dry run again; reject it and nothing changes."
-      : "The assistant wrote a fix, which waits for approval.";
+  let line = "The assistant is reading the failure and fixing it.";
+  if (end?.payload.status === "waiting_approval") line = "The assistant asks you something before it goes on.";
   else if (end) line = "The assistant looked at the failure: its answer is in the assistant's tab.";
   return (
-    <div className="flex flex-col gap-2 rounded-xl bg-blue-500/8 px-4 py-3 text-sm">
-      <span className="font-medium text-blue-900 dark:text-blue-200">{line}</span>
-      {editable && <Approvals projectId={projectId} workspaceId={workspaceId} records={records} disabled={false} />}
-    </div>
+    <p className="rounded-xl bg-blue-500/8 px-4 py-3 font-medium text-blue-900 text-sm dark:text-blue-200">{line}</p>
   );
 }
 
@@ -180,16 +162,12 @@ function ConfigTimes({ configs, matrix }: { configs: DryRun["configs"]; matrix: 
 /** Step 8: the run function on one repeat of the folds of the development rows with the outcome shuffled. No result
     is shown; step 6 reads the noise of the folds. */
 export function DryRunStep({
-  projectId,
-  workspaceId,
   design,
   records,
   editable,
   starting,
   onStart,
 }: {
-  projectId: string;
-  workspaceId: string;
   design: Design;
   records: StudyRecordItem[];
   editable: boolean;
@@ -216,7 +194,7 @@ export function DryRunStep({
           </Button>
         )}
       </div>
-      <FixLine projectId={projectId} workspaceId={workspaceId} design={design} records={records} editable={editable} />
+      <FixLine design={design} records={records} editable={editable} />
       {!dry && !running && (
         <p className="text-muted-foreground text-sm">
           The dry run reads the development rows with the outcome shuffled, so it shows no result. It checks that the
@@ -239,7 +217,7 @@ export function DryRunStep({
             </p>
           )}
           {dry.configs.length > 0 && <ConfigTimes configs={dry.configs} matrix={design.protocol?.matrix ?? []} />}
-          {dry.leakage.length > 0 && (
+          {dry.leakage.some((item) => item.status !== "not_applicable") && (
             <div className="flex flex-col gap-2">
               <h3 className="font-medium text-sm">Leakage checklist on the fitted pipeline</h3>
               <LeakChips items={dry.leakage} />

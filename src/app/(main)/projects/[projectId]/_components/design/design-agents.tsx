@@ -4,7 +4,7 @@ import { cn } from "cn";
 
 import type { StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { decisionLabel, words } from "./design-labels";
+import { decisionLabel } from "./design-labels";
 import { ACTORS, type Actor } from "./design-meta";
 
 /** The initials of the two agents of a step, which the page calls by their own names. */
@@ -55,6 +55,18 @@ const TOOL_TITLES: Record<string, string> = {
   design_read: "Read the design",
   design_explain: "Looked up why a value was chosen",
   design_suggest: "Proposed a value",
+  design_inputs: "Read the question and the data",
+  design_create: "Drafted a plan",
+  design_decide: "Settled part of the plan",
+  design_compute: "Computed on the data",
+  design_critique: "Asked for the independent review",
+  design_own_method: "Wrote a method for the plan",
+  design_request: "Asked another stage for more",
+  design_record_answer: "Recorded your answer",
+  design_write_report: "Wrote the report of the plans",
+  answer_review: "Answered the review",
+  propose_phase_change: "Moved to the next phase",
+  ask_researcher: "Asked you a question",
   design_draft_answer: "Drafted an answer to a critique item",
   design_read_run_function: "Read the run function",
   design_write_run_function: "Wrote the run function",
@@ -111,6 +123,8 @@ interface Said {
   /** The points a review wrote, each with what it is about. */
   notes?: { about: string; text: string }[];
 }
+
+const ANSWERED: Record<string, string> = { fixed: "fixed", disagree: "disagreed", limit: "accepted as a limit" };
 
 /** What a record says, in English, with the evidence it carries (hashes, counts), never a row. */
 export function describe(record: StudyRecordItem): Said | null {
@@ -195,7 +209,7 @@ export function describe(record: StudyRecordItem): Said | null {
       };
     }
     case "design.critique_answered":
-      return { text: "Answered a critique point", status: p.resolution === "limit" ? "accepted as a limit" : "fixed" };
+      return { text: "Answered a critique point", status: ANSWERED[String(p.resolution)] };
     case "design.assigned":
       return { text: "Assigned the question" };
     case "object.created":

@@ -1,10 +1,11 @@
-import type { HandoverRow, ReportSection, ResearchReport } from "@/lib/api/services/fetch-research";
+import type { HandoverRow, ResearchReport } from "@/lib/api/services/fetch-research";
 import type { WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
 
 import { limitText } from "../../_components/execution/evidence";
 import { itemText } from "../../_components/execution/execution-model";
 import { type ChipTone, verdictMeta } from "../../_components/execution/step-parts";
 import { findingWords } from "../../_components/finding-words";
+import type { Section } from "./report-chapters";
 
 /* The backend writes the report for a careful reader and repeats itself once per hypothesis and stage.
    Here each thing is said once, in the words of the screens. */
@@ -45,6 +46,9 @@ function words(text: string): string {
       .replace(/\bQuestion(?= →)|(?<=→ )Question\b/g, "Hypothesis")
       .replace(/\baction if the answer is A\b/, "what to do if the answer is yes")
       .replace(/\baction if the answer is B\b/, "what to do if the answer is no")
+      // the numbers of a list the reader does not see
+      .replace(/^Noted by the independent review \(#\d+\): /, "Noted by the reviewer: ")
+      .replace(/^(\d+ leads of the data handoff opened no question, candidate or hypothesis):[\s\S]*$/, "$1.")
       .trim()
   );
 }
@@ -127,7 +131,7 @@ export const warnings = (report: ResearchReport) =>
   once(chancesOnce(report.breaks.filter((b) => b.kind !== "handover")));
 
 /** The lines of the draft; what a handover lost is told in its own tab. */
-export const draftLines = (section: ReportSection) =>
+export const draftLines = (section: Section) =>
   once(chancesOnce(section.sentences.filter((s) => !/^(Dataset|Question|Design) → /.test(s.text))));
 
 /* ---- between the stages ---- */
@@ -184,17 +188,13 @@ export function changes(rows: readonly HandoverRow[]): { kept: number; changed: 
 
 /* ---- the limits ---- */
 
-const SEALED_THEME = "the sealed rows: exploration, not confirmation";
-
-const THEMES: Record<string, string> = {
-  "read it as written: no theme fits": "Other limits",
-  [SEALED_THEME]: "Why this is a lead, not proof",
-  "the unit of observation and repeated rows": "Repeated rows",
-  "what is known: the literature read": "The papers read",
-  "what the data checks found in the columns": "Problems found in the data",
-  "what the independent review asks of the literature": "Papers the reviewer expected",
-  "leads and other questions not followed": "Leads not followed",
-};
+/** The stage that wrote a limit down first, the nearest to the answer in front. */
+const BORN: { kind: WorkspaceKind; title: string }[] = [
+  { kind: "execution", title: "From the run and its review" },
+  { kind: "design", title: "From the plan" },
+  { kind: "question", title: "From the question and the papers read" },
+  { kind: "data", title: "From the data" },
+];
 
 /** Every answer of the study came from the rows kept aside. */
 export function isConfirmed(report: ResearchReport): boolean {
@@ -202,8 +202,7 @@ export function isConfirmed(report: ResearchReport): boolean {
   return answer.length > 0 && answer.every((a) => a.level === "confirmation");
 }
 
-export function limitsByTheme(report: ResearchReport): { title: string; items: string[] }[] {
-  const confirmed = isConfirmed(report);
+export function limitsByStage(report: ResearchReport): { title: string; items: string[] }[] {
   const rows = report.limitations.rows;
   const checks = rows.flatMap((r) => (r.source === "dry_run" && r.text ? [r.text] : []));
   const themes = new Map<string, string[]>();
@@ -216,15 +215,13 @@ export function limitsByTheme(report: ResearchReport): { title: string; items: s
     const said = text && say(text);
     if (!said || seen.has(said)) continue;
     seen.add(said);
-    const title =
-      confirmed && row.theme === SEALED_THEME
-        ? "About the rows kept aside"
-        : (THEMES[row.theme] ?? row.theme.charAt(0).toUpperCase() + row.theme.slice(1));
+    const title = BORN.find((b) => b.kind === row.born)?.title ?? "Other limits";
     themes.set(title, [...(themes.get(title) ?? []), said]);
   }
-  return [...themes]
-    .map(([title, items]) => ({ title, items }))
-    .sort((a, b) => Number(a.title === "Other limits") - Number(b.title === "Other limits"));
+  return [...BORN.map((b) => b.title), "Other limits"].flatMap((title) => {
+    const items = themes.get(title);
+    return items ? [{ title, items }] : [];
+  });
 }
 
 /* ---- the columns and the stages ---- */
@@ -234,7 +231,7 @@ const ROLES: Record<string, string> = {
   outcome: "Outcome",
   excluded: "Left out",
   unused: "Not used",
-  group: "Groups compared",
+  group: "What is compared",
 };
 
 export const roleOf = (role: string | null) =>

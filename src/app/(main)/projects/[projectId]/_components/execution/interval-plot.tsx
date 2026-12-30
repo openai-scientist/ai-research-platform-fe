@@ -168,7 +168,9 @@ export function IntervalPlot({
       </div>
 
       <figcaption className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
-        <span>Difference in {unit}. The center line marks zero difference.</span>
+        <span>
+          {/difference$/i.test(unit) ? unit : `Difference in ${unit}`}. The center line marks zero difference.
+        </span>
         {margin ? (
           <span className="inline-flex items-center gap-1.5">
             <span

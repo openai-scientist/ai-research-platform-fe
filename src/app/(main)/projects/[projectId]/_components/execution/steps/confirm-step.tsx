@@ -8,10 +8,10 @@ import { useMembersQuery } from "@/hooks/use-members-query";
 import { initialKey, SEAL_KEY } from "../execution-gate-queue";
 import {
   byHypothesis,
+  comparisonName,
   comparisons,
   developmentDone,
   hypothesisTag,
-  inSentence,
   intervalName,
   keptAside,
   mayStopEarly,
@@ -260,7 +260,7 @@ export function ConfirmStep({
                             {group.items.map((c) => {
                               const reading = c.confirmation;
                               const d = reading?.decision;
-                              const meta = verdictMeta(d?.conclusion);
+                              const meta = verdictMeta(d?.conclusion, !c.reference);
                               return (
                                 reading && (
                                   <div key={c.id} className="flex flex-col gap-2.5">
@@ -275,7 +275,7 @@ export function ConfirmStep({
                                         <IntervalPlot
                                           rows={[
                                             {
-                                              label: `${c.compared} against ${inSentence(c.reference)}`,
+                                              label: comparisonName(c),
                                               estimate: d.estimate,
                                               low: d.interval?.[0] ?? null,
                                               high: d.interval?.[1] ?? null,
@@ -285,7 +285,7 @@ export function ConfirmStep({
                                           margin={c.margin}
                                           edge={edges.get(c.metric)}
                                           unit={metricOf(c.metric).short}
-                                          higherIsBetter={c.higherIsBetter}
+                                          higherIsBetter={c.higherIsBetter ?? undefined}
                                         />
                                         <p className="text-muted-foreground text-xs">
                                           Dot: the difference. Bar: its {intervalName(d.alpha)}.

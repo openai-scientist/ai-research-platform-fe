@@ -34,7 +34,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
 import {
-  type CritiqueDecisionChoice,
+  type CritiqueAnswer,
   type CritiqueDisagreement,
   type CritiqueResponse,
   dswFindingsCoverageCardsCritique,
@@ -45,46 +45,55 @@ import { WorkspaceAskButton } from "../../../workspace-ask";
 import type { StudioInlineError } from "../../data-studio-errors";
 import { StudioErrorAlert } from "../../studio-error-alert";
 import { dswTone } from "../../studio-tone";
-import { describeDiagnoseError, formatDisagreementKind, summarizeCritique } from "./diagnose-model";
+import { describeDiagnoseError, formatDisagreementKind, isUnanswered, summarizeCritique } from "./diagnose-model";
 
-const CHOICE_OPTIONS: { value: CritiqueDecisionChoice; label: string; hint: string }[] = [
-  { value: "assistant", label: "Keep assistant", hint: "Retain the assistant's treatment and record why." },
+const ANSWERS: { value: CritiqueAnswer; label: string; hint: string }[] = [
+  { value: "disagree", label: "Disagree", hint: "The review is wrong here. Say what it missed." },
   {
-    value: "critic",
-    label: "Adopt critic",
-    hint: "Accept the finding and record the reason for your decision.",
+    value: "limit",
+    label: "Keep as a limitation",
+    hint: "The review is right. It goes with the data as a limitation.",
   },
-  { value: "neither", label: "Neither", hint: "Set both aside and record your own rationale." },
+  { value: "fixed", label: "It is fixed", hint: "Say what repaired it. The reviewer checks when it reads again." },
 ];
 
-function DisagreementStatusPill({ disagreement }: { disagreement: CritiqueDisagreement }) {
-  if (disagreement.resolved) {
-    return (
-      <Badge variant="outline" className={`text-[10px] capitalize ${dswTone.complete}`}>
-        <Check className="mr-1 size-3" aria-hidden="true" />
-        Decided: {disagreement.resolved.choice}
-      </Badge>
-    );
-  }
-  if (disagreement.status === "open") {
-    return (
-      <Badge variant="outline" className={`text-[10px] ${dswTone.attention}`}>
-        Needs decision
-      </Badge>
-    );
-  }
-  if (disagreement.status === "unreproduced") {
-    return (
-      <Badge variant="outline" className="text-[10px] text-muted-foreground">
-        Not reproduced
-      </Badge>
-    );
-  }
+const ANSWERED: Record<string, string> = {
+  fixed: "Said to be fixed",
+  limit: "Kept as a limitation",
+  disagree: "Disagreed",
+  mentioned: "Mentioned since",
+};
+
+function StatusPill({ tone, children }: { tone: string; children: ReactNode }) {
   return (
-    <Badge variant="outline" className="text-[10px] text-muted-foreground">
-      Rejected by guardrail
+    <Badge variant="outline" className={cn("shrink-0 text-[10px]", tone)}>
+      {children}
     </Badge>
   );
+}
+
+function DisagreementStatusPill({ disagreement }: { disagreement: CritiqueDisagreement }) {
+  const point = disagreement.point;
+  if (disagreement.status === "unreproduced")
+    return <StatusPill tone="text-muted-foreground">Not reproduced</StatusPill>;
+  if (!point) return <StatusPill tone="text-muted-foreground">Rejected by guardrail</StatusPill>;
+  if (point.closed)
+    return (
+      <StatusPill tone={dswTone.complete}>
+        <Check className="mr-1 size-3" aria-hidden="true" />
+        Closed by the reviewer
+      </StatusPill>
+    );
+  if (isUnanswered(disagreement)) {
+    if (point.closed === false) return <StatusPill tone={dswTone.attention}>Not fixed yet</StatusPill>;
+    return (
+      <StatusPill tone={dswTone.attention}>
+        {point.level === "blocks" ? "Holds the handoff" : "Needs an answer"}
+      </StatusPill>
+    );
+  }
+  if (point.answer) return <StatusPill tone={dswTone.complete}>{ANSWERED[point.answer]}</StatusPill>;
+  return <StatusPill tone="text-muted-foreground">Minor</StatusPill>;
 }
 
 function renderInlineFormatted(text: string): ReactNode[] {
@@ -193,16 +202,16 @@ function summarizeEvidence(ids: string[]): string | null {
   return `Cited ${parts.join(", ")}`;
 }
 
-function getAssistantDefenseText(disagreement: CritiqueDisagreement, assistantCited: string | null): string {
-  const raw = disagreement.reason?.trim();
-  if (raw && /^both sides reproduced: you decide\.?$/i.test(raw)) {
-    return disagreement.resolved
-      ? "Checked again and still saw it differently, so the decision was yours."
-      : "Checked again and still sees it differently, so the decision is yours.";
+/** What the Data agent says to the point, or null when it said nothing. */
+function getAssistantDefenseText(disagreement: CritiqueDisagreement): string | null {
+  const { point, reason } = disagreement;
+  if (point) {
+    if (!point.answer || point.by === "the researcher") return null;
+    const said = ANSWERED[point.answer] ?? "Answered";
+    return point.reason ? `${said}: ${point.reason}` : `${said}.`;
   }
-  if (raw) return raw.charAt(0).toUpperCase() + raw.slice(1);
-  if (assistantCited) return `Stands by the current treatment (${assistantCited.toLowerCase()}).`;
-  return "No counter-evidence recorded by the Data agent.";
+  const raw = reason?.trim();
+  return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : null;
 }
 
 function StreamedDebateText({ text, streaming, onDone }: { text: string; streaming: boolean; onDone?: () => void }) {
@@ -261,7 +270,6 @@ type DisagreementFilter = "all" | "open" | "decided" | "other";
 
 function DisagreementCard({
   disagreement,
-  needsRepair,
   index,
   projectId,
   workspaceId,
@@ -276,7 +284,6 @@ function DisagreementCard({
   onErrorAction,
 }: {
   disagreement: CritiqueDisagreement;
-  needsRepair: boolean;
   index: number;
   projectId: string;
   workspaceId: string;
@@ -293,7 +300,8 @@ function DisagreementCard({
   const getDataRunId = useDataRunScope();
   const gate = useRunAnswerGate();
   const queryClient = useQueryClient();
-  const [choice, setChoice] = useState<CritiqueDecisionChoice>("assistant");
+  const [choice, setChoice] = useState<CritiqueAnswer>("disagree");
+  const [answering, setAnswering] = useState(false);
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [inlineError, setInlineError] = useState<StudioInlineError | null>(null);
@@ -301,14 +309,26 @@ function DisagreementCard({
 
   const criticCited = summarizeEvidence(disagreement.critic_evidence);
   const assistantCited = summarizeEvidence(disagreement.assistant_evidence);
-  const defenseText = getAssistantDefenseText(disagreement, assistantCited);
-  const canDecide = canWrite && critiqueDone && disagreement.status === "open" && !disagreement.resolved;
-  const showAssistant = streamPhase === "assistant" || streamPhase === "done";
+  const point = disagreement.point;
+  const defenseText = getAssistantDefenseText(disagreement);
+  const byPerson = Boolean(point?.answer) && point?.by === "the researcher";
+  const waits = isUnanswered(disagreement);
+  const mayAnswer = canWrite && critiqueDone && Boolean(point) && !point?.closed;
+  // the assistant answers most points; a person's answer stands over it
+  const canDecide = mayAnswer && (waits || answering);
+  const showAssistant = (streamPhase === "assistant" || streamPhase === "done") && defenseText !== null;
   const isCardStreaming = streamPhase !== "done";
+  // a point the Data agent said nothing to: the playback goes on to the next
+  const silent = streamPhase === "assistant" && defenseText === null;
+  const onSilent = useRef(onAssistantStreamDone);
+  onSilent.current = onAssistantStreamDone;
+  useEffect(() => {
+    if (silent) onSilent.current?.();
+  }, [silent]);
 
   const handleDecide = async () => {
     if (!canDecide || submitting || !reason.trim()) return;
-    if (!(await gate.confirm(`the decision "${choice}" on this disagreement`))) return;
+    if (!(await gate.confirm(`your answer to this point of the review`))) return;
     setSubmitting(true);
     setInlineError(null);
     setNotice(null);
@@ -318,12 +338,13 @@ function DisagreementCard({
         workspaceId,
         index,
         {
-          choice,
+          answer: choice,
           reason: reason.trim(),
         },
         getDataRunId(projectId, workspaceId),
       );
-      setNotice(`Decision recorded: ${choice}.`);
+      setNotice("Your answer is recorded.");
+      setAnswering(false);
       setReason("");
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
     } catch (error) {
@@ -377,13 +398,7 @@ function DisagreementCard({
 
             {streamPhase === "done" && (
               <div className="flex shrink-0 items-center gap-1.5">
-                {needsRepair ? (
-                  <Badge variant="outline" className={`shrink-0 ${dswTone.attention}`}>
-                    Needs repair
-                  </Badge>
-                ) : (
-                  <DisagreementStatusPill disagreement={disagreement} />
-                )}
+                <DisagreementStatusPill disagreement={disagreement} />
                 <WorkspaceAskButton
                   focus={{
                     kind: "objection",
@@ -402,6 +417,23 @@ function DisagreementCard({
               onDone={onCriticStreamDone}
             />
           </p>
+
+          {streamPhase !== "critic" && point && [point.where, point.harm].some(Boolean) && (
+            <dl className="flex max-w-3xl flex-col gap-0.5 text-muted-foreground text-xs leading-relaxed">
+              {point.where && (
+                <div>
+                  <dt className="inline">Where: </dt>
+                  <dd className="inline">{point.where}</dd>
+                </div>
+              )}
+              {point.harm && (
+                <div>
+                  <dt className="inline">What it could mislead: </dt>
+                  <dd className="inline">{point.harm}</dd>
+                </div>
+              )}
+            </dl>
+          )}
 
           {streamPhase !== "critic" && disagreement.unsourced_numbers && disagreement.unsourced_numbers.length > 0 && (
             <div className="mt-1 flex items-start gap-1.5 border-amber-500/70 border-l-2 py-0.5 pl-2.5 text-[11px] text-amber-900 dark:text-amber-200">
@@ -425,7 +457,7 @@ function DisagreementCard({
         >
           <div className="flex flex-col items-center">
             <AgentAvatar agent="methodologist" size="md" />
-            {streamPhase === "done" && (Boolean(disagreement.resolved) || canDecide) && (
+            {streamPhase === "done" && (byPerson || canDecide) && (
               <span className="mt-1.5 w-px flex-1 bg-border/80" aria-hidden />
             )}
           </div>
@@ -443,7 +475,7 @@ function DisagreementCard({
             </div>
             <p className="max-w-3xl text-muted-foreground text-xs leading-relaxed [overflow-wrap:anywhere]">
               <StreamedDebateText
-                text={defenseText}
+                text={defenseText ?? ""}
                 streaming={streamPhase === "assistant"}
                 onDone={onAssistantStreamDone}
               />
@@ -452,8 +484,8 @@ function DisagreementCard({
         </motion.div>
       )}
 
-      {/* Flat Turn 3: User ruling (if already decided) */}
-      {streamPhase === "done" && disagreement.resolved && (
+      {/* Flat Turn 3: the person's answer */}
+      {streamPhase === "done" && byPerson && point?.answer && (
         <motion.div
           initial={{ opacity: 0, y: 5 }}
           animate={{ opacity: 1, y: 0 }}
@@ -465,13 +497,26 @@ function DisagreementCard({
           </span>
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className="font-semibold text-teal-800 text-xs dark:text-teal-300">
-              {needsRepair ? "Confirmed finding" : "Review decision"}
+              Your team: {ANSWERED[point.answer]}
             </span>
-            <p className="max-w-3xl text-foreground/90 leading-relaxed [overflow-wrap:anywhere]">
-              {disagreement.resolved.reason}
-            </p>
+            <p className="max-w-3xl text-foreground/90 leading-relaxed [overflow-wrap:anywhere]">{point.reason}</p>
           </div>
         </motion.div>
+      )}
+
+      {streamPhase === "done" && point?.why && (
+        <p className="pl-10 text-muted-foreground text-xs leading-relaxed">
+          {point.closed ? "The reviewer read it again and closed it" : "The reviewer read it again and it still stands"}
+          : {point.why}
+        </p>
+      )}
+
+      {streamPhase === "done" && mayAnswer && !canDecide && (
+        <div className="flex justify-end">
+          <Button type="button" size="xs" variant="ghost" onClick={() => setAnswering(true)}>
+            {byPerson ? "Change the answer" : "Answer it yourself"}
+          </Button>
+        </div>
       )}
 
       {notice && (
@@ -494,7 +539,7 @@ function DisagreementCard({
           </span>
           <div className="flex min-w-0 flex-col gap-3">
             <div className="flex flex-col gap-1.5">
-              <span className="font-semibold text-foreground text-xs">Your ruling</span>
+              <span className="font-semibold text-foreground text-xs">Your answer</span>
               <ToggleGroup
                 type="single"
                 variant="outline"
@@ -502,20 +547,19 @@ function DisagreementCard({
                 spacing={0}
                 value={choice}
                 onValueChange={(value) => {
-                  if (value === "assistant" || value === "critic" || value === "neither") setChoice(value);
+                  const picked = ANSWERS.find((o) => o.value === value);
+                  if (picked) setChoice(picked.value);
                 }}
-                aria-label={`Decision for disagreement ${index + 1}`}
-                className="w-fit"
+                aria-label={`Answer to point ${index + 1}`}
+                className="w-fit flex-wrap"
               >
-                {CHOICE_OPTIONS.map((opt) => (
+                {ANSWERS.map((opt) => (
                   <ToggleGroupItem key={opt.value} value={opt.value} className="text-xs">
                     {opt.label}
                   </ToggleGroupItem>
                 ))}
               </ToggleGroup>
-              <span className="text-[11px] text-muted-foreground">
-                {CHOICE_OPTIONS.find((o) => o.value === choice)?.hint}
-              </span>
+              <span className="text-[11px] text-muted-foreground">{ANSWERS.find((o) => o.value === choice)?.hint}</span>
             </div>
 
             <Field>
@@ -525,12 +569,23 @@ function DisagreementCard({
                 rows={2}
                 value={reason}
                 onChange={(event) => setReason(event.target.value)}
-                placeholder="Explain why you kept this side. Any data change still goes through preview & approval."
+                placeholder="Say why. A change to the data still goes through its own approval."
                 disabled={submitting}
               />
             </Field>
 
             <div className="flex flex-wrap items-center justify-end gap-2">
+              {!waits && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  disabled={submitting}
+                  onClick={() => setAnswering(false)}
+                >
+                  Cancel
+                </Button>
+              )}
               <Button
                 type="button"
                 size="xs"
@@ -538,15 +593,15 @@ function DisagreementCard({
                 onClick={() => void handleDecide()}
               >
                 {submitting ? <Spinner data-icon="inline-start" /> : <Gavel data-icon="inline-start" />}
-                Record ruling
+                Record answer
               </Button>
             </div>
           </div>
         </div>
       )}
 
-      {!canWrite && disagreement.status === "open" && !disagreement.resolved && (
-        <p className="pl-10 text-[11px] text-muted-foreground">Write access required to resolve open disagreements.</p>
+      {!canWrite && waits && (
+        <p className="pl-10 text-[11px] text-muted-foreground">Only members who can edit answer the review.</p>
       )}
     </motion.div>
   );
@@ -612,7 +667,6 @@ function GhostDisagreementThread({ nextIndex, padded }: { nextIndex: number; pad
 
 export function CritiquePanel({
   critique,
-  repairFindings = [],
   onDebateBusyChange,
   isLoading,
   isError,
@@ -626,7 +680,6 @@ export function CritiquePanel({
   onErrorAction,
 }: {
   critique: CritiqueResponse | undefined;
-  repairFindings?: readonly { index: number }[];
   onDebateBusyChange?: (busy: boolean) => void;
   isLoading: boolean;
   isError: boolean;
@@ -657,14 +710,15 @@ export function CritiquePanel({
     return disagreements
       .map((item, originalIndex) => ({ item, originalIndex }))
       .filter(({ item }) => {
-        if (filter === "open") return item.status === "open" && !item.resolved;
-        if (filter === "decided") return Boolean(item.resolved);
-        if (filter === "other") return !item.resolved && item.status !== "open";
+        const answered = Boolean(item.point?.closed || item.point?.answer);
+        if (filter === "open") return isUnanswered(item);
+        if (filter === "decided") return answered;
+        if (filter === "other") return !answered && !isUnanswered(item);
         return true;
       });
   }, [disagreements, filter]);
 
-  const otherCount = summary.unreproducedCount + summary.rejectedCount;
+  const otherCount = Math.max(0, disagreements.length - summary.openUndecided - summary.resolvedCount);
   const distinctGroups =
     (summary.openUndecided > 0 ? 1 : 0) + (summary.resolvedCount > 0 ? 1 : 0) + (otherCount > 0 ? 1 : 0);
 
@@ -935,7 +989,7 @@ export function CritiquePanel({
                   <AlertTitle className="text-amber-950 dark:text-amber-100">Critique is stale</AlertTitle>
                   <AlertDescription className="text-amber-900/90 text-xs dark:text-amber-200/90">
                     A newer dataset version or recipe revision superseded this critique. Re-run the critique before
-                    deciding disagreements.
+                    answering its points.
                   </AlertDescription>
                 </Alert>
               </div>
@@ -962,7 +1016,7 @@ export function CritiquePanel({
                       "No disagreement"
                     ) : (
                       <span>
-                        <span className="font-mono tabular-nums">{summary.resolvedCount}</span> decided
+                        <span className="font-mono tabular-nums">{summary.resolvedCount}</span> answered
                       </span>
                     )}
                   </span>
@@ -987,9 +1041,9 @@ export function CritiquePanel({
                           ? [{ id: "open" as const, label: "Open", count: summary.openUndecided }]
                           : []),
                         ...(summary.resolvedCount > 0
-                          ? [{ id: "decided" as const, label: "Decided", count: summary.resolvedCount }]
+                          ? [{ id: "decided" as const, label: "Answered", count: summary.resolvedCount }]
                           : []),
-                        ...(otherCount > 0 ? [{ id: "other" as const, label: "Filtered", count: otherCount }] : []),
+                        ...(otherCount > 0 ? [{ id: "other" as const, label: "Other", count: otherCount }] : []),
                       ] as const
                     ).map((tab) => {
                       const active = filter === tab.id;
@@ -1056,7 +1110,6 @@ export function CritiquePanel({
                         <DisagreementCard
                           key={`${item.kind}-${originalIndex}-${item.text.slice(0, 24)}`}
                           disagreement={item}
-                          needsRepair={repairFindings.some((entry) => entry.index === originalIndex)}
                           index={originalIndex}
                           projectId={projectId}
                           workspaceId={workspaceId}

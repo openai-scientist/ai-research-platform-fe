@@ -7,7 +7,7 @@ import { Lock, LockOpen } from "lucide-react";
 
 import type { ExecutionDesign } from "@/lib/api/services/fetch-execution";
 
-import { type KeptAside, metricOf } from "../execution-model";
+import { isEstimate, type KeptAside, metricOf } from "../execution-model";
 import { bestAt, bestModel, type SceneModel, type Score, sceneModels, type Turns, turnsOf } from "../scene-model";
 
 /* The test as one picture for the whole stage: a row for each turn, which rows the models learn from and which one
@@ -258,7 +258,7 @@ export function TurnTable({
         {(!turns || (withModels && (scores ?? working))) && (
           <tr className={cn(turns && "border-border/70 border-t", focus === "last" && dimmed)}>
             <th scope="row" className={cn(label, "font-medium text-foreground")}>
-              {turns ? "Average" : "Score"}
+              {turns ? "Average" : isEstimate(design) ? "Rows" : "Score"}
             </th>
             <td className="py-1.5">{!turns && <RowsLine development={development} aside={aside} shades={learnt} />}</td>
             {withModels &&

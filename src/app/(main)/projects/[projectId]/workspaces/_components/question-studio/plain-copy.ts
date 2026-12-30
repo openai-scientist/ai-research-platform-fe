@@ -155,6 +155,7 @@ const REPLIES: Record<string, { label: string; settled: boolean }> = {
   addressed: { label: "Fixed", settled: true },
   confirmed: { label: "Accepted, not solved", settled: false },
   limitation: { label: "Kept as a limitation", settled: false },
+  limit: { label: "Kept as a limitation", settled: false },
   disagree: { label: "Not settled: the agent disagrees", settled: false },
 };
 

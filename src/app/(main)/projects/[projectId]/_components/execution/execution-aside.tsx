@@ -7,13 +7,10 @@ import Link from "next/link";
 import { cn } from "cn";
 import { ArrowRight, Check, Clock, Info } from "lucide-react";
 
-import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
 import type { StreamState } from "@/hooks/use-workspace-stream";
-import { submitWorkspaceTurn } from "@/hooks/workspace-turn";
-import { dswAgentChat } from "@/lib/api/services/dsw/agent-chat";
 import type { StreamDelta, StudyRecordItem } from "@/lib/api/services/fetch-design";
 import type { PhaseKey } from "@/lib/api/services/fetch-execution";
 
@@ -21,77 +18,19 @@ import { StudioAgentTabs } from "../../workspaces/_components/studio-layout";
 import { ActorAvatar } from "../design/design-agents";
 import { type Asked, type AssistantSource, DesignAssistant } from "../design/design-assistant";
 import { ACTORS, type Actor, recordedAt } from "../design/design-meta";
+import { PLATFORM, type RunConversation, SCREEN } from "../design/run-conversation";
 import type { PersonOf } from "../design/use-person-of";
 import { activityLines } from "./execution-activity";
 import { type Now, plain, STEP_COPY } from "./execution-model";
 import { Caret } from "./live";
 
-/** The words the platform's own turns are shown as: their text is written for the model. */
-const PLATFORM = "[platform]";
-
-/** Where the person's own words end in a question: what they had open follows. */
-const SCREEN = "\n\n<screen>";
-
-function assistantSource({
-  projectId,
-  workspaceId,
-  runId,
-  asked,
-  confirm,
-}: {
-  projectId: string;
-  workspaceId: string;
-  runId: string;
-  asked: string | null;
-  confirm(what: string): Promise<boolean>;
-}): AssistantSource {
-  const sessions = async () => (await dswAgentChat.listSessions(projectId, workspaceId, undefined, runId)) ?? [];
+function executionSource(conversation: RunConversation): AssistantSource {
   return {
-    ask: async (text, view) => {
-      const all = (await sessions()).filter((s) => s.role === "assistant");
-      // the session the platform's own turns run in, so that the answer knows what was found
-      const session =
-        all.find((s) => s.id === asked) ??
-        all.at(0) ??
-        (await dswAgentChat.openSession(projectId, workspaceId, { role: "assistant" }, runId)).data;
-      // a new turn when the session is idle; a message only into a turn that is running
-      let turn = session.turn_id;
-      await submitWorkspaceTurn({
-        projectId,
-        workspaceId,
-        runId,
-        sessionId: session.id,
-        text: view ? `${text}${SCREEN}\nThe researcher has this open: ${view}\n</screen>` : text,
-        startOnly: false,
-        running: session.status === "running",
-        signal: new AbortController().signal,
-        sync: (_, turnId) => {
-          turn = turnId ?? turn;
-        },
-      });
-      return turn ?? "";
-    },
+    ask: (text, view) => conversation.ask(text, view ? `The researcher has this open: ${view}` : null),
     heard: (record) => {
       const text = String(record.payload.text);
       if (text.startsWith(PLATFORM)) return { text: "Look into the work and write what you find.", platform: true };
       return { text: text.split(SCREEN)[0], platform: false };
-    },
-    decide: async (record, approve) => {
-      if (!(await confirm(approve ? "an approval of what the assistant asked for" : "a rejection"))) return false;
-      const session = (await sessions()).find((s) => s.turn_id === String(record.payload.turn_id));
-      if (!session) throw new Error("This request no longer waits for you.");
-      await dswAgentChat.decideApprovals(
-        projectId,
-        workspaceId,
-        session.id,
-        [{ call_id: String(record.payload.call_id), approve }],
-        runId,
-      );
-    },
-    approvalTitle: "The assistant asks before it goes on",
-    approvalText: (record) => {
-      const args = (record.payload.arguments ?? {}) as Record<string, unknown>;
-      return plain([args.what, args.why ?? record.payload.why].filter((v) => typeof v === "string").join(" "));
     },
     title: "Ask about this run",
     platformTitle: "Automatic review after sandbox run",
@@ -258,9 +197,9 @@ function Activity({ records, personOf }: { records: StudyRecordItem[]; personOf:
 }
 
 export function ExecutionAside({
-  projectId,
-  workspaceId,
-  runId,
+  conversation,
+  asks,
+  onReviewAsk,
   starterId,
   personOf,
   now,
@@ -273,7 +212,6 @@ export function ExecutionAside({
   records,
   live,
   stream,
-  asked,
   canAsk,
   closed,
   tab,
@@ -283,9 +221,10 @@ export function ExecutionAside({
   onTaken,
   context,
 }: {
-  projectId: string;
-  workspaceId: string;
-  runId: string;
+  conversation: RunConversation;
+  /** What the assistant asks the person now, and how many of its questions wait. */
+  asks: { title: string | null; count: number };
+  onReviewAsk(): void;
   starterId: string | null;
   personOf: PersonOf;
   now: Now;
@@ -299,8 +238,6 @@ export function ExecutionAside({
   records: StudyRecordItem[];
   live: Record<string, StreamDelta & { full: string }>;
   stream: StreamState;
-  /** The session of the platform's own turns. */
-  asked: string | null;
   canAsk: boolean;
   /** Why the assistant cannot be asked here; null when it can. */
   closed: string | null;
@@ -313,30 +250,22 @@ export function ExecutionAside({
   /** The step that is open. */
   context: string;
 }) {
-  const { confirm } = useRunAnswerGate();
-  const source = useMemo(
-    () => assistantSource({ projectId, workspaceId, runId, asked, confirm }),
-    [projectId, workspaceId, runId, asked, confirm],
-  );
+  const source = useMemo(() => executionSource(conversation), [conversation]);
   const count = activityLines(records).length;
-  const decided = new Set(records.filter((r) => r.kind === "approval.decided").map((r) => r.payload.call_id));
-  const approvalCount = records.filter(
-    (r) => r.kind === "approval.requested" && !decided.has(r.payload.call_id),
-  ).length;
-  const approvals = approvalCount > 0;
-  const pendingCount = approvalCount + (now.tone === "yours" && !approvals ? 1 : 0);
+  const approvals = asks.count > 0;
+  const pendingCount = asks.count + (now.tone === "yours" && !approvals ? 1 : 0);
   const copy = STEP_COPY[now.step];
   const progressPct = stepCount > 0 ? Math.min(100, Math.round((doneCount / stepCount) * 100)) : 0;
 
   const openPending = () => {
-    if (approvals && canAsk) onTab("chat");
+    if (approvals) onReviewAsk();
     else onStep(now.step);
   };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Tabs value={tab} onValueChange={onTab} className="flex min-h-0 flex-1 flex-col gap-0">
-        <StudioAgentTabs pendingNow={now.tone === "yours"} count={count} pendingChat={canAsk && approvals} />
+        <StudioAgentTabs pendingNow={now.tone === "yours" || approvals} count={count} pendingChat={false} />
         <TabsContent value="now" className="min-h-0 flex-1 overflow-y-auto">
           <div className="flex flex-col gap-3 p-3">
             {/* Top status card — matches HSW WorkspaceTimeline Now tab */}
@@ -487,8 +416,6 @@ export function ExecutionAside({
         {/* kept mounted, so a question being typed outlives a look at another tab */}
         <TabsContent value="chat" forceMount className="min-h-0 flex-1 data-[state=inactive]:hidden">
           <DesignAssistant
-            projectId={projectId}
-            workspaceId={workspaceId}
             source={source}
             records={records}
             live={live}

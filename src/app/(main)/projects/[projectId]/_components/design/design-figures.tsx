@@ -300,7 +300,7 @@ export function AvailabilityFigure({ rows }: { rows: VariableRow[] }) {
         <div className="absolute top-0 bottom-0 left-[calc(55%-1px)] w-[2px] bg-foreground/70" aria-hidden />
         <ul className="flex flex-col gap-1">
           {shown.map((r, i) => {
-            const [left, width] = SPAN[r.timing] ?? SPAN.before;
+            const [left, width] = SPAN[r.timing ?? "before"] ?? SPAN.before;
             const used = r.use === "feature" || r.use === "adjust" || r.use === "group";
             return (
               <li key={r.column} className="relative h-6">
@@ -627,6 +627,7 @@ const VERDICT: Record<string, string> = {
   pass: "bg-emerald-500/70",
   fixed: "bg-sky-500/70",
   limit: "bg-amber-500/70",
+  disagree: "bg-violet-500/70",
   open: "bg-rose-500/70",
 };
 
@@ -645,6 +646,7 @@ export function ChecklistMap({ items }: { items: CritiqueItem[] }) {
     if (i.verdict === "pass") return "pass";
     if (i.resolution === "fixed") return "fixed";
     if (i.resolution === "limit") return "limit";
+    if (i.resolution === "disagree") return "disagree";
     return "open";
   };
   const groups = new Map<string, CritiqueItem[]>();
@@ -683,5 +685,6 @@ export const CHECKLIST_LEGEND = [
   { label: "Passes", swatch: VERDICT.pass },
   { label: "Fixed", swatch: VERDICT.fixed },
   { label: "Accepted as a limit", swatch: VERDICT.limit },
+  { label: "Disagreed, with a reason", swatch: VERDICT.disagree },
   { label: "Open", swatch: VERDICT.open },
 ];

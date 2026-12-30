@@ -12,16 +12,15 @@ import {
   ThreadPrimitive,
   useExternalStoreRuntime,
 } from "@assistant-ui/react";
-import { Check, ChevronDown, Copy, Sparkles, X } from "lucide-react";
+import { Check, ChevronDown, Copy, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
-import { RunAnswerNotice } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Spinner } from "@/components/ui/spinner";
 import { showApiError } from "@/hooks/use-api";
 import type { StreamState } from "@/hooks/use-workspace-stream";
-import { type AskScreen, fetchDesign, type StreamDelta, type StudyRecordItem } from "@/lib/api/services/fetch-design";
+import type { AskScreen, StreamDelta, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { DraftAnswerText } from "../../explore/_components/explore-live-activity";
 import { AskComposer } from "../../workspaces/_components/ask-composer";
@@ -29,7 +28,6 @@ import { AgentLiveActivity } from "../../workspaces/_components/data-studio/agen
 import type { LiveThinkingStep } from "../../workspaces/_components/data-studio/timeline-reducer";
 import { ChatUserBubble } from "../chat-primitives";
 import { pointText } from "./design-labels";
-import { useMyApprovals } from "./use-my-approvals";
 
 import "../../explore/_components/explore.css";
 
@@ -43,6 +41,18 @@ const TOOL_TITLES: Record<string, string> = {
   design_write_run_function: "Wrote the run function",
   design_dry_run: "Started the dry run",
   design_dry_run_wait: "Waited for the dry run",
+  design_inputs: "Read the question and the data",
+  design_create: "Drafted a plan",
+  design_decide: "Settled part of the plan",
+  design_compute: "Computed on the data",
+  design_critique: "Asked for the independent review",
+  design_own_method: "Wrote a method for the plan",
+  design_request: "Asked another stage for more",
+  design_record_answer: "Recorded your answer",
+  design_write_report: "Wrote the report of the plans",
+  answer_review: "Answered the review",
+  propose_phase_change: "Moved to the next phase",
+  ask_researcher: "Asked you a question",
   read_input: "Read a pinned input",
   execution_study: "Read the study and its plan",
   execution_status: "Checked the runs",
@@ -54,30 +64,10 @@ const TOOL_TITLES: Record<string, string> = {
   read_skill: "Read its instructions",
 };
 
-const SUGGESTIONS = [
-  "Why does this design split the rows this way?",
-  "Which metric fits an outcome with few positives?",
-  "What should my smallest difference be, and why?",
-];
-
 type Sent = { turn: string; text: string; platform?: boolean; at: number };
 
 /** A question asked from the page, with what it was asked about. */
 export type Asked = { id: number; text: string; focus?: AskScreen["focus"] };
-
-/** Where the researcher's own words end in a turn's text (the screen follows), and the first words of
-    a turn the platform asked for after a failed dry run. */
-const SCREEN = "\n\n<screen>";
-const FIX = "[dry run failed]";
-
-/** The researcher's words of a recorded question about this design, or null when it is about another one. */
-function questionOf(text: string, prefixes: string[]): { text: string; platform: boolean } | null {
-  const prefix = prefixes.find((p) => text.startsWith(p));
-  if (!prefix) return null;
-  const words = text.slice(prefix.length).split(SCREEN)[0].trim();
-  if (words.startsWith(FIX)) return { text: "The dry run failed. Find the cause and fix it.", platform: true };
-  return { text: words, platform: false };
-}
 
 interface Turn {
   steps: LiveThinkingStep[];
@@ -115,7 +105,7 @@ export function turnOf(
         id: r.id,
         callId: String(p.call_id ?? r.seq),
         kind: "tool",
-        label: TOOL_TITLES[tool] ?? tool.replaceAll("_", " "),
+        label: TOOL_TITLES[tool] ?? (typeof p.title === "string" ? p.title : tool.replaceAll("_", " ")),
         // the agent says why it makes each call: shown under the call
         detail: typeof p.why === "string" && p.why.trim() ? p.why.trim() : null,
         status: "running",
@@ -170,18 +160,9 @@ function TurnBody({ turn }: { turn: Turn }) {
   );
 }
 
-function UserMessage({ message, quiet }: { message: MessageState; quiet: boolean }) {
-  if (message.metadata.custom.platform) {
-    // its answer says what it is about
-    if (quiet) return null;
-    return (
-      <MessagePrimitive.Root className="flex justify-center">
-        <div className="max-w-[92%] rounded-full bg-amber-500/12 px-3 py-1 text-center text-amber-900 text-xs dark:text-amber-200">
-          Asked by the platform: <MessagePrimitive.Parts />
-        </div>
-      </MessagePrimitive.Root>
-    );
-  }
+function UserMessage({ message }: { message: MessageState }) {
+  // what the platform asked for is said by the heading of its answer
+  if (message.metadata.custom.platform) return null;
   return (
     <MessagePrimitive.Root className="flex w-full justify-end">
       <ChatUserBubble className="max-w-[85%] rounded-2xl rounded-br-sm bg-sidebar-accent px-3.5 py-2.5 text-[13.5px] text-sidebar-accent-foreground leading-relaxed">
@@ -249,107 +230,12 @@ function AssistantMessage({ turn, platformTitle }: { turn: Turn | undefined; pla
   );
 }
 
-/** The changes the assistant waits on you for (the run function it wrote): what it would do and why, with the code,
-    and Approve or Reject. Nothing changes until you decide. */
-export function Approvals({
-  projectId,
-  workspaceId,
-  records,
-  disabled,
-  source,
-}: {
-  projectId: string;
-  workspaceId: string;
-  records: StudyRecordItem[];
-  disabled: boolean;
-  source?: AssistantSource;
-}) {
-  const [busy, setBusy] = useState<string | null>(null);
-  // an outside source (another studio) answers for its own conversation
-  const pending = useMyApprovals(projectId, workspaceId, records, !source);
-  if (!pending.length) return null;
-
-  async function act(r: StudyRecordItem, approve: boolean) {
-    const callId = String(r.payload.call_id);
-    setBusy(callId);
-    try {
-      if (source) {
-        // false: cancelled, nothing was sent
-        if ((await source.decide(r, approve)) === false) return;
-      } else {
-        const sessions = await fetchDesign.waitingSessions(projectId, workspaceId);
-        const session = sessions.find((x) => x.turn_id === String(r.payload.turn_id));
-        if (!session) {
-          toast.error("This change no longer waits for you.");
-          return;
-        }
-        await fetchDesign.decide(projectId, workspaceId, session.id, callId, approve);
-      }
-      toast.success(approve ? "Change approved." : "Change rejected.");
-    } catch (error) {
-      showApiError(error);
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  return (
-    <div className="flex flex-col gap-2 px-3 pt-3">
-      {pending.map((r) => {
-        const args = (r.payload.arguments ?? {}) as Record<string, unknown>;
-        const code = typeof args.source === "string" ? args.source : null;
-        const why = source ? source.approvalText(r) : String(args.why_text ?? r.payload.why ?? "");
-        const callId = String(r.payload.call_id);
-        return (
-          <section key={callId} className="flex flex-col gap-2 rounded-xl bg-amber-500/10 p-3 text-sm">
-            <span className="font-medium">
-              {source ? source.approvalTitle : "The assistant wants to change the run function"}
-            </span>
-            {why && <span className="text-muted-foreground text-xs">{why}</span>}
-            <RunAnswerNotice />
-            {code && (
-              <pre className="max-h-48 overflow-auto rounded-lg bg-background p-2 font-mono text-[11px] leading-snug ring-1 ring-foreground/10">
-                {code}
-              </pre>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button
-                size="sm"
-                variant="ghost"
-                className="bg-rose-500/10 text-rose-800 hover:bg-rose-500/18 dark:text-rose-200"
-                disabled={disabled || busy === callId}
-                onClick={() => void act(r, false)}
-              >
-                <X data-icon="inline-start" />
-                Reject
-              </Button>
-              <Button
-                size="sm"
-                className="bg-emerald-600 text-white hover:bg-emerald-700"
-                disabled={disabled || busy === callId}
-                onClick={() => void act(r, true)}
-              >
-                <Check data-icon="inline-start" />
-                Approve
-              </Button>
-            </div>
-          </section>
-        );
-      })}
-    </div>
-  );
-}
-
-/** Where another screen's assistant differs from the design's: how it is asked, and what it says of itself. */
+/** How a studio's assistant is asked, and what it says of itself. */
 export interface AssistantSource {
-  /** Sends a question, with the view it was asked from; answers with the turn that takes it. */
-  ask(text: string, view: string | null): Promise<string>;
+  /** Sends a question, with the view it was asked from and what is on screen; answers with the turn that takes it. */
+  ask(text: string, view: string | null, now: AskScreen | null): Promise<string>;
   /** The question a recorded turn was given, or null when the turn is not part of this conversation. */
   heard(record: StudyRecordItem): { text: string; platform: boolean } | null;
-  /** Resolves false when the person cancelled and nothing was sent. */
-  decide(record: StudyRecordItem, approve: boolean): Promise<unknown>;
-  approvalTitle: string;
-  approvalText(record: StudyRecordItem): string;
   title: string;
   help: string;
   suggestions: string[];
@@ -362,10 +248,6 @@ export interface AssistantSource {
  * record gives the turn, its thoughts and tool calls; the live deltas give the answer as it is written.
  */
 export function DesignAssistant({
-  projectId,
-  workspaceId,
-  designId = "",
-  designTitle = "",
   source,
   records,
   live,
@@ -379,11 +261,7 @@ export function DesignAssistant({
   draftRef,
   proposals,
 }: {
-  projectId: string;
-  workspaceId: string;
-  designId?: string;
-  designTitle?: string;
-  source?: AssistantSource;
+  source: AssistantSource;
   records: StudyRecordItem[];
   live: Record<string, StreamDelta & { full: string }>;
   stream: StreamState;
@@ -408,16 +286,12 @@ export function DesignAssistant({
   const [attach, setAttach] = useState(true);
   const unasked = disabled || Boolean(closed);
 
-  // The conversation about this design is read back from the study record: each turn records the question it was
+  // The conversation is read back from the study record: each turn records the question it was
   // asked, so a reload or another device shows the same thread. A question just sent shows until its record arrives.
-  const prefixes = useMemo(
-    () => [`About the design "${designTitle}" (id ${designId}): `, `About the design "${designTitle}": `],
-    [designTitle, designId],
-  );
   const { messages, turns } = useMemo(() => {
     const asked: Sent[] = records.flatMap((r) => {
       if (r.kind !== "turn.started" || r.payload.role === "critic" || typeof r.payload.text !== "string") return [];
-      const found = source ? source.heard(r) : questionOf(r.payload.text, prefixes);
+      const found = source.heard(r);
       return found ? [{ turn: String(r.payload.turn_id), at: Date.parse(r.created_at), ...found }] : [];
     });
     const known = new Set(asked.map((m) => m.turn));
@@ -438,7 +312,7 @@ export function DesignAssistant({
       ];
     });
     return { messages, turns };
-  }, [prefixes, source, sent, records, live]);
+  }, [source, sent, records, live]);
   const running = sending || [...turns.values()].some((t) => !t.finished);
 
   async function onNew(message: AppendMessage) {
@@ -473,14 +347,8 @@ export function DesignAssistant({
       const now = screen?.();
       // removing the view counts for one question
       setAttach(true);
-      const turn_id = source
-        ? await source.ask(text, attach ? context : null)
-        : (
-            await fetchDesign.ask(projectId, workspaceId, designId, {
-              text,
-              screen: now && (attach || focus) ? { ...now, focus: focus ?? now.focus ?? null } : null,
-            })
-          ).turn_id;
+      const seen = now ? { ...now, focus: focus ?? now.focus ?? null } : null;
+      const turn_id = await source.ask(text, attach ? context : null, seen);
       setSent((list) => [...list, { turn: turn_id, text, at: Date.now() }]);
     } catch (error) {
       showApiError(error);
@@ -519,15 +387,11 @@ export function DesignAssistant({
           <ThreadPrimitive.Empty>
             <div className="flex flex-col gap-3 px-1 pt-2 text-xs">
               <div className="flex flex-col gap-1.5">
-                <p className="font-medium text-foreground">{source ? source.title : "Ask about this design"}</p>
-                <p className="text-muted-foreground leading-relaxed">
-                  {source
-                    ? source.help
-                    : "It reads the design through its tools, never a row of data. It proposes; you decide."}
-                </p>
+                <p className="font-medium text-foreground">{source.title}</p>
+                <p className="text-muted-foreground leading-relaxed">{source.help}</p>
               </div>
               <div className="flex flex-col gap-1.5">
-                {(closed ? [] : (source?.suggestions ?? SUGGESTIONS)).map((prompt) => (
+                {(closed ? [] : source.suggestions).map((prompt) => (
                   <ThreadPrimitive.Suggestion
                     key={prompt}
                     prompt={prompt}
@@ -543,23 +407,16 @@ export function DesignAssistant({
           <ThreadPrimitive.Messages>
             {({ message }) =>
               message.role === "user" ? (
-                <UserMessage message={message} quiet={Boolean(source)} />
+                <UserMessage message={message} />
               ) : (
                 <AssistantMessage
                   turn={turns.get(String(message.metadata.custom.turn))}
-                  platformTitle={source?.platformTitle}
+                  platformTitle={source.platformTitle}
                 />
               )
             }
           </ThreadPrimitive.Messages>
         </ThreadPrimitive.Viewport>
-        <Approvals
-          projectId={projectId}
-          workspaceId={workspaceId}
-          records={records}
-          disabled={disabled}
-          source={source}
-        />
         {proposals}
         {closed ? (
           <p className="border-t px-3 py-3 text-muted-foreground text-xs">{closed}</p>

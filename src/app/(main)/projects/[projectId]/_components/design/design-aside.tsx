@@ -11,11 +11,10 @@ import type { AskScreen, Design, StreamDelta, StudyRecordItem } from "@/lib/api/
 import { StudioAgentTabs } from "../../workspaces/_components/studio-layout";
 import { ActorAvatar, designActivity } from "./design-agents";
 import { agentNames, DesignNow } from "./design-aside-now";
-import { type Asked, DesignAssistant } from "./design-assistant";
+import { type Asked, type AssistantSource, DesignAssistant } from "./design-assistant";
 import type { PlanGate } from "./design-gate-queue";
 import { ACTORS, type Actor, actorOf, type DesignView, recordedAt, viewOf } from "./design-meta";
 import type { Viewer } from "./design-steps";
-import { useMyApprovals } from "./use-my-approvals";
 import { type PersonOf, usePersonOf } from "./use-person-of";
 
 /** The records that belong to this design, plus the assistant's turns (they are Workspace-wide). */
@@ -38,15 +37,22 @@ export function workingActors(design: Design, records: StudyRecordItem[], critiq
     const last = [...records].reverse().find((r) => r.kind === "design.dry_run_step");
     on.add(last && ["sandbox", "harness"].includes(String(last.payload.step)) ? "sandbox" : "platform");
   }
-  let open = 0;
+  const open = new Set<string>();
+  const waiting = new Set<string>();
   const critics = new Set<string>();
   for (const r of records) {
     const turn = String(r.payload.turn_id);
+    // a turn that waits for the person's answer is not at work
+    if (r.kind === "approval.requested") waiting.add(turn);
+    if (r.kind === "approval.decided") waiting.delete(turn);
     if (r.kind === "turn.started" && r.payload.role === "critic") critics.add(turn);
-    else if (r.kind === "turn.started") open += 1;
-    else if (r.kind === "turn.finished" && !critics.has(turn)) open = Math.max(0, open - 1);
+    else if (r.kind === "turn.started") open.add(turn);
+    else if (r.kind === "turn.finished") {
+      open.delete(turn);
+      waiting.delete(turn);
+    }
   }
-  if (open > 0) on.add("assistant");
+  if ([...open].some((turn) => !waiting.has(turn))) on.add("assistant");
   if (critiquing) on.add("critic");
   return on;
 }
@@ -133,7 +139,7 @@ function Activity({
 
 export function DesignAside({
   projectId,
-  workspaceId,
+  source,
   design,
   onView,
   records,
@@ -154,13 +160,14 @@ export function DesignAside({
   gate,
   gatesWaiting,
   onReviewGate,
+  asks,
+  onReviewAsk,
   onHandOn,
   onSign,
 }: {
   projectId: string;
-  workspaceId: string;
+  source: AssistantSource;
   design: Design;
-  view: DesignView;
   onView(view: DesignView): void;
   records: StudyRecordItem[];
   live: Record<string, StreamDelta & { full: string }>;
@@ -187,16 +194,18 @@ export function DesignAside({
   gate: PlanGate | null;
   gatesWaiting: number;
   onReviewGate(): void;
+  /** What the assistant asks this person now, and how many of its questions wait. */
+  asks: { title: string | null; count: number };
+  onReviewAsk(): void;
   onHandOn(): void;
   onSign(): void;
 }) {
   const count = designActivity(records).length;
   const personOf = usePersonOf(projectId);
-  const approvals = useMyApprovals(projectId, workspaceId, records).length;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Tabs value={tab} onValueChange={onTab} className="flex min-h-0 flex-1 flex-col gap-0">
-        <StudioAgentTabs pendingNow={pendingNow} count={count} pendingChat={canWrite && approvals > 0} />
+        <StudioAgentTabs pendingNow={pendingNow} count={count} pendingChat={false} />
         <TabsContent value="now" className="min-h-0 flex-1 overflow-y-auto">
           <DesignNow
             design={design}
@@ -206,7 +215,8 @@ export function DesignAside({
             active={active}
             gate={gate}
             gatesWaiting={gatesWaiting}
-            approvals={canWrite ? approvals : 0}
+            asks={asks}
+            onReviewAsk={onReviewAsk}
             activity={count}
             personOf={personOf}
             onReviewGate={onReviewGate}
@@ -222,10 +232,7 @@ export function DesignAside({
         {/* kept mounted, so a question being typed outlives a look at another tab */}
         <TabsContent value="chat" forceMount className="min-h-0 flex-1 data-[state=inactive]:hidden">
           <DesignAssistant
-            projectId={projectId}
-            workspaceId={workspaceId}
-            designId={design.id}
-            designTitle={design.title}
+            source={source}
             records={records}
             live={live}
             stream={stream}

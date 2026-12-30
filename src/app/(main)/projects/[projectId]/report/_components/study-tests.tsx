@@ -10,9 +10,9 @@ import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { Study, StudyLine } from "@/lib/api/services/fetch-research";
 import { stageRunUrl } from "@/lib/projects/project-url";
 
-import { metricOf, verdict } from "../../_components/execution/execution-model";
+import { metricOf } from "../../_components/execution/execution-model";
 import { IntervalPlot } from "../../_components/execution/interval-plot";
-import { edgesOf, figuresOf } from "./paper-model";
+import { edgesOf, figuresOf, verdictsOf } from "./paper-model";
 import { focusRing, INK } from "./paper-parts";
 import { type Finding, findingsOf, resultOf, runNumber, statementsOf, studyUrl, tagsOf } from "./study-model";
 import type { TestRead } from "./use-tests";
@@ -26,10 +26,10 @@ const link = cn(
 function Findings({ findings, edges }: { findings: Finding[]; edges: Map<string, number> }) {
   return (
     <>
-      {findings.map(({ comparison: c, reading, tags }) => (
-        <p key={c.id} className="[overflow-wrap:anywhere]">
+      {verdictsOf(findings).map(({ text, tags }) => (
+        <p key={text} className="[overflow-wrap:anywhere]">
           {tags.length > 0 && <strong className="font-semibold">{tags.join(", ")}: </strong>}
-          {verdict(c, reading)}
+          {text}
         </p>
       ))}
       {figuresOf(findings).map(({ key, of, rows }) => (
@@ -39,7 +39,7 @@ function Findings({ findings, edges }: { findings: Finding[]; edges: Map<string,
             margin={of.margin}
             unit={metricOf(of.metric).short}
             edge={edges.get(of.metric)}
-            higherIsBetter={of.higherIsBetter}
+            higherIsBetter={of.higherIsBetter ?? undefined}
           />
         </div>
       ))}

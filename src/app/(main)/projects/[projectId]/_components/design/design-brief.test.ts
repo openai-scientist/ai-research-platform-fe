@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { designBrief, designWeakness, draftedReason, handedBrief, sentAgain } from "./design-brief";
+import { designBrief, designWeakness, sentAgain } from "./design-brief";
+import { answeredByAssistant } from "./design-labels";
 
 const point = (over: object) => ({
   id: "c1",
@@ -53,12 +54,11 @@ describe("designBrief", () => {
   });
 
   it("tells the assistant's own words from the researcher's", () => {
-    const drafts = { promise: { resolution: "limit" as const, text: "I accept that this is\n exploratory.", seq: 1 } };
-    const of = (reason: string | null) => draftedReason({ drafts }, { id: "promise", reason });
-    expect(of("I accept that this is exploratory. ")).toBe(true);
-    expect(of("The rows were opened before.")).toBe(false);
+    const of = (by: string | null) => answeredByAssistant({ resolution: "limit", by });
+    expect(of("assistant:gpt")).toBe(true);
+    expect(of("the researcher")).toBe(false);
     expect(of(null)).toBe(false);
-    expect(draftedReason({}, { id: "promise", reason: "Fine." })).toBe(false);
+    expect(answeredByAssistant({ resolution: null, by: "assistant:gpt" })).toBe(false);
   });
 
   it("lists what was left open and what was accepted, with its reason", () => {
@@ -142,6 +142,6 @@ describe("sentAgain", () => {
       "d",
     );
     expect(got?.changes).toEqual([]);
-    expect(got?.answered).toEqual([{ id: "critic:2", fixed: false, reason: "last" }]);
+    expect(got?.answered).toEqual([{ id: "critic:2", resolution: "limit", reason: "last" }]);
   });
 });

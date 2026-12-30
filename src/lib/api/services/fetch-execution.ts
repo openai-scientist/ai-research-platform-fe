@@ -51,7 +51,15 @@ export interface SandboxRun {
   stage?: string | null;
   failure?: unknown;
   result?: {
-    items: { key: string; label: string; metric: string; compared: string; reference: string; evidence: Evidence }[];
+    /** `compared` and `reference`: null for one estimate, which sets no two models against each other. */
+    items: {
+      key: string;
+      label: string;
+      metric: string;
+      compared: string | null;
+      reference: string | null;
+      evidence: Evidence;
+    }[];
     arms: { config: string; name: string; metric: string; value: number; by_fold?: number[] }[];
     rows: number;
     not_computed: unknown[];
@@ -116,20 +124,28 @@ export interface Analysis {
   at: string;
 }
 
+/** One point of the independent reviewer, as it stands now. */
+export interface ReviewPoint {
+  id: string;
+  text: string;
+  /** The part of the work it is about, and what it could mislead a reader into. */
+  where?: string;
+  harm?: string;
+  level?: "blocks" | "important" | "minor";
+  /** What was done with it; `mentioned`: taken up on an older run, how is not recorded. Null while nobody answered. */
+  answer?: "fixed" | "limit" | "disagree" | "mentioned" | null;
+  reason?: string;
+  by?: string;
+  /** Set by the reviewer alone, on reading the work again, with `why`. */
+  closed?: boolean | null;
+  why?: string;
+}
+
 export interface Review {
   stage: string;
   state: string;
   reason: string | null;
-  points: {
-    id: string;
-    on: string;
-    /** The point in one sentence; none on reviews recorded before it was asked for. */
-    short?: string | null;
-    text: string;
-    /** The point of an earlier review this one says again. */
-    repeats?: string | null;
-    taken_up_by: { kind: string; ref: string | number }[];
-  }[];
+  points: ReviewPoint[];
   seq: number;
 }
 
@@ -246,6 +262,8 @@ export interface ExecutionDesign {
   member: string;
   question: string;
   level: string;
+  /** How an estimate is worked out; absent when models are compared. */
+  estimator?: { name?: string | null; model?: string | null; interval?: string | null } | null;
   estimand: {
     population: string;
     contrast: string;

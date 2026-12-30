@@ -55,6 +55,7 @@ export function cleaned(d: Decisions): Decisions {
   if (d.sesoi_unknown) out.sesoi_unknown = true;
   else if (d.sesoi !== null && d.sesoi !== undefined && !Number.isNaN(d.sesoi)) out.sesoi = d.sesoi;
   if (d.groups) out.groups = d.groups;
+  if (d.exposure) out.exposure = d.exposure;
   if (d.arms?.length) out.arms = d.arms;
   if (d.variables?.length) out.variables = d.variables;
   if (d.features?.length) out.features = d.features;
@@ -73,6 +74,8 @@ export function cleaned(d: Decisions): Decisions {
   if (d.full_against_baseline) out.full_against_baseline = true;
   if (d.assignment?.trim()) out.assignment = d.assignment.trim();
   if (d.rival_checks?.length) out.rival_checks = d.rival_checks;
+  if (d.diagram) out.diagram = d.diagram;
+  if (d.prior_evidence?.length) out.prior_evidence = d.prior_evidence;
   if (d.own_methods?.length) out.own_methods = d.own_methods;
   if (Object.keys(d.own_method_confirmations ?? {}).length) out.own_method_confirmations = d.own_method_confirmations;
   if (d.missing_mechanism) out.missing_mechanism = d.missing_mechanism;
@@ -80,6 +83,13 @@ export function cleaned(d: Decisions): Decisions {
   const subgroups = (d.subgroups ?? []).filter((x) => x.column && x.reason.trim().length >= 3);
   if (subgroups.length) out.subgroups = subgroups;
   return out;
+}
+
+/** The step an amount is answered for: "each extra hour of study". */
+function eachMore(exposure: NonNullable<Decisions["exposure"]>): string {
+  return exposure.words
+    ? `each extra ${exposure.words}`
+    : `each ${exposure.step ?? 1} more of ${words(exposure.column).toLowerCase()}`;
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -392,6 +402,7 @@ export function DecisionsStep({
 
   const variables = d.variables ?? [];
   const groupColumns = new Set([...(d.groups?.a ?? []), ...(d.groups?.b ?? [])].map((f) => f.column));
+  if (d.exposure) groupColumns.add(d.exposure.column);
   const candidates = usable.filter((c) => !groupColumns.has(c.name) && !variables.some((v) => v.column === c.name));
   const setVariable = (i: number, patch: Partial<VariableAnswer>) =>
     set({ variables: variables.map((v, j) => (j === i ? { ...v, ...patch } : v)) });
@@ -565,12 +576,23 @@ export function DecisionsStep({
       />
     </Field>
   );
-  const sidesField = qtype === "compare_groups" && (
-    <div className="grid @lg/field-group:grid-cols-2 gap-3">
-      {side("a")}
-      {side("b")}
-    </div>
-  );
+  const amount = d.groups ? null : d.exposure;
+  const sidesField =
+    qtype === "compare_groups" &&
+    (amount ? (
+      <Field>
+        <FieldLabel>What is compared</FieldLabel>
+        <p className="text-sm">
+          More against less of {amount.column}: the change in the outcome with {eachMore(amount)}.
+        </p>
+        <FieldDescription>To answer for a different step, tell the assistant.</FieldDescription>
+      </Field>
+    ) : (
+      <div className="grid @lg/field-group:grid-cols-2 gap-3">
+        {side("a")}
+        {side("b")}
+      </div>
+    ));
   const variablesField = qtype === "compare_groups" && (
     <FieldSet className="gap-3">
       <FieldLegend variant="label">Variables to take into account</FieldLegend>

@@ -4,7 +4,7 @@ import type { Design, DesignStep, StudyRecordItem } from "@/lib/api/services/fet
    what it writes. The nine steps of the standard (S1–S9) sit in four stages; the last adds the approval and the plan
    it hands on. */
 
-export type DesignView = DesignStep | "draft" | "improve" | "check" | "review" | "approve" | "plan";
+export type DesignView = DesignStep | "draft" | "check" | "review" | "approve" | "plan";
 
 /** Who acts in a design. Platform code and the sandbox are code; the assistant and the critic are models. */
 export type Actor = "you" | "platform" | "sandbox" | "assistant" | "critic" | "pm";
@@ -43,7 +43,7 @@ export const ACTORS: Record<
     soft: "bg-blue-500/12 ring-blue-500/30",
     text: "text-blue-700 dark:text-blue-300",
     solid: "bg-blue-600",
-    role: "A model. Reads the design through its tools, never a row of data. Proposes; you decide.",
+    role: "A model. Fills in what the standard leaves open, says why, and asks you what only you can decide.",
   },
   critic: {
     name: "Critic",
@@ -93,8 +93,8 @@ const w = (actor: Actor, key: string, label: string, text: string, onRequest = f
 });
 
 /* The design shown the way the run's experiment design is: stages of work, not methods. Code drafts the plan from
-   the hypothesis and the data, the agents improve it with you, the platform checks it, an independent model reviews
-   it, and the Project Manager locks it. The nine steps of the standard (ed-1.2) are the content of the plan board. */
+   the hypothesis and the data and the assistant fills in what the standard leaves open, the platform checks it, an
+   independent model reviews it, and the Project Manager locks it. The nine steps of the standard (ed-1.2) are the content of the plan board. */
 export const STAGES: StageMeta[] = [
   {
     key: "make",
@@ -104,32 +104,18 @@ export const STAGES: StageMeta[] = [
       {
         key: "draft",
         number: "1",
-        label: "Code builds the plan",
+        label: "Build the plan",
         purpose:
-          "Code builds the plan part by part from the hypothesis and the data; where it needs you, it stops and asks.",
+          "Code and the assistant build the plan part by part from the hypothesis and the data. What only you can decide, they ask you.",
         reads: "Hypothesis & data",
         writes: "The plan",
-        cast: ["platform", "you"],
+        cast: ["platform", "assistant", "you"],
         waitsFor: "you",
         work: [
           w("platform", "estimand", "Fill the plan", "Fills the estimand, columns, rows, analysis, rule and checks"),
+          w("assistant", "assistant", "Settle the open parts", "Chooses what the standard leaves open, and says why"),
           w("platform", "counts", "Count & diagnose", "Counts the rows and computes the power it can"),
-        ],
-      },
-      {
-        key: "improve",
-        number: "2",
-        label: "Improve it with the agents",
-        purpose:
-          "The agents read the plan: a methodologist proposes, a skeptic on another model challenges; a proposal you use builds the plan again.",
-        reads: "First plan",
-        writes: "Improved plan",
-        cast: ["assistant", "critic", "you"],
-        waitsFor: "you",
-        work: [
-          w("assistant", "assistant", "Propose", "The methodologist proposes changes to the plan"),
-          w("critic", "critic", "Challenge", "The skeptic challenges them"),
-          w("you", "decide", "Decide", "You use a proposal or not, and save"),
+          w("you", "decide", "Decide", "You answer what only you can decide"),
         ],
       },
     ],
@@ -141,10 +127,10 @@ export const STAGES: StageMeta[] = [
     steps: [
       {
         key: "check",
-        number: "3",
+        number: "2",
         label: "Run it on a twin",
         purpose: "The whole plan runs in the sandbox on a twin of the data, and its power is read from it.",
-        reads: "Improved plan",
+        reads: "The plan",
         writes: "Dry run & power",
         cast: ["platform", "sandbox", "assistant"],
         waitsFor: "you",
@@ -157,17 +143,19 @@ export const STAGES: StageMeta[] = [
       },
       {
         key: "review",
-        number: "4",
+        number: "3",
         label: "Independent review",
-        purpose: "Another model reads the plan alone; you fix what must be fixed and sign your statement.",
+        purpose:
+          "Another model reads the plan alone. The assistant answers its points, you can answer any of them, then you sign the plan.",
         reads: "Checked plan",
         writes: "Review & statement",
-        cast: ["platform", "critic", "you"],
+        cast: ["platform", "critic", "assistant", "you"],
         waitsFor: "you",
         work: [
           w("platform", "checklist", "Run the checklist", "REFORMS, the analysis plan items and the leakage list"),
           w("critic", "critic", "Read the plan", "Reads only the plan and notes what is weak"),
-          w("you", "answer", "Answer & submit", "Fix what is required, write your statement, submit"),
+          w("assistant", "assistant", "Answer the points", "Fixes the plan or says why it disagrees"),
+          w("you", "answer", "Sign & submit", "Answer what is left, sign your statement, submit"),
         ],
       },
     ],
@@ -179,7 +167,7 @@ export const STAGES: StageMeta[] = [
     steps: [
       {
         key: "approve",
-        number: "5",
+        number: "4",
         label: "Lock & hand off",
         purpose: "The Project Manager approves and locks the plan; Execution runs exactly this version.",
         reads: "Reviewed plan",
@@ -193,7 +181,7 @@ export const STAGES: StageMeta[] = [
       },
       {
         key: "plan",
-        number: "6",
+        number: "5",
         label: "Analysis plan",
         purpose:
           "The full plan as your Project Manager and later readers see it; the PDF is compiled from these pages.",
@@ -240,13 +228,6 @@ export function stepState(design: Design, view: DesignView): StepState {
     return of(PLAN_STEPS).some((s) => s.state === "open") ? "open" : "done";
   }
   if (!design.protocol) return "waiting";
-  // the agents read the plan; their proposals wait for the researcher
-  if (view === "improve") {
-    const read = design.reviews?.plan;
-    if (!read) return "open";
-    // the step tells that the plan changed since they read it; that takes no step back
-    return "done";
-  }
   // a locked plan was checked and reviewed before it was locked, whatever the open steps say of a new version
   if (design.status === "committed") {
     if (view === "check" && design.protocol.dry_run?.status === "passed") return "done";
@@ -261,7 +242,7 @@ export function stepState(design: Design, view: DesignView): StepState {
   return design.steps.find((s) => s.step === view)?.state ?? "waiting";
 }
 
-const ORDER: DesignView[] = ["draft", "improve", "check", "review", "approve", "plan"];
+const ORDER: DesignView[] = ["draft", "check", "review", "approve", "plan"];
 
 /** Lock the stages a design has not reached yet. Off until the owner settles the screens (2026-12-10). */
 export const LOCK_AHEAD: boolean = false;
@@ -298,7 +279,8 @@ export function actorOf(record: StudyRecordItem): Actor {
     return "pm";
   if (record.actor.kind === "platform" || record.kind === "design.dry_run" || record.kind === "design.dry_run_started")
     return "platform";
-  if (role.startsWith("critic") || record.kind === "design.critique") return "critic";
+  if (role.startsWith("critic") || record.kind === "design.critique" || record.kind.startsWith("final_review."))
+    return "critic";
   if (record.actor.kind === "agent" || role.startsWith("assistant")) return "assistant";
   return "you";
 }
@@ -307,9 +289,15 @@ export function actorOf(record: StudyRecordItem): Actor {
 export function viewOf(record: StudyRecordItem): DesignView | null {
   const k = record.kind;
   if (k.startsWith("design.dry_run") || k === "design.run_function" || k === "design.aggregates") return "check";
-  if (k.startsWith("design.critique") || k === "design.statement" || k === "design.answer_drafted") return "review";
+  if (
+    k.startsWith("design.critique") ||
+    k.startsWith("final_review.") ||
+    k === "design.statement" ||
+    k === "design.answer_drafted"
+  )
+    return "review";
   if (k === "design.deviation" || k === "design.decided" || k === "design.suggested" || k === "design.step_review")
-    return "improve";
+    return "draft";
   if (k === "object.proposed" || k === "object.approved" || k === "object.rejected" || k === "object.committed")
     return "approve";
   return null;

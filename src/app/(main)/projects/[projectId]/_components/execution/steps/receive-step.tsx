@@ -14,6 +14,7 @@ import type { ExecutionDesign, ExecutionMember } from "@/lib/api/services/fetch-
 
 import {
   hypothesisTag,
+  isEstimate,
   itemText,
   type KeptAside,
   keptAside,
@@ -22,7 +23,7 @@ import {
   tagText,
 } from "../execution-model";
 import { alike, clearly, outcomes, sameInputs, testKey, tuningText, weakness } from "../plan-words";
-import { questionOf, scoreUnit, targetText } from "../scene-model";
+import { questionOf, scoreUnit, targetText, turnsOf } from "../scene-model";
 import { sizeClaim } from "../size-claim";
 import { Chip, type ChipTone, Eyebrow, Note, Panel } from "../step-parts";
 import { Ask, forTag } from "./ask";
@@ -45,6 +46,8 @@ const DOT: Record<ChipTone, string> = {
 function PlanDetails({ design, member, label }: { design: ExecutionDesign; member: ExecutionMember; label: string }) {
   const parts: [string, ReactNode][] = [
     ["What it will conclude", design.statement && itemText(design.statement, [design])],
+    ["How the number is worked out", design.estimator?.model],
+    ["Its interval", design.estimator?.interval],
     ["The rule that decides", itemText(design.rule.text, [design])],
     [
       "Proof that the plan did not change",
@@ -178,7 +181,11 @@ export function ReceiveStep({
         icon={FlaskConical}
         tone="sky"
         title="How it is tested"
-        note="Every model is scored on rows it did not learn from."
+        note={
+          tests.every(({ design }) => isEstimate(design))
+            ? "What is worked out, and on which rows."
+            : "Every model is scored on rows it did not learn from."
+        }
       >
         {rows !== undefined &&
           tests.map(({ key, design, mine, tags }) => {
@@ -187,11 +194,15 @@ export function ReceiveStep({
               design.configs.length > 0 && (
                 <Panel
                   key={key}
-                  title={tags ? `The test of ${tags}` : "The test, turn by turn"}
+                  title={tags ? `The test of ${tags}` : turnsOf(design) ? "The test, turn by turn" : "The test"}
                   aside={
                     <Ask
                       about="How it is tested"
-                      question={`Explain how the test${forTag(tags)} works, turn by turn: which models are compared, on which rows, and why is that a fair test?`}
+                      question={
+                        isEstimate(design)
+                          ? `Explain how the test${forTag(tags)} works: which number is worked out, on which rows, and how does it show how sure we can be?`
+                          : `Explain how the test${forTag(tags)} works, turn by turn: which models are compared, on which rows, and why is that a fair test?`
+                      }
                     />
                   }
                 >
@@ -207,6 +218,12 @@ export function ReceiveStep({
                   {(tuning !== null || kept.rows > 0) && (
                     <p className="text-muted-foreground text-xs leading-relaxed">
                       {[tuning, kept.rows > 0 && keptAsideText(mine)].filter(Boolean).join(" ")}
+                    </p>
+                  )}
+                  {isEstimate(design) && design.estimator?.name && (
+                    <p className="border-border/60 border-t pt-3.5 text-foreground/90 text-sm leading-relaxed [overflow-wrap:anywhere]">
+                      <span className="text-muted-foreground">Worked out with: </span>
+                      {design.estimator.name}
                     </p>
                   )}
                   {design.features.length > 0 && (

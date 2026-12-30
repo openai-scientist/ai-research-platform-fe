@@ -89,6 +89,14 @@ export interface Decisions {
   sesoi?: number | null;
   sesoi_unknown?: boolean;
   groups?: { a: RowFilter[]; b: RowFilter[]; a_label: string; b_label: string } | null;
+  /** In place of two groups: the change in the outcome for `step` more of one numeric column. */
+  exposure?: {
+    column: string;
+    step?: number | null;
+    /** The step as a person says it, after "each extra". */
+    words?: string;
+    step_from?: "stated" | "quarters" | "one";
+  } | null;
   arms?: string[];
   variables?: VariableAnswer[];
   features?: string[];
@@ -109,6 +117,8 @@ export interface Decisions {
   assignment?: string | null;
   /** Kept as given: set through the assistant, never edited on the screen. */
   rival_checks?: unknown[];
+  diagram?: unknown;
+  prior_evidence?: unknown[];
   own_methods?: unknown[];
   own_method_confirmations?: Record<string, string>;
   missing_mechanism?: "mcar" | "mar" | "mnar" | null;
@@ -147,7 +157,8 @@ export interface Reading {
   id: string;
   when: string;
   conclusion: string;
-  hypothesis: "fits" | "against" | "not_settled" | "no_test" | "qualifies";
+  /** `fits_side`: on the predicted side, whether by the size that matters is left open. */
+  hypothesis: "fits" | "fits_side" | "against" | "not_settled" | "no_test" | "qualifies";
   say: string;
 }
 
@@ -211,38 +222,6 @@ export interface Family {
   }[];
 }
 
-/** One program Execution runs, as the shared contract states it. */
-export interface HandedExperiment {
-  experiment_id: string;
-  type: string;
-  hypothesis_ids: string[];
-  family?: string | null;
-  metric?: string | null;
-  method?: string | null;
-  outcome?: string[];
-  exposure?: string[];
-  covariates?: string[];
-  reference_level?: string | null;
-  event_level?: string | null;
-  transforms?: {
-    kind: string;
-    variables: string[];
-    into?: string | null;
-    cut?: number;
-    levels?: string[];
-    against?: string[];
-  }[];
-  alpha?: number;
-  sesoi?: number | null;
-  rows?: string | null;
-  role?: string | null;
-}
-
-export interface Handoff {
-  experiment_index: { plan_sha256: string; experiments: HandedExperiment[] };
-  sections: { key: string; stage: string; content: Record<string, unknown> }[];
-}
-
 /** What the researcher has on screen when they ask the assistant. */
 export interface AskScreen {
   stage: string;
@@ -283,7 +262,8 @@ export interface VariableRow {
   column: string;
   use: "outcome" | "group" | "feature" | "adjust" | "split_key" | "excluded" | "unused";
   role: string | null;
-  timing: "before" | "after" | "open" | "unknown";
+  /** Against the exposure or the outcome; absent for those two themselves. */
+  timing?: "before" | "after" | "open" | "unknown" | null;
   ground: string;
   by: "researcher" | "data_stage" | "standard";
 }
@@ -320,7 +300,8 @@ export interface Diagnosis {
   detectable: number | null;
   power_at_sesoi: number | null;
   equivalence_at_zero: number | null;
-  adequate: boolean | null;
+  /** Only in older plans: the power is read, not judged. */
+  adequate?: boolean | null;
   curve: PowerPoint[];
   inputs: Record<string, unknown>;
   note: string;
@@ -336,16 +317,25 @@ export interface MissingPlan {
   largest: number | null;
   mechanism: "mcar" | "mar" | "mnar" | null;
   reason: string | null;
-  primary: "none" | "complete_case" | "impute_in_fold" | "pending";
+  primary: "none" | "complete_case" | "multiple_imputation" | "fill_covariates" | "impute_in_fold" | "pending";
   primary_text: string;
   sensitivity: string[];
   limit: string | null;
 }
 
 export interface Balance {
-  rows: { column: string; smd: number; a: string; b: string }[];
+  rows: {
+    column: string;
+    smd: number;
+    a: string;
+    b: string;
+    /** How the plan holds the column: in the primary analysis, in a check beside it, or not at all. */
+    held?: "main" | "beside" | "none" | "out" | null;
+    timing?: string | null;
+  }[];
   largest: number | null;
-  verdict: "balanced" | "some" | "severe" | "pending";
+  /** Only in older plans: the differences are shown, not judged. */
+  verdict?: string | null;
   text: string;
 }
 
@@ -366,7 +356,8 @@ export interface SampleSize {
   r2_basis: string;
   criteria: { name: string; required: number; source: string }[];
   required: number;
-  enough: boolean;
+  /** Only in older plans. */
+  enough?: boolean | null;
   text: string;
 }
 
@@ -466,9 +457,20 @@ export interface CritiqueItem {
   text: string;
   verdict: "pass" | "fix" | "limit";
   blocking: boolean;
-  resolution: "fixed" | "limit" | null;
+  resolution: CritiqueResolution | null;
   reason: string | null;
+  /** The part of the plan it is about, and what goes wrong with the result when nobody acts on it. */
+  where?: string | null;
+  harm?: string | null;
+  /** Who answered it: `the researcher`, or the assistant. */
+  by?: string | null;
+  /** The reviewer read the answer: whether the point is closed, and its word on it. */
+  closed?: boolean | null;
+  why?: string | null;
 }
+
+/** `answered`: closed by an answer of an older plan, or by code. */
+export type CritiqueResolution = "fixed" | "disagree" | "limit" | "answered";
 
 export interface Protocol {
   standard: string;
@@ -532,23 +534,6 @@ export interface Protocol {
   estimator?: Estimator | null;
 }
 
-export interface StepReview {
-  step: string;
-  proposals: {
-    field: string;
-    value: unknown;
-    why: string;
-    source: string;
-    checks: { valid: boolean; adds?: string[]; removes?: string[]; message?: string };
-  }[];
-  notes: string[];
-  challenges: { target: string; text: string; severity: "major" | "minor" }[];
-  models: { methodologist: string; skeptic: string | null };
-  independent: boolean;
-  plan_hash: string;
-  seq: number;
-}
-
 export interface DesignVersion {
   version: number;
   status: DesignStatus;
@@ -558,6 +543,14 @@ export interface DesignVersion {
   reason?: string;
   /** Approved by its own designer: the project had no other Project Manager. */
   self_approved?: boolean;
+}
+
+export interface BriefBlock {
+  type: string;
+  text?: string;
+  items?: string[];
+  head?: string[];
+  rows?: string[][];
 }
 
 export interface Design {
@@ -614,18 +607,16 @@ export interface Design {
   sealed_held_by: string | null;
   run_function: { by: "platform" | "user" | "agent"; sha256: string | null };
   dry_run: { running: boolean; attempts: number; budget: number };
-  /** `stale`: the critic read an earlier version of the plan. */
-  critique: { runs: number; budget: number; stale?: boolean };
+  /** `stale`: the critic read an earlier version of the plan; `changed_after`: the parts changed since. */
+  critique: { runs: number; budget: number; stale?: boolean; changed_after?: string[] };
   suggestions: { field: string; value: unknown; why: string | null; by: string | null; seq: number }[];
-  /** The latest review of each step by its agents (ed-1.2). */
-  reviews?: Record<string, StepReview>;
-  /** The assistant's latest draft answer to each critique item; the researcher uses it or not. */
-  drafts?: Record<string, { resolution: "limit" | "fixed"; text: string; seq: number }>;
   steps: { step: DesignStep; state: "done" | "open" | "waiting" | "running"; held_by: string[] }[];
-  /** What the agents' reviews and the critic's checks hold for. */
-  plan_hash?: string | null;
-  /** The critic's verdict on each item marked fixed, on this version of the plan. */
-  fix_checks?: Record<string, { resolved: boolean; why: string }>;
+  /** What the final check of a plan on kept-aside rows says; approving the plan approves it. Null: it has none. */
+  final_check?: string | null;
+  /** The plan on one page; its "chosen" section says what the assistant settled, and whether the person was asked. */
+  brief?: { title: string; sections: { id: string; title: string; blocks: BriefBlock[]; folded?: boolean }[] } | null;
+  /** The choices newer data or a newer question opened, until somebody makes them again. */
+  opened_again?: { field: string; label: string }[];
   /** The designs made from the same input document; null when the design came alone. */
   family?: {
     key: string;
@@ -680,8 +671,9 @@ export interface DraftHypothesisFields {
   claim: Claim;
   population: { text: string; [key: string]: unknown };
   contrast: {
-    kind: "groups" | "models" | "arms" | "components" | "feature_sets" | "none";
-    text: string;
+    /** "amount": more against less of one numeric column, whose words the server takes from the question. */
+    kind: "groups" | "amount" | "models" | "arms" | "components" | "feature_sets" | "none";
+    text?: string;
     groups?: Decisions["groups"];
     [key: string]: unknown;
   };
@@ -989,16 +981,6 @@ export const fetchDesign = {
       ),
     ),
   /** What a locked design hands on: the experiment index and the protocol and design sections. */
-  handoff: (projectId: string, workspaceId: string, designId: string) =>
-    data<Handoff>(apiService.get<ApiResult<Handoff>>(`${one(projectId, workspaceId, designId)}/handoff`)),
-  /** A question to the researcher's own assistant about a design, with what they have on screen. */
-  ask: (projectId: string, workspaceId: string, designId: string, body: { text: string; screen?: AskScreen | null }) =>
-    data<{ turn_id: string; session_id: string }>(
-      apiService.post<ApiResult<{ turn_id: string; session_id: string }>>(
-        `${one(projectId, workspaceId, designId)}/ask`,
-        body,
-      ),
-    ),
   create: (
     projectId: string,
     workspaceId: string,
@@ -1046,23 +1028,9 @@ export const fetchDesign = {
         `${one(projectId, workspaceId, designId)}/dry-run`,
       ),
     ),
-  /** The critic checks the items marked fixed against the plan as it is now. */
-  verifyFixes: (projectId: string, workspaceId: string, designId: string) =>
-    data<Design>(
-      apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/critique/verify`, undefined, {
-        timeout: MODEL_TIMEOUT_MS,
-      }),
-    ),
   critique: (projectId: string, workspaceId: string, designId: string) =>
     data<Design>(
       apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/critique`, undefined, {
-        timeout: MODEL_TIMEOUT_MS,
-      }),
-    ),
-  /** The step's agents: the methodologist proposes, the skeptic challenges, code checks. */
-  reviewStep: (projectId: string, workspaceId: string, designId: string, step: string) =>
-    data<Design>(
-      apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/steps/${step}/review`, undefined, {
         timeout: MODEL_TIMEOUT_MS,
       }),
     ),
@@ -1071,7 +1039,7 @@ export const fetchDesign = {
     workspaceId: string,
     designId: string,
     itemId: string,
-    body: { resolution: "fixed" | "limit"; reason: string | null; base_seq: number },
+    body: { resolution: CritiqueResolution; reason: string | null; base_seq: number },
   ) =>
     data<Design>(
       apiService.put<ApiResult<Design>>(
@@ -1081,10 +1049,15 @@ export const fetchDesign = {
     ),
   submit: (projectId: string, workspaceId: string, designId: string) =>
     data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/submit`)),
-  approve: (projectId: string, workspaceId: string, designId: string) =>
-    data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/approve`)),
-  giveBack: (projectId: string, workspaceId: string, designId: string, reason: string) =>
-    data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/return`, { reason })),
+  /** `version` and `finalCheck`: what the person read beside the button, so nothing else is approved. */
+  approve: (
+    projectId: string,
+    workspaceId: string,
+    designId: string,
+    body: { version: number; final_check: string | null },
+  ) => data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/approve`, body)),
+  giveBack: (projectId: string, workspaceId: string, designId: string, body: { version: number; reason: string }) =>
+    data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/return`, body)),
   document: (projectId: string, workspaceId: string, designId: string, signal?: AbortSignal) =>
     data<PlanDocument>(
       apiService.get<ApiResult<PlanDocument>>(`${one(projectId, workspaceId, designId)}/document`, undefined, {
@@ -1125,21 +1098,6 @@ export const fetchDesign = {
   waitingSessions: (projectId: string, workspaceId: string) =>
     data<{ id: string; turn_id: string }[]>(
       apiService.get<ApiResult<{ id: string; turn_id: string }[]>>(`${base(projectId, workspaceId)}/sessions/waiting`),
-    ),
-  /** The assistant's conversations about a design that wait for another member. */
-  waitingForOthers: (projectId: string, workspaceId: string, designId: string) =>
-    data<{ id: string; turn_id: string; asked_user_id: string | null }[]>(
-      apiService.get<ApiResult<{ id: string; turn_id: string; asked_user_id: string | null }[]>>(
-        `${base(projectId, workspaceId)}/sessions/waiting`,
-        { design_id: designId, others: true },
-      ),
-    ),
-  /** Take back what the assistant waits on another member for: nothing is applied, and the run can be finished. */
-  dismissWaiting: (projectId: string, workspaceId: string, designId: string, sessionId: string) =>
-    data<null>(
-      apiService.post<ApiResult<null>>(
-        `${base(projectId, workspaceId)}/designs/${encodeURIComponent(designId)}/sessions/${encodeURIComponent(sessionId)}/dismiss`,
-      ),
     ),
   /** Approve or reject a call that waits for the researcher; the turn goes on. */
   decide: (projectId: string, workspaceId: string, sessionId: string, callId: string, approve: boolean) =>

@@ -82,9 +82,8 @@ describe("what happens now", () => {
     const at = structuredClone(situation("07"));
     const point = (id: string, taken: boolean) => ({
       id,
-      on: "",
       text: "",
-      taken_up_by: taken ? [{ kind: "draft", ref: 1 }] : [],
+      answer: taken ? ("fixed" as const) : null,
     });
     at.state.reviews = [
       { stage: "read", state: "done", reason: null, seq: 1, points: [point("a", false), point("b", true)] },

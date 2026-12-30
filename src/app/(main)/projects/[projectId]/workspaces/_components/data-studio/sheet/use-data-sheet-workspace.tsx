@@ -688,18 +688,16 @@ export function useDataSheetWorkspace({
   const reviewGate = progress.publication_review;
   const reviewAction =
     reviewGate?.code === "REVIEW_RECHECK_REQUIRED"
-      ? `${reviewGate.pending_rechecks} review ${reviewGate.pending_rechecks === 1 ? "finding needs" : "findings need"} an evidence check.`
-      : reviewGate?.code === "REVIEW_BLOCKED"
-        ? `${reviewGate.open_blockers} confirmed ${reviewGate.open_blockers === 1 ? "finding needs" : "findings need"} attention before publishing.`
-        : null;
+      ? `${reviewGate.pending_rechecks} ${reviewGate.pending_rechecks === 1 ? "point of the review holds" : "points of the review hold"} the handoff.`
+      : null;
   const [reviewTarget, setReviewTarget] = useState<{ index?: number } | null>(null);
   const [dismissedReviewGate, setDismissedReviewGate] = useState<string | null>(null);
   const requestRecheck =
     canWrite && reviewAction && onGuideAgent && !agentWorking && !verifyJob.isRunning && !debateBusy
       ? () =>
           onGuideAgent(
-            "Please check the evidence for the pending review findings and report what remains open.",
-            "Recheck the review findings",
+            "Please settle the points of the review that hold the handoff: repair each one or answer it with your reason, then say what remains open.",
+            "Settle the points of the review",
           )
       : undefined;
 
@@ -1424,69 +1422,43 @@ export function useDataSheetWorkspace({
       !verifyJob.isRunning &&
       !debateBusy
     ) {
-      if (reviewGate?.code === "REVIEW_RECHECK_REQUIRED" && !requestRecheck) return null;
-      const findings =
-        reviewGate?.code === "REVIEW_BLOCKED" ? (progress.open_blockers ?? []) : (progress.pending_rechecks ?? []);
+      if (!requestRecheck) return null;
+      const findings = progress.open_blockers ?? [];
       const multiple = findings.length > 1;
-      const reviewKey = findings.map((item) => item.index).join("-");
+      const reviewKey = findings.map((item) => item.id).join("-");
       const gateId = ["verify-review", activeRunId, progress.clean_version, reviewGate?.code, reviewKey].join("-");
       if (dismissedReviewGate === gateId) return null;
       return {
         id: gateId,
         kicker: `Data agent · ${PHASE_META_BY_KEY[current.key].number} · ${agentPhaseLabel}`,
         question: reviewAction,
-        context:
-          reviewGate?.code === "REVIEW_BLOCKED"
-            ? "These findings prevent publication. Continue with the agent or inspect the evidence in Verify."
-            : "Check the evidence for the flagged findings before publishing.",
-        extraControls:
-          reviewGate?.code === "REVIEW_BLOCKED" && progress.open_blockers?.length ? (
-            <ul className="max-h-36 list-disc space-y-1 overflow-y-auto pl-5 text-xs text-muted-foreground">
-              {progress.open_blockers.map((finding) => (
-                <li key={finding.index}>{finding.clear_when || finding.text || `Finding #${finding.index + 1}`}</li>
-              ))}
-            </ul>
-          ) : undefined,
+        context: "Each needs a repair or an answer before the dataset can be handed on.",
+        extraControls: findings.length ? (
+          <ul className="max-h-36 list-disc space-y-1 overflow-y-auto pl-5 text-xs text-muted-foreground">
+            {findings.map((finding) => (
+              <li key={finding.id}>{finding.text || finding.clear_when || `Point #${finding.id + 1}`}</li>
+            ))}
+          </ul>
+        ) : undefined,
         options: [
-          ...(reviewGate?.code === "REVIEW_BLOCKED" &&
-          onGuideAgent &&
-          !agentWorking &&
-          !verifyJob.isRunning &&
-          !debateBusy
-            ? [
-                {
-                  id: "address-findings",
-                  label: "Ask Data agent to continue",
-                  recommended: true,
-                  sends: "ask the Data agent to continue on the findings",
-                  minimizeOnPick: true,
-                  consequence: "Resume from the current study record. Publishing stays subject to the review.",
-                  onPick: continueRun,
-                },
-              ]
-            : []),
-          ...(reviewGate?.code === "REVIEW_RECHECK_REQUIRED" && requestRecheck
-            ? [
-                {
-                  id: "request-recheck",
-                  label: "Ask Data agent to recheck",
-                  recommended: true,
-                  sends: "ask the Data agent to recheck the findings",
-                  minimizeOnPick: true,
-                  consequence: "Check the evidence and report any remaining issues without publishing the dataset.",
-                  onPick: requestRecheck,
-                },
-              ]
-            : []),
+          {
+            id: "request-recheck",
+            label: multiple ? "Ask Data agent to settle them" : "Ask Data agent to settle it",
+            recommended: true,
+            sends: "ask the Data agent to settle the points of the review",
+            minimizeOnPick: true,
+            consequence: "It repairs the data or answers with its reason. Nothing is published.",
+            onPick: requestRecheck,
+          },
           {
             id: "inspect-review",
-            label: multiple ? "Review the findings myself" : "Review the finding myself",
-            consequence: "Open the debate and inspect the evidence. The review stays pending.",
+            label: multiple ? "Answer them myself" : "Answer it myself",
+            consequence: "Open the review and answer each point there.",
             minimizeOnPick: true,
             onPick: () => {
               setDismissedReviewGate(gateId);
               if (activePhase !== "verify") onSelectPhase("verify");
-              setReviewTarget({ index: findings[0]?.index });
+              setReviewTarget({ index: findings[0]?.id });
             },
           },
         ],

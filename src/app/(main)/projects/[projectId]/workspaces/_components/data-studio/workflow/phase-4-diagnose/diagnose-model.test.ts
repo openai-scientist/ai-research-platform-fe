@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type {
   CoverageCard,
+  CritiquePoint,
   CritiqueResponse,
   DataProgressResponse,
   FindingItem,
@@ -19,12 +20,26 @@ import {
   groupFindingsByCheck,
   groupFindingsByStatus,
   isProblemFinding,
+  isUnanswered,
   mergeFindingsWithHistory,
   readCoverageNotConsidered,
   readDisagreementReplays,
   summarizeCoverage,
   summarizeCritique,
 } from "./diagnose-model";
+
+const point = (over: Partial<CritiquePoint>): CritiquePoint => ({
+  id: 0,
+  where: "",
+  harm: "",
+  level: "minor",
+  answer: null,
+  reason: "",
+  by: "the assistant",
+  closed: null,
+  why: "",
+  ...over,
+});
 
 function makeFinding(overrides: Partial<FindingItem>): FindingItem {
   return {
@@ -220,6 +235,7 @@ describe("diagnose-model", () => {
             critic_evidence: ["run-1"],
             assistant_evidence: ["f-1"],
             status: "open",
+            point: point({ level: "important" }),
             ...({ replays: { "run-1": "reproduced" } } as object),
           },
           {
@@ -228,7 +244,7 @@ describe("diagnose-model", () => {
             critic_evidence: ["run-2"],
             assistant_evidence: ["run-3"],
             status: "open",
-            resolved: { choice: "assistant", reason: "Domain bound", by: "u-1" },
+            point: point({ answer: "disagree", reason: "Domain bound" }),
           },
           {
             kind: "conclusion",
@@ -252,6 +268,20 @@ describe("diagnose-model", () => {
     expect(readDisagreementReplays(done.critique!.disagreements![0]!)).toEqual({ "run-1": "reproduced" });
   });
 
+  it("asks again about a repair the reviewer did not find, and nothing about a minor point", () => {
+    const item = (over: Partial<CritiquePoint>) => ({
+      text: "t",
+      critic_evidence: [],
+      assistant_evidence: [],
+      status: "open" as const,
+      point: point(over),
+    });
+    expect(isUnanswered(item({ level: "blocks", answer: "fixed", closed: false }))).toBe(true);
+    expect(isUnanswered(item({ level: "blocks", answer: "limit" }))).toBe(false);
+    expect(isUnanswered(item({ level: "important", closed: true }))).toBe(false);
+    expect(isUnanswered(item({ level: "minor" }))).toBe(false);
+  });
+
   it("maps diagnose write & critique error codes to inline actionable alerts", () => {
     expect(
       describeDiagnoseError(new ApiError(409, "CRITIQUE_RUNNING", "Already running"), {
@@ -261,11 +291,11 @@ describe("diagnose-model", () => {
     ).toMatchObject({ code: "CRITIQUE_RUNNING", title: "Independent critique already running" });
 
     expect(
-      describeDiagnoseError(new ApiError(409, "ALREADY_DECIDED", "Already decided"), {
+      describeDiagnoseError(new ApiError(409, "POINT_NOT_OPEN", "no standing point 3"), {
         area: "decision",
         projectId: "p-1",
       }),
-    ).toMatchObject({ code: "ALREADY_DECIDED", title: "Disagreement already decided" });
+    ).toMatchObject({ code: "POINT_NOT_OPEN", title: "This point takes no answer" });
 
     expect(
       describeDiagnoseError(new ApiError(409, "DATA_REFUSED", "finding not rejected"), {

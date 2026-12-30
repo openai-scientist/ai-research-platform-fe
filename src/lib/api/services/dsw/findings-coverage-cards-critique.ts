@@ -136,22 +136,56 @@ export interface SandboxRunItem {
 
 export type CritiqueState = "running" | "done" | "not_independent" | "stale" | "failed" | "unavailable";
 
+/** `limit`: the point is right and stays, as a limitation of the data. */
+export type CritiqueAnswer = "fixed" | "limit" | "disagree";
+
+/** A point of the review as it stands now: only the reviewer closes it, whatever was answered. */
+export interface CritiquePoint {
+  /** Its number in the list of disagreements. */
+  id: number;
+  where: string;
+  harm: string;
+  /** `blocks`: it breaks an integrity rule and holds the handoff; `minor`: no answer is asked. */
+  level: "blocks" | "important" | "minor";
+  answer: CritiqueAnswer | "mentioned" | null;
+  reason: string;
+  /** "the researcher" or "the assistant". */
+  by: string;
+  /** What the reviewer said when it read again after the answer; null when nobody did. */
+  closed: boolean | null;
+  why: string;
+}
+
 export interface CritiqueDisagreement {
-  kind: "missed" | "step" | "conclusion";
+  kind?: "missed" | "step" | "conclusion";
   text: string;
   critic_evidence: string[];
   assistant_evidence: string[];
   status: "open" | "unreproduced" | "rejected";
   reason?: string;
   unsourced_numbers?: string[];
-  resolved?: { choice: CritiqueDecisionChoice; reason: string; by: string };
+  /** Absent for one whose evidence did not hold. */
+  point?: CritiquePoint;
 }
 
-export type CritiqueDecisionChoice = "assistant" | "critic" | "neither";
-
 export interface CritiqueDecisionRequest {
-  choice: CritiqueDecisionChoice;
+  answer: CritiqueAnswer;
   reason: string;
+}
+
+type CritiqueWire = { points?: CritiquePoint[]; critique?: { disagreements?: Partial<CritiqueDisagreement>[] } };
+
+/** Each disagreement with its point as it stands; newer reviews name all their evidence in one list. */
+export function withPoints(critique: CritiqueResponse): CritiqueResponse {
+  const wire = critique as CritiqueWire | null;
+  if (!wire?.critique?.disagreements) return critique;
+  const disagreements = wire.critique.disagreements.map((item, index) => ({
+    ...item,
+    critic_evidence: item.critic_evidence ?? (item as { evidence?: string[] }).evidence ?? [],
+    assistant_evidence: item.assistant_evidence ?? [],
+    point: wire.points?.find((point) => point.id === index),
+  }));
+  return { ...wire, critique: { ...wire.critique, disagreements } } as CritiqueResponse;
 }
 
 export type CritiqueResponse =
@@ -274,7 +308,7 @@ export const dswFindingsCoverageCardsCritique = {
       undefined,
       { signal },
     );
-    return response.data;
+    return { ...response.data, data: withPoints(response.data.data) };
   },
 
   startCritique: async (

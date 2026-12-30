@@ -64,8 +64,8 @@ export interface ProgressPhaseItem {
 }
 
 export interface DataProgressResponse {
-  pending_rechecks?: Array<{ index: number }>;
-  open_blockers?: Array<{ index: number; text?: string; clear_when?: string }>;
+  /** The points of the review that hold the handoff, each by its number among the disagreements. */
+  open_blockers?: Array<{ id: number; text?: string; clear_when?: string }>;
   publication_review?: import("./handoff").PublicationReview;
   phases: ProgressPhaseItem[];
   critique: CritiqueState | null;

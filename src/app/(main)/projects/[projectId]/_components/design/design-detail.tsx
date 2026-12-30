@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -12,6 +12,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
+import { RunAnswerGateProvider, useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,7 +24,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import {
   useAssignmentsQuery,
@@ -39,10 +39,12 @@ import { useWorkspaceStream } from "@/hooks/use-workspace-stream";
 import { designKeys } from "@/lib/api/query-keys";
 import {
   type AskScreen,
+  type CritiqueResolution,
   type Decisions,
   type Design,
   fetchDesign,
   MODEL_TIMEOUT_MS,
+  type StudyRecordItem,
 } from "@/lib/api/services/fetch-design";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import { readOnlyReason, runLabel } from "@/lib/design-runs";
@@ -62,6 +64,7 @@ import { allRead, handedRecords, requestOf } from "../execution/hand-on-model";
 import { HAND_ON_ID, HandOnPanel, useRunOutputs } from "../execution/hand-on-panel";
 import { PulseDot } from "../run-studio/run-bits";
 import type { WorkspaceProps } from "../workspace-ui";
+import { AgentAskGate, useAgentAsk } from "./agent-ask-gate";
 import { type SectionKey, sectionOf } from "./decision-sections";
 import { DecisionsDialog } from "./decisions-dialog";
 import { mayChangeDesign, questionKeyOf, takeOverLine, waitsForLine } from "./design-access";
@@ -81,7 +84,7 @@ import { groupsMissingColumn } from "./design-groups";
 import { LockStream, SapCoverage } from "./design-lock";
 import { type DesignView, firstOpen, locked, STEPS, type StepState, stageOf, stepMeta } from "./design-meta";
 import { PlanPaper } from "./design-paper";
-import { CheckHead, DraftHead, ImproveHead, improveEntries, ReviewHead, Timeline } from "./design-phases";
+import { CheckHead, DraftHead, ReviewHead } from "./design-phases";
 import { AssistantProposals, openProposals } from "./design-proposals";
 import { FamilyCard } from "./design-reading";
 import { savedDespiteLoss } from "./design-recover";
@@ -89,8 +92,8 @@ import { DiagnosisScene } from "./design-scenes";
 import { DesignSidebar } from "./design-sidebar";
 import { isPlanWorded, readyToSign } from "./design-sign";
 import { DesignSignBody, SIGN_TITLE_ID } from "./design-sign-gate";
+import { designSource } from "./design-source";
 import {
-  changedSinceRead,
   criticState,
   decisionWaits,
   designSteps,
@@ -103,14 +106,13 @@ import {
 } from "./design-steps";
 import { BuildDiff, BuildStream, buildsOf, DryRunStream, WaitingDecision } from "./design-stream";
 import { TeachButton, WhyButton } from "./design-teach";
-import { criticTurns, fixTurns, lastStart, reviewTurns, Transcript } from "./design-transcript";
+import { criticTurns, fixTurns, lastStart, Transcript, workTurns } from "./design-transcript";
 import { questionRestored } from "./restore-question";
+import { PLATFORM, runConversation } from "./run-conversation";
 import { useMyApprovals } from "./use-my-approvals";
-import { WaitingOnMember } from "./waiting-on-member";
 
 const WHY_FIELD: Partial<Record<DesignView, string>> = {
   draft: "estimand",
-  improve: "analysis.rule",
   check: "diagnosis",
 };
 
@@ -122,6 +124,19 @@ function StepEditor({ title, children }: { title: string; children: ReactNode })
       {children}
     </section>
   );
+}
+
+/** Whether the assistant works on by itself now, and does not wait for an answer. */
+function platformTurn(records: readonly StudyRecordItem[]): boolean {
+  const started = records.findLast(
+    (r) => r.kind === "turn.started" && r.payload.role !== "critic" && !String(r.payload.text).startsWith("[design "),
+  );
+  if (!started || !String(started.payload.text).startsWith(PLATFORM)) return false;
+  const turn = started.payload.turn_id;
+  const last = records.findLast(
+    (r) => r.payload.turn_id === turn && ["turn.finished", "approval.requested", "approval.decided"].includes(r.kind),
+  );
+  return !last || last.kind === "approval.decided";
 }
 
 type DetailProps = WorkspaceProps & { designId: string };
@@ -203,7 +218,7 @@ function OpenDesign({
       : "This design was made outside any run. The assistant needs a run, so it is not available here.";
     assistantClosed = "The assistant works inside a run. This design was made outside one.";
   }
-  return (
+  const workspace = (
     <DesignWorkspace
       key={query.data.id}
       projectId={project.id}
@@ -219,6 +234,17 @@ function OpenDesign({
       notice={notice}
       assistantClosed={assistantClosed}
     />
+  );
+  if (!run) return workspace;
+  return (
+    <RunAnswerGateProvider
+      projectId={project.id}
+      runId={run.id}
+      starterId={run.started_by}
+      canAct={canWrite && !reason}
+    >
+      {workspace}
+    </RunAnswerGateProvider>
   );
 }
 
@@ -349,8 +375,6 @@ function Notice({
   );
 }
 
-const IMPROVE_TABS = { plan: "The plan", happened: "What happened" } as const;
-
 /** A step slides in from the side it lies on: forward from the right, back from the left. */
 const SLIDE = {
   enter: (d: number) => ({ opacity: 0, x: 56 * d }),
@@ -405,7 +429,6 @@ function DesignWorkspace({
   const [returning, setReturning] = useState(false);
   const [approvalHidden, setApprovalHidden] = useState(false);
   const [signing, setSigning] = useState(false);
-  const [improveTab, setImproveTab] = useState<"plan" | "happened">("plan");
   // the part of the plan whose decisions are being changed
   const [changingPart, setChangingPart] = useState<SectionKey | null>(null);
   const [critiqueFrom, setCritiqueFrom] = useState(0);
@@ -519,30 +542,21 @@ function DesignWorkspace({
     projectId,
     workspaceId,
     design.id,
-    (v: { id: string; resolution: "fixed" | "limit"; reason: string | null }) =>
+    (v: { id: string; resolution: CritiqueResolution; reason: string | null }) =>
       fetchDesign.answer(projectId, workspaceId, design.id, v.id, {
         resolution: v.resolution,
         reason: v.reason,
         base_seq: design.base_seq,
       }),
   );
-  const askAgents = useDesignChange(projectId, workspaceId, design.id, (step: string) =>
-    fetchDesign.reviewStep(projectId, workspaceId, design.id, step),
-  );
-  const verify = useDesignChange(projectId, workspaceId, design.id, () =>
-    fromCritic(
-      () => fetchDesign.verifyFixes(projectId, workspaceId, design.id),
-      (now) =>
-        (now.protocol?.critique?.items ?? [])
-          .filter((i) => i.source === "critic" && i.resolution === "fixed")
-          .every((i) => now.fix_checks?.[i.id]),
-    ),
-  );
   const approve = useDesignChange(projectId, workspaceId, design.id, () =>
-    fetchDesign.approve(projectId, workspaceId, design.id),
+    fetchDesign.approve(projectId, workspaceId, design.id, {
+      version: latest?.version ?? 1,
+      final_check: design.final_check ?? null,
+    }),
   );
   const giveBack = useDesignChange(projectId, workspaceId, design.id, (reason: string) =>
-    fetchDesign.giveBack(projectId, workspaceId, design.id, reason),
+    fetchDesign.giveBack(projectId, workspaceId, design.id, { version: latest?.version ?? 1, reason }),
   );
   const refresh = useDesignChange(projectId, workspaceId, design.id, () =>
     fetchDesign.refresh(projectId, workspaceId, design.id),
@@ -563,8 +577,20 @@ function DesignWorkspace({
   });
   const mine = designRecords(stream.records, design.id);
   const approvals = useMyApprovals(projectId, workspaceId, mine);
+  const { confirm } = useRunAnswerGate();
+  const runId = run?.id;
+  const asked = stream.records.findLast((r) => r.kind === "design.turn_asked")?.payload.session_id;
+  const session = typeof asked === "string" ? asked : null;
+  const conversation = useMemo(
+    () => (runId ? runConversation({ projectId, workspaceId, runId, asked: session, confirm }) : null),
+    [projectId, workspaceId, runId, session, confirm],
+  );
+  const source = useMemo(
+    () => designSource(conversation, { id: design.id, title: design.title }),
+    [conversation, design.id, design.title],
+  );
   // the critic may be reading because of this screen, or of someone else's: the record says
-  const critic = critique.isPending || verify.isPending ? ("working" as const) : criticState(mine, design.id);
+  const critic = critique.isPending ? ("working" as const) : criticState(mine, design.id);
   const ended = Boolean(run) && run?.status !== "running" && design.status === "committed";
   const outputs = useRunOutputs(projectId, workspaceId, run?.id ?? "", ended);
   const handed = handedRecords(stream.records);
@@ -581,27 +607,20 @@ function DesignWorkspace({
     links && own && requestOf(own, links),
   );
   const builds = buildsOf(mine, design.id);
-  const gate = useDesignGate({ design, builds, editable, onStep: view === "draft" });
+  // the assistant's own work, while it does not wait for an answer
+  const building = platformTurn(mine);
+  const asks = useAgentAsk(canWrite ? approvals : []);
+  // what the assistant asks comes first, and what it is still settling is not asked of the person meanwhile
+  const quiet = building || asks.waiting !== null;
+  const gate = useDesignGate({ design, builds, editable: editable && !quiet, onStep: view === "draft" });
   // the record comes after the page: a decision that waits is asked in the first step, so the page opens there
   const built = builds.length > 0;
-  const asks = gate.waiting > 0;
+  const decides = gate.waiting > 0;
   useEffect(() => {
     if (!built || placed.current) return;
     placed.current = true;
-    if (asks) setViewNow("draft");
-  }, [built, asks]);
-  // the agents' latest review of the plan: started, running, or stopped with a reason
-  const review = (() => {
-    const own = mine.filter((r) => r.object_id === design.id);
-    const started = own.filter((r) => r.kind === "design.review_started").at(-1);
-    const ended = own.filter((r) => r.kind === "design.step_review" || r.kind === "design.review_failed").at(-1);
-    const running = Boolean(started && (!ended || ended.seq < started.seq));
-    const failed =
-      ended?.kind === "design.review_failed" && started && ended.seq > started.seq
-        ? String(ended.payload.message)
-        : null;
-    return { started: started?.seq ?? 0, running, failed };
-  })();
+    if (decides) setViewNow("draft");
+  }, [built, decides]);
   const viewer: Viewer = {
     canEdit: editable,
     canManage,
@@ -612,7 +631,7 @@ function DesignWorkspace({
     handOn: changing ? null : handOn,
     canHandOn: mayWrite && (handOn === "due" || handOn === "stopped"),
     deciding: gate.waiting > 0,
-    reading: review.running,
+    building,
   };
   const openHandOn = useRef<(() => void) | null>(null);
   const showHandOn = () => {
@@ -621,14 +640,14 @@ function DesignWorkspace({
     openHandOn.current?.();
   };
   // the last act of the review: nothing is left but the sentence that is signed with the plan
-  const signable = view === "review" && editable && !gate.present && readyToSign(design);
+  const signable = view === "review" && editable && !building && !gate.present && readyToSign(design);
   const restOfGate = gate.gate ? sectionOf(gate.gate.field) : null;
   /** Each part opens on what is saved, so nothing typed and left in another part is saved with it. */
   const changePart = (part: SectionKey | null) => {
     setDraft(draftOf(design));
     setChangingPart(part);
   };
-  const waits = decisionWaits(design, viewer) || (gate.present && !gate.open);
+  const waits = decisionWaits(design, viewer) || asks.waiting !== null || (gate.present && !gate.open);
   const [actionHost, setActionHost] = useState<HTMLDivElement | null>(null);
   const active = workingActors(design, mine, critic === "working");
   const aims = aimsOf(mine, {
@@ -646,7 +665,7 @@ function DesignWorkspace({
     );
   const restored = editable ? questionRestored(design) : null;
   const TEACH: Partial<Record<DesignView, "estimand" | "dry_run" | "lock">> = {
-    improve: "estimand",
+    draft: "estimand",
     check: "dry_run",
     review: "lock",
   };
@@ -724,7 +743,7 @@ function DesignWorkspace({
       stage: view,
       stage_label: meta.label,
       step: meta.number,
-      tab: view === "improve" ? IMPROVE_TABS[improveTab] : null,
+      tab: null,
       in_view: seen.slice(0, 12),
       shown: shown.slice(0, 16),
       unsaved: editable ? unsaved : [],
@@ -736,9 +755,8 @@ function DesignWorkspace({
   const aside = (
     <DesignAside
       projectId={projectId}
-      workspaceId={workspaceId}
+      source={source}
       design={design}
-      view={view}
       onView={(v) => {
         setView(v);
         panel.current?.closeIfCompact();
@@ -765,6 +783,11 @@ function DesignWorkspace({
       onReviewGate={() => {
         panel.current?.closeIfCompact();
         gate.review();
+      }}
+      asks={{ title: asks.title, count: asks.count }}
+      onReviewAsk={() => {
+        panel.current?.closeIfCompact();
+        asks.review();
       }}
       onHandOn={showHandOn}
       onSign={() => {
@@ -842,14 +865,6 @@ function DesignWorkspace({
                       {waitsForLine(waitsFor)}
                       <span className="mt-0.5 block text-muted-foreground">{takeOverLine(managers)}</span>
                     </Notice>
-                  )}
-                  {canWrite && mayChange === true && (
-                    <WaitingOnMember
-                      projectId={projectId}
-                      workspaceId={workspaceId}
-                      designId={design.id}
-                      records={mine}
-                    />
                   )}
                   {design.status === "rejected" && latest?.reason && (
                     <Notice
@@ -990,83 +1005,15 @@ function DesignWorkspace({
                           {saveButton}
                         </StepEditor>
                       )}
-                    </>
-                  )}
-                  {view === "improve" && protocol && (
-                    <>
-                      <ImproveHead design={design} records={mine} />
-                      <Tabs value={improveTab} onValueChange={(v) => setImproveTab(v as "plan" | "happened")}>
-                        <TabsList>
-                          <TabsTrigger value="plan">{review.running ? "Live" : "The debate"}</TabsTrigger>
-                          <TabsTrigger value="happened">What happened</TabsTrigger>
-                        </TabsList>
-                      </Tabs>
-                      {improveTab === "happened" ? (
-                        <section
-                          aria-label="What happened"
-                          className="rounded-2xl bg-card px-5 py-3 ring-1 ring-foreground/10"
-                        >
-                          <Timeline entries={improveEntries(mine, design.id)} />
-                        </section>
-                      ) : (
-                        <>
-                          {review.failed && !review.running && (
-                            <p className="rounded-xl bg-rose-500/8 px-4 py-3 text-rose-900 text-sm dark:text-rose-200">
-                              The agents stopped: {review.failed}.{editable && " Ask them again."}
-                            </p>
-                          )}
-                          {design.reviews?.plan &&
-                            design.plan_hash &&
-                            design.reviews.plan.plan_hash !== design.plan_hash &&
-                            changedSinceRead(mine, design.id) && (
-                              <p className="rounded-xl bg-sky-500/8 px-4 py-3 text-sky-900 text-sm dark:text-sky-200">
-                                {review.running
-                                  ? "The plan changed since the agents read it: they are reading it again."
-                                  : `The plan changed since the agents read it: what follows is about an earlier version.${editable ? " Ask them again." : ""}`}
-                              </p>
-                            )}
-                          <Transcript
-                            title="The agents' debate on the plan"
-                            records={mine}
-                            live={stream.live}
-                            sinceSeq={review.started ? review.started : lastStart(mine, reviewTurns(design))}
-                            filter={reviewTurns(design)}
-                            review={design.reviews?.plan}
-                            editable={editable}
-                            empty={
-                              review.running
-                                ? "The methodologist is opening the plan…"
-                                : "The agents have not read this plan yet."
-                            }
-                            side={
-                              editable && (
-                                <Button
-                                  size="sm"
-                                  className="bg-blue-600 text-white hover:bg-blue-700"
-                                  disabled={askAgents.isPending || review.running}
-                                  onClick={() =>
-                                    askAgents.mutate("plan", {
-                                      onSuccess: () =>
-                                        toast.info("The agents are reading the plan", { description: design.title }),
-                                    })
-                                  }
-                                >
-                                  {review.running ? "Agents at work…" : "Ask the agents again"}
-                                </Button>
-                              )
-                            }
-                            onUse={applyProposal}
-                          />
-                          {!review.running && !review.failed && design.reviews?.plan?.proposals.length === 0 && (
-                            <p className="rounded-xl bg-muted/60 px-4 py-3 text-sm">
-                              The agents propose no change this time.
-                              {editable &&
-                                " If one of their points is right, change that part in step 1; otherwise go on to the next step."}
-                            </p>
-                          )}
-                          <BuildDiff records={mine} designId={design.id} />
-                        </>
-                      )}
+                      <Transcript
+                        title={building ? "The assistant at work on the plan" : "What the assistant said last"}
+                        records={mine}
+                        live={stream.live}
+                        sinceSeq={lastStart(mine, workTurns(design))}
+                        filter={workTurns(design)}
+                        latest={5}
+                      />
+                      <BuildDiff records={mine} designId={design.id} />
                     </>
                   )}
                   {view === "check" && protocol && (
@@ -1088,8 +1035,6 @@ function DesignWorkspace({
                       />
                       <div data-cursor="dry-run">
                         <DryRunStep
-                          projectId={projectId}
-                          workspaceId={workspaceId}
                           records={mine}
                           design={design}
                           editable={editable}
@@ -1105,7 +1050,7 @@ function DesignWorkspace({
                     </>
                   )}
                   {view === "review" && protocol && <ReviewHead protocol={protocol} />}
-                  {(view === "review" || view === "improve") && protocol && (
+                  {view === "review" && protocol && (
                     <WaitingDecision
                       records={mine}
                       designId={design.id}
@@ -1129,20 +1074,16 @@ function DesignWorkspace({
                     />
                   )}
                   {/* once it has read, its points are listed below with their answers: never twice */}
-                  {view === "review" &&
-                    protocol &&
-                    (critic === "working" || critique.isPending || verify.isPending) && (
-                      <Transcript
-                        title="The independent critic, as it reads the plan"
-                        records={mine}
-                        live={stream.live}
-                        sinceSeq={
-                          critique.isPending || verify.isPending ? critiqueFrom : lastStart(mine, criticTurns(design))
-                        }
-                        filter={criticTurns(design)}
-                        empty={critique.isPending || verify.isPending ? "The critic is opening the plan…" : undefined}
-                      />
-                    )}
+                  {view === "review" && protocol && critic === "working" && (
+                    <Transcript
+                      title="The independent critic, as it reads the plan"
+                      records={mine}
+                      live={stream.live}
+                      sinceSeq={critique.isPending ? critiqueFrom : lastStart(mine, criticTurns(design))}
+                      filter={criticTurns(design)}
+                      empty={critique.isPending ? "The critic is opening the plan…" : undefined}
+                    />
+                  )}
                   {view === "review" && protocol?.critique && protocol.critique.items.length > 0 && (
                     <Figure
                       n={9}
@@ -1169,7 +1110,7 @@ function DesignWorkspace({
                         onAsk={(item) =>
                           askFrom(
                             { kind: "critique_item", label: `${item.ref}, item ${item.id}`, text: item.text },
-                            `What does this critique item mean, and how should I answer it? Please draft my answer in my own words, as I would sign it. (${item.ref}): "${item.text}"`,
+                            `What does this point of the review mean, and what would you do about it? (${item.ref}): "${item.text}"`,
                           )
                         }
                         onRestore={
@@ -1186,27 +1127,18 @@ function DesignWorkspace({
                                 )
                             : undefined
                         }
-                        verifying={verify.isPending}
-                        onVerify={() => {
-                          setCritiqueFrom(mine.at(-1)?.seq ?? 0);
-                          verify.mutate(undefined, {
-                            onSuccess: () =>
-                              toast.success("The critic checked the fixes", { description: design.title }),
-                          });
-                        }}
                       />
                     </div>
                   )}
                   {view === "approve" && (
                     <LockStream
-                      projectId={projectId}
-                      workspaceId={workspaceId}
                       design={design}
                       records={mine}
                       canManage={canManage}
                       handOn={viewer.handOn ?? null}
                       onDecide={showApproval}
                       onReview={() => setView("review")}
+                      onReadPlan={() => setView("plan")}
                     />
                   )}
                   {view === "approve" && design.family && (
@@ -1228,7 +1160,14 @@ function DesignWorkspace({
             </div>
             <div ref={setActionHost} className="shrink-0 empty:hidden" />
           </main>
+          <AgentAskGate
+            host={actionHost}
+            asks={asks}
+            canAnswer={canWrite}
+            onAnswer={async (record, decision) => (conversation ? await conversation.answer(record, decision) : false)}
+          />
           {actionHost &&
+            !asks.waiting &&
             approvable &&
             createPortal(
               <DecisionGateFrame
@@ -1252,6 +1191,7 @@ function DesignWorkspace({
             )}
           {/* one who may sign for someone else is not asked to: it opens from the panel */}
           {actionHost &&
+            !asks.waiting &&
             signable &&
             (!viewer.owner || signing) &&
             createPortal(
@@ -1289,6 +1229,7 @@ function DesignWorkspace({
               actionHost,
             )}
           {actionHost &&
+            !asks.waiting &&
             !approvable &&
             !signable &&
             createPortal(

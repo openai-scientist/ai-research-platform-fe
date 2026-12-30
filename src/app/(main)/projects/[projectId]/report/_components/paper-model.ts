@@ -1,11 +1,12 @@
 import type { ExecutionState } from "@/lib/api/services/fetch-execution";
-import type { ReportSection, ResearchReport } from "@/lib/api/services/fetch-research";
+import type { ResearchReport } from "@/lib/api/services/fetch-research";
 
 import { answerShown, worthOf } from "../../_components/execution/evidence";
-import { inSentence, sharedEdges } from "../../_components/execution/execution-model";
+import { comparisonName, sharedEdges, verdict } from "../../_components/execution/execution-model";
 import type { IntervalRow } from "../../_components/execution/interval-plot";
 import { opening } from "../../_components/execution/short-text";
 import type { ChipTone } from "../../_components/execution/step-parts";
+import type { Section } from "./report-chapters";
 import { draftLines, isConfirmed, once, type Said } from "./report-model";
 import { conclusionsOf, type Finding } from "./study-model";
 
@@ -54,7 +55,7 @@ const REWORDED = /changed its meaning from version/;
 const DECIDES = /^What the answer decides:/;
 
 /** The facts of one chapter of the draft. `skip`: what the paper says elsewhere. */
-export function factsOf(sections: readonly ReportSection[] | undefined, skip: ReadonlySet<string>) {
+export function factsOf(sections: readonly Section[] | undefined, skip: ReadonlySet<string>) {
   const lines = (sections ?? []).map((section) => ({
     title: section.title,
     lines: draftLines(section).filter((l) => !skip.has(l.text) && !DECIDES.test(l.text)),
@@ -83,6 +84,16 @@ export function shortened<T extends { text: string }>(items: readonly T[], first
   return { shown, rest: items.filter((item, at) => shown[at]?.text !== item.text) };
 }
 
+/** What came out of each comparison, once: two stopped by the same cause say it together. */
+export function verdictsOf(findings: readonly Finding[]): { text: string; tags: string[] }[] {
+  const said = new Map<string, string[]>();
+  for (const { comparison, reading, tags } of findings) {
+    const text = verdict(comparison, reading);
+    said.set(text, [...new Set([...(said.get(text) ?? []), ...tags])]);
+  }
+  return [...said].map(([text, tags]) => ({ text, tags }));
+}
+
 /** One figure for all the comparisons that share a measure and a margin. */
 export function figuresOf(findings: readonly Finding[]) {
   const figures = new Map<string, { of: Finding["comparison"]; rows: IntervalRow[] }>();
@@ -92,7 +103,7 @@ export function figuresOf(findings: readonly Finding[]) {
     const key = `${c.metric}|${c.margin}|${c.higherIsBetter}`;
     const figure = figures.get(key) ?? { of: c, rows: [] };
     figure.rows.push({
-      label: `${c.compared} against ${inSentence(c.reference)}`,
+      label: comparisonName(c),
       estimate: d.estimate,
       low: d.interval?.[0] ?? null,
       high: d.interval?.[1] ?? null,

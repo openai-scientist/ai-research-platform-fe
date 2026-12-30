@@ -62,6 +62,8 @@ const METRICS: Record<string, { short: string; meaning: string }> = {
   auc: { short: "AUC", meaning: "how well the two outcomes are told apart; higher is better" },
   accuracy: { short: "Accuracy", meaning: "the share of predictions that are right; higher is better" },
   brier: { short: "Brier score", meaning: "the error of the predicted chances; lower is better" },
+  mean_difference: { short: "Mean difference", meaning: "how much the average outcome differs" },
+  risk_difference: { short: "Risk difference", meaning: "how much the share of rows with the outcome differs" },
 };
 
 export function metricOf(code: string): { short: string; meaning: string } {
@@ -92,6 +94,7 @@ export const builtOn = (config: Config, all: readonly Config[]): Config | undefi
 
 /** A set of columns by what it adds: "With study_hours", or the smallest set "attendance and pretest only". */
 export function configName(config: Config, all: readonly Config[] = []): string {
+  if (config.model.startsWith("registered:")) return "The estimate";
   if (!isColumnSet(config)) return config.arm_label ?? modelName(config.model);
   const columns = config.columns ?? [];
   const before = builtOn(config, all);
@@ -229,10 +232,7 @@ export function needsRetry(state: ExecutionState, part: Part): boolean {
 }
 
 /** The points of the independent reviewer nobody took up: the person weighs them. */
-export const openPoints = (state: ExecutionState) =>
-  raised(state.reviews)
-    .filter(isOpen)
-    .map((r) => r.point);
+export const openPoints = (state: ExecutionState) => raised(state.reviews).filter(isOpen);
 
 /** Said beside the package while the reviewer's points are open; empty when there are none. */
 export function openPointsText(state: ExecutionState): string {
@@ -591,13 +591,16 @@ export interface Comparison {
   id: string;
   design: ExecutionDesign | undefined;
   member: string;
+  /** The first of the two models, or what the one estimate is of. */
   compared: string;
+  /** Empty for one estimate: it stands against zero, not against another model. */
   reference: string;
   metric: string;
   /** The unit the outcome is measured in ("ms"), when the data's dictionary names one. */
   unit: string | null;
   margin: number | null;
-  higherIsBetter: boolean;
+  /** Null for one estimate: it is higher or lower, neither is better. */
+  higherIsBetter: boolean | null;
   confirmation: Reading | undefined;
   lead: Reading | undefined;
 }
@@ -630,7 +633,7 @@ export function comparisons(state: ExecutionState, contents: ExecutionContents |
   for (const reading of readings) {
     const [compared = "", reference = ""] = (reading.key.split("/").at(-1) ?? "").split("-");
     const design = contents?.designs.find((d) => d.design === reading.design);
-    const id = `${reading.design}/${compared}-${reference}`;
+    const id = `${reading.design}/${[compared, reference].filter(Boolean).join("-")}`;
     const name = (config: string) => {
       const c = design?.configs.find((x) => x.id === config);
       return c ? configName(c, design?.configs) : config;
@@ -639,12 +642,12 @@ export function comparisons(state: ExecutionState, contents: ExecutionContents |
       id,
       design,
       member: reading.member,
-      compared: name(compared),
-      reference: name(reference),
+      compared: reference ? name(compared) : reading.item,
+      reference: reference && name(reference),
       metric: design?.metric ?? "",
       unit: unitWord(units.get(design?.estimand?.outcome ?? contents?.data?.outcome ?? "")),
       margin: design?.rule.smallest_difference ?? null,
-      higherIsBetter: design?.rule.higher_is_better ?? false,
+      higherIsBetter: reference ? (design?.rule.higher_is_better ?? false) : null,
       confirmation: undefined,
       lead: undefined,
     };
@@ -665,6 +668,39 @@ const MEASURED: Record<string, { what: string; inUnit?: true }> = {
   brier: { what: "error in its predicted chances" },
 };
 
+/** The measures of one estimate that are in the outcome's own unit. */
+const inOutcomeUnit = (metric: string) => metric === "mean_difference";
+
+/** Who against whom, or what the one estimate is of. */
+export const comparisonName = (c: Pick<Comparison, "compared" | "reference">) =>
+  c.reference ? `${c.compared} against ${inSentence(c.reference)}` : c.compared;
+
+/** What one estimate says: it stands against zero, and against the size that matters. */
+function estimateVerdict(c: Comparison, reading: Reading): string {
+  const d = reading.decision;
+  // "A minus B" is a difference; "The change in ..." says so itself
+  const what = c.compared.includes(" minus ") ? `The difference (${c.compared})` : c.compared;
+  if (!d || d.estimate === null) return `${what}: ${plain(d?.text ?? "no conclusion")}.`;
+  const unit = inOutcomeUnit(c.metric) ? c.unit : null;
+  const at = [signed(d.estimate, Math.abs(d.estimate) < 0.1 ? 3 : 2), unit].filter(Boolean).join(" ");
+  const margin = c.margin ? amount(c.margin, unit) : null;
+  const beyond = d.interval && c.margin && Math.min(...d.interval.map(Math.abs)) > c.margin;
+  switch (d.conclusion) {
+    case "better_meaningful":
+      return `${what} is about ${at}${margin ? `, clearly more than the ${margin} that matters` : ""}.`;
+    case "better_size_unclear":
+      return `${what} is about ${at}: clearly above zero${margin ? `, but perhaps less than the ${margin} that matters` : ""}.`;
+    case "worse":
+      return `${what} is about ${at}: clearly below zero${beyond ? `, by more than the ${margin} that matters` : ""}.`;
+    case "equivalent":
+      return `${what} is about ${at}, too small to matter${margin ? ` (within ${margin} of zero)` : ""}.`;
+    case "inconclusive":
+      return `No clear answer: ${what.charAt(0).toLowerCase()}${what.slice(1)} is about ${at}, too uncertain to say whether it is above or below zero.`;
+    default:
+      return `${what}: ${plain(d.text)}.`;
+  }
+}
+
 /**
  * What was found, with its size, in words a newcomer reads. Which side won comes from the backend's
  * decision; the estimate only says how far apart the two are.
@@ -672,6 +708,7 @@ const MEASURED: Record<string, { what: string; inUnit?: true }> = {
 export function verdict(c: Comparison, reading: Reading): string {
   const d = reading.decision;
   if (!d) return reading.why_no_conclusion ? plain(reading.why_no_conclusion) : "No conclusion could be drawn.";
+  if (!c.reference) return estimateVerdict(c, reading);
   const known = MEASURED[c.metric];
   const what = known?.what ?? (c.metric ? metricOf(c.metric).short : "result");
   const verb = known ? "predicts" : "does";
@@ -733,6 +770,7 @@ export function finding(
 ): { head: string; detail: string | null } {
   const conclusion = reading.decision?.conclusion;
   const known = MEASURED[c.metric];
+  if (!c.reference) return { head: verdict(c, reading), detail: null };
   const scores = scoresOf(c, reading, state);
   if (conclusion === "inconclusive" || conclusion === "equivalent") {
     const [head, ...rest] = verdict(c, reading).split(": ");
@@ -751,11 +789,28 @@ export function finding(
   };
 }
 
+/** The one test of the plan is an estimate, not models set against each other. */
+export const isEstimate = (design: Pick<ExecutionDesign, "configs"> | undefined) =>
+  Boolean(design?.configs.length) && Boolean(design?.configs.every((c) => c.model.startsWith("registered:")));
+
 /** A difference in words: which way it goes, without a sign to read. */
 export function differenceText(value: number, metric: string): string {
   const size = Math.abs(value).toFixed(Math.abs(value) < 0.1 ? 3 : 2);
   return Number(size) === 0 ? "No difference" : `${metricOf(metric).short} ${size} ${value < 0 ? "lower" : "higher"}`;
 }
+
+/** How large a result is, as the list of numbers says it: one estimate keeps its sign, two models are told apart. */
+export const sizeText = (c: Pick<Comparison, "reference" | "metric" | "unit">, value: number): string =>
+  c.reference
+    ? differenceText(value, c.metric)
+    : amount(signed(value, Math.abs(value) < 0.1 ? 3 : 2), inOutcomeUnit(c.metric) ? c.unit : null);
+
+/** The interval of a result, read as its size is. */
+export const rangeText = (c: Pick<Comparison, "reference">, interval: readonly [number, number]): string => {
+  if (c.reference) return intervalText(interval);
+  const digits = Math.max(...interval.map(Math.abs)) < 0.1 ? 3 : 2;
+  return interval.map((value) => signed(value, digits)).join(" to ");
+};
 
 /** An interval read the same way: a side is named only when it holds both. */
 export function intervalText([low, high]: readonly [number, number]): string {

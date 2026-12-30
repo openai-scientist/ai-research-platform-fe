@@ -101,7 +101,10 @@ export function handFamilies(
     .filter(([, members]) => members.some((d) => d.status === "committed"))
     .map(([key, members]) => {
       const ready = members.every((d) => d.status === "committed" && !d.incomplete);
-      const record = handed.find((h) => h.familyKey === key);
+      // a design handed on alone may be read later as one of its question's family
+      const record =
+        handed.find((h) => h.familyKey === key) ??
+        handed.find((h) => members.every((d) => h.members.some((m) => m.designId === d.id)));
       // a plan changed and locked again after the hand-on is handed on again
       const current =
         record && members.every((d) => record.members.some((m) => m.designId === d.id && m.version === d.version))

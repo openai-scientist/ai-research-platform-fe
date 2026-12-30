@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
 
@@ -9,6 +9,7 @@ import { cn } from "cn";
 import { Play } from "lucide-react";
 import { toast } from "sonner";
 
+import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import type { PhaseKey } from "@/lib/api/services/fetch-execution";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
@@ -26,10 +27,13 @@ import {
   WorkspaceAskContext,
   type WorkspaceAskFn,
 } from "../../workspaces/_components/workspace-ask";
+import { AgentAskGate, useAgentAsk } from "../design/agent-ask-gate";
+import { undecidedCalls } from "../design/design-access";
 import type { Asked } from "../design/design-assistant";
 import { DesignPanel, PanelBridge, type PanelControls } from "../design/design-frame";
 import type { Actor } from "../design/design-meta";
 import { sameWords } from "../design/design-sidebar";
+import { runConversation } from "../design/run-conversation";
 import { usePersonOf } from "../design/use-person-of";
 import { RunStarter } from "../run-starter";
 import { PulseDot } from "../run-studio/run-bits";
@@ -159,6 +163,13 @@ export function ExecutionStudio({
 
   const personOf = usePersonOf(project.id);
   const decisions = useExecutionGate(canWrite);
+  const { confirm } = useRunAnswerGate();
+  const turnsIn = current?.asked.at(-1)?.session_id ?? null;
+  const conversation = useMemo(
+    () => runConversation({ projectId: project.id, workspaceId, runId: run.id, asked: turnsIn, confirm }),
+    [project.id, workspaceId, run.id, turnsIn, confirm],
+  );
+  const asks = useAgentAsk(canWrite ? undecidedCalls(stream.records) : []);
   const [gateHost, setGateHost] = useState<HTMLDivElement | null>(null);
 
   if (state.isPending || phases.isPending) return <DataStudioSkeleton />;
@@ -307,9 +318,12 @@ export function ExecutionStudio({
             <StudioAside>
               <DesignPanel>
                 <ExecutionAside
-                  projectId={project.id}
-                  workspaceId={workspaceId}
-                  runId={run.id}
+                  conversation={conversation}
+                  asks={{ title: asks.title, count: asks.count }}
+                  onReviewAsk={() => {
+                    panel.current?.closeIfCompact();
+                    asks.review();
+                  }}
                   starterId={run.started_by ?? null}
                   personOf={personOf}
                   now={canWrite || now.tone !== "yours" ? now : waitsFor(personOf(run.started_by ?? null), now)}
@@ -322,7 +336,6 @@ export function ExecutionStudio({
                   records={stream.records}
                   live={stream.live}
                   stream={stream.state}
-                  asked={data?.asked.at(-1)?.session_id ?? null}
                   canAsk={mayAsk}
                   closed={!open ? "Read-only run history · Finished runs cannot be asked." : null}
                   tab={tab}
@@ -413,7 +426,10 @@ export function ExecutionStudio({
             <div ref={setGateHost} className="shrink-0 empty:hidden" />
           </div>
         </WorkspaceAskContext.Provider>
-        {props && family && <ExecutionGate host={gateHost} gate={decisions} active={active} props={props} />}
+        <AgentAskGate host={gateHost} asks={asks} canAnswer={canWrite} onAnswer={conversation.answer} />
+        {props && family && !asks.waiting && (
+          <ExecutionGate host={gateHost} gate={decisions} active={active} props={props} />
+        )}
       </StudioLayout>
     </div>
   );

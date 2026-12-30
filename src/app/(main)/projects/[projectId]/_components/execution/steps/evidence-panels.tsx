@@ -13,7 +13,7 @@ import { byHypothesis, intervalText, itemText, memberTitle, plain, questionOfDes
 import { HypothesisGroup } from "../hypothesis-group";
 import { limitsOf } from "../limits-model";
 import { idleReason } from "../plan-words";
-import { isOpen, type Raised, raised, wordsOf } from "../reviewer-model";
+import { byWeight, isOpen, type ReviewPoint, raised, wordsOf } from "../reviewer-model";
 import { firstSentences } from "../short-text";
 import { Chip, type ChipTone, Panel, when } from "../step-parts";
 import { answersOf } from "./answer-panel";
@@ -100,17 +100,25 @@ export function LimitsPanel({ state, contents }: Evidence) {
 
 /* ---- the reviewer ---- */
 
-const TOOK: Record<string, string> = {
-  draft: "Answered in draft",
-  analysis: "Checked by analysis",
-  request: "Sent back to Design",
-};
+const ANSWERED = {
+  fixed: "Fixed",
+  limit: "Accepted as a limit",
+  disagree: "Disagreed",
+  mentioned: "Taken up",
+} as const;
 
-const shortOf = ({ point }: Raised, designs: readonly ExecutionDesign[]) =>
-  point.short ?? firstSentences(itemText(wordsOf(point), designs));
+const shortOf = (point: ReviewPoint, designs: readonly ExecutionDesign[]) =>
+  firstSentences(itemText(wordsOf(point), designs));
 
-const pointQuestion = (one: Raised, designs: readonly ExecutionDesign[]) =>
-  `The reviewer raised this: "${shortOf(one, designs)}" What does it mean, is it right, and how should I answer it?`;
+const pointQuestion = (point: ReviewPoint, designs: readonly ExecutionDesign[]) =>
+  `The reviewer raised this: "${shortOf(point, designs)}" What does it mean, is it right, and how should I answer it?`;
+
+/** Where the point stands: open, answered, or closed by the reviewer. */
+function Standing({ point }: { point: ReviewPoint }) {
+  if (point.closed) return <Chip tone="emerald">Closed by the reviewer</Chip>;
+  if (point.answer) return <Chip tone={point.answer === "disagree" ? "sky" : "emerald"}>{ANSWERED[point.answer]}</Chip>;
+  return <Chip tone="amber">Open</Chip>;
+}
 
 /** Where a warning about open points leads. */
 export const REVIEWER_ID = "reviewer-points";
@@ -121,7 +129,7 @@ export function ReviewerPanel({ state, contents }: Evidence) {
   if (!points.length) return null;
   const open = points.filter(isOpen).length;
   // what nobody has answered comes first
-  const ordered = [...points].sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)));
+  const ordered = points.toSorted(byWeight);
   return (
     <div id={REVIEWER_ID} className="scroll-mt-4">
       <Panel
@@ -139,32 +147,36 @@ export function ReviewerPanel({ state, contents }: Evidence) {
           >
             <ol className="flex flex-col divide-y divide-border/70">
               {ordered.map((one) => (
-                <li key={one.point.id} className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 py-4 first:pt-0 last:pb-0">
+                <li key={one.id} className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 py-4 first:pt-0 last:pb-0">
                   <ActorAvatar actor="critic" size="md" />
                   <div className="flex min-w-0 flex-col gap-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-semibold text-foreground text-xs">Critic</span>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <Ask about={shortOf(one, designs)} question={pointQuestion(one, designs)} />
-                        {isOpen(one) ? (
-                          <Chip tone="amber">Open</Chip>
-                        ) : (
-                          [...new Set(one.point.taken_up_by.map((t) => TOOK[t.kind] ?? "Taken up"))].map((label) => (
-                            <Chip key={label} tone="emerald">
-                              {label}
-                            </Chip>
-                          ))
-                        )}
+                        <Standing point={one} />
                       </div>
                     </div>
-                    {one.point.short && (
-                      <p className="font-medium text-foreground text-sm leading-snug">{one.point.short}</p>
-                    )}
                     <p className="text-foreground/90 text-sm leading-relaxed [overflow-wrap:anywhere]">
-                      {itemText(wordsOf(one.point), designs)}
+                      {itemText(wordsOf(one), designs)}
                     </p>
-                    {one.times !== null && one.times > 1 && (
-                      <p className="text-muted-foreground text-xs">Raised in {one.times} reviews</p>
+                    {one.harm && (
+                      <p className="text-muted-foreground text-xs leading-relaxed [overflow-wrap:anywhere]">
+                        Why it matters: {itemText(one.harm, designs)}
+                      </p>
+                    )}
+                    {one.reason && (
+                      <p className="rounded-lg bg-muted/50 px-3 py-2 text-foreground/90 text-xs leading-relaxed [overflow-wrap:anywhere]">
+                        <span className="font-medium">
+                          {one.by === "the researcher" ? "Your team answered" : "The assistant answered"}:
+                        </span>{" "}
+                        {itemText(one.reason, designs)}
+                      </p>
+                    )}
+                    {one.why && (
+                      <p className="text-muted-foreground text-xs leading-relaxed [overflow-wrap:anywhere]">
+                        The reviewer said: {itemText(one.why, designs)}
+                      </p>
                     )}
                   </div>
                 </li>
@@ -176,8 +188,11 @@ export function ReviewerPanel({ state, contents }: Evidence) {
       >
         <ul className={lines}>
           {ordered.map((one) => (
-            <li key={one.point.id} className={cn(line, "flex items-start justify-between gap-3")}>
-              <span className="min-w-0">{shortOf(one, designs)}</span>
+            <li key={one.id} className={cn(line, "flex items-start justify-between gap-3")}>
+              <span className="flex min-w-0 flex-col items-start gap-1.5">
+                {shortOf(one, designs)}
+                <Standing point={one} />
+              </span>
               <Ask about={shortOf(one, designs)} question={pointQuestion(one, designs)} />
             </li>
           ))}

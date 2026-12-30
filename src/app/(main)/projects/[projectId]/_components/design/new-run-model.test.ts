@@ -78,6 +78,13 @@ describe("what is compared, in a sentence", () => {
     expect(read(sentence(draft, form, B))).toContain("no better than a simple guess?");
   });
 
+  it("asks about more of an amount, with no groups to name", () => {
+    const draft = draftWith();
+    draft.hypotheses[0].predictors = ["study_hours"];
+    Object.assign(draft.fields.hypotheses[0], { question_type: "compare_groups", contrast: { kind: "amount" } });
+    expect(read(sentence(draft, initialForm(draft), A))).toBe("Does *final score* go up with more *study hours*?");
+  });
+
   it("says one sentence for hypotheses that compare the same", () => {
     const draft = draftWith();
     const [only, ...rest] = comparisons(draft, initialForm(draft), [A, B]);

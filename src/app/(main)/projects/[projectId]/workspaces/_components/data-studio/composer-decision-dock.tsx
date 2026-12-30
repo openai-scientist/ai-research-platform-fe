@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
 import { ApprovalSteps } from "./approval-steps";
+import { AskBasis, hasBasis, SeveralOptions } from "./ask-basis";
 import { ProposedPapers } from "./proposed-papers";
 import {
   type DockedDecisionOption,
@@ -26,6 +27,7 @@ import { dswTone } from "./studio-tone";
 import {
   type ApprovalRequestItem,
   type AskQuestionItem,
+  type ChangeCard,
   type QuestionChoiceChallenge,
   type QuestionChoicePreview,
   stripInternalIdsFromCopy,
@@ -40,6 +42,11 @@ export function useComposerDocked(): boolean {
 }
 
 const noopHoverPreview = () => undefined;
+
+const askCounter = (ask: AskQuestionItem) => {
+  if (!ask.options.length) return "Reply needed";
+  return ask.several ? "Choose all that apply" : "Choose an answer";
+};
 
 function actorDisplayName(actor: AskQuestionItem["actor"] | ApprovalRequestItem["actor"], agentLabel: string): string {
   if (actor === "steward") return "Steward";
@@ -183,6 +190,24 @@ function renderCorrectionFieldValue(value: unknown, peerValue: unknown, side: "c
     <pre className="overflow-x-auto rounded-md bg-muted/40 p-2 font-mono text-[11px] text-foreground/85">
       {JSON.stringify(value, null, 2)}
     </pre>
+  );
+}
+
+/** What each part of the plan was, and what it becomes. */
+function ChangeRows({ changes }: { changes: ChangeCard["changes"] }) {
+  return (
+    <ul className="flex flex-col gap-2">
+      {changes.map((c) => (
+        <li key={c.what} className="flex flex-col gap-1 rounded-lg bg-muted/40 px-3 py-2.5 text-xs">
+          <span className="font-medium text-foreground">{c.what}</span>
+          <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 [overflow-wrap:anywhere]">
+            <span className="text-muted-foreground line-through">{c.from}</span>
+            <ArrowRight className="size-3 shrink-0 self-center text-muted-foreground" aria-label="becomes" />
+            <span className="font-medium text-foreground">{c.to}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -520,6 +545,7 @@ export function ComposerDecisionDock({
   const [rejecting, setRejecting] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
   const [customAnswer, setCustomAnswer] = useState({ id: "", text: "" });
+  const [several, setSeveral] = useState<{ id: string; chosen: string[] }>({ id: "", chosen: [] });
 
   const fallbackApprovalId = !activeDecision && !openAsk ? (openApproval?.callId ?? null) : null;
   useEffect(() => {
@@ -547,48 +573,70 @@ export function ComposerDecisionDock({
       }));
       const inlineAnswer = questionWorkflow && openAsk.responses.includes("answer");
       const answerText = customAnswer.id === openAsk.callId ? customAnswer.text : "";
+      const chosen =
+        several.id === openAsk.callId
+          ? several.chosen
+          : openAsk.options.flatMap((o) => (o.recommended ? [o.label] : []));
+      const manyOptions = openAsk.several ? (
+        <SeveralOptions
+          options={openAsk.options}
+          chosen={chosen}
+          disabled={!canWrite || submitting}
+          onChange={(next) => setSeveral({ id: openAsk.callId, chosen: next })}
+          onSend={() => onAnswerAsk(openAsk.callId, { response: "choose", answer: chosen.join("; ") })}
+        />
+      ) : undefined;
 
       return {
         id: openAsk.callId,
         kicker: `${actorDisplayName(openAsk.actor, agentLabel)} asks you`,
-        counter: reviewStep ? (opts.length > 0 ? "Choose an answer" : "Reply needed") : undefined,
+        counter: reviewStep ? askCounter(openAsk) : undefined,
         question: cleanAskQuestion,
         context: dedupeDecisionContext(cleanAskQuestion, cleanContextSeen, cleanExplanation),
-        options: opts,
+        extraControls: hasBasis(openAsk) ? <AskBasis ask={openAsk} /> : undefined,
+        options: manyOptions ? [] : opts,
         optionInput: inlineAnswer ? (
-          <form
-            className="flex min-w-0 items-center gap-2.5 rounded-xl border bg-card px-2.5 py-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (canWrite && !submitting && answerText.trim()) {
-                onAnswerAsk(openAsk.callId, { response: "answer", answer: answerText.trim() });
-              }
-            }}
-          >
-            <span
-              className={cn(
-                "grid size-5 shrink-0 place-items-center rounded-md border font-mono text-[11px]",
-                dswTone.analysis,
-              )}
-              aria-hidden="true"
+          <>
+            {manyOptions}
+            <form
+              className="flex min-w-0 items-center gap-2.5 rounded-xl border bg-card px-2.5 py-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (canWrite && !submitting && answerText.trim()) {
+                  onAnswerAsk(openAsk.callId, { response: "answer", answer: answerText.trim() });
+                }
+              }}
             >
-              {opts.length + 1}
-            </span>
-            <Input
-              aria-label="Your answer"
-              placeholder="Type your own answer…"
-              value={answerText}
-              disabled={!canWrite || submitting}
-              className="border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
-              onChange={(event) => setCustomAnswer({ id: openAsk.callId, text: event.target.value })}
-            />
-            <Button type="submit" size="sm" disabled={!canWrite || submitting || !answerText.trim()}>
-              Send
-            </Button>
-          </form>
-        ) : undefined,
-        hint:
-          opts.length > 0
+              {!manyOptions && (
+                <span
+                  className={cn(
+                    "grid size-5 shrink-0 place-items-center rounded-md border font-mono text-[11px]",
+                    dswTone.analysis,
+                  )}
+                  aria-hidden="true"
+                >
+                  {opts.length + 1}
+                </span>
+              )}
+              <Input
+                aria-label="Your answer"
+                placeholder="Type your own answer…"
+                value={answerText}
+                disabled={!canWrite || submitting}
+                className="border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
+                onChange={(event) => setCustomAnswer({ id: openAsk.callId, text: event.target.value })}
+              />
+              <Button type="submit" size="sm" disabled={!canWrite || submitting || !answerText.trim()}>
+                Send
+              </Button>
+            </form>
+          </>
+        ) : (
+          manyOptions
+        ),
+        hint: manyOptions
+          ? "Choose all that apply"
+          : opts.length > 0
             ? inCanvas
               ? `Keys 1–${Math.min(opts.length, 9)}`
               : `Keys 1–${Math.min(opts.length, 9)} or reply below`
@@ -630,14 +678,22 @@ export function ComposerDecisionDock({
       const isBudget = openApproval.reason === "budget";
       const rawQuestion = isBudget ? "Turn paused: project budget reached" : openApproval.title;
       const question = stripInternalIdsFromCopy(rawQuestion) || rawQuestion;
-      const cleanWhy = openApproval.why ? stripInternalIdsFromCopy(openApproval.why) : null;
+      const change = openApproval.preview?.change;
+      const why = change?.why ?? openApproval.why;
+      const cleanWhy = why ? stripInternalIdsFromCopy(why) : null;
 
       const opts: DockedDecisionOption[] = [
         {
           id: "approve",
           label: isBudget ? "Continue" : "Approve",
-          consequence: isBudget ? "Resume the agent turn" : (approveSays ?? "Apply this change and continue"),
-          recommended: questionWorkflow ? openApproval.recommended === true : true,
+          consequence: isBudget
+            ? "Resume the agent turn"
+            : (change?.approve ?? approveSays ?? "Apply this change and continue"),
+          recommended: change
+            ? change.recommended === "approve"
+            : questionWorkflow
+              ? openApproval.recommended === true
+              : true,
           onPick: () =>
             onDecideApproval({
               callId: openApproval.callId,
@@ -647,7 +703,10 @@ export function ComposerDecisionDock({
         {
           id: "reject",
           label: rejecting ? "Confirm reject" : "Reject",
-          consequence: rejecting ? "Reject and tell the agent why" : "Keep the current state unchanged",
+          consequence: rejecting
+            ? "Reject and tell the agent why"
+            : (change?.decline ?? "Keep the current state unchanged"),
+          recommended: change?.recommended === "decline",
           tone: "destructive",
           onPick: () => {
             if (!rejecting) {
@@ -671,6 +730,7 @@ export function ComposerDecisionDock({
       const hasBudgetInfo = isBudget && (openApproval.doneList.length > 0 || openApproval.nextTitle);
       const hasExtra =
         rejecting ||
+        Boolean(change) ||
         hasPhasePreview ||
         Boolean(questionChoice) ||
         Boolean(correction) ||
@@ -710,6 +770,7 @@ export function ComposerDecisionDock({
                 </Badge>
               </div>
             )}
+            {change && <ChangeRows changes={change.changes} />}
             {questionChoice && <QuestionChoicePreviewBlock choice={questionChoice} parentContext={resolvedContext} />}
             {correction && (
               <QuestionCorrectionPreviewBlock current={correction.current} proposed={correction.proposed} />
@@ -771,6 +832,7 @@ export function ComposerDecisionDock({
     onDecideApproval,
     openApproval,
     openAsk,
+    several,
     rejectReason,
     rejecting,
     submittingCallId,

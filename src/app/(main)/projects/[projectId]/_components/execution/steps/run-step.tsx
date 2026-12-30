@@ -3,8 +3,10 @@
 import { ChartScatter, FlaskConical, Rows3, ShieldCheck } from "lucide-react";
 
 import {
+  comparisonName,
   comparisons,
   hypothesisTag,
+  isEstimate,
   memberName,
   metricOf,
   partRuns,
@@ -51,7 +53,7 @@ export function RunStep(props: StepProps) {
           if (!d || d.estimate === null) return [];
           return [
             {
-              label: `${c.compared} against ${c.reference.toLowerCase()}`,
+              label: comparisonName(c),
               estimate: d.estimate,
               low: d.interval?.[0] ?? null,
               high: d.interval?.[1] ?? null,
@@ -60,7 +62,8 @@ export function RunStep(props: StepProps) {
           ];
         })
       : (run?.result?.items ?? []).map((item) => ({
-          label: `${name(item.compared)} against ${name(item.reference)}`,
+          label:
+            item.compared && item.reference ? `${name(item.compared)} against ${name(item.reference)}` : item.label,
           estimate: item.evidence.estimate,
           low: null,
           high: null,
@@ -98,6 +101,7 @@ export function RunStep(props: StepProps) {
   const testing = props.work?.task === "test";
   const underWay = testing || props.work?.task === "rules";
   const plan = plans[0]?.design;
+  const estimate = plans.length > 0 && plans.every(({ design }) => isEstimate(design));
   const noScores = underWay && !scored.some(([{ configs, rows }]) => configs && rows.length);
   const noChecks = testing && !devRuns.some(({ run }) => runState(run) === "done");
   const noRows = underWay && !flows.length;
@@ -108,7 +112,11 @@ export function RunStep(props: StepProps) {
         icon={FlaskConical}
         tone="sky"
         title="The test"
-        note="Turn by turn, every model is scored on rows it did not learn from."
+        note={
+          estimate
+            ? "One number, worked out from the rows by the locked method."
+            : "Turn by turn, every model is scored on rows it did not learn from."
+        }
       >
         <RunRows {...props} part="development" arrival={arrival} />
       </Zone>
@@ -117,15 +125,21 @@ export function RunStep(props: StepProps) {
         <Zone
           icon={ChartScatter}
           tone="teal"
-          title="What the scores suggest"
-          note="A lead, not proof: these rows were also used to build the models."
+          title={estimate ? "What the rows suggest" : "What the scores suggest"}
+          note={
+            estimate
+              ? "A lead, not proof: these rows were looked at before the test."
+              : "A lead, not proof: these rows were also used to build the models."
+          }
         >
           {noScores && (
             <>
-              <Blueprint title="Every model side by side">
-                <ModelsGhost design={plan} />
-              </Blueprint>
-              <Blueprint title="The difference between them">
+              {!estimate && (
+                <Blueprint title="Every model side by side">
+                  <ModelsGhost design={plan} />
+                </Blueprint>
+              )}
+              <Blueprint title={estimate ? "The estimate" : "The difference between them"}>
                 <DifferenceGhost count={(plan?.configs.length ?? 3) > 2 ? 3 : 1} />
               </Blueprint>
             </>
@@ -158,12 +172,12 @@ export function RunStep(props: StepProps) {
                 )}
                 {rows.length > 0 && (
                   <Panel
-                    title="The difference between them"
+                    title={isEstimate(design) ? "The estimate" : "The difference between them"}
                     aside={
                       <>
                         <Ask
-                          about="The difference between them"
-                          question={`Explain the chart "The difference between them"${forTag(tags)} on the development rows: how do I read the dot and the bar, and why is it a lead and not proof? It shows: ${rows.map((r) => r.label).join("; ")}.`}
+                          about={isEstimate(design) ? "The estimate" : "The difference between them"}
+                          question={`Explain the chart "${isEstimate(design) ? "The estimate" : "The difference between them"}"${forTag(tags)} on the development rows: how do I read the dot and the bar, and why is it a lead and not proof? It shows: ${rows.map((r) => r.label).join("; ")}.`}
                         />
                         <Chip tone="amber">Lead, not proof</Chip>
                       </>
@@ -174,11 +188,14 @@ export function RunStep(props: StepProps) {
                       margin={design?.rule.smallest_difference}
                       edge={edges.get(design?.metric ?? "")}
                       unit={design ? metricOf(design.metric).short : "the measure"}
-                      higherIsBetter={design?.rule.higher_is_better}
+                      higherIsBetter={isEstimate(design) ? undefined : design?.rule.higher_is_better}
                     />
                     <p className="text-muted-foreground text-xs leading-relaxed">
-                      {rows.some((r) => r.low !== null) && "Dot: the difference. Bar: the range it may really be in. "}A
-                      difference above zero means the first model has the higher value.
+                      {rows.some((r) => r.low !== null) &&
+                        `Dot: the ${isEstimate(design) ? "estimate" : "difference"}. Bar: the range it may really be in. `}
+                      {isEstimate(design)
+                        ? "At zero there would be no relation."
+                        : "A difference above zero means the first model has the higher value."}
                     </p>
                   </Panel>
                 )}
@@ -187,12 +204,7 @@ export function RunStep(props: StepProps) {
           })}
         </Zone>
 
-        <Zone
-          icon={ShieldCheck}
-          tone="violet"
-          title="Is the test fair?"
-          note="Checked by the platform, not by an AI: no answer may leak into the models."
-        >
+        <Zone icon={ShieldCheck} tone="violet" title="Is the test fair?" note="Checked by the platform, not by an AI.">
           {noChecks ? (
             <Blueprint title="Checks on the test">
               <ChecksGhost />
