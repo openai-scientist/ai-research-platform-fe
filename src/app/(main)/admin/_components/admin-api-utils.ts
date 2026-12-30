@@ -19,6 +19,20 @@ export function formatCompactTokens(value: number) {
   return value.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
 }
 
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+/** A price per million tokens as money. */
+export function formatPrice(value: number) {
+  return value.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
+}
+
+/** About what the tokens cost at the average price an administrator entered. "—" while there is none. */
+export function estimatedCost(tokens: number | null, pricePerMillion: number | undefined) {
+  if (tokens === null || !pricePerMillion) return "—";
+  const cost = (tokens / 1_000_000) * pricePerMillion;
+  return cost > 0 && cost < 0.01 ? "< $0.01" : usd.format(cost);
+}
+
 /** The date format of the Users page ("15 Nov 2026, 6:41 PM"), so every admin screen reads dates the same way. */
 export function formatJoinedDate(value: string) {
   const date = new Date(value);

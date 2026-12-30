@@ -5,8 +5,17 @@ import { projectPath, requestDownload } from "../request";
 
 /** The experiment design Workspace (ED): designs on a question and a data handoff, step by step. */
 
-/** The seven steps of ed-1.1 and the nine of ed-1.2 and later (ed-methods.html). */
+/** The steps of the standard, as the server names them; the numbers are those of plans kept from before. */
 export const DESIGN_STEPS = [
+  "estimand",
+  "variables",
+  "rows",
+  "analysis",
+  "rule",
+  "power",
+  "robustness",
+  "dry_run",
+  "lock",
   "B0",
   "B1",
   "B2",
@@ -80,6 +89,14 @@ export interface Decisions {
   sesoi?: number | null;
   sesoi_unknown?: boolean;
   groups?: { a: RowFilter[]; b: RowFilter[]; a_label: string; b_label: string } | null;
+  /** In place of two groups: the change in the outcome for `step` more of one numeric column. */
+  exposure?: {
+    column: string;
+    step?: number | null;
+    /** The step as a person says it, after "each extra". */
+    words?: string;
+    step_from?: "stated" | "quarters" | "one";
+  } | null;
   arms?: string[];
   variables?: VariableAnswer[];
   features?: string[];
@@ -92,6 +109,18 @@ export interface Decisions {
   sesoi_source?: string | null;
   forecast?: number | null;
   forks_off?: { id: string; reason: string }[];
+  /** Nested sets of columns one model reads, smallest first. */
+  feature_sets?: { id: string; label: string; columns: string[] }[];
+  /** The largest set is also compared with a guess that uses no column. */
+  full_against_baseline?: boolean;
+  /** How the units came to be in their group, as the researcher tells it. */
+  assignment?: string | null;
+  /** Kept as given: set through the assistant, never edited on the screen. */
+  rival_checks?: unknown[];
+  diagram?: unknown;
+  prior_evidence?: unknown[];
+  own_methods?: unknown[];
+  own_method_confirmations?: Record<string, string>;
   missing_mechanism?: "mcar" | "mar" | "mnar" | null;
   missing_reason?: string | null;
   subgroups?: { column: string; reason: string; direction?: string }[];
@@ -128,7 +157,8 @@ export interface Reading {
   id: string;
   when: string;
   conclusion: string;
-  hypothesis: "fits" | "against" | "not_settled" | "no_test" | "qualifies";
+  /** `fits_side`: on the predicted side, whether by the size that matters is left open. */
+  hypothesis: "fits" | "fits_side" | "against" | "not_settled" | "no_test" | "qualifies";
   say: string;
 }
 
@@ -192,38 +222,6 @@ export interface Family {
   }[];
 }
 
-/** One program Execution runs, as the shared contract states it. */
-export interface HandedExperiment {
-  experiment_id: string;
-  type: string;
-  hypothesis_ids: string[];
-  family?: string | null;
-  metric?: string | null;
-  method?: string | null;
-  outcome?: string[];
-  exposure?: string[];
-  covariates?: string[];
-  reference_level?: string | null;
-  event_level?: string | null;
-  transforms?: {
-    kind: string;
-    variables: string[];
-    into?: string | null;
-    cut?: number;
-    levels?: string[];
-    against?: string[];
-  }[];
-  alpha?: number;
-  sesoi?: number | null;
-  rows?: string | null;
-  role?: string | null;
-}
-
-export interface Handoff {
-  experiment_index: { plan_sha256: string; experiments: HandedExperiment[] };
-  sections: { key: string; stage: string; content: Record<string, unknown> }[];
-}
-
 /** What the researcher has on screen when they ask the assistant. */
 export interface AskScreen {
   stage: string;
@@ -264,7 +262,8 @@ export interface VariableRow {
   column: string;
   use: "outcome" | "group" | "feature" | "adjust" | "split_key" | "excluded" | "unused";
   role: string | null;
-  timing: "before" | "after" | "open" | "unknown";
+  /** Against the exposure or the outcome; absent for those two themselves. */
+  timing?: "before" | "after" | "open" | "unknown" | null;
   ground: string;
   by: "researcher" | "data_stage" | "standard";
 }
@@ -301,7 +300,8 @@ export interface Diagnosis {
   detectable: number | null;
   power_at_sesoi: number | null;
   equivalence_at_zero: number | null;
-  adequate: boolean | null;
+  /** Only in older plans: the power is read, not judged. */
+  adequate?: boolean | null;
   curve: PowerPoint[];
   inputs: Record<string, unknown>;
   note: string;
@@ -317,16 +317,25 @@ export interface MissingPlan {
   largest: number | null;
   mechanism: "mcar" | "mar" | "mnar" | null;
   reason: string | null;
-  primary: "none" | "complete_case" | "impute_in_fold" | "pending";
+  primary: "none" | "complete_case" | "multiple_imputation" | "fill_covariates" | "impute_in_fold" | "pending";
   primary_text: string;
   sensitivity: string[];
   limit: string | null;
 }
 
 export interface Balance {
-  rows: { column: string; smd: number; a: string; b: string }[];
+  rows: {
+    column: string;
+    smd: number;
+    a: string;
+    b: string;
+    /** How the plan holds the column: in the primary analysis, in a check beside it, or not at all. */
+    held?: "main" | "beside" | "none" | "out" | null;
+    timing?: string | null;
+  }[];
   largest: number | null;
-  verdict: "balanced" | "some" | "severe" | "pending";
+  /** Only in older plans: the differences are shown, not judged. */
+  verdict?: string | null;
   text: string;
 }
 
@@ -347,7 +356,8 @@ export interface SampleSize {
   r2_basis: string;
   criteria: { name: string; required: number; source: string }[];
   required: number;
-  enough: boolean;
+  /** Only in older plans. */
+  enough?: boolean | null;
   text: string;
 }
 
@@ -447,9 +457,20 @@ export interface CritiqueItem {
   text: string;
   verdict: "pass" | "fix" | "limit";
   blocking: boolean;
-  resolution: "fixed" | "limit" | null;
+  resolution: CritiqueResolution | null;
   reason: string | null;
+  /** The part of the plan it is about, and what goes wrong with the result when nobody acts on it. */
+  where?: string | null;
+  harm?: string | null;
+  /** Who answered it: `the researcher`, or the assistant. */
+  by?: string | null;
+  /** The reviewer read the answer: whether the point is closed, and its word on it. */
+  closed?: boolean | null;
+  why?: string | null;
 }
+
+/** `answered`: closed by an answer of an older plan, or by code. */
+export type CritiqueResolution = "fixed" | "disagree" | "limit" | "answered";
 
 export interface Protocol {
   standard: string;
@@ -513,23 +534,6 @@ export interface Protocol {
   estimator?: Estimator | null;
 }
 
-export interface StepReview {
-  step: string;
-  proposals: {
-    field: string;
-    value: unknown;
-    why: string;
-    source: string;
-    checks: { valid: boolean; adds?: string[]; removes?: string[]; message?: string };
-  }[];
-  notes: string[];
-  challenges: { target: string; text: string; severity: "major" | "minor" }[];
-  models: { methodologist: string; skeptic: string | null };
-  independent: boolean;
-  plan_hash: string;
-  seq: number;
-}
-
 export interface DesignVersion {
   version: number;
   status: DesignStatus;
@@ -539,6 +543,14 @@ export interface DesignVersion {
   reason?: string;
   /** Approved by its own designer: the project had no other Project Manager. */
   self_approved?: boolean;
+}
+
+export interface BriefBlock {
+  type: string;
+  text?: string;
+  items?: string[];
+  head?: string[];
+  rows?: string[][];
 }
 
 export interface Design {
@@ -559,6 +571,10 @@ export interface Design {
     hypothesis?: {
       diagram?: { nodes: { name: string; measured: boolean }[]; edges: [string, string][] } | null;
       confounders?: { name: string; measured: boolean; reason: string }[];
+      outcome?: { column?: string } | null;
+      contrast?: { kind?: string; sets?: { id: string; label: string; columns: string[] }[] } | null;
+      asked?: { sesoi?: number | null } | null;
+      sesoi_suggestion?: { value?: number | null } | null;
       [key: string]: unknown;
     } | null;
     input_gaps?: InputGap[];
@@ -571,6 +587,10 @@ export interface Design {
     outcome_kind: string;
     readiness: string;
     sealed_rows: number | null;
+    /** The sealed rows were opened before, for this or an earlier design; null when that is not known. */
+    sealed_spent?: boolean | null;
+    /** They were opened by the Execution run of this very design: unseen when its test read them. */
+    sealed_opened_here?: boolean;
     constraints: { kind: string; columns: string[] }[];
     columns: ColumnFact[];
   };
@@ -582,21 +602,21 @@ export interface Design {
   problems: Problem[];
   submit_blockers: Problem[];
   limits: string[];
-  stale: { question: boolean; data: boolean };
+  /** `movable`: the plan can move to the newer version of its data. */
+  stale: { question: boolean; data: boolean; movable?: boolean };
   sealed_held_by: string | null;
   run_function: { by: "platform" | "user" | "agent"; sha256: string | null };
   dry_run: { running: boolean; attempts: number; budget: number };
-  critique: { runs: number; budget: number };
+  /** `stale`: the critic read an earlier version of the plan; `changed_after`: the parts changed since. */
+  critique: { runs: number; budget: number; stale?: boolean; changed_after?: string[] };
   suggestions: { field: string; value: unknown; why: string | null; by: string | null; seq: number }[];
-  /** The latest review of each step by its agents (ed-1.2). */
-  reviews?: Record<string, StepReview>;
-  /** The assistant's latest draft answer to each critique item; the researcher uses it or not. */
-  drafts?: Record<string, { resolution: "limit" | "fixed"; text: string; seq: number }>;
   steps: { step: DesignStep; state: "done" | "open" | "waiting" | "running"; held_by: string[] }[];
-  /** What the agents' reviews and the critic's checks hold for. */
-  plan_hash?: string | null;
-  /** The critic's verdict on each item marked fixed, on this version of the plan. */
-  fix_checks?: Record<string, { resolved: boolean; why: string }>;
+  /** What the final check of a plan on kept-aside rows says; approving the plan approves it. Null: it has none. */
+  final_check?: string | null;
+  /** The plan on one page; its "chosen" section says what the assistant settled, and whether the person was asked. */
+  brief?: { title: string; sections: { id: string; title: string; blocks: BriefBlock[]; folded?: boolean }[] } | null;
+  /** The choices newer data or a newer question opened, until somebody makes them again. */
+  opened_again?: { field: string; label: string }[];
   /** The designs made from the same input document; null when the design came alone. */
   family?: {
     key: string;
@@ -610,6 +630,97 @@ export interface Design {
   } | null;
 }
 
+export type ColumnRole =
+  | "outcome"
+  | "exposure"
+  | "candidate_predictor"
+  | "covariate"
+  | "id"
+  | "time"
+  | "unit_key"
+  | "weight"
+  | "other";
+export type ColumnMeasured = "before_time_zero" | "at_time_zero" | "after_time_zero" | "at_outcome" | "unknown";
+export type Claim = "descriptive" | "associational" | "predictive" | "exploratory";
+export type Direction = "increase" | "decrease" | "differ" | "no_difference" | "none";
+
+/** The fields of the Design Input Standard a handoff draft carries; others are sent back as they came. */
+export interface DraftColumn {
+  name: string;
+  meaning: string;
+  kind: "numeric" | "binary" | "categorical" | "ordinal" | "date" | "text" | "id";
+  role: ColumnRole;
+  measured: ColumnMeasured;
+  [key: string]: unknown;
+}
+
+export interface DraftData {
+  rows: number;
+  unit: string;
+  unit_keys?: string[];
+  one_row_per_unit?: boolean | null;
+  time_order_column?: string | null;
+  dictionary: DraftColumn[];
+  sealed?: { method: string; rows: number; opened: boolean } | null;
+  [key: string]: unknown;
+}
+
+export interface DraftHypothesisFields {
+  id: string;
+  question_type: QuestionType;
+  claim: Claim;
+  population: { text: string; [key: string]: unknown };
+  contrast: {
+    /** "amount": more against less of one numeric column, whose words the server takes from the question. */
+    kind: "groups" | "amount" | "models" | "arms" | "components" | "feature_sets" | "none";
+    text?: string;
+    groups?: Decisions["groups"];
+    [key: string]: unknown;
+  };
+  direction: Direction;
+  origin: { kind: "theory" | "literature" | "exploration"; [key: string]: unknown };
+  outcome?: { column: string; positive_class?: unknown; horizon?: string | null } | null;
+  [key: string]: unknown;
+}
+
+export interface HandoffDraft {
+  sha256: string;
+  /** False when the study changed after it was handed on: no design can be made from this one. */
+  current?: boolean;
+  hypotheses: {
+    id: string;
+    statement: string | null;
+    look: string | null;
+    prediction: string | null;
+    refuted_if: string | null;
+    /** True for an explanation the main hypothesis is tested against. */
+    rival?: boolean;
+    /** The columns the hypothesis predicts with, and those of them it takes as already known. */
+    predictors?: string[];
+    baseline?: string[];
+    /** True for a relation tested by what it adds to a prediction. */
+    as_prediction?: boolean;
+  }[];
+  fields: {
+    data: DraftData | null;
+    hypotheses: DraftHypothesisFields[];
+    researcher: { prior_knowledge: string; intended_use?: string; [key: string]: unknown };
+  };
+}
+
+export interface HandoffDesignBody {
+  title: string;
+  hypothesis_id: string;
+  sha256: string;
+  fields: Record<string, unknown>;
+}
+
+/** What designs would be made from: a handoff file, or the reviewed fields of an accepted handoff. */
+export type DesignCheckBody = { hypothesis_ids: string[] } & (
+  | { input: Record<string, unknown> }
+  | { link_id: string; sha256: string; fields: Record<string, unknown> }
+);
+
 export interface DesignListItem {
   id: string;
   title: string;
@@ -617,6 +728,8 @@ export interface DesignListItem {
   version: number;
   created_by: string | null;
   question: { key: string; text: string };
+  /** "H1"; null when the design was typed in without one. */
+  hypothesis?: string | null;
   level: string | null;
   runs: number | null;
   locked_hash: string | null;
@@ -664,12 +777,35 @@ export interface Difference {
   b: unknown;
 }
 
+/** A design that was submitted at least once, whichever run it is in, and where it stands. */
+export interface DesignReview {
+  id: string;
+  title: string | null;
+  status: DesignStatus;
+  run_id: string | null;
+  run_number: number | null;
+  /** Its run still takes a decision. */
+  open: boolean;
+  submitted_by: string;
+  submitted_at: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  /** The reader is a Project Manager who may approve it now. */
+  can_approve: boolean;
+}
+
 export interface Assignment {
   question_key: string;
   assignee_user_id: string;
   due: string | null;
   by: string;
   seq: number;
+  /** The question's text and the latest design of it; null before it has one. */
+  question?: string | null;
+  design_id?: string | null;
+  run_id?: string | null;
+  /** The member has not submitted a design of it since. */
+  open?: boolean;
 }
 
 /** One record of the Workspace's Study Record, as the SSE stream sends it (``event: record``). */
@@ -728,6 +864,11 @@ async function data<T>(promise: Promise<{ data: ApiResult<T> }>): Promise<T> {
   return (await promise).data.data;
 }
 
+/** A call that waits for a model to answer: longer than the client's 30 s, within the rewrite proxy's 240 s. */
+export const MODEL_TIMEOUT_MS = 180_000;
+
+const runQuery = (runId: string | undefined) => (runId ? `?run_id=${encodeURIComponent(runId)}` : "");
+
 export const fetchDesign = {
   workspaces: (projectId: string, signal?: AbortSignal) =>
     data<WorkspaceItem[]>(
@@ -741,23 +882,74 @@ export const fetchDesign = {
     data<Standard>(
       apiService.get<ApiResult<Standard>>(`${base(projectId, workspaceId)}/standard`, undefined, { signal }),
     ),
-  list: (projectId: string, workspaceId: string, signal?: AbortSignal) =>
+  /** The designs of one run (``none``: those made outside any run). */
+  list: (projectId: string, workspaceId: string, runId: string, signal?: AbortSignal) =>
     data<DesignListItem[]>(
-      apiService.get<ApiResult<DesignListItem[]>>(`${base(projectId, workspaceId)}/designs`, undefined, { signal }),
+      apiService.get<ApiResult<DesignListItem[]>>(
+        `${base(projectId, workspaceId)}/designs`,
+        { run_id: runId },
+        { signal },
+      ),
     ),
-  get: (projectId: string, workspaceId: string, designId: string, signal?: AbortSignal) =>
-    data<Design>(apiService.get<ApiResult<Design>>(one(projectId, workspaceId, designId), undefined, { signal })),
+  /** `runId` is needed away from the design's own page, once two design runs are open. */
+  get: (projectId: string, workspaceId: string, designId: string, signal?: AbortSignal, runId?: string) =>
+    data<Design>(
+      apiService.get<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}${runQuery(runId)}`, undefined, {
+        signal,
+      }),
+    ),
   /** A design made from a document of the Design Input Standard (logos.design-input/1.0). */
   createFromInput: (
     projectId: string,
     workspaceId: string,
     body: { title: string; hypothesis_id: string; input: Record<string, unknown> },
-  ) => data<Design>(apiService.post<ApiResult<Design>>(`${base(projectId, workspaceId)}/designs/from-input`, body)),
+    runId?: string,
+  ) =>
+    data<Design>(
+      apiService.post<ApiResult<Design>>(`${base(projectId, workspaceId)}/designs/from-input${runQuery(runId)}`, body),
+    ),
+  /** Asked before a run is opened for the designs: refused when none of them could be made. */
+  checkInput: (projectId: string, workspaceId: string, body: DesignCheckBody) =>
+    data<{ ready: string[]; refused: { hypothesis: string; message: string }[] }>(
+      apiService.post<ApiResult<{ ready: string[]; refused: { hypothesis: string; message: string }[] }>>(
+        `${base(projectId, workspaceId)}/designs/check`,
+        body,
+        // a file is checked against its data, which is read for it
+        { timeout: 600_000 },
+      ),
+    ),
+  /** The draft of the design fields of each snapshot an accepted Hypothesis handoff hands on. */
+  handoffDraft: (projectId: string, workspaceId: string, linkId: string, signal?: AbortSignal) =>
+    data<HandoffDraft[]>(
+      apiService.get<ApiResult<HandoffDraft[]>>(
+        `${base(projectId, workspaceId)}/handoff/${encodeURIComponent(linkId)}/draft`,
+        // read from the handing-over stage, before a run is chosen
+        { run_id: "none" },
+        { signal },
+      ),
+    ),
+  /** A design of one hypothesis of an accepted handoff, with the fields the researcher reviewed. */
+  createFromHandoff: (
+    projectId: string,
+    workspaceId: string,
+    linkId: string,
+    body: HandoffDesignBody,
+    runId?: string,
+  ) =>
+    data<Design>(
+      apiService.post<ApiResult<Design>>(
+        `${base(projectId, workspaceId)}/handoff/${encodeURIComponent(linkId)}/designs${runQuery(runId)}`,
+        body,
+        // pinning the data reads it: a short timeout would invite a second design
+        { timeout: 600_000 },
+      ),
+    ),
   /** A design for each hypothesis of an input document, read together as one family. */
   createFamilyFromInput: (
     projectId: string,
     workspaceId: string,
     body: { title: string; hypothesis_ids?: string[]; input: Record<string, unknown> },
+    runId?: string,
   ) =>
     data<{
       family: string;
@@ -770,7 +962,7 @@ export const fetchDesign = {
           created: { hypothesis: string; id: string }[];
           refused: { hypothesis: string; message: string }[];
         }>
-      >(`${base(projectId, workspaceId)}/designs/from-input/family`, body),
+      >(`${base(projectId, workspaceId)}/designs/from-input/family${runQuery(runId)}`, body),
     ),
   family: (projectId: string, workspaceId: string, key: string) =>
     data<Family>(
@@ -789,16 +981,6 @@ export const fetchDesign = {
       ),
     ),
   /** What a locked design hands on: the experiment index and the protocol and design sections. */
-  handoff: (projectId: string, workspaceId: string, designId: string) =>
-    data<Handoff>(apiService.get<ApiResult<Handoff>>(`${one(projectId, workspaceId, designId)}/handoff`)),
-  /** A question to the researcher's own assistant about a design, with what they have on screen. */
-  ask: (projectId: string, workspaceId: string, designId: string, body: { text: string; screen?: AskScreen | null }) =>
-    data<{ turn_id: string; session_id: string }>(
-      apiService.post<ApiResult<{ turn_id: string; session_id: string }>>(
-        `${one(projectId, workspaceId, designId)}/ask`,
-        body,
-      ),
-    ),
   create: (
     projectId: string,
     workspaceId: string,
@@ -822,11 +1004,20 @@ export const fetchDesign = {
         base_seq: baseSeq,
       }),
     ),
-  putStatement: (projectId: string, workspaceId: string, designId: string, statement: string, baseSeq: number) =>
+  /** `fromPlan`: the sentence was written from the plan's rule and signed as it was. */
+  putStatement: (
+    projectId: string,
+    workspaceId: string,
+    designId: string,
+    statement: string,
+    baseSeq: number,
+    fromPlan = false,
+  ) =>
     data<Design>(
       apiService.put<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/statement`, {
         statement,
         base_seq: baseSeq,
+        ...(fromPlan && { drafted_by: "plan" }),
       }),
     ),
   refresh: (projectId: string, workspaceId: string, designId: string) =>
@@ -837,20 +1028,18 @@ export const fetchDesign = {
         `${one(projectId, workspaceId, designId)}/dry-run`,
       ),
     ),
-  /** The critic checks the items marked fixed against the plan as it is now. */
-  verifyFixes: (projectId: string, workspaceId: string, designId: string) =>
-    data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/critique/verify`)),
   critique: (projectId: string, workspaceId: string, designId: string) =>
-    data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/critique`)),
-  /** The step's agents: the methodologist proposes, the skeptic challenges, code checks. */
-  reviewStep: (projectId: string, workspaceId: string, designId: string, step: string) =>
-    data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/steps/${step}/review`)),
+    data<Design>(
+      apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/critique`, undefined, {
+        timeout: MODEL_TIMEOUT_MS,
+      }),
+    ),
   answer: (
     projectId: string,
     workspaceId: string,
     designId: string,
     itemId: string,
-    body: { resolution: "fixed" | "limit"; reason: string | null; base_seq: number },
+    body: { resolution: CritiqueResolution; reason: string | null; base_seq: number },
   ) =>
     data<Design>(
       apiService.put<ApiResult<Design>>(
@@ -860,10 +1049,15 @@ export const fetchDesign = {
     ),
   submit: (projectId: string, workspaceId: string, designId: string) =>
     data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/submit`)),
-  approve: (projectId: string, workspaceId: string, designId: string) =>
-    data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/approve`)),
-  giveBack: (projectId: string, workspaceId: string, designId: string, reason: string) =>
-    data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/return`, { reason })),
+  /** `version` and `finalCheck`: what the person read beside the button, so nothing else is approved. */
+  approve: (
+    projectId: string,
+    workspaceId: string,
+    designId: string,
+    body: { version: number; final_check: string | null },
+  ) => data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/approve`, body)),
+  giveBack: (projectId: string, workspaceId: string, designId: string, body: { version: number; reason: string }) =>
+    data<Design>(apiService.post<ApiResult<Design>>(`${one(projectId, workspaceId, designId)}/return`, body)),
   document: (projectId: string, workspaceId: string, designId: string, signal?: AbortSignal) =>
     data<PlanDocument>(
       apiService.get<ApiResult<PlanDocument>>(`${one(projectId, workspaceId, designId)}/document`, undefined, {
@@ -872,13 +1066,17 @@ export const fetchDesign = {
     ),
   why: (projectId: string, workspaceId: string, designId: string, field: string, signal?: AbortSignal) =>
     data<Why>(apiService.get<ApiResult<Why>>(`${one(projectId, workspaceId, designId)}/why`, { field }, { signal })),
-  compare: (projectId: string, workspaceId: string, a: string, b: string, signal?: AbortSignal) =>
+  compare: (projectId: string, workspaceId: string, runId: string, a: string, b: string, signal?: AbortSignal) =>
     data<{ a: string; b: string; differences: Difference[] }>(
       apiService.get<ApiResult<{ a: string; b: string; differences: Difference[] }>>(
         `${base(projectId, workspaceId)}/designs/${encodeURIComponent(a)}/compare/${encodeURIComponent(b)}`,
-        undefined,
+        { run_id: runId },
         { signal },
       ),
+    ),
+  reviews: (projectId: string, workspaceId: string, signal?: AbortSignal) =>
+    data<DesignReview[]>(
+      apiService.get<ApiResult<DesignReview[]>>(`${base(projectId, workspaceId)}/reviews`, undefined, { signal }),
     ),
   assignments: (projectId: string, workspaceId: string, signal?: AbortSignal) =>
     data<Assignment[]>(
@@ -916,8 +1114,16 @@ export const fetchDesign = {
         { text },
       ),
     ),
-  streamUrl: (projectId: string, workspaceId: string) =>
-    `${projectPath(projectId)}/workspaces/${encodeURIComponent(workspaceId)}/events`,
+  /** Hands a family of locked designs on to Execution; `familyKey` is the design's id when it was made alone. */
+  handOn: (projectId: string, workspaceId: string, familyKey: string, runId: string) =>
+    data<{ id: string; version: number }>(
+      apiService.post<ApiResult<{ id: string; version: number }>>(
+        `${base(projectId, workspaceId)}/families/${encodeURIComponent(familyKey)}/hand-on${runQuery(runId)}`,
+      ),
+    ),
+  /** With a run, only the records of that run. */
+  streamUrl: (projectId: string, workspaceId: string, runId?: string) =>
+    `${projectPath(projectId)}/workspaces/${encodeURIComponent(workspaceId)}/events${runId ? `?run_id=${encodeURIComponent(runId)}` : ""}`,
   download: (projectId: string, workspaceId: string, designId: string, format: ExportFormat) =>
     requestDownload(`${one(projectId, workspaceId, designId)}/export/${format}`),
 };

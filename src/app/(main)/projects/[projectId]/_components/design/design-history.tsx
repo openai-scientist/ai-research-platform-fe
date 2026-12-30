@@ -4,6 +4,8 @@ import { useState } from "react";
 
 import { toast } from "sonner";
 
+import { DateField } from "@/components/date-field";
+import { SelectField } from "@/components/select-field";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -15,15 +17,15 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useApiMutation } from "@/hooks/use-api";
 import { useCompareQuery } from "@/hooks/use-design-query";
 import { designKeys } from "@/lib/api/query-keys";
-import { type DesignListItem, fetchDesign } from "@/lib/api/services/fetch-design";
+import { fetchDesign } from "@/lib/api/services/fetch-design";
 import type { ProjectMemberItem } from "@/lib/api/services/fetch-members";
+import { type ProjectDesign, runLabel } from "@/lib/design-runs";
+import { NO_RUN } from "@/lib/projects/project-url";
 
 import { settingWords, words } from "./design-labels";
 
@@ -81,11 +83,16 @@ export function CompareDialog({
   onOpenChange: (open: boolean) => void;
   projectId: string;
   workspaceId: string;
-  designs: DesignListItem[];
+  /** Each shares its run with at least one other. */
+  designs: ProjectDesign[];
 }) {
   const [a, setA] = useState(designs[0]?.id ?? "");
-  const [b, setB] = useState(designs[1]?.id ?? "");
-  const compare = useCompareQuery(projectId, workspaceId, a, b);
+  const [chosen, setB] = useState("");
+  const run = designs.find((d) => d.id === a)?.run;
+  // the backend reads one run at a time: the second design comes from the run of the first
+  const others = designs.filter((d) => d.id !== a && d.run?.id === run?.id);
+  const b = others.some((d) => d.id === chosen) ? chosen : (others[0]?.id ?? "");
+  const compare = useCompareQuery(projectId, workspaceId, run?.id ?? NO_RUN, a, b);
   const title = (id: string) => designs.find((d) => d.id === id)?.title ?? "";
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -99,23 +106,24 @@ export function CompareDialog({
         <div className="grid gap-3 sm:grid-cols-2">
           {(
             [
-              ["compare-a", "First design", a, setA],
-              ["compare-b", "Second design", b, setB],
+              ["compare-a", "First design", a, setA, designs],
+              ["compare-b", "Second design", b, setB, others],
             ] as const
-          ).map(([id, label, value, set]) => (
+          ).map(([id, label, value, set, options]) => (
             <Field key={id} className="gap-1.5">
               <FieldLabel htmlFor={id}>{label}</FieldLabel>
-              <NativeSelect id={id} value={value} onChange={(e) => set(e.target.value)}>
-                {designs.map((d) => (
-                  <NativeSelectOption key={d.id} value={d.id}>
-                    {d.title} (v{d.version})
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+              <SelectField
+                id={id}
+                value={value}
+                options={options.map((d) => ({
+                  value: d.id,
+                  label: `${d.title} (v${d.version})${d.run ? ` · ${runLabel(d.run)}` : ""}`,
+                }))}
+                onChange={set}
+              />
             </Field>
           ))}
         </div>
-        {a === b && <p className="text-muted-foreground text-sm">Choose two different designs.</p>}
         {compare.isFetching && <Spinner aria-label="Comparing" />}
         {compare.data && compare.data.differences.length === 0 && (
           <p className="text-muted-foreground text-sm">The two designs make the same plan.</p>
@@ -170,7 +178,7 @@ export function AssignDialog({
   questionText: string;
   members: ProjectMemberItem[];
 }) {
-  const writers = members.filter((m) => m.status === "active" && m.role !== "reviewer");
+  const writers = members.filter((m) => m.status === "active");
   const [assignee, setAssignee] = useState(writers[0]?.user_id ?? "");
   const [due, setDue] = useState("");
   const assign = useApiMutation(
@@ -196,20 +204,19 @@ export function AssignDialog({
         <FieldGroup className="gap-4">
           <Field className="gap-1.5">
             <FieldLabel htmlFor="assignee">Member who designs it</FieldLabel>
-            <NativeSelect id="assignee" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
-              {writers.map((m) => (
-                <NativeSelectOption key={m.user_id} value={m.user_id}>
-                  {m.display_name ?? m.email}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+            <SelectField
+              id="assignee"
+              value={assignee}
+              options={writers.map((m) => ({ value: m.user_id, label: m.display_name ?? m.email }))}
+              onChange={setAssignee}
+            />
             <FieldDescription>
               They may then change the designs of this question; a new assignment replaces this one.
             </FieldDescription>
           </Field>
           <Field className="gap-1.5">
             <FieldLabel htmlFor="due">Due (optional)</FieldLabel>
-            <Input id="due" type="date" value={due} onChange={(e) => setDue(e.target.value)} className="w-44" />
+            <DateField id="due" value={due} onChange={setDue} />
           </Field>
         </FieldGroup>
         <DialogFooter>

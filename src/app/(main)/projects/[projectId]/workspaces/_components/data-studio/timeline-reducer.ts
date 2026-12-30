@@ -1,14 +1,16 @@
 import type {
   AgentDeltaEvent,
-  AgentMode,
   ApprovalResponseKind,
   AskQuestionOption,
   DataProgressResponse,
   StudyRecordItem,
 } from "@/lib/api/services/dsw";
-import { isAgentMode, parseAskOptions } from "@/lib/api/services/dsw";
+import { parseAskOptions } from "@/lib/api/services/dsw";
 
+import { type ProposedPaper, parseProposedPapers } from "./proposed-papers";
 import type { ComposerReason, StudioPhase } from "./studio-model";
+import { stepKindLabel } from "./workflow/phase-5-treat/treat-model";
+import { plainVerdict } from "./workflow/phase-7-verify/verify-model";
 import {
   defaultWorkflowPhase,
   deriveAllPhaseStatuses,
@@ -36,12 +38,82 @@ export interface ApprovalPreviewMetric {
   value: string;
 }
 
+export interface QuestionChoiceChallengeScore {
+  data: number;
+  literature: number;
+  testable: number;
+  purpose: number;
+  novelty: number;
+  why: string;
+}
+
+export interface QuestionChoiceChallengePoint {
+  text: string;
+  change?: string;
+}
+
+export interface QuestionChoiceChallenge {
+  score: QuestionChoiceChallengeScore | null;
+  points: QuestionChoiceChallengePoint[];
+}
+
+export interface QuestionChoiceAlternative {
+  id: string;
+  text: string;
+  refs: string[];
+  papersCount: number;
+  whyNot: string;
+  challenge: QuestionChoiceChallenge | null;
+}
+
+export interface QuestionChoicePreview {
+  proposed: {
+    id: string;
+    text: string;
+    family?: string;
+    ceiling?: string;
+    refs: string[];
+    papersCount: number;
+    challenge: QuestionChoiceChallenge | null;
+  };
+  alternatives: QuestionChoiceAlternative[];
+  untakenPapersCount: number;
+  reason?: string;
+}
+
+/** One cleaning step of an approval, with its measured effect. */
+export interface ApprovalStep {
+  id: string;
+  kind: string | null;
+  columns: string | null;
+  rowsChanged: number;
+  rowsDropped: number;
+  cellsChanged: number;
+}
+
+/** A change of what a plan answers, as the server words it: what was asked, what it becomes, and both outcomes. */
+export interface ChangeCard {
+  changes: { what: string; from: string; to: string }[];
+  why: string | null;
+  recommended: "approve" | "decline" | null;
+  approve: string | null;
+  decline: string | null;
+}
+
 export interface ApprovalPreviewInfo {
+  change?: ChangeCard;
+  steps?: ApprovalStep[];
   metrics: ApprovalPreviewMetric[];
   fromPhase?: string;
   toPhase?: string;
   direction?: "forward" | "back";
   openExits?: string[];
+  papers?: ProposedPaper[];
+  questionChoice?: QuestionChoicePreview;
+  questionCorrection?: {
+    current: string | Record<string, unknown>;
+    proposed: string | Record<string, unknown>;
+  };
 }
 
 export interface TimelineItemBase {
@@ -51,6 +123,12 @@ export interface TimelineItemBase {
   createdAt: string;
   actor: TimelineActor;
   phase?: WorkflowPhaseKey;
+}
+
+/** The platform starts some turns itself (after a cut-off, for a request): that text is for the model, not from a person. */
+function isPlatformText(text: string): boolean {
+  // a resumed turn carries it after the request it takes up again
+  return text.includes("[platform] ");
 }
 
 export interface UserMessageItem extends TimelineItemBase {
@@ -75,10 +153,48 @@ export interface ToolCardItem extends TimelineItemBase {
   title: string;
   subtitle: string;
   why?: string | null;
+  summary?: string | null;
   durationMs?: number;
   status: "running" | "ran" | "refused" | "withheld" | "failed";
   clickable: boolean;
   artifactPhase?: WorkflowPhaseKey;
+}
+
+export interface AskEvidence {
+  says: string;
+  /** Where it comes from, in a few words. */
+  source: string | null;
+}
+
+/** Numbers a question rests on: amounts side by side, or an estimate with its range beside a mark. */
+export interface AskPicture {
+  form: "bars" | "range";
+  title: string;
+  unit: string | null;
+  items: { label: string; value: number; low: number | null; high: number | null; standsOut: boolean }[];
+  mark: number | null;
+  markLabel: string | null;
+}
+
+export function parseAskPicture(raw: unknown): AskPicture | null {
+  const picture = asRecord(raw);
+  const number = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : null);
+  const items = (Array.isArray(picture?.items) ? picture.items : []).flatMap((entry) => {
+    const item = asRecord(entry);
+    const value = number(item?.value);
+    const label = asString(item?.label)?.trim();
+    if (!label || value === null) return [];
+    return [{ label, value, low: number(item?.low), high: number(item?.high), standsOut: item?.stands_out === true }];
+  });
+  if (!picture || !items.length) return null;
+  return {
+    form: picture.form === "range" ? "range" : "bars",
+    title: asString(picture.title) ?? "",
+    unit: asString(picture.unit)?.trim() || null,
+    items,
+    mark: number(picture.mark),
+    markLabel: asString(picture.mark_label)?.trim() || null,
+  };
 }
 
 export interface AskQuestionItem extends TimelineItemBase {
@@ -91,21 +207,39 @@ export interface AskQuestionItem extends TimelineItemBase {
   explanation: string | null;
   safeDefault: string | null;
   options: AskQuestionOption[];
+  /** More than one option may be taken. */
+  several?: boolean;
+  /** What the reading of the agent rests on, said for the person. */
+  evidence?: AskEvidence[];
+  /** What could make that reading wrong. */
+  unsure?: string | null;
+  picture?: AskPicture | null;
   responses: string[];
   state: "open" | "answered";
   responseKind?: ApprovalResponseKind | string | null;
   answerText?: string | null;
 }
 
+/** The first question left for later that still waits, as the agent asked it last. */
+export function askLeftForLater(
+  items: readonly TimelineItem[],
+  deferredMoves: readonly string[],
+): AskQuestionItem | null {
+  if (deferredMoves.length === 0) return null;
+  const same = (text: string) => text.trim() === deferredMoves[0].trim();
+  return items.findLast((item): item is AskQuestionItem => item.kind === "ask_question" && same(item.question)) ?? null;
+}
+
 export interface ApprovalRequestItem extends TimelineItemBase {
   kind: "approval_request";
+  recommended?: boolean;
   callId: string;
   tool: string;
+  /** The cleaning step a `data_approve_step` request is about. */
+  stepId?: string | null;
   title: string;
   why: string | null;
   reason: "approval" | "budget" | string;
-  needsPrediction: boolean;
-  predictionPrompt: string | null;
   preview: ApprovalPreviewInfo | null;
   doneList: string[];
   nextTitle: string | null;
@@ -161,6 +295,7 @@ export interface LiveThinkingStep {
   kind: "reasoning" | "plan" | "skill" | "tool" | "job" | "phase" | "artifact";
   label: string;
   detail?: string | null;
+  summary?: string | null;
   status: "running" | "done" | "error";
   durationMs?: number;
   at: string;
@@ -197,14 +332,24 @@ export const INITIAL_TUTOR_STATE: TutorTimelineState = {
   liveSteps: [],
 };
 
+export interface TurnOutcomeRecord {
+  status: AgentTurnStatus;
+  rawStatus: string;
+  error?: string | null;
+  summary?: string | null;
+  at: string;
+}
+
 export interface TimelineState {
   items: TimelineItem[];
   lastSeq: number;
   sessionId: string | null;
-  mode: AgentMode | null;
   turnStatus: AgentTurnStatus;
+  lastTurnOutcome?: TurnOutcomeRecord | null;
   activeTurnId: string | null;
   activeActor: TimelineActor | null;
+  /** A concurrent answer check has its own turn, separate from the Data agent. */
+  backgroundCriticId?: string | null;
   pendingCallIds: string[];
   streaming: StreamingBuffer | null;
   turnStartedAtMs: number | null;
@@ -214,6 +359,8 @@ export interface TimelineState {
   latestAgentArtifact: AgentArtifactPointer | null;
   /** Phase key from the most recent `phase.entered` Study Record, if any. */
   phaseEnteredKey: WorkflowPhaseKey | null;
+  returnReason: string | null;
+  deferredMoves: string[];
   /** Most recent non-baseline phase observed in Study Records (tool / phase / critic). */
   currentPhase: WorkflowPhaseKey | null;
   /** Catalogue searches & dataset choice records surfaced on Phase 01 (Choose). */
@@ -226,8 +373,8 @@ export const INITIAL_TIMELINE_STATE: TimelineState = {
   items: [],
   lastSeq: 0,
   sessionId: null,
-  mode: null,
   turnStatus: "idle",
+  lastTurnOutcome: null,
   activeTurnId: null,
   activeActor: null,
   pendingCallIds: [],
@@ -237,6 +384,8 @@ export const INITIAL_TIMELINE_STATE: TimelineState = {
   hasAgentActivity: false,
   latestAgentArtifact: null,
   phaseEnteredKey: null,
+  returnReason: null,
+  deferredMoves: [],
   currentPhase: null,
   chooseArtifacts: {
     searches: [],
@@ -386,11 +535,20 @@ const JOB_LABELS: Record<string, { name: string; phase: WorkflowPhaseKey }> = {
   eda: { name: "EDA", phase: "explore" },
 };
 
+/** Checks that measure the outcome: what they record is no problem of the data. */
+const OUTCOME_CHECKS = ["outcome_relation", "outcome_profile", "leakage"];
+
 function formatChecksDetail(result: Record<string, unknown>): string | null {
-  const findings = asNumber(result.findings);
-  if (findings === null) return null;
-  const affected = asNumber(result.affected_columns);
-  const byCheck = asRecord(result.by_check);
+  const recorded = asNumber(result.findings);
+  if (recorded === null) return null;
+  const allChecks = asRecord(result.by_check);
+  const measured = OUTCOME_CHECKS.reduce((sum, name) => sum + (asNumber(allChecks?.[name]) ?? 0), 0);
+  const findings = Math.max(0, recorded - measured);
+  // The recorded columns cover the outcome checks too, so they only fit when there were none.
+  const affected = measured > 0 ? null : asNumber(result.affected_columns);
+  const byCheck = allChecks
+    ? Object.fromEntries(Object.entries(allChecks).filter(([name]) => !OUTCOME_CHECKS.includes(name)))
+    : null;
   const skipped = asNumber(result.skipped);
 
   if (findings === 0) {
@@ -466,7 +624,8 @@ function describePlatformJob(
       }
       detail = formatChecksDetail(result);
     } else if (jobKind === "verify" && result) {
-      detail = asString(result.label);
+      const verdict = asString(result.label);
+      detail = verdict ? plainVerdict(verdict) : null;
     } else if (jobKind === "eda" && result) {
       const items = Array.isArray(result.items) ? result.items.length : null;
       if (items !== null) detail = `${items} ${items === 1 ? "chart" : "charts"} generated`;
@@ -581,7 +740,8 @@ export function describeToolCall(
     subtitle = `${count} ${count === 1 ? "column" : "columns"}`;
   } else if (tool === "data_propose_step" && asString(args?.kind)) {
     const cols = Array.isArray(args?.columns) ? args.columns.filter((c): c is string => typeof c === "string") : [];
-    subtitle = cols.length > 0 ? `${asString(args?.kind)} on ${cols.join(", ")}` : (asString(args?.kind) ?? "");
+    const shown = cols.length > 3 ? `${cols.slice(0, 2).join(", ")} and ${cols.length - 2} more` : cols.join(", ");
+    subtitle = [stepKindLabel(asString(args?.kind) ?? ""), shown].filter(Boolean).join(" · ");
   } else if (tool === "data_seal" && asString(args?.method)) {
     const pct = typeof args?.fraction === "number" ? ` · ${Math.round(args.fraction * 100)}%` : "";
     subtitle = `method: ${asString(args?.method)}${pct}`;
@@ -592,7 +752,10 @@ export function describeToolCall(
   } else if (tool === "data_propose_params" && asString(args?.field)) {
     subtitle = `${asString(args?.field)} = ${String(args?.value ?? "")}`;
   } else if (tool === "data_approve_step" || tool === "data_preview_step" || tool === "data_reject_step") {
-    subtitle = asString(args?.step_id) ? `Step ${asString(args?.step_id)}` : "";
+    const rawStep = asString(args?.step_id);
+    const reason = asString(args?.reason);
+    subtitle =
+      rawStep && !isOpaqueIdValue(rawStep) ? `Step ${rawStep}` : reason ? stripInternalIdsFromCopy(reason) : "";
   } else if (tool.includes("shell") || fallbackTitle === "Chạy code trong sandbox") {
     title = "Sandbox analysis";
   }
@@ -627,9 +790,276 @@ const PREVIEW_LABELS: Record<string, string> = {
   steps: "Steps",
   pending: "Pending steps",
   clean_versions: "Clean versions",
+  reason: "Reason",
+  summary: "Summary",
+  readiness: "The data can support",
+  package_kind: "What is handed off",
+  stopped: "Stopped because",
 };
 
-/** Normalises backend `approval.requested.preview` payloads (cleaning impact or phase transition). */
+/** Values the platform names by a code, in words. */
+const PREVIEW_VALUES: Record<string, Record<string, string>> = {
+  package_kind: {
+    hypothesis_package: "The question with its hypotheses",
+    research_brief: "The question only, without hypotheses",
+  },
+  readiness: {
+    exploration: "Exploration",
+    analysis: "An analysis",
+    confirmation: "A confirmed test",
+    handoff: "Planning the test",
+  },
+};
+
+const HIDDEN_PREVIEW_KEYS = new Set([
+  "from",
+  "to",
+  "direction",
+  "open",
+  "basis",
+  "hash",
+  "digest",
+  "checksum",
+  "id",
+  "hand_on_needs",
+]);
+
+function isHiddenPreviewKey(key: string): boolean {
+  const lower = key.toLowerCase();
+  if (HIDDEN_PREVIEW_KEYS.has(lower)) return true;
+  return (
+    lower.endsWith("_id") ||
+    lower.endsWith("_ids") ||
+    lower.endsWith("_sha256") ||
+    lower.endsWith("_hash") ||
+    lower.endsWith("_digest")
+  );
+}
+
+function isOpaqueIdValue(value: string): boolean {
+  const trimmed = value.trim();
+  if (/^[a-f0-9]{16,}$/i.test(trimmed)) return true;
+  if (/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}(?:@\d+)?$/i.test(trimmed)) return true;
+  if (/^[a-z_]+[-:][a-f0-9]{8,}(?:-[a-f0-9]{4,}){0,4}(?:@\d+)?$/i.test(trimmed)) return true;
+  return false;
+}
+
+const OPAQUE_ID_TOKEN =
+  "(?:[a-z_]+[-:](?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|(?=[a-f0-9]*\\d)[a-f0-9]{8,})(?:@\\d+)?|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}(?:@\\d+)?|(?=[a-f0-9]*\\d)[a-f0-9]{24,})";
+const PAREN_OPAQUE_IDS_RE = new RegExp(
+  `\\s*\\(\\s*(?:(?:see|ref|refs|id|ids|from)\\s*:?\\s*)?${OPAQUE_ID_TOKEN}(?:\\s*(?:,|;|and)\\s*${OPAQUE_ID_TOKEN})*\\s*\\)`,
+  "gi",
+);
+const BARE_UUID_RE = /\b[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}(?:@\d+)?\b/gi;
+const PREFIXED_HEX_ID_RE = /\b[a-z_]+[-:](?=[a-f0-9]*\d)[a-f0-9]{8,}(?:@\d+)?\b/gi;
+const LONG_HEX_HASH_RE = /\b(?=[a-f0-9]*\d)[a-f0-9]{24,}\b/gi;
+
+/** Strips opaque backend object IDs / UUIDs / hashes like `(decision-b98dc8d4403d3ee4)` from user-facing copy. */
+export function stripInternalIdsFromCopy(text: string): string {
+  return text
+    .replace(PAREN_OPAQUE_IDS_RE, "")
+    .replace(BARE_UUID_RE, "")
+    .replace(PREFIXED_HEX_ID_RE, "")
+    .replace(LONG_HEX_HASH_RE, "")
+    .replace(/\(\s*[,;:\s]*\)/g, "")
+    .replace(/\s+([.,;:?!])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
+/** Groups opaque backend refs (`sourcecard-...`, `pattern-...`, `column:x`) into clean human labels. */
+export function summarizeQuestionRefs(refs: readonly string[] | null | undefined): string[] {
+  if (!refs || refs.length === 0) return [];
+  const direct: string[] = [];
+  const counts = new Map<string, { singular: string; plural: string; count: number }>();
+
+  const bump = (key: string, singular: string, plural: string) => {
+    const existing = counts.get(key);
+    if (existing) existing.count += 1;
+    else counts.set(key, { singular, plural, count: 1 });
+  };
+
+  for (const raw of refs) {
+    const item = raw.trim();
+    if (!item) continue;
+    const lower = item.toLowerCase();
+
+    if (lower.startsWith("column:")) {
+      const col = item.slice("column:".length).trim();
+      if (col) direct.push(`column: ${col}`);
+      continue;
+    }
+    if (lower.startsWith("doc:") || lower.startsWith("document:")) {
+      const name = item.slice(item.indexOf(":") + 1).trim();
+      if (name && !isOpaqueIdValue(name)) direct.push(`doc: ${name}`);
+      else bump("doc", "Project document", "Project documents");
+      continue;
+    }
+    if (lower.startsWith("sourcecard") || lower.startsWith("card-") || lower.startsWith("card:")) {
+      bump("paper", "Study card", "Study cards");
+      continue;
+    }
+    if (lower.startsWith("evidencefinding") || lower.startsWith("ef-") || lower.startsWith("litfinding")) {
+      bump("lit_finding", "Literature finding", "Literature findings");
+      continue;
+    }
+    if (lower.startsWith("pattern")) {
+      bump("pattern", "Data pattern", "Data patterns");
+      continue;
+    }
+    if (lower.startsWith("finding")) {
+      bump("finding", "Data finding", "Data findings");
+      continue;
+    }
+    if (
+      lower.startsWith("run-") ||
+      lower.startsWith("run:") ||
+      lower.startsWith("analysis") ||
+      lower.startsWith("pilot")
+    ) {
+      bump("analysis", "Exploration analysis", "Exploration analyses");
+      continue;
+    }
+    if (lower.startsWith("input:") || lower.startsWith("handoff") || lower.startsWith("data_handoff")) {
+      bump("handoff", "Data handoff", "Data handoffs");
+      continue;
+    }
+    if (
+      lower.startsWith("lead") ||
+      lower.startsWith("subgroup") ||
+      lower.startsWith("rule") ||
+      lower.startsWith("candidate")
+    ) {
+      bump("lead", "Data lead", "Data leads");
+      continue;
+    }
+    if (lower.startsWith("gap-") || lower.startsWith("gap:")) {
+      bump("gap", "Research gap", "Research gaps");
+      continue;
+    }
+    if (isOpaqueIdValue(item)) {
+      bump("record", "Workspace record", "Workspace records");
+      continue;
+    }
+    direct.push(item);
+  }
+
+  const summarized: string[] = [];
+  for (const entry of counts.values()) {
+    summarized.push(entry.count === 1 ? entry.singular : `${entry.count} ${entry.plural.toLowerCase()}`);
+  }
+  return Array.from(new Set([...direct, ...summarized]));
+}
+
+function readStringArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+}
+
+function parseQuestionChoiceChallenge(raw: unknown): QuestionChoiceChallenge | null {
+  const obj = asRecord(raw);
+  if (!obj) return null;
+
+  const scoreObj = asRecord(obj.score);
+  let score: QuestionChoiceChallengeScore | null = null;
+  if (scoreObj) {
+    const data = typeof scoreObj.data === "number" ? scoreObj.data : null;
+    const literature = typeof scoreObj.literature === "number" ? scoreObj.literature : null;
+    const testable = typeof scoreObj.testable === "number" ? scoreObj.testable : null;
+    const purpose = typeof scoreObj.purpose === "number" ? scoreObj.purpose : null;
+    const novelty = typeof scoreObj.novelty === "number" ? scoreObj.novelty : null;
+    if (data !== null && literature !== null && testable !== null && purpose !== null && novelty !== null) {
+      score = {
+        data,
+        literature,
+        testable,
+        purpose,
+        novelty,
+        why: stripInternalIdsFromCopy(asString(scoreObj.why) ?? ""),
+      };
+    }
+  }
+
+  const points: QuestionChoiceChallengePoint[] = [];
+  if (Array.isArray(obj.points)) {
+    for (const entry of obj.points) {
+      const pointObj = asRecord(entry);
+      if (!pointObj) continue;
+      const text = stripInternalIdsFromCopy(asString(pointObj.text) ?? "");
+      if (!text) continue;
+      const change = stripInternalIdsFromCopy(asString(pointObj.change) ?? "");
+      points.push(change ? { text, change } : { text });
+    }
+  }
+
+  if (!score && points.length === 0) return null;
+  return { score, points };
+}
+
+function parseQuestionChoicePreview(obj: Record<string, unknown>): QuestionChoicePreview | null {
+  const proposedObj = asRecord(obj.proposed);
+  if (!proposedObj) return null;
+  const proposedText = stripInternalIdsFromCopy(asString(proposedObj.text) ?? "");
+  if (!proposedText) return null;
+  if (!Array.isArray(obj.alternatives)) return null;
+
+  const alternatives: QuestionChoiceAlternative[] = [];
+  for (const entry of obj.alternatives) {
+    const alt = asRecord(entry);
+    if (!alt) continue;
+    const text = stripInternalIdsFromCopy(asString(alt.text) ?? "");
+    if (!text) continue;
+    alternatives.push({
+      id: asString(alt.id) ?? text,
+      text,
+      refs: readStringArray(alt.refs),
+      papersCount: Array.isArray(alt.papers) ? alt.papers.length : 0,
+      whyNot: stripInternalIdsFromCopy(asString(alt.why_not) ?? ""),
+      challenge: parseQuestionChoiceChallenge(alt.challenge),
+    });
+  }
+
+  const untakenPapersCount = Array.isArray(obj.papers_no_question_takes_in)
+    ? obj.papers_no_question_takes_in.length
+    : 0;
+  const reason = stripInternalIdsFromCopy(asString(obj.reason) ?? "") || undefined;
+
+  return {
+    proposed: {
+      id: asString(proposedObj.id) ?? proposedText,
+      text: proposedText,
+      family: asString(proposedObj.family) ?? undefined,
+      ceiling: asString(proposedObj.ceiling) ?? undefined,
+      refs: readStringArray(proposedObj.refs),
+      papersCount: Array.isArray(proposedObj.papers) ? proposedObj.papers.length : 0,
+      challenge: parseQuestionChoiceChallenge(proposedObj.challenge),
+    },
+    alternatives,
+    untakenPapersCount,
+    reason,
+  };
+}
+
+/** Normalises backend `approval.requested.preview` payloads (cleaning impact, phase transition, or question choice). */
+function parseApprovalSteps(raw: unknown): ApprovalStep[] {
+  return Object.entries(asRecord(raw) ?? {}).flatMap(([id, value]) => {
+    const step = asRecord(value);
+    if (!step) return [];
+    const cell = asRecord(step.rows_changed);
+    const count = (key: string) => Number(readMetricCell(step[key]) ?? 0) || 0;
+    return [
+      {
+        id,
+        kind: asString(cell?.label) ?? asString(step.label) ?? null,
+        columns: asString(cell?.column) ?? asString(step.column) ?? null,
+        rowsChanged: count("rows_changed"),
+        rowsDropped: count("rows_dropped"),
+        cellsChanged: count("cells_changed"),
+      },
+    ];
+  });
+}
+
 export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
   const obj = asRecord(raw);
   if (!obj) return null;
@@ -638,15 +1068,31 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
   const toPhase = asString(obj.to) ?? undefined;
   const direction = obj.direction === "back" ? "back" : obj.direction === "forward" ? "forward" : undefined;
   const openExits = Array.isArray(obj.open)
-    ? obj.open.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    ? obj.open
+        .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        .map((item) => stripInternalIdsFromCopy(item))
+        .filter((item) => item.length > 0)
     : undefined;
+  const questionChoice = parseQuestionChoicePreview(obj) ?? undefined;
+  const papers = parseProposedPapers(obj.papers);
+  const steps = parseApprovalSteps(obj.steps);
+  const current = asRecord(obj.current) ?? asString(obj.current);
+  const proposed = asRecord(obj.proposed) ?? asString(obj.proposed);
+  const questionCorrection = current && proposed ? { current, proposed } : undefined;
+
+  const change = parseChangeCard(obj.card) ?? undefined;
 
   const metrics: ApprovalPreviewMetric[] = [];
   for (const [key, value] of Object.entries(obj)) {
-    if (key === "from" || key === "to" || key === "direction" || key === "open") continue;
+    if (isHiddenPreviewKey(key) || key === "card") continue;
+    if (questionChoice && key === "reason") continue;
+    if (papers.length > 0 && key === "papers") continue;
+    if (key === "steps") continue;
     const cell = readMetricCell(value);
     if (cell === null) continue;
-    const label = PREVIEW_LABELS[key] ?? key.replaceAll("_", " ");
+    if (typeof cell === "string" && isOpaqueIdValue(cell)) continue;
+    const rawLabel = PREVIEW_LABELS[key] ?? key.replaceAll("_", " ");
+    const label = rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
     const formatted =
       key === "learns"
         ? Number(cell) > 0
@@ -654,15 +1100,56 @@ export function parseApprovalPreview(raw: unknown): ApprovalPreviewInfo | null {
           : "No (row-local)"
         : typeof cell === "number"
           ? new Intl.NumberFormat("en-US").format(cell)
-          : cell;
+          : (PREVIEW_VALUES[key]?.[cell] ?? stripInternalIdsFromCopy(cell));
+    if (!formatted) continue;
     metrics.push({ label, value: formatted });
   }
 
-  if (metrics.length === 0 && !fromPhase && !toPhase && (!openExits || openExits.length === 0)) {
+  if (
+    metrics.length === 0 &&
+    !change &&
+    !fromPhase &&
+    !toPhase &&
+    (!openExits || openExits.length === 0) &&
+    !questionChoice &&
+    !questionCorrection &&
+    papers.length === 0 &&
+    steps.length === 0
+  ) {
     return null;
   }
 
-  return { metrics, fromPhase, toPhase, direction, openExits };
+  return {
+    metrics,
+    fromPhase,
+    toPhase,
+    direction,
+    openExits,
+    questionChoice,
+    questionCorrection,
+    ...(change ? { change } : {}),
+    ...(papers.length > 0 ? { papers } : {}),
+    ...(steps.length > 0 ? { steps } : {}),
+  };
+}
+
+function parseChangeCard(raw: unknown): ChangeCard | null {
+  const card = asRecord(raw);
+  if (!card || !Array.isArray(card.changes)) return null;
+  const changes = card.changes.flatMap((value) => {
+    const row = asRecord(value);
+    const what = asString(row?.what);
+    return what ? [{ what, from: asString(row?.from) ?? "not set", to: asString(row?.to) ?? "none" }] : [];
+  });
+  if (changes.length === 0) return null;
+  const { recommended } = card;
+  return {
+    changes,
+    why: asString(card.why),
+    recommended: recommended === "approve" || recommended === "decline" ? recommended : null,
+    approve: asString(card.approve),
+    decline: asString(card.decline),
+  };
 }
 
 function isAskResearcherRequest(payload: Record<string, unknown>): boolean {
@@ -714,6 +1201,8 @@ function formatDurationMs(value: unknown): string {
 }
 
 const MAX_LIVE_STEPS = 40;
+
+const TURN_STOPPED = "Turn stopped";
 
 function parseTimestampMs(iso: string | null | undefined): number {
   if (iso) {
@@ -804,6 +1293,39 @@ function computeHasPendingChoice(items: readonly TimelineItem[]): boolean {
 export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem): TimelineState {
   if (record.seq <= state.lastSeq) return state;
 
+  const role = asString(record.payload.role)?.trim().toLowerCase();
+  const turnId = asString(record.payload.turn_id);
+  const backgroundCheck =
+    role === "critic" &&
+    turnId &&
+    (turnId === state.backgroundCriticId ||
+      (state.activeActor !== "critic" &&
+        (state.turnStatus === "working" ||
+          state.turnStatus === "starting" ||
+          state.turnStatus === "waiting_approval") &&
+        state.activeTurnId !== turnId));
+
+  const next = applyStudyRecord(state, record);
+  if (!backgroundCheck) return next;
+
+  // Keep the critic's activity cards, but only the foreground turn owns the
+  // composer, progress indicator, streamed response and pending decisions.
+  return {
+    ...next,
+    backgroundCriticId: record.kind === "turn.finished" ? null : turnId,
+    sessionId: state.sessionId,
+    activeActor: state.activeActor,
+    activeTurnId: state.activeTurnId,
+    turnStatus: state.turnStatus,
+    turnStartedAtMs: state.turnStartedAtMs,
+    liveSteps: state.liveSteps,
+    streaming: state.streaming,
+    pendingCallIds: state.pendingCallIds,
+    currentPhase: state.currentPhase,
+  };
+}
+
+function applyStudyRecord(state: TimelineState, record: StudyRecordItem): TimelineState {
   const p = record.payload;
   const actor = actorFromRecord(record);
   const payloadSessionId = asString(p.session_id);
@@ -835,7 +1357,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           turnStartedAtMs: parseTimestampMs(record.created_at),
           liveSteps: [],
         };
-        if (rawText) {
+        if (rawText && !isPlatformText(rawText)) {
           pushTutor({
             id: record.id,
             seq: record.seq,
@@ -1089,9 +1611,9 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     }
 
     case "session.mode_changed": {
-      const toMode = isAgentMode(p.to) ? p.to : next.mode;
+      // kept for runs made while the agent still had modes
+      const toMode = asString(p.to);
       const fromMode = asString(p.from);
-      next = { ...next, mode: toMode };
       pushItem({
         id: record.id,
         seq: record.seq,
@@ -1099,7 +1621,10 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         actor: "steward",
         kind: "decision_note",
         tone: "muted",
-        title: fromMode && toMode ? `Involvement mode changed: ${fromMode} → ${toMode}` : `Involvement mode: ${toMode}`,
+        title:
+          fromMode && toMode
+            ? `Involvement mode changed: ${fromMode} → ${toMode}`
+            : `Involvement mode: ${toMode ?? "changed"}`,
         detail: asString(p.reason),
       });
       return next;
@@ -1108,19 +1633,35 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     case "turn.started": {
       const turnId = asString(p.turn_id);
       const rawText = asString(p.text);
-      const mode = isAgentMode(p.mode) ? p.mode : next.mode;
+      const turnActor = actorFromRole(asString(p.role));
+      // a new turn of the same agent does the work its paused one asked tokens for
+      const settled = next.items.filter(
+        (item): item is ApprovalRequestItem =>
+          item.kind === "approval_request" &&
+          item.reason === "budget" &&
+          item.state === "open" &&
+          item.actor === turnActor,
+      );
+      if (settled.length > 0) {
+        next = {
+          ...next,
+          items: next.items.filter((item) => !settled.some((old) => old.id === item.id)),
+          pendingCallIds: next.pendingCallIds.filter((id) => !settled.some((old) => old.callId === id)),
+        };
+      }
       next = {
         ...next,
-        mode,
         turnStatus: "working",
         activeTurnId: turnId ?? next.activeTurnId,
-        activeActor: actorFromRole(asString(p.role)),
+        activeActor: turnActor,
         hasAgentActivity: true,
         streaming: null,
         turnStartedAtMs: parseTimestampMs(record.created_at),
         liveSteps: [],
       };
-      if (rawText) {
+      // Critic turns are platform-triggered blind audits / answer checks with raw JSON payloads,
+      // never user-authored chat messages.
+      if (rawText && turnActor !== "critic" && !isPlatformText(rawText)) {
         pushItem({
           id: record.id,
           seq: record.seq,
@@ -1136,7 +1677,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
 
     case "user.message.queued": {
       const text = asString(p.text);
-      if (text) {
+      if (text && !isPlatformText(text)) {
         pushItem({
           id: record.id,
           seq: record.seq,
@@ -1153,7 +1694,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
 
     case "user.message.delivered": {
       const text = asString(p.text);
-      if (!text) return next;
+      if (!text || isPlatformText(text)) return next;
       const existingIdx = [...next.items]
         .reverse()
         .findIndex((item) => item.kind === "user_message" && item.queued && item.text === text);
@@ -1273,9 +1814,14 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     case "tool.finished": {
       const tool = asString(p.tool) ?? "";
       const callId = asString(p.call_id);
+      const summaryText = asString(p.summary) ?? "";
+      const noSandbox = /\(no sandbox\)|sandbox_unavailable/i.test(summaryText);
       const rawStatus = asString(p.status) ?? "ran";
-      const status: ToolCardItem["status"] =
-        rawStatus === "refused" || rawStatus === "withheld" || rawStatus === "failed" ? rawStatus : "ran";
+      const status: ToolCardItem["status"] = noSandbox
+        ? "failed"
+        : rawStatus === "refused" || rawStatus === "withheld" || rawStatus === "failed"
+          ? rawStatus
+          : "ran";
       const durationMs = asNumber(p.duration_ms) ?? undefined;
       const duration = formatDurationMs(p.duration_ms);
       const refPhase = record.refs.map((r) => phaseFromObjectKind(r.kind ?? null)).find((ph) => ph !== undefined);
@@ -1303,8 +1849,9 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       if (idx >= 0) {
         const existing = next.items[idx] as ToolCardItem;
         const artifactPhase = existing.artifactPhase ?? refPhase ?? next.currentPhase ?? undefined;
-        const statusTail =
-          status === "ran"
+        const statusTail = noSandbox
+          ? "Sandbox unavailable"
+          : status === "ran"
             ? duration
             : status === "refused"
               ? "Refused"
@@ -1318,6 +1865,7 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           ...existing,
           status,
           subtitle,
+          summary: (summaryText || existing.summary) ?? null,
           durationMs: durationMs ?? existing.durationMs,
           artifactPhase,
           clickable: status === "ran" && artifactPhase !== undefined,
@@ -1334,8 +1882,9 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
             callId: updatedItem.callId,
             kind: "tool",
             label: updatedItem.title,
-            detail: baseSub || null,
-            status: status === "refused" || status === "withheld" ? "error" : "done",
+            detail: noSandbox ? "Sandbox unavailable — code did not run" : baseSub || null,
+            summary: summaryText || null,
+            status: status === "refused" || status === "withheld" || status === "failed" ? "error" : "done",
             durationMs: durationMs ?? existing.durationMs,
             at: record.created_at,
             phase: artifactPhase,
@@ -1368,7 +1917,10 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         callId: callId ?? record.id,
         tool,
         title: desc.title,
-        subtitle: duration || (status === "ran" ? "Completed" : status),
+        subtitle: noSandbox
+          ? "Sandbox unavailable — code did not run"
+          : duration || (status === "ran" ? "Completed" : status),
+        summary: summaryText || null,
         durationMs,
         status,
         clickable,
@@ -1383,8 +1935,9 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           callId: item.callId,
           kind: "tool",
           label: item.title,
-          detail: desc.subtitle || null,
-          status: status === "refused" || status === "withheld" ? "error" : "done",
+          detail: noSandbox ? "Sandbox unavailable — code did not run" : desc.subtitle || null,
+          summary: summaryText || null,
+          status: status === "refused" || status === "withheld" || status === "failed" ? "error" : "done",
           durationMs,
           at: record.created_at,
           phase: artifactPhase,
@@ -1426,9 +1979,13 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           ? ctxObj.refs.filter((r): r is string => typeof r === "string")
           : [];
         const responses = Array.isArray(p.responses)
-          ? p.responses.filter((r): r is string => typeof r === "string")
-          : ["choose", "answer", "clarify", "delegate", "defer"];
-        const options = parseAskOptions(p.options);
+          ? p.responses.filter((r): r is string => typeof r === "string" && r !== "delegate")
+          : ["choose", "answer", "clarify", "defer"];
+        const questionKind = asString(p.kind) ?? asString(args?.kind);
+        // what is true of the data cannot be recommended: only the researcher knows it
+        const options = parseAskOptions(p.options).map((o) =>
+          questionKind === "fact" ? { ...o, recommended: false } : o,
+        );
         const askPhase = options.some((o) => /^(openml|uci):/i.test(o.label))
           ? "choose"
           : (next.currentPhase ?? undefined);
@@ -1441,12 +1998,20 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           kind: "ask_question",
           callId,
           question: asString(p.question) ?? "The data agent needs your input.",
-          questionKind: asString(p.kind),
+          questionKind,
           contextSeen,
           contextRefs,
           explanation: asString(p.explanation),
           safeDefault: asString(p.safe_default) ?? asString(args?.safe_default),
           options,
+          several: (asString(p.pick) ?? asString(args?.pick)) === "several" && options.length > 1,
+          evidence: (Array.isArray(ctxObj?.evidence) ? ctxObj.evidence : []).flatMap((entry) => {
+            const said = asRecord(entry);
+            const says = asString(said?.says)?.trim();
+            return says ? [{ says, source: asString(said?.source)?.trim() || null }] : [];
+          }),
+          unsure: asString(ctxObj?.unsure)?.trim() || null,
+          picture: parseAskPicture(p.picture ?? args?.picture),
           responses,
           state: "open",
         });
@@ -1456,12 +2021,28 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       const args = asRecord(p.arguments);
       const desc = describeToolCall(tool, args, undefined, asString(p.title));
       const preview = parseApprovalPreview(p.preview);
-      const artifactPhase = desc.phase ?? phaseKeyFromRaw(preview?.toPhase) ?? next.currentPhase ?? undefined;
+      const approvalPhase = phaseKeyFromRaw(p.phase);
+      const artifactPhase =
+        approvalPhase === "verify"
+          ? approvalPhase
+          : (desc.phase ?? phaseKeyFromRaw(preview?.toPhase) ?? next.currentPhase ?? undefined);
+      let approvalTitle = desc.title;
+      if (tool === "data_confirm_role" && asString(args?.column) && asString(args?.role)) {
+        approvalTitle = "Mark " + args?.column + " as " + args?.role + "?";
+      } else if (tool === "data_settle_timing" && Array.isArray(args?.items)) {
+        const timing = args.items.flatMap((value) => {
+          const item = asRecord(value);
+          const name = asString(item?.column);
+          return name ? [name + (item?.known_before ? " (available)" : " (unavailable)")] : [];
+        });
+        if (timing.length) approvalTitle = "Confirm availability at prediction time for " + timing.join(", ") + "?";
+      } else if (tool === "data_approve_step") {
+        const count = 1 + (Array.isArray(args?.also) ? args.also.length : 0);
+        approvalTitle = count > 1 ? `Apply these ${count} cleaning steps?` : "Apply this cleaning step?";
+      }
       const doneList = Array.isArray(p.done)
         ? p.done.filter((entry): entry is string => typeof entry === "string")
         : [];
-      const predictionPrompt = asString(p.question);
-      const needsPrediction = p.reason !== "budget" && (next.mode === "guided" || predictionPrompt !== null);
 
       pushItem(
         {
@@ -1473,14 +2054,18 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           kind: "approval_request",
           callId,
           tool,
-          title: desc.title,
-          why: asString(p.why) ?? asString(args?.reason),
+          stepId: tool === "data_approve_step" ? asString(args?.step_id) : null,
+          title: approvalTitle,
+          // for a cleaning step the agent's own words name what changes; its reason only defends it
+          why:
+            tool === "data_approve_step"
+              ? (asString(p.why) ?? asString(args?.reason))
+              : (asString(args?.reason) ?? asString(p.why)),
           reason: asString(p.reason) ?? "approval",
-          needsPrediction,
-          predictionPrompt,
           preview,
           doneList,
           nextTitle: asString(p.next),
+          recommended: typeof p.recommended === "boolean" ? p.recommended : undefined,
           artifactPhase,
           state: "open",
         },
@@ -1592,6 +2177,11 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     }
 
     case "ask.deferred": {
+      const question = asString(p.question);
+      // whatever it blocks, the run cannot end without it: asked again once the agent has nothing else to do
+      if (question && Array.isArray(p.blocks) && p.blocks.length > 0) {
+        next.deferredMoves = Array.from(new Set([...next.deferredMoves, question]));
+      }
       pushItem({
         id: record.id,
         seq: record.seq,
@@ -1605,6 +2195,10 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       });
       return next;
     }
+
+    case "ask.resolved":
+      next.deferredMoves = next.deferredMoves.filter((question) => question !== p.question);
+      return next;
 
     case "claim.lowered": {
       const scope = Array.isArray(p.scope) ? p.scope.filter((s): s is string => typeof s === "string") : [];
@@ -1700,6 +2294,35 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
         },
         next.hasAgentActivity ? { kind: "phase", phase: "intake", sourceId: record.id } : undefined,
       );
+      return next;
+    }
+
+    // The outcome's distribution was already shown in the dataset's upload profile, before this seal.
+    case "data.pre_seal_view": {
+      const column = asString(p.column);
+      const people = typeof p.people === "number" ? p.people : null;
+      const first = asString(p.first_viewed_at);
+      const when = first ? new Date(first) : null;
+      const whenText =
+        when && !Number.isNaN(when.getTime())
+          ? ` first on ${when.toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+          : "";
+      let who = "someone";
+      if (people !== null) who = people === 1 ? "1 person" : `${people} people`;
+      pushItem({
+        id: record.id,
+        seq: record.seq,
+        createdAt: record.created_at,
+        actor: "steward",
+        phase: "intake",
+        kind: "decision_note",
+        tone: "warning",
+        title: "Outcome seen before the seal",
+        detail: column
+          ? `The distribution of ${column} was shown to ${who} in the upload profile${whenText}, over every row. Expectations about it stated since are not blind to it.`
+          : (asString(p.summary) ?? null),
+        artifactPhase: "intake",
+      });
       return next;
     }
 
@@ -1805,10 +2428,15 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     case "phase.entered": {
       const targetPhase = phaseKeyFromRaw(p.phase);
       const meta = targetPhase ? PHASE_META_BY_KEY[targetPhase] : null;
+      const from = phaseKeyFromRaw(p.from_phase);
       if (targetPhase) {
         next = {
           ...next,
           phaseEnteredKey: targetPhase,
+          returnReason:
+            from && PHASE_META_BY_KEY[from].number > PHASE_META_BY_KEY[targetPhase].number
+              ? (asString(p.reason) ?? `Returned from ${PHASE_META_BY_KEY[from].title}.`)
+              : null,
           currentPhase: targetPhase,
         };
       }
@@ -2104,9 +2732,22 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
       else if (status === "cancelled") turnStatus = "cancelled";
       else if (status === "failed") turnStatus = "failed";
 
+      // The Critic checks beside the run: its failure stops nothing, and what the agent waits for stays.
+      const criticFailed = status === "failed" && actorFromRole(asString(p.role)) === "critic";
+      if (criticFailed) turnStatus = next.pendingCallIds.length > 0 ? "waiting_approval" : "done";
+
+      const errorText = asString(p.error) ?? asString(p.message) ?? asString(p.reason);
+      const summaryText = asString(p.summary) ?? asString(p.detail);
       next = {
         ...next,
         turnStatus,
+        lastTurnOutcome: {
+          status: turnStatus,
+          rawStatus: status,
+          error: errorText,
+          summary: summaryText,
+          at: record.created_at,
+        },
         activeTurnId: turnStatus === "waiting_approval" ? (turnId ?? next.activeTurnId) : null,
         activeActor: turnStatus === "waiting_approval" ? next.activeActor : null,
         streaming: null,
@@ -2122,8 +2763,19 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
           actor: "steward",
           kind: "decision_note",
           tone: "muted",
-          title: "Turn stopped",
+          title: TURN_STOPPED,
           detail: "The agent stopped; send a message whenever you want to continue.",
+        });
+      } else if (criticFailed) {
+        pushItem({
+          id: record.id,
+          seq: record.seq,
+          createdAt: record.created_at,
+          actor: "critic",
+          kind: "decision_note",
+          tone: "warning",
+          title: "Critic check did not finish",
+          detail: "Your answers are saved and the run goes on. This check is recorded as not done.",
         });
       } else if (status === "failed") {
         const errorType = asString(p.error);
@@ -2246,7 +2898,6 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     case "usage":
     case "skill.upgrade_offered":
     case "skill.upgraded":
-    case "ask.resolved":
     case "ask.answered":
     case "ask.clarified":
     case "ask.limitation":
@@ -2259,6 +2910,46 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
     case "object.stale":
     case "input.stale":
       return next;
+
+    case "run.finished": {
+      // nobody can answer a question of a run that ended: it stays in the record as left open
+      const items = next.items
+        .filter(
+          (item, at, all) => !(at === all.length - 1 && item.kind === "decision_note" && item.title === TURN_STOPPED),
+        )
+        .map((item): TimelineItem => {
+          if ((item.kind !== "ask_question" && item.kind !== "approval_request") || item.state !== "open") return item;
+          return {
+            id: item.id,
+            seq: item.seq,
+            createdAt: item.createdAt,
+            actor: item.actor,
+            phase: item.phase,
+            kind: "decision_note",
+            tone: "muted",
+            title: "Closed without an answer when the run ended",
+            detail: item.kind === "ask_question" ? item.question : item.title,
+          };
+        });
+      next = {
+        ...next,
+        items,
+        pendingCallIds: [],
+        turnStatus: next.turnStatus === "waiting_approval" ? "idle" : next.turnStatus,
+      };
+      pushItem({
+        id: record.id,
+        seq: record.seq,
+        createdAt: record.created_at,
+        actor: "steward",
+        phase: next.currentPhase ?? undefined,
+        kind: "decision_note",
+        tone: "muted",
+        title: asString(p.summary) ?? "The run ended.",
+        detail: asString(asRecord(p.data)?.reason),
+      });
+      return next;
+    }
 
     default: {
       // Unknown future record kinds stay resilient, and NEVER masquerade as a `'You'` chat bubble.
@@ -2282,7 +2973,14 @@ export function reduceStudyRecord(state: TimelineState, record: StudyRecordItem)
 
 /** Appends live streamed tokens (`event: delta`) into the active streaming buffer. */
 export function reduceAgentDelta(state: TimelineState, delta: AgentDeltaEvent): TimelineState {
-  if (!delta.text) return state;
+  if (!delta.text || delta.turn_id === state.backgroundCriticId) return state;
+  if (
+    delta.role === "critic" &&
+    state.activeActor !== "critic" &&
+    state.activeTurnId &&
+    state.activeTurnId !== delta.turn_id
+  )
+    return state;
   const isTutorDelta =
     delta.role?.trim().toLowerCase() === "tutor" ||
     Boolean(state.tutor.activeTurnId && delta.turn_id === state.tutor.activeTurnId);
@@ -2478,9 +3176,7 @@ export function deriveUnifiedStudioStatus(input: {
   if (input.allPhasesDone) {
     return { kind: "done", label: "Done", pulse: false };
   }
-  if (input.turnStatus === "done") {
-    return { kind: "done", label: "Done", pulse: false };
-  }
+  // A completed agent turn can leave workflow steps waiting for evidence or a decision.
   return { kind: "ready", label: "Ready", pulse: false };
 }
 
@@ -2501,7 +3197,7 @@ export function deriveUnifiedComposerReason(input: {
     return { text: "The dataset file is missing. Upload it again to continue.", tone: "error" };
   }
   if (!input.canWrite) {
-    return { text: "You have read-only access.", tone: "muted" };
+    return { text: "Only the person who started this run or a Project Manager can continue it.", tone: "muted" };
   }
   if (input.hasPendingApproval && !input.hasOpenAskQuestion) {
     return { text: "The data agent is waiting for your answer above.", tone: "muted" };
@@ -2510,4 +3206,221 @@ export function deriveUnifiedComposerReason(input: {
     return { text: "No agent model is configured on this server.", tone: "error" };
   }
   return null;
+}
+
+export interface PauseExplanation {
+  kind: "ended" | "failed" | "cancelled" | "budget" | "interrupted" | "data_need" | "blocker" | "turn_done" | "idle";
+  tone: "error" | "warning" | "neutral";
+  title: string;
+  reason: string;
+  fullDetail?: string | null;
+}
+
+function cleanPauseText(raw: string): string {
+  return stripInternalIdsFromCopy(raw)
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^\s*[-*•]\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function shortenPauseText(clean: string, maxLen = 220): { short: string; truncated: boolean } {
+  if (clean.length <= maxLen) return { short: clean, truncated: false };
+  const slice = clean.slice(0, maxLen);
+  const sentenceEnd = Math.max(slice.lastIndexOf(". "), slice.lastIndexOf("! "), slice.lastIndexOf("? "));
+  if (sentenceEnd >= Math.floor(maxLen * 0.45)) {
+    return { short: slice.slice(0, sentenceEnd + 1).trim(), truncated: true };
+  }
+  const wordEnd = slice.lastIndexOf(" ");
+  const cut = wordEnd >= Math.floor(maxLen * 0.6) ? slice.slice(0, wordEnd) : slice;
+  return { short: `${cut.replace(/[,;:\-–]+$/, "").trim()}…`, truncated: true };
+}
+
+function isDataNeedStep(item: TimelineItem): boolean {
+  if (item.kind !== "tool_card") return false;
+  const hay = `${item.tool} ${item.title} ${item.summary ?? ""}`.toLowerCase();
+  return /data_need|need_from_data|information needed from data workspace|request_data|data[- ]stage request/.test(hay);
+}
+
+/**
+ * Derives a clear, specific explanation for why a run is currently paused/idle
+ * (failed turn, manual stop, budget limit, Data Workspace request, blocker, or agent's final summary).
+ */
+export function derivePauseExplanation(
+  input: {
+    turnStatus: AgentTurnStatus;
+    lastTurnOutcome?: TurnOutcomeRecord | null;
+    items: readonly TimelineItem[];
+    deferredMoves?: readonly string[];
+  },
+  opts?: {
+    blockers?: readonly string[];
+  },
+): PauseExplanation {
+  const { turnStatus, lastTurnOutcome, items, deferredMoves = [] } = input;
+  const blockers = (opts?.blockers ?? []).map((b) => b.trim()).filter(Boolean);
+
+  // Gather items from the latest turn (after the most recent user message or last 12 items).
+  let latestTurnStart = Math.max(0, items.length - 12);
+  for (let i = items.length - 1; i >= 0; i -= 1) {
+    if (items[i]?.kind === "user_message") {
+      latestTurnStart = i + 1;
+      break;
+    }
+  }
+  const recentItems = items.slice(latestTurnStart);
+
+  // Latest non-empty agent message (prefer current turn, fallback to most recent overall).
+  let latestAgentMsg: AgentMessageItem | null = null;
+  for (let i = recentItems.length - 1; i >= 0; i -= 1) {
+    const it = recentItems[i];
+    if (it?.kind === "agent_message" && it.actor !== "critic" && it.text.trim()) {
+      latestAgentMsg = it;
+      break;
+    }
+  }
+  if (!latestAgentMsg) {
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const it = items[i];
+      if (it?.kind === "agent_message" && it.actor !== "critic" && it.text.trim()) {
+        latestAgentMsg = it;
+        break;
+      }
+    }
+  }
+
+  const latestAgentClean = latestAgentMsg ? cleanPauseText(latestAgentMsg.text) : "";
+  const latestAgentShort = latestAgentClean ? shortenPauseText(latestAgentClean) : null;
+
+  // 1. Failed turn
+  if (turnStatus === "failed") {
+    const errorNote = [...recentItems].reverse().find((it) => it.kind === "decision_note" && it.tone === "error");
+    const failedTool = [...recentItems].reverse().find((it) => it.kind === "tool_card" && it.status === "failed");
+    const rawReason =
+      lastTurnOutcome?.error?.trim() ||
+      lastTurnOutcome?.summary?.trim() ||
+      (errorNote?.kind === "decision_note" ? errorNote.detail?.trim() : null) ||
+      (failedTool?.kind === "tool_card" ? [failedTool.title, failedTool.summary].filter(Boolean).join(": ") : null) ||
+      "The last agent turn failed before completing this step.";
+    const clean = cleanPauseText(rawReason);
+    const { short, truncated } = shortenPauseText(clean);
+    return {
+      kind: "failed",
+      tone: "error",
+      title: "Turn failed",
+      reason: short,
+      fullDetail: truncated ? clean : null,
+    };
+  }
+
+  // 2. Cancelled by user
+  if (turnStatus === "cancelled") {
+    return {
+      kind: "cancelled",
+      tone: "neutral",
+      title: "Stopped by you",
+      reason: "You stopped the agent mid-turn. Click Continue whenever you want to resume.",
+    };
+  }
+
+  // 3. Budget pause or interrupted turn
+  if (turnStatus === "paused") {
+    const isBudget = lastTurnOutcome?.rawStatus === "paused";
+    const pauseNote = [...recentItems]
+      .reverse()
+      .find((it) => it.kind === "decision_note" && it.tone === "warning" && it.title.startsWith("Turn paused"));
+    const rawDetail =
+      lastTurnOutcome?.summary?.trim() ||
+      (pauseNote?.kind === "decision_note" ? pauseNote.detail?.trim() : null) ||
+      latestAgentClean ||
+      (isBudget
+        ? "The agent reached the turn step or token budget. Continue to grant another turn."
+        : "The agent turn was interrupted before finishing this step.");
+    const clean = cleanPauseText(rawDetail);
+    const { short, truncated } = shortenPauseText(clean);
+    return {
+      kind: isBudget ? "budget" : "interrupted",
+      tone: "warning",
+      title: isBudget ? "Paused · budget limit reached" : "Paused before finishing",
+      reason: short,
+      fullDetail: truncated ? clean : null,
+    };
+  }
+
+  // 4. Data Workspace request recorded in the latest turn (e.g., revised Data Card needed)
+  const dataNeedTool = [...recentItems].reverse().find(isDataNeedStep);
+  if (dataNeedTool && dataNeedTool.kind === "tool_card") {
+    const toolNote = [dataNeedTool.title, dataNeedTool.summary].filter(Boolean).join(" — ");
+    const baseText = latestAgentClean || toolNote;
+    const clean = cleanPauseText(baseText);
+    const { short, truncated } = shortenPauseText(clean);
+    return {
+      kind: "data_need",
+      tone: "warning",
+      title: "Waiting on Data Workspace",
+      reason: short || "The agent recorded a request for an updated Data Card and paused.",
+      fullDetail: truncated ? clean : latestAgentClean && latestAgentClean !== short ? latestAgentClean : null,
+    };
+  }
+
+  // 5. Deferred question blocking phase change, or explicit blockers
+  if (deferredMoves.length > 0) {
+    const clean = cleanPauseText(deferredMoves[0]);
+    const { short, truncated } = shortenPauseText(clean);
+    return {
+      kind: "blocker",
+      tone: "warning",
+      title: "Paused · deferred question open",
+      reason: short,
+      fullDetail: truncated ? clean : null,
+    };
+  }
+
+  if (blockers.length > 0) {
+    const clean = cleanPauseText(blockers[0]);
+    const { short, truncated } = shortenPauseText(clean);
+    return {
+      kind: "blocker",
+      tone: "warning",
+      title: "Paused · blocker needs attention",
+      reason: short,
+      fullDetail: truncated ? clean : null,
+    };
+  }
+
+  // 6. Agent ended its turn normally with a closing explanation
+  if (latestAgentShort) {
+    return {
+      kind: "turn_done",
+      tone: "neutral",
+      title: "Paused · continue when you are ready",
+      reason: latestAgentShort.short,
+      fullDetail: latestAgentShort.truncated ? latestAgentClean : null,
+    };
+  }
+
+  // 7. Fallback to latest completed tool action in the timeline
+  const lastTool = [...items].reverse().find((it) => it.kind === "tool_card");
+  if (lastTool && lastTool.kind === "tool_card") {
+    const text = cleanPauseText(
+      `Last completed: ${lastTool.title}${lastTool.summary ? ` — ${lastTool.summary}` : ""}. Continue to keep advancing.`,
+    );
+    const { short, truncated } = shortenPauseText(text);
+    return {
+      kind: "turn_done",
+      tone: "neutral",
+      title: "Paused · continue when you are ready",
+      reason: short,
+      fullDetail: truncated ? text : null,
+    };
+  }
+
+  return {
+    kind: "idle",
+    tone: "neutral",
+    title: "Paused",
+    reason: "The agent is not currently running. Continue when you are ready.",
+  };
 }

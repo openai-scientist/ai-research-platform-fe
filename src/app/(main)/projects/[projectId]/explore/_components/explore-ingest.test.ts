@@ -275,7 +275,7 @@ describe("Explore ingest state machine (drop / upload / connection -> wait for v
 
 describe("Datasets -> Explore jump URLs, ?load= query-param bootstrap, and readability guards", () => {
   it("parses ?load= and legacy ?version= params and strips them cleanly from the URL", () => {
-    expect(exploreUrl("proj-1", "ver-99")).toBe("/projects/proj-1/explore?load=ver-99");
+    expect(exploreUrl({ id: "proj-1" }, "ver-99")).toBe("/projects/proj-1/explore?load=ver-99");
     expect(parseExploreBootstrapVersionId({ load: "ver-99" })).toBe("ver-99");
     expect(parseExploreBootstrapVersionId({ load: ["ver-99", "ver-100"] })).toBe("ver-99");
     expect(parseExploreBootstrapVersionId({ version: "ver-legacy" })).toBe("ver-legacy");

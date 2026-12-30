@@ -250,7 +250,7 @@ describe("progress timeline formatting and report timestamp alignment", () => {
         }),
       ),
     );
-    expect(html).toContain("Made 1 artifact");
+    expect(html).toContain("Made a report");
     expect(html).toContain("Worked 0:42 · 2 steps");
     expect(html).toContain("<time");
     expect(html).toContain('data-markdown-table="true"');

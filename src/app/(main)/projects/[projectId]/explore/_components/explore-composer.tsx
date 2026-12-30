@@ -47,8 +47,7 @@ import type { ExploreSource, ExploreSuggestionItem } from "@/lib/api/services/fe
 import type { ExploreAskScope, PaperIndexItem } from "@/lib/api/services/fetch-papers";
 
 import { ChatComposerForm, ChatComposerInput, ChatComposerToolbar } from "../../_components/chat-primitives";
-import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
-import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
+import type { StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import type { ComposerReason } from "../../workspaces/_components/data-studio/studio-model";
 import { resolveSourceMention } from "./explore-mention";
 import {
@@ -57,9 +56,16 @@ import {
   isSourceSelectable,
   isUncombinedCollectionSource,
   type ResolvedThreadSource,
+  readableTitle,
   resolveAutoSelectedCollectionResource,
 } from "./explore-model";
-import { formatCheckedSourcesPlaceholder, getPaperDisplayTitle, isPaperSelectable } from "./explore-papers";
+import {
+  formatCheckedSourcesPlaceholder,
+  getPaperDisplayTitle,
+  isPaperSelectable,
+  paperFileName,
+  paperFileNames,
+} from "./explore-papers";
 import { ExploreTablePickerList } from "./explore-source-picker";
 
 const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60";
@@ -115,7 +121,7 @@ function QuestionSuggestions({
               )}
             >
               <ArrowRight className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span className="min-w-0 break-words">{suggestion}</span>
+              <span className="min-w-0 break-words">{readableTitle(suggestion)}</span>
             </button>
           </li>
         ))}
@@ -179,7 +185,6 @@ export function ExploreComposer({
   onPickSuggestion,
   onOpenSources,
   onClearContext,
-  onErrorAction,
   onLoadVersion,
   onRemoveVersion,
   onRemovePaper,
@@ -237,7 +242,6 @@ export function ExploreComposer({
   onPickSuggestion?: (text: string) => void;
   onOpenSources?: (mode?: "open" | "toggle") => void;
   onClearContext: () => void;
-  onErrorAction: (action: StudioErrorAction) => void;
   onLoadVersion?: (source: ExploreSource) => Promise<void> | void;
   onRemoveVersion?: (source: ExploreSource) => Promise<void> | void;
   onRemovePaper?: (paper: PaperIndexItem) => Promise<void> | void;
@@ -324,14 +328,13 @@ export function ExploreComposer({
       .filter(
         (paper) =>
           isPaperSelectable(paper) &&
-          (getPaperDisplayTitle(paper).toLowerCase().includes(query) ||
-            (paper.filename ?? "").toLowerCase().includes(query)),
+          (getPaperDisplayTitle(paper).toLowerCase().includes(query) || paperFileNames(paper).includes(query)),
       )
       .map((paper) => ({
         kind: "paper" as const,
         paper,
         title: getPaperDisplayTitle(paper),
-        detail: paper.filename ?? "",
+        detail: paperFileName(paper),
       }));
     return { start: match.index + match[1].length, end: caret, options: [...datasets, ...documents].slice(0, 20) };
   }, [caret, dismissedForDraft, draft, inputDisabled, papers, sources, sourcesOpen]);
@@ -461,8 +464,6 @@ export function ExploreComposer({
         isEntry || isFloating ? "w-full" : "border-t bg-background px-3 pt-2.5 pb-3",
       )}
     >
-      {error && <StudioErrorAlert error={error} onAction={onErrorAction} />}
-
       {mention && (
         <section
           aria-label="Matching sources"

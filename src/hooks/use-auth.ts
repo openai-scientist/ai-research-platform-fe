@@ -23,10 +23,7 @@ export function destination(result: Pick<SessionResult, "user">) {
   if (!next?.startsWith("/") || next.startsWith("//") || next.includes("\\")) return fallback;
   const target = new URL(next, window.location.origin);
   if (target.origin !== window.location.origin) return fallback;
-  const paths =
-    result.user.platform_role === PlatformRole.PlatformAdmin
-      ? ["/admin", "/projects", "/dashboard", "/reviews"]
-      : ["/projects", "/dashboard", "/reviews"];
+  const paths = result.user.platform_role === PlatformRole.PlatformAdmin ? ["/admin", "/projects"] : ["/projects"];
   return paths.some((path) => target.pathname === path || target.pathname.startsWith(`${path}/`))
     ? `${target.pathname}${target.search}${target.hash}`
     : fallback;
@@ -70,17 +67,23 @@ export function useAuth(projectId?: string) {
     window.dispatchEvent(new Event("auth:expired"));
     toast.success(allDevices ? "Signed out of all devices." : "Signed out successfully.");
   };
+  const deleteAccount = async () => {
+    await fetchAuth.deleteAccount();
+    // The backend ended every session with the account; this clears what the browser still holds.
+    window.dispatchEvent(new Event("auth:expired"));
+    toast.success("Your account was deleted.");
+  };
   return {
     ...auth,
     isAdmin,
     projectRole,
     isProjectManager: projectRole === ProjectRole.ProjectManager,
     isResearcher: projectRole === ProjectRole.Researcher,
-    isReviewer: projectRole === ProjectRole.Reviewer,
     startEmailSignIn: fetchAuth.startEmailSignIn,
     signInWithCode,
     signInWithLink,
     completeOnboarding,
     logout,
+    deleteAccount,
   };
 }

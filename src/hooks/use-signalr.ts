@@ -4,17 +4,22 @@ import { createElement, useEffect, useState } from "react";
 
 import { useRouter } from "next/navigation";
 
-import { matchQuery, useQueryClient } from "@tanstack/react-query";
+import { matchQuery, type QueryFilters, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { NotificationToastLink } from "@/components/notification-toast-link";
 import type { NotificationItem, NotificationSnapshot } from "@/lib/api/services/fetch-notifications";
 import { getNotificationContent } from "@/lib/notification-content";
-import { getNotificationQueryFilters, notificationChangesMembership } from "@/lib/realtime/notification-queries";
+import {
+  ANY_PROJECT_WORK,
+  getNotificationQueryFilters,
+  getProjectWorkFilters,
+  notificationChangesMembership,
+} from "@/lib/realtime/notification-queries";
 import { type NotificationConnectionStatus, subscribeNotifications } from "@/lib/realtime/signalr";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import { restoreSession, selectAuth } from "@/lib/redux/slices/auth-slice";
-import { useRunStudio } from "@/lib/run-stream/run-store";
+import { isRunOnScreen } from "@/lib/runs/viewed-run";
 import { NotificationKind } from "@/types/enums";
 
 import { useMarkNotificationReadMutation } from "./use-notifications-query";
@@ -69,28 +74,22 @@ export function useSignalR() {
     let baseline = 0;
     let persistToasted = false;
     const toastIds = new Set<string>();
-    // The run each toast is about, to take it down once that run is opened.
-    const runOfToast = new Map<string, { run: string; finish(): void }>();
     let pendingNotifications: NotificationItem[] = [];
     // Queue bursts so notifications beyond Sonner's three visible slots get shown.
     const showPendingNotifications = () => {
       while (active && toastIds.size < 3 && pendingNotifications.length > 0) {
         const notification = pendingNotifications.shift();
         if (!notification) break;
-        // News about the run on screen is already in front of the person; it stays in the bell. The workspace drops
-        // `?run=` from the address once it opens, so the open run comes from the run studio.
-        const studio = useRunStudio.getState();
-        if (notification.run_id && [studio.openRunId, studio.writingRunId].includes(notification.run_id)) continue;
         const invitation = notification.kind === NotificationKind.ProjectInvited;
         const { text, href } = getNotificationContent(notification);
+        // the documents page shows each document's state as it changes
+        if (notification.kind === NotificationKind.DocumentsRead && window.location.pathname === href) continue;
         const toastId = `notification:${notification.id}`;
         toastIds.add(toastId);
         const finish = () => {
-          runOfToast.delete(toastId);
           if (!toastIds.delete(toastId)) return;
           showPendingNotifications();
         };
-        if (notification.run_id) runOfToast.set(toastId, { run: notification.run_id, finish });
         const title = createElement(
           NotificationToastLink,
           {
@@ -106,12 +105,13 @@ export function useSignalR() {
         );
         const budgetNotice =
           notification.kind === NotificationKind.BudgetWarning || notification.kind === NotificationKind.BudgetExceeded;
+        const unread = notification.kind === NotificationKind.DocumentsRead && notification.note?.startsWith("failed");
         const notify =
-          notification.kind === NotificationKind.IntegrationFailed || budgetNotice ? toast.warning : toast.info;
+          notification.kind === NotificationKind.IntegrationFailed || budgetNotice || unread
+            ? toast.warning
+            : toast.info;
         notify(title, {
           id: toastId,
-          // News that arrives on its own stays out of the way of what the user is doing.
-          position: "bottom-right",
           // Our motion uses wall time instead of a frozen browser animation timeline.
           className: "notification-toast transition-none! select-none",
           classNames: { description: "text-muted-foreground!" },
@@ -121,6 +121,14 @@ export function useSignalR() {
           onDismiss: finish,
         });
       }
+    };
+    const readAgain = (filters: QueryFilters[]) => {
+      if (filters.length === 0) return;
+      // Match each cached query once, even when a snapshot contains a burst.
+      void queryClient.invalidateQueries(
+        { predicate: (query) => filters.some((filter) => matchQuery(filter, query)), refetchType: "active" },
+        { cancelRefetch: false },
+      );
     };
     const unsubscribe = subscribeNotifications(userId, {
       onSnapshot: (snapshot) => {
@@ -141,6 +149,11 @@ export function useSignalR() {
           if (notification.read_at !== null || !(createdAt > baseline) || toastedIds.has(notification.id)) continue;
           toastedIds.add(notification.id);
           persistToasted = true;
+          if (isRunOnScreen(notification.subject_id)) {
+            // They are looking at that run: its own page says it already.
+            markRead(notification.id);
+            continue;
+          }
           pendingNotifications.push(notification);
         }
         hasBaseline = true;
@@ -148,14 +161,7 @@ export function useSignalR() {
           persistToasted = false;
           saveToastedIds(userId, toastedIds);
         }
-        const filters = newNotifications.flatMap(getNotificationQueryFilters);
-        if (filters.length > 0) {
-          // Match each cached query once, even when a snapshot contains a burst.
-          void queryClient.invalidateQueries(
-            { predicate: (query) => filters.some((filter) => matchQuery(filter, query)), refetchType: "active" },
-            { cancelRefetch: false },
-          );
-        }
+        readAgain(newNotifications.flatMap(getNotificationQueryFilters));
         if (newNotifications.some(notificationChangesMembership)) {
           void dispatch(restoreSession()).then((action) => {
             if (active && restoreSession.fulfilled.match(action)) router.refresh();
@@ -165,14 +171,11 @@ export function useSignalR() {
         const unreadIds = new Set(snapshot.items.filter((item) => item.read_at === null).map((item) => item.id));
         pendingNotifications = pendingNotifications.filter((item) => unreadIds.has(item.id));
         // A burst arriving together becomes one summary toast instead of a stack of look-alike toasts.
-        const studio = useRunStudio.getState();
-        const onScreenRuns = [studio.openRunId, studio.writingRunId];
-        const burst = pendingNotifications.filter((item) => !(item.run_id && onScreenRuns.includes(item.run_id)));
-        if (burst.length > 1) {
+        if (pendingNotifications.length > 1) {
+          const count = pendingNotifications.length;
           pendingNotifications = [];
-          toast.info(`${burst.length} new notifications`, {
+          toast.info(`${count} new notifications`, {
             id: "notification:burst",
-            position: "bottom-right",
             className: "notification-toast transition-none! select-none",
             classNames: { description: "text-muted-foreground!" },
             description: "Open the bell to review them.",
@@ -182,6 +185,9 @@ export function useSignalR() {
         showPendingNotifications();
         setState({ sessionKey, snapshot, status: "connected" });
         toast.dismiss("notification-stream");
+      },
+      onProjectsChanged: (projectIds) => {
+        if (active) readAgain(projectIds?.flatMap(getProjectWorkFilters) ?? [ANY_PROJECT_WORK]);
       },
       onStatus: (status) => {
         if (!active) return;
@@ -201,19 +207,9 @@ export function useSignalR() {
         if (active) toast.error(error.message, { id: "notification-stream" });
       },
     });
-    // A toast about a run that opens afterwards (the page was still loading it) has nothing left to say.
-    const unwatchOpenRun = useRunStudio.subscribe((studio) => {
-      if (!studio.openRunId && !studio.writingRunId) return;
-      for (const [id, { run, finish }] of runOfToast)
-        if (run === studio.openRunId || run === studio.writingRunId) {
-          toast.dismiss(id);
-          finish();
-        }
-    });
     const stop = () => {
       active = false;
       unsubscribe();
-      unwatchOpenRun();
       setState(null);
       toast.dismiss("notification-stream");
       for (const id of toastIds) toast.dismiss(id);

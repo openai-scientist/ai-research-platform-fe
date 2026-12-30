@@ -24,6 +24,7 @@ import { ExploreDetailPanel } from "./explore-detail-panel";
 import { ExploreEntryView } from "./explore-entry-view";
 import { buildExploreStarterPrompts, stepTitle } from "./explore-model";
 import {
+  columnNames,
   formatReportCountsLabel,
   getStepKind,
   hasOpenableReport,
@@ -34,7 +35,9 @@ import {
   parseReportMarkdown,
   planReportChartBlock,
   reportChartBlockToStep,
+  reportHeading,
   summarizeReportBlocks,
+  withoutRepeatedOpening,
 } from "./explore-report";
 import { ExploreReportView } from "./explore-report-view";
 import { StepResult } from "./step-result";
@@ -457,7 +460,7 @@ describe("report & insight UI rendering", () => {
     expect(html).toContain("Partial · 1 chart");
 
     // Finished report
-    expect(html).toContain("Made 1 artifact");
+    expect(html).toContain("Made a report");
     expect(html).toContain("Bank Marketing EDA Dashboard");
     expect(html).toContain("2 charts · 1 table");
     expect(html).toContain("Opened");
@@ -621,7 +624,6 @@ describe("report & insight UI rendering", () => {
         error: null,
         workspaceModeSelector: createElement("span", { "data-testid": "workspace-mode" }, "Data / Papers"),
         onClearContext: () => undefined,
-        onErrorAction: () => undefined,
         onSubmit: () => undefined,
         onStop: () => undefined,
       }),
@@ -642,7 +644,6 @@ describe("report & insight UI rendering", () => {
         reason: null,
         error: null,
         onClearContext: () => undefined,
-        onErrorAction: () => undefined,
         onSubmit: () => undefined,
         onStop: () => undefined,
       }),
@@ -672,5 +673,27 @@ describe("report & insight UI rendering", () => {
     );
     expect(entryHtml).toContain("Give me an overview of this dataset");
     expect(entryHtml).toContain("Report");
+  });
+});
+
+describe("report opening", () => {
+  const summary = "Times were **similar**.";
+  const text = `# Reaction time across **offices**\n\n${summary}\n\n| Office |\n`;
+  const report = { title: "Write a report", blocks: [{ type: "markdown" as const, text }] };
+
+  it("is titled by its own heading, not by the request", () => {
+    expect(reportHeading(report, "write a report")).toBe("Reaction time across offices");
+    expect(reportHeading({ ...report, title: "Offices" }, "write a report")).toBe("Offices");
+    expect(reportHeading({ ...report, blocks: [] }, "write a report")).toBe("Write a report");
+  });
+
+  it("does not repeat the heading and the summary", () => {
+    expect(withoutRepeatedOpening(text, "Reaction time across offices", summary)).toBe("| Office |\n");
+    expect(withoutRepeatedOpening(text, "Offices", "Other")).toBe(text);
+  });
+
+  it("reads the readable column names", () => {
+    expect(columnNames({ field_display_names: { ms: "Time (ms)", x: 1 } })).toEqual({ ms: "Time (ms)" });
+    expect(columnNames("goal")).toBeUndefined();
   });
 });

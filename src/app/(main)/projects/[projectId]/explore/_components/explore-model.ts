@@ -9,6 +9,7 @@ import type {
   ExploreStep,
 } from "@/lib/api/services/fetch-explore";
 import type { ExploreAskScope } from "@/lib/api/services/fetch-papers";
+import { workspaceLabel } from "@/lib/projects/stage-name";
 import { ApiError } from "@/types/api";
 
 import {
@@ -16,7 +17,7 @@ import {
   formatColumnTypeMark,
   isNumericType,
 } from "../../workspaces/_components/data-studio/studio-model";
-import { encodedField } from "./ask-chart-spec";
+import { axesInWords, encodedField } from "./ask-chart-spec";
 import { DEFAULT_SESSION_TITLE, formatDatasetNamesTitle, resolveSessionDatasetNames } from "./explore-session-history";
 import { buildStepTree, type ColumnMark, goalText, type StepNode } from "./thread-tree";
 
@@ -325,11 +326,11 @@ export function getSourceSealInfo(source: Pick<ExploreSource, "sealed_in">): Sou
     return {
       kind: "sealed_one",
       workspace,
-      badge: `Sealed in ${workspace.workspace_name}`,
-      explanation: `Only its exploration rows are read, and each answer is recorded as a look in ${workspace.workspace_name}.`,
+      badge: `Sealed in ${workspaceLabel("data", workspace.workspace_name)}`,
+      explanation: `Only its exploration rows are read, and each answer is recorded as a look in ${workspaceLabel("data", workspace.workspace_name)}.`,
     };
   }
-  const names = seals.map((item) => item.workspace_name).join(", ");
+  const names = seals.map((item) => workspaceLabel("data", item.workspace_name)).join(", ");
   return {
     kind: "sealed_several",
     workspaces: seals,
@@ -664,8 +665,8 @@ export function buildExploreStarterQuestions(chosen: readonly StarterDatasetInpu
     const [{ datasetName, columns }] = normalized;
     if (columns.length === 0) {
       return [
-        `Summarize all columns and row counts in ${datasetName}`,
-        `Check which columns have missing values in ${datasetName}`,
+        "Summarize all columns and row counts",
+        "Check which columns have missing values",
         `Show the top categories and summary statistics in ${datasetName}`,
       ];
     }
@@ -762,10 +763,7 @@ export function buildExploreStarterPrompts(
       : [
           { text: "Give me an overview of this dataset", mode: "report" },
           {
-            text:
-              normalized.length === 1 && normalized[0].datasetName !== "dataset"
-                ? `Explore key patterns and distributions in ${normalized[0].datasetName}`
-                : "Explore key patterns and distributions across columns",
+            text: "Explore key patterns and distributions across columns",
             mode: "report",
           },
         ];
@@ -793,6 +791,31 @@ export function stepTakeaway(step: Pick<ExploreStep, "explanation" | "refined_go
   return null;
 }
 
+const UNITS = new Set(["ms", "kg", "mg", "cm", "mm", "km", "usd", "bpm", "hz"]);
+
+/**
+ * A title with the columns in it as a reader says them: the name the answer gave the column, else its words
+ * ("reaction_ms by office" is "Reaction (ms) by office").
+ */
+export function readableTitle(title: string, goal?: unknown): string {
+  const given = goal && typeof goal === "object" ? (goal as Record<string, unknown>).field_display_names : null;
+  const names: Record<string, unknown> = given && typeof given === "object" ? { ...given } : {};
+  // a unit in the middle of a question breaks its sentence: the axis and the table say it
+  const question = title.trim().endsWith("?");
+  const said = title.replace(/\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b/g, (code) => {
+    const name = names[code];
+    if (typeof name === "string" && name.trim()) {
+      // "Reaction time" inside a sentence; "BMI" keeps its capitals
+      const plain = question ? name.replace(/\s*\([^)]*\)/g, "").trim() || name : name.replace(/;[^)]*\)/, ")");
+      return /^[A-Z][a-z]/.test(plain) ? plain.charAt(0).toLowerCase() + plain.slice(1) : plain;
+    }
+    const words = code.split("_");
+    const unit = words.length > 1 && UNITS.has(words[words.length - 1].toLowerCase()) ? words.pop() : null;
+    return `${words.join(" ")}${unit && !question ? ` (${unit})` : ""}`;
+  });
+  return said === title ? title : said.charAt(0).toUpperCase() + said.slice(1);
+}
+
 const MAX_TITLE = 52;
 const clip = (text: string): string => (text.length > MAX_TITLE ? `${text.slice(0, MAX_TITLE - 1)}…` : text);
 
@@ -802,7 +825,7 @@ const clip = (text: string): string => (text.length > MAX_TITLE ? `${text.slice(
  */
 export function stepTitle(
   step: Pick<ExploreStep, "refined_goal" | "chart" | "columns"> &
-    Partial<Pick<ExploreStep, "kind" | "report" | "question">>,
+    Partial<Pick<ExploreStep, "kind" | "report" | "question" | "rows">>,
 ): string {
   if (step.kind === "paper_answer") {
     if (step.question?.trim()) return clip(step.question.trim());
@@ -818,17 +841,19 @@ export function stepTitle(
   if (goal && typeof goal === "object") {
     for (const key of ["title", "short_title", "display_title"]) {
       const value = goal[key];
-      if (typeof value === "string" && value.trim()) return clip(value.trim());
+      if (typeof value === "string" && value.trim()) return clip(readableTitle(value.trim(), goal));
     }
   }
   const chartTitle = step.chart?.config?.title;
-  if (typeof chartTitle === "string" && chartTitle.trim()) return clip(chartTitle.trim());
+  if (typeof chartTitle === "string" && chartTitle.trim()) return clip(readableTitle(chartTitle.trim(), goal));
   const x = encodedField(step.chart?.encodings?.x);
-  const y = encodedField(step.chart?.encodings?.y);
-  if (x && y) return clip(`${y} by ${x}`);
+  // A box plot summed up by the server names its middle values on y; what it measures is in its config.
+  const measure = step.chart?.config?.measure;
+  const y = typeof measure === "string" ? measure : encodedField(step.chart?.encodings?.y);
+  if (x && y) return clip(readableTitle(axesInWords(x, y, step.rows), goal));
   if (step.columns.length > 0) {
     const shown = step.columns.slice(0, 3).join(", ");
-    return clip(`Table · ${shown}${step.columns.length > 3 ? "…" : ""}`);
+    return clip(readableTitle(`Table · ${shown}${step.columns.length > 3 ? "…" : ""}`, goal));
   }
   return "Result table";
 }
@@ -996,7 +1021,7 @@ export function deriveExploreComposerReason(input: {
     const hasData = input.selectedCount > 0;
     const hasReadyPapers = (input.readyPaperCount ?? 0) > 0 && !input.papersUnavailable;
     if (!hasData && (input.selectedPaperCount ?? 0) === 0) {
-      return { text: "Select a dataset or document in Sources to ask.", tone: "muted" };
+      return { text: "Add a dataset or document first, then ask your question.", tone: "muted" };
     }
     if (!hasData && !hasReadyPapers) {
       if (input.papersUnavailable) {
@@ -1025,7 +1050,7 @@ export function deriveExploreComposerReason(input: {
       return { text: "Document search is not available on this server.", tone: "error" };
     }
     if ((input.selectedPaperCount ?? 0) === 0) {
-      return { text: "Select at least one indexed paper to start asking.", tone: "muted" };
+      return { text: "Add a document with “Sources”, then ask about it.", tone: "muted" };
     }
     if ((input.readyPaperCount ?? 0) === 0) {
       return { text: "Wait for a selected document to finish indexing before asking.", tone: "muted" };
@@ -1151,6 +1176,39 @@ export const SESSION_SEARCH_THRESHOLD = 8;
 
 export function shouldShowSessionSearch(sessionCount: number): boolean {
   return sessionCount > SESSION_SEARCH_THRESHOLD;
+}
+
+type SessionUse = Pick<ExploreSession, "id" | "step_count">;
+
+/** The analysis Explore opens on: the one open last time, else the latest that has a question, else the latest. */
+export function openingSession(sessions: readonly SessionUse[], last: string | null): string | null {
+  const found = sessions.find((s) => s.id === last) ?? sessions.find((s) => s.step_count > 0) ?? sessions[0];
+  return found?.id ?? null;
+}
+
+/** The analyses worth going back to: one nothing was asked in is listed only while it is open. */
+export function usedSessions<T extends SessionUse>(sessions: readonly T[], openId: string | null): T[] {
+  return sessions.filter((s) => s.step_count > 0 || s.id === openId);
+}
+
+/**
+ * An analysis this person started and never used, opened again rather than making one more: one without sources, or
+ * the one that holds only the given document.
+ */
+export function blankSession(
+  sessions: readonly ExploreSession[],
+  userId: string,
+  paperId?: string,
+): ExploreSession | undefined {
+  return sessions.find((s) => {
+    const papers = s.paper_file_ids ?? [];
+    return (
+      s.created_by === userId &&
+      s.step_count === 0 &&
+      s.dataset_version_ids.length === 0 &&
+      (paperId ? papers.length === 1 && papers[0] === paperId : papers.length === 0)
+    );
+  });
 }
 
 /** Filters sessions by title, first question, or dataset names (including lookup via `sourcesByVersion`). */

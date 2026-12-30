@@ -1,26 +1,18 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Flag,
-  ListTree,
-  Lock,
-  PanelRight,
-  RefreshCw,
-  Save,
-  SlidersHorizontal,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Flag, Info, Lock, RefreshCw, Save, SearchX } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
+import { RunAnswerGateProvider, useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -31,62 +23,98 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  useAssignmentsQuery,
   useDesignChange,
   useDesignQuery,
+  useDesignRunsQuery,
   useDesignStandardQuery,
+  useProjectDesignsQuery,
   useProjectWorkspacesQuery,
 } from "@/hooks/use-design-query";
+import { useMembersQuery } from "@/hooks/use-members-query";
 import { useWorkspaceStream } from "@/hooks/use-workspace-stream";
 import { designKeys } from "@/lib/api/query-keys";
-import { type AskScreen, type Decisions, type Design, fetchDesign } from "@/lib/api/services/fetch-design";
+import {
+  type AskScreen,
+  type CritiqueResolution,
+  type Decisions,
+  type Design,
+  fetchDesign,
+  MODEL_TIMEOUT_MS,
+  type StudyRecordItem,
+} from "@/lib/api/services/fetch-design";
+import type { StageRun } from "@/lib/api/services/stage-runs";
+import { readOnlyReason, runLabel } from "@/lib/design-runs";
+import { useAddressRunId } from "@/lib/projects/address-scope";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { designUrl, NO_RUN, stageUrl } from "@/lib/projects/project-url";
+import { useAppSelector } from "@/lib/redux/hooks";
+import { selectAuth } from "@/lib/redux/slices/auth-slice";
+import { ApiError } from "@/types/api";
+import { ProjectRole } from "@/types/enums";
 
+import { DataStudioSkeleton } from "../../workspaces/_components/data-studio/data-studio";
+import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
+import { DecisionGateFrame } from "../../workspaces/_components/decision-gate-frame";
+import { StudioAside, StudioLayout, StudioStepHeader } from "../../workspaces/_components/studio-layout";
+import { allRead, handedRecords, requestOf } from "../execution/hand-on-model";
+import { HAND_ON_ID, HandOnPanel, useRunOutputs } from "../execution/hand-on-panel";
 import { PulseDot } from "../run-studio/run-bits";
 import type { WorkspaceProps } from "../workspace-ui";
+import { AgentAskGate, useAgentAsk } from "./agent-ask-gate";
+import { type SectionKey, sectionOf } from "./decision-sections";
+import { DecisionsDialog } from "./decisions-dialog";
+import { mayChangeDesign, questionKeyOf, takeOverLine, waitsForLine } from "./design-access";
+import { APPROVE_TITLE_ID, DesignApproveBody } from "./design-approve-gate";
 import { DesignAside, designRecords, workingActors } from "./design-aside";
 import { AskContext, type Focus, questionFor } from "./design-ask";
 import type { Asked } from "./design-assistant";
 import { PlanBoard } from "./design-board";
-import { CritiqueStep } from "./design-critique";
+import { CriticCard, CritiqueStep } from "./design-critique";
 import { AgentCursors, aimsOf } from "./design-cursor";
 import { cleaned, DecisionsStep, type Draft, draftOf, InputsStep } from "./design-decisions";
 import { DryRunStep } from "./design-dry-run";
 import { CHECKLIST_LEGEND, ChecklistMap, Figure } from "./design-figures";
-import { QUESTION_TYPES, STATUS } from "./design-labels";
+import { DesignBackLink, DesignBar, DesignPanel, PanelBridge, type PanelControls } from "./design-frame";
+import { DesignGateBody, GATE_TITLE_ID, useDesignGate } from "./design-gate";
+import { groupsMissingColumn } from "./design-groups";
 import { LockStream, SapCoverage } from "./design-lock";
-import { type DesignView, firstOpen, locked, STEPS, type StepState, stageOf, stepMeta, stepState } from "./design-meta";
+import { type DesignView, firstOpen, locked, STEPS, type StepState, stageOf, stepMeta } from "./design-meta";
 import { PlanPaper } from "./design-paper";
-import { CheckHead, DraftHead, ImproveHead, improveEntries, ReviewHead, Timeline } from "./design-phases";
-import { ValidationStep } from "./design-plan";
-import { FamilyCard, FamilySwitch } from "./design-reading";
-import { DiagnosisScene, RobustnessScene } from "./design-scenes";
+import { CheckHead, DraftHead, ReviewHead } from "./design-phases";
+import { AssistantProposals, openProposals } from "./design-proposals";
+import { FamilyCard } from "./design-reading";
+import { savedDespiteLoss } from "./design-recover";
+import { DiagnosisScene } from "./design-scenes";
 import { DesignSidebar } from "./design-sidebar";
-import { BuildDiff, BuildStream, DryRunStream, MechanismForm, SubgroupForm, WaitingDecision } from "./design-stream";
+import { isPlanWorded, readyToSign } from "./design-sign";
+import { DesignSignBody, SIGN_TITLE_ID } from "./design-sign-gate";
+import { designSource } from "./design-source";
+import {
+  criticState,
+  decisionWaits,
+  designSteps,
+  handOnNow,
+  handOnState,
+  stepTurn,
+  type Turn,
+  untouchedReturn,
+  type Viewer,
+} from "./design-steps";
+import { BuildDiff, BuildStream, buildsOf, DryRunStream, WaitingDecision } from "./design-stream";
 import { TeachButton, WhyButton } from "./design-teach";
-import { criticTurns, fixTurns, lastStart, reviewTurns, Transcript } from "./design-transcript";
+import { criticTurns, fixTurns, lastStart, Transcript, workTurns } from "./design-transcript";
+import { questionRestored } from "./restore-question";
+import { PLATFORM, runConversation } from "./run-conversation";
+import { useMyApprovals } from "./use-my-approvals";
 
 const WHY_FIELD: Partial<Record<DesignView, string>> = {
   draft: "estimand",
-  improve: "analysis.rule",
   check: "diagnosis",
 };
-
-/** One group of decisions of the plan, under the part of the board it changes. */
-function EditCard({ title, note, children }: { title: string; note?: string; children: ReactNode }) {
-  return (
-    <section className="flex flex-col gap-4 rounded-2xl bg-card p-4 ring-1 ring-foreground/10 sm:p-5">
-      <div>
-        <h3 className="font-semibold text-sm">{title}</h3>
-        {note && <p className="text-muted-foreground text-xs">{note}</p>}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 /** The part of a step the researcher changes, under the step's output. */
 function StepEditor({ title, children }: { title: string; children: ReactNode }) {
@@ -98,40 +126,127 @@ function StepEditor({ title, children }: { title: string; children: ReactNode })
   );
 }
 
-export function DesignDetail({ project, canWrite, canManage, designId }: WorkspaceProps & { designId: string }) {
-  const workspaces = useProjectWorkspacesQuery(project.id);
+/** Whether the assistant works on by itself now, and does not wait for an answer. */
+function platformTurn(records: readonly StudyRecordItem[]): boolean {
+  const started = records.findLast(
+    (r) => r.kind === "turn.started" && r.payload.role !== "critic" && !String(r.payload.text).startsWith("[design "),
+  );
+  if (!started || !String(started.payload.text).startsWith(PLATFORM)) return false;
+  const turn = started.payload.turn_id;
+  const last = records.findLast(
+    (r) => r.payload.turn_id === turn && ["turn.finished", "approval.requested", "approval.decided"].includes(r.kind),
+  );
+  return !last || last.kind === "approval.decided";
+}
+
+type DetailProps = WorkspaceProps & { designId: string };
+
+export function DesignDetail(props: DetailProps) {
+  const workspaces = useProjectWorkspacesQuery(props.project.id);
   const workspaceId = workspaces.data?.find((w) => w.kind === "design")?.id;
+  const runId = useAddressRunId();
+  if (workspaces.isPending) return <DataStudioSkeleton />;
+  if (!workspaceId) return <NotFound projectId={props.project.id} />;
+  if (!runId) return <FindRun {...props} workspaceId={workspaceId} />;
+  return <OpenDesign {...props} workspaceId={workspaceId} runId={runId} />;
+}
+
+function NotFound({ projectId }: { projectId: string }) {
+  return (
+    <section aria-label="Design not found" className="fixed inset-0 z-50 flex min-h-0 flex-col bg-background">
+      <header className="flex min-h-11 shrink-0 items-center border-b px-2 md:px-3.5">
+        <DesignBackLink projectId={projectId} />
+      </header>
+      <div className="flex min-h-0 flex-1 overflow-y-auto p-4">
+        <Empty>
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <SearchX />
+            </EmptyMedia>
+            <EmptyTitle>Design not found</EmptyTitle>
+            <EmptyDescription>It may have been removed, or the link is out of date.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button asChild variant="outline">
+              <Link href={stageUrl(projectRefOf(projectId), "design")}>Back to Design</Link>
+            </Button>
+          </EmptyContent>
+        </Empty>
+      </div>
+    </section>
+  );
+}
+
+/** An address without a run (a notification, an old link): find the design and go to the address with its run. */
+function FindRun({ project, designId, workspaceId }: DetailProps & { workspaceId: string }) {
+  const router = useRouter();
+  const { designs, isPending, isFetching } = useProjectDesignsQuery(project.id, workspaceId);
+  const found = designs.find((d) => d.id === designId);
+  const to = found ? designUrl(project, designId, found.run?.id) : null;
+  useEffect(() => {
+    if (to) router.replace(to);
+  }, [router, to]);
+  // a list kept from before may not hold a design just made: wait for the fresh read
+  if (to || isPending || isFetching) return <DataStudioSkeleton />;
+  return <NotFound projectId={project.id} />;
+}
+
+function OpenDesign({
+  project,
+  canWrite,
+  canManage,
+  designId,
+  workspaceId,
+  runId,
+}: DetailProps & { workspaceId: string; runId: string }) {
+  const history = useDesignRunsQuery(project.id, workspaceId);
   const query = useDesignQuery(project.id, workspaceId, designId);
   const standard = useDesignStandardQuery(project.id, workspaceId);
-  if (!workspaceId || !query.data)
-    return (
-      <div className="fixed inset-0 z-50 flex flex-col gap-4 bg-background p-6" aria-busy="true">
-        <Skeleton className="h-8 w-1/2" />
-        <Skeleton className="h-10 w-full" />
-        <Skeleton className="h-80 w-full" />
-      </div>
-    );
-  return (
+  if (!query.data) return query.isError ? <NotFound projectId={project.id} /> : <DataStudioSkeleton />;
+  // whether it may be changed depends on the runs: nothing is offered before they are known
+  if (history.isPending) return <DataStudioSkeleton />;
+  const reason = readOnlyReason(runId, history.runs);
+  const run = history.runs.find((r) => r.id === runId);
+  let notice: string | null = null;
+  let assistantClosed: string | null = null;
+  if (reason === "finished" && run) {
+    notice = `${runLabel(run)} is finished, so this design can only be read.`;
+    assistantClosed = "This run is finished, so the assistant takes no new questions.";
+  } else if (runId === NO_RUN) {
+    notice = reason
+      ? "This design was made outside any run, so it can only be read while a run is open. The assistant needs a run."
+      : "This design was made outside any run. The assistant needs a run, so it is not available here.";
+    assistantClosed = "The assistant works inside a run. This design was made outside one.";
+  }
+  const workspace = (
     <DesignWorkspace
       key={query.data.id}
       projectId={project.id}
       workspaceId={workspaceId}
       design={query.data}
       standard={standard.data}
-      canWrite={canWrite}
-      canManage={canManage}
+      run={run}
+      outside={runId === NO_RUN}
+      closed={Boolean(reason)}
+      canWrite={canWrite && !reason}
+      mayWrite={canWrite}
+      canManage={canManage && !reason}
+      notice={notice}
+      assistantClosed={assistantClosed}
     />
   );
+  if (!run) return workspace;
+  return (
+    <RunAnswerGateProvider
+      projectId={project.id}
+      runId={run.id}
+      starterId={run.started_by}
+      canAct={canWrite && !reason}
+    >
+      {workspace}
+    </RunAnswerGateProvider>
+  );
 }
-
-const STATUS_TONE: Record<Design["status"], { chip: string; dot: string }> = {
-  draft: { chip: "bg-muted text-foreground/80", dot: "bg-foreground/50" },
-  proposed: { chip: "bg-amber-500/15 text-amber-900 dark:text-amber-200", dot: "bg-amber-500" },
-  approved: { chip: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300", dot: "bg-emerald-500" },
-  rejected: { chip: "bg-rose-500/12 text-rose-800 dark:text-rose-300", dot: "bg-rose-500" },
-  committed: { chip: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300", dot: "bg-emerald-500" },
-  superseded: { chip: "bg-muted text-muted-foreground", dot: "bg-muted-foreground" },
-};
 
 const STATE_PILL: Record<StepState, { label: string; tone: string }> = {
   done: { label: "Done", tone: "bg-emerald-500/12 text-emerald-800 dark:text-emerald-300" },
@@ -141,63 +256,63 @@ const STATE_PILL: Record<StepState, { label: string; tone: string }> = {
   waiting: { label: "Not reached", tone: "bg-muted text-muted-foreground" },
 };
 
+const TURN_PILL: Record<Turn, { label: string; tone: string }> = {
+  done: STATE_PILL.done,
+  working: STATE_PILL.running,
+  yours: { label: "Your turn", tone: STATE_PILL.gate.tone },
+  pm: STATE_PILL.gate,
+  open: STATE_PILL.open,
+  waiting: STATE_PILL.waiting,
+};
+
 const ORDER = STEPS.map((x) => x.key);
 
-/** The head of a step: its number large, its name, the one thing it is for, its state; the guide behind a button;
-    and under it the eleven steps as a rail with this one lit. */
+/** The head of a step, as the studios draw it, with the guide behind a button. */
 function StepHeader({
   design,
   view,
   why,
   teach,
+  viewer,
 }: {
   design: Design;
   view: DesignView;
+  viewer: Viewer;
   why?: ReactNode;
   teach?: ReactNode;
 }) {
-  const still = useReducedMotion();
   const meta = stepMeta(view);
-  const state = stepState(design, view);
-  const needsYou = state === "open" && meta.waitsFor === "you";
-  const pill = needsYou ? { label: "Your turn", tone: STATE_PILL.gate.tone } : STATE_PILL[state];
-  const at = ORDER.indexOf(view);
+  const turn = stepTurn(design, view, viewer);
+  const pill = TURN_PILL[turn];
+  const steps = designSteps(design, viewer);
+  // a step left out on the way is not counted
+  const counted = steps.slice(0, ORDER.indexOf(view) + 1).filter((s) => s.status !== "not_applicable").length;
   return (
-    <header className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-start gap-x-5 gap-y-3">
-        <span className="font-semibold text-5xl text-foreground/15 tabular-nums leading-none tracking-tighter sm:text-6xl">
-          {meta.number.padStart(2, "0")}
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-muted-foreground text-xs">{stageOf(view).label}</p>
-          <h2 className="font-semibold text-2xl tracking-tight">{meta.label}</h2>
-          <p className="mt-1 max-w-[62ch] text-muted-foreground">{meta.purpose}</p>
-        </div>
-        <div className="flex items-center gap-2">
+    <StudioStepHeader
+      number={String(counted || 1)}
+      stage={stageOf(view).label}
+      title={meta.label}
+      purpose={meta.purpose}
+      active={view}
+      segments={steps
+        .filter((s) => s.status !== "not_applicable" || s.key === view)
+        .map((s) => ({
+          key: s.key,
+          done: s.status === "done",
+          pending: s.status === "needs_you",
+        }))}
+      actions={
+        <>
           <span className={cn("inline-flex h-7 items-center gap-1.5 rounded-full px-3 font-medium text-xs", pill.tone)}>
-            {state === "done" && <Check className="size-3" aria-hidden />}
-            {state === "running" && <PulseDot className="bg-sky-500" />}
+            {turn === "done" && <Check className="size-3" aria-hidden />}
+            {turn === "working" && <PulseDot className="bg-sky-500" />}
             {pill.label}
           </span>
           {why}
           {teach}
-        </div>
-      </div>
-      <div className="flex gap-1" aria-hidden>
-        {ORDER.map((key, i) => (
-          <span key={key} className="relative h-1 flex-1 overflow-hidden rounded-full bg-muted">
-            {stepState(design, key) === "done" && <span className="absolute inset-0 bg-foreground/35" />}
-            {i === at && (
-              <motion.span
-                layoutId="design-step-rail"
-                className="absolute inset-0 bg-foreground"
-                transition={still ? { duration: 0 } : { type: "spring", stiffness: 380, damping: 34 }}
-              />
-            )}
-          </span>
-        ))}
-      </div>
-    </header>
+        </>
+      }
+    />
   );
 }
 
@@ -211,7 +326,7 @@ function StepNav({ design, view, onView }: { design: Design; view: DesignView; o
       {before ? (
         <button type="button" onClick={() => onView(before.key)} className={STEP_LINK}>
           <span className="flex items-center gap-1 text-muted-foreground text-xs">
-            <ArrowLeft className="size-3.5" aria-hidden /> Step {before.number}
+            <ArrowLeft className="size-3.5" aria-hidden /> Previous step
           </span>
           <span className="truncate font-medium">{before.label}</span>
         </button>
@@ -221,7 +336,7 @@ function StepNav({ design, view, onView }: { design: Design; view: DesignView; o
       {after && (
         <button type="button" onClick={() => onView(after.key)} className={cn(STEP_LINK, "items-end text-right")}>
           <span className="flex items-center gap-1 text-muted-foreground text-xs">
-            Step {after.number} <ArrowRight className="size-3.5" aria-hidden />
+            Next step <ArrowRight className="size-3.5" aria-hidden />
           </span>
           <span className="truncate font-medium">{after.label}</span>
         </button>
@@ -260,8 +375,6 @@ function Notice({
   );
 }
 
-const IMPROVE_TABS = { plan: "The plan", happened: "What happened" } as const;
-
 /** A step slides in from the side it lies on: forward from the right, back from the left. */
 const SLIDE = {
   enter: (d: number) => ({ opacity: 0, x: 56 * d }),
@@ -274,45 +387,92 @@ function DesignWorkspace({
   workspaceId,
   design,
   standard,
+  run,
+  outside,
+  closed,
   canWrite,
+  mayWrite,
   canManage,
+  notice,
+  assistantClosed,
 }: {
   projectId: string;
   workspaceId: string;
   design: Design;
   standard: Parameters<typeof DecisionsStep>[0]["standard"];
+  run: StageRun | undefined;
+  outside: boolean;
+  closed: boolean;
   canWrite: boolean;
+  /** May write in the project, also where this design can only be read. */
+  mayWrite: boolean;
   canManage: boolean;
+  /** Why the design is limited by its run, in one sentence. */
+  notice: string | null;
+  /** Why the assistant cannot be asked here. */
+  assistantClosed: string | null;
 }) {
   const queryClient = useQueryClient();
   const still = useReducedMotion();
   const [view, setViewNow] = useState<DesignView>(() => firstOpen(design));
   const [direction, setDirection] = useState(1);
+  // whether the step to open on is settled: read from the record, or chosen by the person
+  const placed = useRef(false);
   const go = (next: DesignView) => {
     if (locked(design, next)) return;
+    placed.current = true;
     setDirection(ORDER.indexOf(next) >= ORDER.indexOf(view) ? 1 : -1);
     setViewNow(next);
   };
   const setView = go;
   const [draft, setDraft] = useState<Draft>(() => draftOf(design));
   const [returning, setReturning] = useState(false);
-  const [improveTab, setImproveTab] = useState<"plan" | "happened">("plan");
-  const [decisionsOpen, setDecisionsOpen] = useState(false);
+  const [approvalHidden, setApprovalHidden] = useState(false);
+  const [signing, setSigning] = useState(false);
+  // the part of the plan whose decisions are being changed
+  const [changingPart, setChangingPart] = useState<SectionKey | null>(null);
   const [critiqueFrom, setCritiqueFrom] = useState(0);
   // a question asked from the page (a figure, a part, a critique item) for the assistant's tab
   const [ask, setAsk] = useState<Asked | null>(null);
-  const [asideOpen, setAsideOpen] = useState(true);
-  const [sheet, setSheet] = useState(false);
-  const [stepsOpen, setStepsOpen] = useState(false);
+  const [tab, setTab] = useState("now");
+  const panel = useRef<PanelControls>(null);
   const root = useRef<HTMLDivElement>(null);
   // a locked plan changes only on purpose: the change is recorded as a design deviation (EX-ED-20)
   const [changing, setChanging] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  // the creator, the member the question is assigned to, or a Project Manager; nobody else is offered a change
+  const userId = useAppSelector(selectAuth).user?.id;
+  const assignments = useAssignmentsQuery(projectId, workspaceId);
+  const mayChange = mayChangeDesign({
+    canManage,
+    userId,
+    createdBy: design.created_by,
+    questionKey: questionKeyOf(design.question),
+    assignments: assignments.data,
+  });
+  const assignee = assignments.data?.find((a) => a.question_key === questionKeyOf(design.question))?.assignee_user_id;
+  // a Project Manager may change any design, but it waits for whoever makes it
+  const others = Boolean(userId && design.created_by) && userId !== design.created_by && userId !== assignee;
+  const members = useMembersQuery(
+    projectId,
+    { limit: 100, status: "active" },
+    { enabled: canWrite && (others || mayChange === false) },
+  );
+  const waitsFor = [design.created_by, assignee].flatMap((id) => {
+    const member = members.data?.data.find((m) => m.user_id === id);
+    return member ? [member.display_name?.trim() || member.email] : [];
+  });
+  const managers = (members.data?.data ?? [])
+    .filter((m) => m.role === ProjectRole.ProjectManager)
+    .map((m) => m.display_name?.trim() || m.email);
   const editable =
-    canWrite && (["draft", "rejected"].includes(design.status) || (design.status === "committed" && changing));
+    canWrite &&
+    mayChange === true &&
+    (["draft", "rejected"].includes(design.status) || (design.status === "committed" && changing));
   const protocol = design.protocol;
   const name = `"${design.title}"`;
   const latest = design.versions.at(-1);
+  const typed = useRef("");
 
   /** Open stage 1 on one part of the plan (a decision it waits for). */
   const goToPart = (part: string) => {
@@ -323,8 +483,8 @@ function DesignWorkspace({
   /** Ask the assistant from the page: the assistant's tab opens on the answer. */
   const askFrom = (focus: Focus, text?: string) => {
     setAsk({ id: Date.now(), text: text ?? questionFor(focus), focus });
-    setAsideOpen(true);
-    if (window.innerWidth < 1280) setSheet(true);
+    setTab("chat");
+    panel.current?.open();
   };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset only when the recorded decisions change
@@ -336,47 +496,67 @@ function DesignWorkspace({
     scroller.current?.scrollTo({ top: 0 });
   }, [view]);
 
-  const decide = useDesignChange(projectId, workspaceId, design.id, (v: Draft) =>
-    fetchDesign.putDecisions(projectId, workspaceId, design.id, {
+  const decide = useDesignChange(projectId, workspaceId, design.id, async (v: Draft) => {
+    if (groupsMissingColumn(v.decisions.groups))
+      throw new ApiError(0, "DECISIONS_INCOMPLETE", "Choose the column of both sides before saving.");
+    return fetchDesign.putDecisions(projectId, workspaceId, design.id, {
       decisions: cleaned(v.decisions),
       base_seq: design.base_seq,
       accepted: v.accepted,
-    }),
-  );
+    });
+  });
   const deviate = useDesignChange(projectId, workspaceId, design.id, (v: Design["deviations"]) =>
     fetchDesign.putDeviations(projectId, workspaceId, design.id, v, design.base_seq),
   );
-  const state = useDesignChange(projectId, workspaceId, design.id, (text: string) =>
-    fetchDesign.putStatement(projectId, workspaceId, design.id, text, design.base_seq),
+  const sign = useDesignChange(
+    projectId,
+    workspaceId,
+    design.id,
+    async (v: { statement: string; fromPlan: boolean }) => {
+      if (v.statement !== design.statement)
+        await fetchDesign.putStatement(projectId, workspaceId, design.id, v.statement, design.base_seq, v.fromPlan);
+      return fetchDesign.submit(projectId, workspaceId, design.id);
+    },
   );
+  /** A critic's call is saved by the backend even when its answer is lost on the way: read the design again. */
+  const fromCritic = (call: () => Promise<Design>, saved: (now: Design) => boolean) =>
+    savedDespiteLoss({
+      call,
+      saved,
+      read: () =>
+        queryClient.fetchQuery({
+          queryKey: designKeys.detail(projectId, workspaceId, design.id),
+          queryFn: () => fetchDesign.get(projectId, workspaceId, design.id),
+          staleTime: 0,
+        }),
+      onLost: () => toast.info("Connection interrupted", { description: `Waiting for the critic on ${name}.` }),
+      windowMs: MODEL_TIMEOUT_MS,
+    });
   const critique = useDesignChange(projectId, workspaceId, design.id, () =>
-    fetchDesign.critique(projectId, workspaceId, design.id),
+    fromCritic(
+      () => fetchDesign.critique(projectId, workspaceId, design.id),
+      (now) => now.critique.runs > 0,
+    ),
   );
   const answer = useDesignChange(
     projectId,
     workspaceId,
     design.id,
-    (v: { id: string; resolution: "fixed" | "limit"; reason: string | null }) =>
+    (v: { id: string; resolution: CritiqueResolution; reason: string | null }) =>
       fetchDesign.answer(projectId, workspaceId, design.id, v.id, {
         resolution: v.resolution,
         reason: v.reason,
         base_seq: design.base_seq,
       }),
   );
-  const askAgents = useDesignChange(projectId, workspaceId, design.id, (step: string) =>
-    fetchDesign.reviewStep(projectId, workspaceId, design.id, step),
-  );
-  const verify = useDesignChange(projectId, workspaceId, design.id, () =>
-    fetchDesign.verifyFixes(projectId, workspaceId, design.id),
-  );
-  const submit = useDesignChange(projectId, workspaceId, design.id, () =>
-    fetchDesign.submit(projectId, workspaceId, design.id),
-  );
   const approve = useDesignChange(projectId, workspaceId, design.id, () =>
-    fetchDesign.approve(projectId, workspaceId, design.id),
+    fetchDesign.approve(projectId, workspaceId, design.id, {
+      version: latest?.version ?? 1,
+      final_check: design.final_check ?? null,
+    }),
   );
   const giveBack = useDesignChange(projectId, workspaceId, design.id, (reason: string) =>
-    fetchDesign.giveBack(projectId, workspaceId, design.id, reason),
+    fetchDesign.giveBack(projectId, workspaceId, design.id, { version: latest?.version ?? 1, reason }),
   );
   const refresh = useDesignChange(projectId, workspaceId, design.id, () =>
     fetchDesign.refresh(projectId, workspaceId, design.id),
@@ -388,7 +568,7 @@ function DesignWorkspace({
 
   // the stream: every record of the Workspace as it commits; a record of this design reads it again
   const refetch = useRef<number | null>(null);
-  const stream = useWorkspaceStream(fetchDesign.streamUrl(projectId, workspaceId), (record) => {
+  const stream = useWorkspaceStream(fetchDesign.streamUrl(projectId, workspaceId, run?.id), (record) => {
     if (record.object_id !== design.id || record.kind === "design.dry_run_step") return;
     if (refetch.current) window.clearTimeout(refetch.current);
     refetch.current = window.setTimeout(() => {
@@ -396,35 +576,108 @@ function DesignWorkspace({
     }, 250);
   });
   const mine = designRecords(stream.records, design.id);
-  const active = workingActors(design, mine, critique.isPending);
-  // the agents' latest review of the plan: started, running, or stopped with a reason
-  const review = (() => {
-    const own = mine.filter((r) => r.object_id === design.id);
-    const started = own.filter((r) => r.kind === "design.review_started").at(-1);
-    const ended = own.filter((r) => r.kind === "design.step_review" || r.kind === "design.review_failed").at(-1);
-    const running = Boolean(started && (!ended || ended.seq < started.seq));
-    const failed =
-      ended?.kind === "design.review_failed" && started && ended.seq > started.seq
-        ? String(ended.payload.message)
-        : null;
-    return { started: started?.seq ?? 0, running, failed };
-  })();
+  const approvals = useMyApprovals(projectId, workspaceId, mine);
+  const { confirm } = useRunAnswerGate();
+  const runId = run?.id;
+  const asked = stream.records.findLast((r) => r.kind === "design.turn_asked")?.payload.session_id;
+  const session = typeof asked === "string" ? asked : null;
+  const conversation = useMemo(
+    () => (runId ? runConversation({ projectId, workspaceId, runId, asked: session, confirm }) : null),
+    [projectId, workspaceId, runId, session, confirm],
+  );
+  const source = useMemo(
+    () => designSource(conversation, { id: design.id, title: design.title }),
+    [conversation, design.id, design.title],
+  );
+  // the critic may be reading because of this screen, or of someone else's: the record says
+  const critic = critique.isPending ? ("working" as const) : criticState(mine, design.id);
+  const ended = Boolean(run) && run?.status !== "running" && design.status === "committed";
+  const outputs = useRunOutputs(projectId, workspaceId, run?.id ?? "", ended);
+  const handed = handedRecords(stream.records);
+  const links = useProjectLinks(projectId).data?.data;
+  const own = handed.find((h) => h.members.some((m) => m.designId === design.id && m.version === latest?.version));
+  const handOn = handOnNow(
+    handOnState(
+      { id: design.id, status: design.status, version: latest?.version },
+      run && run.status === "running",
+      handed,
+      outputs.isSuccess && allRead(outputs.data.data, handed),
+    ),
+    design.family,
+    links && own && requestOf(own, links),
+  );
+  const builds = buildsOf(mine, design.id);
+  // the assistant's own work, while it does not wait for an answer
+  const building = platformTurn(mine);
+  const asks = useAgentAsk(canWrite ? approvals : []);
+  // what the assistant asks comes first, and what it is still settling is not asked of the person meanwhile
+  const quiet = building || asks.waiting !== null;
+  const gate = useDesignGate({ design, builds, editable: editable && !quiet, onStep: view === "draft" });
+  // the record comes after the page: a decision that waits is asked in the first step, so the page opens there
+  const built = builds.length > 0;
+  const decides = gate.waiting > 0;
+  useEffect(() => {
+    if (!built || placed.current) return;
+    placed.current = true;
+    if (decides) setViewNow("draft");
+  }, [built, decides]);
+  const viewer: Viewer = {
+    canEdit: editable,
+    canManage,
+    closed,
+    critic,
+    owner: others ? [...new Set(waitsFor)].join(" and ") || "its designer" : null,
+    returned: untouchedReturn(design.status, mine, design.id),
+    handOn: changing ? null : handOn,
+    canHandOn: mayWrite && (handOn === "due" || handOn === "stopped"),
+    deciding: gate.waiting > 0,
+    building,
+  };
+  const openHandOn = useRef<(() => void) | null>(null);
+  const showHandOn = () => {
+    panel.current?.closeIfCompact();
+    document.getElementById(HAND_ON_ID)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    openHandOn.current?.();
+  };
+  // the last act of the review: nothing is left but the sentence that is signed with the plan
+  const signable = view === "review" && editable && !building && !gate.present && readyToSign(design);
+  const restOfGate = gate.gate ? sectionOf(gate.gate.field) : null;
+  /** Each part opens on what is saved, so nothing typed and left in another part is saved with it. */
+  const changePart = (part: SectionKey | null) => {
+    setDraft(draftOf(design));
+    setChangingPart(part);
+  };
+  const waits = decisionWaits(design, viewer) || asks.waiting !== null || (gate.present && !gate.open);
+  const [actionHost, setActionHost] = useState<HTMLDivElement | null>(null);
+  const active = workingActors(design, mine, critic === "working");
   const aims = aimsOf(mine, {
     dryRun: design.dry_run.running,
     assistant: active.has("assistant"),
-    critic: critique.isPending,
+    critic: critic === "working",
   });
 
-  const saving = decide.isPending || deviate.isPending || state.isPending || answer.isPending;
-  const TEACH: Partial<Record<DesignView, "S1" | "S8" | "S9">> = { improve: "S1", check: "S8", review: "S9" };
+  const saving = decide.isPending || deviate.isPending || sign.isPending || answer.isPending;
+  /** Use one proposal: it is saved over the decisions as they stand, never over what is typed and not saved. */
+  const applyProposal = (field: string, value: unknown) =>
+    decide.mutate(
+      { decisions: { ...(design.decisions ?? draft.decisions), [field]: value } as Decisions, accepted: [field] },
+      { onSuccess: () => toast.success("Proposal used, plan built again", { description: design.title }) },
+    );
+  const restored = editable ? questionRestored(design) : null;
+  const TEACH: Partial<Record<DesignView, "estimand" | "dry_run" | "lock">> = {
+    draft: "estimand",
+    check: "dry_run",
+    review: "lock",
+  };
   const teach = TEACH[view] ? standard?.steps?.[TEACH[view]] : undefined;
-  const tone = STATUS_TONE[design.status];
 
   const saveButton = editable && (
     <Button
       className="self-start"
       disabled={saving}
-      onClick={() => decide.mutate(draft, { onSuccess: () => toast.success(`Decisions saved for ${name}.`) })}
+      onClick={() =>
+        decide.mutate(draft, { onSuccess: () => toast.success("Decisions saved", { description: design.title }) })
+      }
     >
       <Save data-icon="inline-start" />
       Save decisions
@@ -435,104 +688,21 @@ function DesignWorkspace({
       Save your decisions in step 1 first: the standard fills this step from them.
     </p>
   );
+  // the decision on a submitted plan is taken on a sheet over the page, never on the page itself
+  const approvable = canManage && design.status === "proposed";
+  const showApproval = () => {
+    setApprovalHidden(false);
+    go("approve");
+  };
   const onApprove = () =>
-    approve.mutate(undefined, { onSuccess: () => toast.success(`Design ${name} approved and locked.`) });
-
-  /** Every decision of the plan in one place, out of the way of the stages: saving builds the plan again. */
-  const decisionsPanel = protocol && (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-4">
-        <EditCard title="What is compared, in whom" note="The population, the outcome, the metric, the level">
-          <InputsStep design={design} draft={draft} setDraft={setDraft} editable={editable} facts={false} />
-          <DecisionsStep
-            design={design}
-            standard={standard}
-            draft={draft}
-            setDraft={setDraft}
-            editable={editable}
-            part="S1"
-          />
-        </EditCard>
-        <div className="flex flex-col gap-4">
-          <EditCard
-            title="When the answer is yes"
-            note="The smallest difference that matters, where it comes from, your forecast"
-          >
-            <DecisionsStep
-              design={design}
-              standard={standard}
-              draft={draft}
-              setDraft={setDraft}
-              editable={editable}
-              part="S5"
-            />
-          </EditCard>
-          <EditCard title="Which columns" note="Answer two questions per column; the platform places it">
-            <DecisionsStep
-              design={design}
-              standard={standard}
-              draft={draft}
-              setDraft={setDraft}
-              editable={editable}
-              part="S2"
-            />
-            {["compare_methods", "ablation"].includes(design.question.question_type) && (
-              <DecisionsStep
-                design={design}
-                standard={standard}
-                draft={draft}
-                setDraft={setDraft}
-                editable={editable}
-                part="S4"
-              />
-            )}
-          </EditCard>
-          <EditCard title="What you knew before" note="A confirmation on existing data needs it">
-            <DecisionsStep
-              design={design}
-              standard={standard}
-              draft={draft}
-              setDraft={setDraft}
-              editable={editable}
-              part="S3"
-            />
-          </EditCard>
-        </div>
-      </div>
-      <EditCard title="How the result is checked again" note="Leave a check out only with a reason">
-        <RobustnessScene
-          protocol={protocol}
-          decisions={draft.decisions}
-          editable={editable}
-          onChange={(forksOff) => setDraft((x) => ({ ...x, decisions: { ...x.decisions, forks_off: forksOff } }))}
-        />
-      </EditCard>
-      <EditCard title="Defaults of the standard" note="Change one only with a reason: it is recorded as a deviation">
-        <ValidationStep
-          protocol={protocol}
-          editable={editable}
-          saving={deviate.isPending}
-          onDeviate={(v) => deviate.mutate(v, { onSuccess: () => toast.success(`Changes recorded for ${name}.`) })}
-        />
-      </EditCard>
-      <EditCard title="Missing data" note="Why values are missing, in your words">
-        <MechanismForm
-          draft={draft}
-          set={(patch) => setDraft((x) => ({ ...x, decisions: { ...x.decisions, ...patch } }))}
-        />
-      </EditCard>
-      <EditCard title="Subgroups" note="Declared before any result, at most three">
-        <SubgroupForm
-          design={design}
-          draft={draft}
-          set={(patch) => setDraft((x) => ({ ...x, decisions: { ...x.decisions, ...patch } }))}
-        />
-      </EditCard>
-    </div>
-  );
+    approve.mutate(undefined, {
+      onSuccess: () => toast.success("Design approved and locked", { description: design.title }),
+    });
 
   /** What the researcher has on screen now: sent with each question to the assistant. */
   const screen = (): AskScreen => {
+    // a question asked from the page is sent once: a panel mounted again must not repeat it
+    if (ask) queueMicrotask(() => setAsk(null));
     const box = scroller.current;
     const seen: string[] = [];
     const shown: string[] = [];
@@ -546,7 +716,7 @@ function DesignWorkspace({
         const text = el.textContent?.trim();
         if (text && visible(el) && !seen.includes(text)) seen.push(text.slice(0, 120));
       }
-      for (const el of box.querySelectorAll("figcaption .font-serif")) {
+      for (const el of box.querySelectorAll("figcaption [data-caption]")) {
         const text = el.textContent?.trim();
         if (text && visible(el)) shown.push(text.slice(0, 160));
       }
@@ -562,24 +732,18 @@ function DesignWorkspace({
       .filter((k) => JSON.stringify(saved[k] ?? null) !== JSON.stringify(now[k] ?? null))
       .slice(0, 20)
       .map((field) => ({ field, saved: brief(saved[field]), draft: brief(now[field]) }));
-    const decided = new Set(
-      mine.filter((r) => r.kind === "approval.decided").map((r) => String(r.payload.call_id ?? "")),
+    const waiting = approvals.map(
+      (r) => `Approve or reject the assistant's change: ${String(r.payload.title ?? r.payload.tool ?? "a change")}`,
     );
-    const waiting = mine
-      .filter((r) => r.kind === "approval.requested" && !decided.has(String(r.payload.call_id ?? "")))
-      .map(
-        (r) => `Approve or reject the assistant's change: ${String(r.payload.title ?? r.payload.tool ?? "a change")}`,
-      );
     for (const step of STEPS) {
-      const st = stepState(design, step.key);
-      if (st === "gate" || (st === "open" && step.waitsFor === "you")) waiting.push(`Your turn: ${step.label}`);
+      if (stepTurn(design, step.key, viewer) === "yours") waiting.push(`Your turn: ${step.label}`);
     }
     const meta = stepMeta(view);
     return {
       stage: view,
       stage_label: meta.label,
       step: meta.number,
-      tab: view === "improve" ? IMPROVE_TABS[improveTab] : null,
+      tab: null,
       in_view: seen.slice(0, 12),
       shown: shown.slice(0, 16),
       unsaved: editable ? unsaved : [],
@@ -591,499 +755,549 @@ function DesignWorkspace({
   const aside = (
     <DesignAside
       projectId={projectId}
-      workspaceId={workspaceId}
+      source={source}
       design={design}
-      view={view}
       onView={(v) => {
         setView(v);
-        setSheet(false);
+        panel.current?.closeIfCompact();
       }}
       records={mine}
       live={stream.live}
       stream={stream.state}
       active={active}
       canWrite={canWrite}
+      assistantClosed={assistantClosed}
       ask={ask}
       screen={screen}
+      context={`Design · ${stepMeta(view).label}`}
+      tab={tab}
+      onTab={setTab}
+      pendingNow={waits}
+      viewer={viewer}
+      draftRef={typed}
+      proposals={
+        editable && <AssistantProposals proposals={openProposals(design)} saving={saving} onUse={applyProposal} />
+      }
+      gate={editable ? gate.gate : null}
+      gatesWaiting={gate.waiting}
+      onReviewGate={() => {
+        panel.current?.closeIfCompact();
+        gate.review();
+      }}
+      asks={{ title: asks.title, count: asks.count }}
+      onReviewAsk={() => {
+        panel.current?.closeIfCompact();
+        asks.review();
+      }}
+      onHandOn={showHandOn}
+      onSign={() => {
+        panel.current?.closeIfCompact();
+        setView("review");
+        setSigning(true);
+      }}
     />
   );
 
   return (
-    <AskContext.Provider value={editable || canWrite ? askFrom : null}>
-      <div ref={root} className="fixed inset-0 z-50 flex min-h-0 flex-col overflow-hidden bg-background">
-        <AgentCursors aims={aims} container={root} version={`${view}:${mine.at(-1)?.seq ?? 0}`} />
-        <header className="flex h-14 shrink-0 items-center gap-3 border-b px-3 md:px-5">
-          <Link
-            href={`/projects/${projectId}/design`}
-            className="flex shrink-0 items-center gap-1.5 text-sm hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" aria-hidden />
-            <span className="max-sm:sr-only">Design</span>
-          </Link>
-          <span aria-hidden className="h-5 w-px bg-border max-sm:hidden" />
-          <h1 className="min-w-0 truncate font-semibold text-sm max-sm:max-w-[9rem] sm:shrink-0">{design.title}</h1>
-          <span className="max-sm:hidden">
-            <FamilySwitch projectId={projectId} design={design} />
-          </span>
-          <p className="min-w-0 flex-1 truncate text-muted-foreground text-sm max-md:hidden">
-            <span className="text-foreground/80">{QUESTION_TYPES[design.question.question_type].label}:</span>{" "}
-            {design.question.text}
-          </p>
-          <span className="ml-auto flex shrink-0 items-center gap-2">
-            {editable && protocol && (
-              <Button size="sm" variant="outline" onClick={() => setDecisionsOpen(true)}>
-                <SlidersHorizontal data-icon="inline-start" />
-                <span className="max-sm:sr-only">Change decisions</span>
-              </Button>
-            )}
-            <span
-              className={cn("inline-flex h-6 items-center gap-2 rounded-full px-2.5 font-medium text-xs", tone.chip)}
-            >
-              {design.status === "committed" ? (
-                <Lock className="size-3" aria-hidden />
-              ) : (
-                <PulseDot className={tone.dot} pulse={design.dry_run.running || design.status === "proposed"} />
-              )}
-              {STATUS[design.status].label}
-            </span>
-            <span className="font-mono text-muted-foreground text-xs max-sm:hidden">v{latest?.version}</span>
-            <span className="text-muted-foreground text-xs max-lg:hidden">Standard {protocol?.standard ?? "–"}</span>
-            {canManage && design.status === "proposed" && (
-              <Button size="sm" disabled={approve.isPending} onClick={onApprove} className="max-sm:hidden">
-                <Lock data-icon="inline-start" />
-                Approve and lock
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="lg:hidden"
-              onClick={() => setStepsOpen(true)}
-              aria-label="Steps of the design"
-            >
-              <ListTree />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="max-xl:hidden"
-              onClick={() => setAsideOpen((v) => !v)}
-              aria-label="Show or hide the side panel"
-            >
-              <PanelRight />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="xl:hidden"
-              onClick={() => setSheet(true)}
-              aria-label="Agents and activity"
-            >
-              <PanelRight />
-            </Button>
-          </span>
-        </header>
-
-        <div
-          className={cn(
-            "grid min-h-0 flex-1",
-            asideOpen
-              ? "lg:grid-cols-[15.5rem_minmax(0,1fr)] xl:grid-cols-[15.5rem_minmax(0,1fr)_352px]"
-              : "lg:grid-cols-[15.5rem_minmax(0,1fr)]",
-          )}
+    <AskContext.Provider value={!assistantClosed && (editable || canWrite) ? askFrom : null}>
+      <div ref={root} className="fixed inset-0 z-50">
+        <StudioLayout
+          label={design.title}
+          pending={waits}
+          header={
+            <DesignBar
+              projectId={projectId}
+              design={design}
+              run={run}
+              approving={approve.isPending}
+              onApprove={approvable ? showApproval : undefined}
+            />
+          }
+          sidebar={
+            <DesignSidebar design={design} view={view} onView={setView} run={run} outside={outside} viewer={viewer} />
+          }
+          aside={
+            <StudioAside>
+              <DesignPanel>{aside}</DesignPanel>
+            </StudioAside>
+          }
         >
-          <aside className="min-h-0 border-r bg-sidebar max-lg:hidden">
-            <DesignSidebar design={design} view={view} onView={setView} />
-          </aside>
-          <div ref={scroller} className="min-h-0 min-w-0 overflow-y-auto overscroll-contain">
-            <AnimatePresence mode="wait" initial={false} custom={direction}>
-              <motion.div
-                key={view}
-                custom={direction}
-                variants={SLIDE}
-                initial={still ? false : "enter"}
-                animate="center"
-                exit={still ? { opacity: 0 } : "exit"}
-                transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
-                className="mx-auto flex w-full min-w-0 max-w-[1200px] flex-col gap-5 px-4 pt-5 pb-24 md:px-8"
-              >
-                <StepHeader
-                  design={design}
-                  view={view}
-                  teach={<TeachButton teach={teach} />}
-                  why={
-                    WHY_FIELD[view] &&
-                    protocol && (
-                      <WhyButton
-                        projectId={projectId}
-                        workspaceId={workspaceId}
-                        designId={design.id}
-                        field={WHY_FIELD[view]}
-                      />
-                    )
-                  }
-                />
-
-                {design.status === "rejected" && latest?.reason && (
-                  <Notice tone="rose" icon={<Flag className="size-4" />}>
-                    <b className="font-medium">Returned by the Project Manager: </b>
-                    {latest.reason}
-                  </Notice>
-                )}
-                {design.status === "committed" && (
-                  <Notice
-                    icon={<Lock className="size-4" />}
-                    action={
-                      canWrite &&
-                      !changing && (
-                        <Button size="sm" variant="outline" onClick={() => setChanging(true)}>
-                          Change the plan
-                        </Button>
+          <PanelBridge controls={panel} />
+          <main className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <div
+              ref={scroller}
+              className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain bg-background"
+            >
+              <AnimatePresence mode="wait" initial={false} custom={direction}>
+                <motion.div
+                  key={view}
+                  custom={direction}
+                  variants={SLIDE}
+                  initial={still ? false : "enter"}
+                  animate="center"
+                  exit={still ? { opacity: 0 } : "exit"}
+                  transition={{ duration: 0.38, ease: [0.16, 1, 0.3, 1] }}
+                  className="mx-auto flex w-full min-w-0 max-w-[1200px] flex-col gap-5 px-4 pt-3.5 pb-16 md:px-6"
+                >
+                  <StepHeader
+                    design={design}
+                    view={view}
+                    viewer={viewer}
+                    teach={<TeachButton teach={teach} />}
+                    why={
+                      WHY_FIELD[view] &&
+                      protocol && (
+                        <WhyButton
+                          projectId={projectId}
+                          workspaceId={workspaceId}
+                          designId={design.id}
+                          field={WHY_FIELD[view]}
+                        />
                       )
-                    }
-                  >
-                    {changing
-                      ? "You are changing a locked plan. When you submit, the change is recorded as a design deviation and approved again."
-                      : "Locked. Execution runs exactly this plan."}
-                  </Notice>
-                )}
-                {(design.stale.data || design.stale.question) && (
-                  <Notice
-                    tone="amber"
-                    icon={<RefreshCw className="size-4" />}
-                    action={
-                      editable &&
-                      design.stale.data && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={refresh.isPending}
-                          onClick={() =>
-                            refresh.mutate(undefined, { onSuccess: () => toast.success(`Design ${name} refreshed.`) })
-                          }
-                        >
-                          Use the new data
-                        </Button>
-                      )
-                    }
-                  >
-                    {design.stale.data
-                      ? "The Data stage published a newer version since this design was made."
-                      : "The question has a newer version since this design was made."}
-                  </Notice>
-                )}
-
-                {view !== "draft" && !protocol && needsDecisions}
-                {view === "draft" && (
-                  <>
-                    {protocol && <DraftHead design={design} protocol={protocol} records={mine} />}
-                    {protocol ? (
-                      <BuildStream
-                        projectId={projectId}
-                        workspaceId={workspaceId}
-                        design={design}
-                        protocol={protocol}
-                        standard={standard}
-                        records={mine}
-                        editable={editable}
-                        deciding={saving}
-                        onDecide={(decisions) =>
-                          decide.mutate(
-                            { decisions, accepted: [] },
-                            { onSuccess: () => toast.success(`Plan of ${name} built again.`) },
-                          )
-                        }
-                      />
-                    ) : (
-                      <StepEditor title={editable ? "Start the plan" : "How it was set"}>
-                        <InputsStep
-                          design={design}
-                          draft={draft}
-                          setDraft={setDraft}
-                          editable={editable}
-                          facts={false}
-                        />
-                        <DecisionsStep
-                          design={design}
-                          standard={standard}
-                          draft={draft}
-                          setDraft={setDraft}
-                          editable={editable}
-                          part="S1"
-                        />
-                        {saveButton}
-                      </StepEditor>
-                    )}
-                  </>
-                )}
-                {view === "improve" && protocol && (
-                  <>
-                    <ImproveHead design={design} records={mine} />
-                    <Tabs value={improveTab} onValueChange={(v) => setImproveTab(v as "plan" | "happened")}>
-                      <TabsList>
-                        <TabsTrigger value="plan">Live</TabsTrigger>
-                        <TabsTrigger value="happened">What happened</TabsTrigger>
-                      </TabsList>
-                    </Tabs>
-                    {improveTab === "happened" ? (
-                      <section
-                        aria-label="What happened"
-                        className="rounded-2xl bg-card px-5 py-3 ring-1 ring-foreground/10"
-                      >
-                        <Timeline entries={improveEntries(mine, design.id)} />
-                      </section>
-                    ) : (
-                      <>
-                        {review.failed && !review.running && (
-                          <p className="rounded-xl bg-rose-500/8 px-4 py-3 text-rose-900 text-sm dark:text-rose-200">
-                            The agents stopped: {review.failed}. Ask them again.
-                          </p>
-                        )}
-                        {design.reviews?.plan &&
-                          design.plan_hash &&
-                          design.reviews.plan.plan_hash !== design.plan_hash && (
-                            <p className="rounded-xl bg-sky-500/8 px-4 py-3 text-sky-900 text-sm dark:text-sky-200">
-                              {review.running
-                                ? "The plan changed since the agents read it: they are reading it again."
-                                : "The plan changed since the agents read it: what follows is about an earlier version. Ask them again."}
-                            </p>
-                          )}
-                        <Transcript
-                          title="The agents' debate on the plan"
-                          records={mine}
-                          live={stream.live}
-                          sinceSeq={review.started ? review.started : lastStart(mine, reviewTurns(design))}
-                          filter={reviewTurns(design)}
-                          review={design.reviews?.plan}
-                          editable={editable}
-                          empty={
-                            review.running
-                              ? "The methodologist is opening the plan…"
-                              : "The agents have not read this plan yet."
-                          }
-                          side={
-                            editable && (
-                              <Button
-                                size="sm"
-                                className="bg-blue-600 text-white hover:bg-blue-700"
-                                disabled={askAgents.isPending || review.running}
-                                onClick={() =>
-                                  askAgents.mutate("plan", {
-                                    onSuccess: () => toast.info(`The agents are reading the plan of ${name}.`),
-                                  })
-                                }
-                              >
-                                {review.running ? "Agents at work…" : "Ask the agents again"}
-                              </Button>
-                            )
-                          }
-                          onUse={(field, value) =>
-                            decide.mutate(
-                              {
-                                decisions: { ...(design.decisions ?? draft.decisions), [field]: value } as Decisions,
-                                accepted: [field],
-                              },
-                              { onSuccess: () => toast.success(`Proposal used: the plan of ${name} is built again.`) },
-                            )
-                          }
-                        />
-                        <BuildDiff records={mine} designId={design.id} />
-                      </>
-                    )}
-                  </>
-                )}
-                {view === "check" && protocol && (
-                  <>
-                    <CheckHead protocol={protocol} />
-                    <WaitingDecision records={mine} designId={design.id} onGo={goToPart} />
-                    <DryRunStream records={mine} designId={design.id} />
-                    <Transcript
-                      title="The assistant fixing the dry run"
-                      records={mine}
-                      live={stream.live}
-                      sinceSeq={lastStart(mine, fixTurns(design))}
-                      filter={fixTurns(design)}
-                    />
-                    <div data-cursor="dry-run">
-                      <DryRunStep
-                        projectId={projectId}
-                        workspaceId={workspaceId}
-                        records={mine}
-                        design={design}
-                        editable={editable}
-                        starting={dryRun.isPending}
-                        onStart={() =>
-                          dryRun.mutate(undefined, { onSuccess: () => toast.info(`Dry run of ${name} started.`) })
-                        }
-                      />
-                    </div>
-                    <DiagnosisScene protocol={protocol} />
-                  </>
-                )}
-                {view === "review" && protocol && <ReviewHead protocol={protocol} />}
-                {(view === "review" || view === "improve") && protocol && (
-                  <WaitingDecision records={mine} designId={design.id} onGo={goToPart} />
-                )}
-                {view === "review" && protocol && (
-                  <Transcript
-                    title="The independent critic, as it reads the plan"
-                    records={mine}
-                    live={stream.live}
-                    sinceSeq={
-                      critique.isPending || verify.isPending ? critiqueFrom : lastStart(mine, criticTurns(design))
-                    }
-                    filter={criticTurns(design)}
-                    empty={
-                      critique.isPending || verify.isPending
-                        ? "The critic is opening the plan…"
-                        : "The critic has not read this version yet: run the review below."
                     }
                   />
-                )}
-                {view === "review" && protocol?.critique && protocol.critique.items.length > 0 && (
-                  <Figure
-                    n={9}
-                    title="The review, item by item: REFORMS, the analysis plan items, the leakage checklist and the critic."
-                    caption="Every square is one item. Each one that does not pass is fixed at its step, or accepted as a limit with a reason."
-                    legend={CHECKLIST_LEGEND}
-                  >
-                    <ChecklistMap items={protocol.critique.items} />
-                  </Figure>
-                )}
-                {view === "review" && protocol && (
-                  <div data-cursor="critique">
-                    <CritiqueStep
+
+                  {notice && design.status !== "committed" && (
+                    <Notice icon={<Info className="size-4" />}>{notice}</Notice>
+                  )}
+                  {canWrite && mayChange === false && members.data && (
+                    <Notice icon={<Info className="size-4" />}>
+                      {waitsForLine(waitsFor)}
+                      <span className="mt-0.5 block text-muted-foreground">{takeOverLine(managers)}</span>
+                    </Notice>
+                  )}
+                  {design.status === "rejected" && latest?.reason && (
+                    <Notice
+                      tone="rose"
+                      icon={<Flag className="size-4" />}
+                      action={
+                        editable &&
+                        viewer.returned &&
+                        readyToSign(design) &&
+                        (view === "draft" ? (
+                          <Button size="sm" variant="outline" onClick={() => setView("review")}>
+                            Sign it again
+                          </Button>
+                        ) : (
+                          <Button size="sm" variant="outline" onClick={() => setView("draft")}>
+                            Change the plan
+                          </Button>
+                        ))
+                      }
+                    >
+                      <b className="font-medium">Returned by the Project Manager: </b>
+                      {latest.reason}
+                      {editable && viewer.returned && readyToSign(design) && view === "review" && (
+                        <span className="mt-0.5 block text-muted-foreground">
+                          Change the plan if the reason asks for it. If not, sign it again below.
+                        </span>
+                      )}
+                    </Notice>
+                  )}
+                  {design.status === "committed" && (
+                    <Notice
+                      icon={<Lock className="size-4" />}
+                      action={
+                        canWrite &&
+                        mayChange &&
+                        !changing && (
+                          <Button size="sm" variant="outline" onClick={() => setChanging(true)}>
+                            Change the plan
+                          </Button>
+                        )
+                      }
+                    >
+                      {changing
+                        ? "You are changing a locked plan. When you submit, the change is recorded as a design deviation and approved again."
+                        : handOn === "handed"
+                          ? "Locked. Execution runs exactly this plan."
+                          : "Locked. A later change is recorded and approved again."}
+                      {!changing && notice && ` ${notice}`}
+                    </Notice>
+                  )}
+                  {design.status === "committed" && !changing && run && (
+                    <HandOnPanel
+                      projectId={projectId}
+                      workspaceId={workspaceId}
+                      design={design}
+                      run={run}
+                      records={stream.records}
+                      canWrite={mayWrite}
+                      opener={openHandOn}
+                    />
+                  )}
+                  {(design.stale.data || design.stale.question) && (
+                    <Notice
+                      tone="amber"
+                      icon={<RefreshCw className="size-4" />}
+                      action={
+                        editable &&
+                        design.stale.data &&
+                        design.stale.movable !== false && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={refresh.isPending}
+                            onClick={() =>
+                              refresh.mutate(undefined, {
+                                onSuccess: () => toast.success("Design refreshed", { description: design.title }),
+                              })
+                            }
+                          >
+                            Use the new data
+                          </Button>
+                        )
+                      }
+                    >
+                      {design.stale.data
+                        ? `The Data stage published a newer version since this design was made.${
+                            design.stale.movable === false
+                              ? " This plan stays on the version it reads, because the new one keeps other rows aside. To use the new one, start a new design run."
+                              : ""
+                          }`
+                        : "The question has a newer version since this design was made."}
+                    </Notice>
+                  )}
+
+                  {view !== "draft" && !protocol && needsDecisions}
+                  {view === "draft" && (
+                    <>
+                      {protocol && (
+                        <DraftHead design={design} protocol={protocol} records={mine} others={mayChange === false} />
+                      )}
+                      {protocol ? (
+                        <BuildStream
+                          projectId={projectId}
+                          workspaceId={workspaceId}
+                          design={design}
+                          protocol={protocol}
+                          standard={standard}
+                          records={mine}
+                          editable={editable}
+                          deciding={saving}
+                          onReview={gate.review}
+                          onChange={changePart}
+                          onRevealed={gate.onRevealed}
+                          onDecide={(decisions) =>
+                            decide.mutate(
+                              { decisions, accepted: [] },
+                              { onSuccess: () => toast.success("Plan built again", { description: design.title }) },
+                            )
+                          }
+                        />
+                      ) : (
+                        <StepEditor title={editable ? "Start the plan" : "How it was set"}>
+                          <InputsStep
+                            design={design}
+                            draft={draft}
+                            setDraft={setDraft}
+                            editable={editable}
+                            facts={false}
+                          />
+                          <DecisionsStep
+                            design={design}
+                            standard={standard}
+                            draft={draft}
+                            setDraft={setDraft}
+                            editable={editable}
+                            part="S1"
+                          />
+                          {saveButton}
+                        </StepEditor>
+                      )}
+                      <Transcript
+                        title={building ? "The assistant at work on the plan" : "What the assistant said last"}
+                        records={mine}
+                        live={stream.live}
+                        sinceSeq={lastStart(mine, workTurns(design))}
+                        filter={workTurns(design)}
+                        latest={5}
+                      />
+                      <BuildDiff records={mine} designId={design.id} />
+                    </>
+                  )}
+                  {view === "check" && protocol && (
+                    <>
+                      <CheckHead protocol={protocol} running={design.dry_run.running} />
+                      <WaitingDecision
+                        records={mine}
+                        designId={design.id}
+                        onGo={goToPart}
+                        onReview={editable ? gate.review : undefined}
+                      />
+                      <DryRunStream records={mine} designId={design.id} />
+                      <Transcript
+                        title="The assistant fixing the dry run"
+                        records={mine}
+                        live={stream.live}
+                        sinceSeq={lastStart(mine, fixTurns(design))}
+                        filter={fixTurns(design)}
+                      />
+                      <div data-cursor="dry-run">
+                        <DryRunStep
+                          records={mine}
+                          design={design}
+                          editable={editable}
+                          starting={dryRun.isPending}
+                          onStart={() =>
+                            dryRun.mutate(undefined, {
+                              onSuccess: () => toast.info("Dry run started", { description: design.title }),
+                            })
+                          }
+                        />
+                      </div>
+                      <DiagnosisScene protocol={protocol} running={design.dry_run.running} />
+                    </>
+                  )}
+                  {view === "review" && protocol && <ReviewHead protocol={protocol} />}
+                  {view === "review" && protocol && (
+                    <WaitingDecision
+                      records={mine}
+                      designId={design.id}
+                      onGo={goToPart}
+                      onReview={editable ? gate.review : undefined}
+                    />
+                  )}
+                  {view === "review" && protocol && (
+                    <CriticCard
                       design={design}
                       records={mine}
                       editable={editable}
-                      saving={saving}
-                      critiquing={critique.isPending}
-                      submitting={submit.isPending}
+                      critiquing={critic === "working"}
+                      critiqueFailed={critic === "failed"}
                       onCritique={() => {
                         setCritiqueFrom(mine.at(-1)?.seq ?? 0);
-                        critique.mutate(undefined, { onSuccess: () => toast.success(`Critique of ${name} done.`) });
-                      }}
-                      onAnswer={(id, resolution, reason) =>
-                        answer.mutate(
-                          { id, resolution, reason },
-                          { onSuccess: () => toast.success("Answer recorded.") },
-                        )
-                      }
-                      onStatement={(text) =>
-                        state.mutate(text, { onSuccess: () => toast.success(`Statement saved for ${name}.`) })
-                      }
-                      onAsk={(item) =>
-                        askFrom(
-                          { kind: "critique_item", label: `${item.ref}, item ${item.id}`, text: item.text },
-                          `What does this critique item mean, and how should I answer it? Please draft my answer. (${item.ref}, item ${item.id}): "${item.text}"`,
-                        )
-                      }
-                      verifying={verify.isPending}
-                      onVerify={() => {
-                        setCritiqueFrom(mine.at(-1)?.seq ?? 0);
-                        verify.mutate(undefined, {
-                          onSuccess: () => toast.success(`The critic checked the fixes of ${name}.`),
+                        critique.mutate(undefined, {
+                          onSuccess: () => toast.success("Critique done", { description: design.title }),
                         });
                       }}
-                      onSubmit={() =>
-                        submit.mutate(undefined, {
-                          onSuccess: () => {
-                            toast.success(`Design ${name} submitted for approval.`);
-                            setView("approve");
-                          },
-                        })
-                      }
                     />
-                  </div>
-                )}
-                {view === "approve" && (
-                  <LockStream
-                    projectId={projectId}
-                    workspaceId={workspaceId}
+                  )}
+                  {/* once it has read, its points are listed below with their answers: never twice */}
+                  {view === "review" && protocol && critic === "working" && (
+                    <Transcript
+                      title="The independent critic, as it reads the plan"
+                      records={mine}
+                      live={stream.live}
+                      sinceSeq={critique.isPending ? critiqueFrom : lastStart(mine, criticTurns(design))}
+                      filter={criticTurns(design)}
+                      empty={critique.isPending ? "The critic is opening the plan…" : undefined}
+                    />
+                  )}
+                  {view === "review" && protocol?.critique && protocol.critique.items.length > 0 && (
+                    <Figure
+                      n={9}
+                      title="What was checked, list by list."
+                      caption="Every mark is one point. A red one is still open: it is listed below with what you can do about it."
+                      legend={CHECKLIST_LEGEND}
+                    >
+                      <ChecklistMap items={protocol.critique.items} />
+                    </Figure>
+                  )}
+                  {view === "review" && protocol && (
+                    <div data-cursor="critique">
+                      <CritiqueStep
+                        design={design}
+                        editable={editable}
+                        saving={saving}
+                        critiquing={critic === "working"}
+                        onAnswer={(id, resolution, reason) =>
+                          answer.mutate(
+                            { id, resolution, reason },
+                            { onSuccess: () => toast.success("Answer recorded.") },
+                          )
+                        }
+                        onAsk={(item) =>
+                          askFrom(
+                            { kind: "critique_item", label: `${item.ref}, item ${item.id}`, text: item.text },
+                            `What does this point of the review mean, and what would you do about it? (${item.ref}): "${item.text}"`,
+                          )
+                        }
+                        onRestore={
+                          restored
+                            ? () =>
+                                decide.mutate(
+                                  { decisions: { ...(design.decisions as Decisions), ...restored }, accepted: [] },
+                                  {
+                                    onSuccess: () =>
+                                      toast.success("The approved question is back in the plan", {
+                                        description: "The plan was built again. Run the critique on this version.",
+                                      }),
+                                  },
+                                )
+                            : undefined
+                        }
+                      />
+                    </div>
+                  )}
+                  {view === "approve" && (
+                    <LockStream
+                      design={design}
+                      records={mine}
+                      canManage={canManage}
+                      handOn={viewer.handOn ?? null}
+                      onDecide={showApproval}
+                      onReview={() => setView("review")}
+                      onReadPlan={() => setView("plan")}
+                    />
+                  )}
+                  {view === "approve" && design.family && (
+                    <FamilyCard projectId={projectId} workspaceId={workspaceId} design={design} editable={false} />
+                  )}
+                  {view === "approve" && protocol && <PlanBoard design={design} protocol={protocol} />}
+                  {view === "plan" &&
+                    (protocol ? (
+                      <>
+                        <SapCoverage protocol={protocol} />
+                        <PlanPaper projectId={projectId} workspaceId={workspaceId} design={design} />
+                      </>
+                    ) : (
+                      needsDecisions
+                    ))}
+                  <StepNav design={design} view={view} onView={go} />
+                </motion.div>
+              </AnimatePresence>
+            </div>
+            <div ref={setActionHost} className="shrink-0 empty:hidden" />
+          </main>
+          <AgentAskGate
+            host={actionHost}
+            asks={asks}
+            canAnswer={canWrite}
+            onAnswer={async (record, decision) => (conversation ? await conversation.answer(record, decision) : false)}
+          />
+          {actionHost &&
+            !asks.waiting &&
+            approvable &&
+            createPortal(
+              <DecisionGateFrame
+                host={actionHost}
+                present
+                open={view === "approve" && !approvalHidden}
+                onOpenChange={(open) => (open ? showApproval() : setApprovalHidden(true))}
+                waitingFor="Approve this plan, or return it"
+                focusId={APPROVE_TITLE_ID}
+              >
+                <DesignApproveBody
+                  design={design}
+                  records={mine}
+                  approving={approve.isPending || giveBack.isPending}
+                  onApprove={onApprove}
+                  onReturn={() => setReturning(true)}
+                  onReadPlan={() => go("plan")}
+                />
+              </DecisionGateFrame>,
+              actionHost,
+            )}
+          {/* one who may sign for someone else is not asked to: it opens from the panel */}
+          {actionHost &&
+            !asks.waiting &&
+            signable &&
+            (!viewer.owner || signing) &&
+            createPortal(
+              <DecisionGateFrame
+                host={actionHost}
+                present
+                open={signing}
+                onOpenChange={setSigning}
+                waitingFor="Sign this plan and send it"
+                action="Review and submit"
+                focusId={SIGN_TITLE_ID}
+              >
+                <DesignSignBody
+                  design={design}
+                  planWorded={isPlanWorded(mine, design.id)}
+                  sending={sign.isPending}
+                  onSign={(statement, fromPlan) =>
+                    sign.mutate(
+                      { statement, fromPlan },
+                      {
+                        onSuccess: () => {
+                          setSigning(false);
+                          toast.success("Design submitted for approval", { description: design.title });
+                          setView("approve");
+                        },
+                      },
+                    )
+                  }
+                  onChangePlan={() => {
+                    setSigning(false);
+                    changePart(sectionOf("sesoi"));
+                  }}
+                />
+              </DecisionGateFrame>,
+              actionHost,
+            )}
+          {actionHost &&
+            !asks.waiting &&
+            !approvable &&
+            !signable &&
+            createPortal(
+              <DecisionGateFrame
+                host={actionHost}
+                present={gate.present}
+                open={gate.open}
+                onOpenChange={gate.setOpen}
+                waitingFor={gate.gate?.message}
+                count={gate.count}
+                focusId={GATE_TITLE_ID}
+              >
+                {gate.gate && standard && (
+                  <DesignGateBody
+                    key={gate.gate.field}
                     design={design}
-                    records={mine}
-                    canManage={canManage}
-                    approving={approve.isPending}
-                    onApprove={onApprove}
-                    onReturn={() => setReturning(true)}
-                    onReview={() => setView("review")}
+                    standard={standard}
+                    gate={gate.gate}
+                    typed={gate.typed}
+                    type={gate.type}
+                    saving={saving}
+                    onSave={(answer) =>
+                      decide.mutate(answer, {
+                        onSuccess: () => {
+                          gate.saved();
+                          toast.success("Plan built again", { description: design.title });
+                        },
+                      })
+                    }
+                    onRest={
+                      protocol && restOfGate
+                        ? () => {
+                            gate.setOpen(false);
+                            changePart(restOfGate);
+                          }
+                        : undefined
+                    }
                   />
                 )}
-                {view === "approve" && design.family && (
-                  <FamilyCard projectId={projectId} workspaceId={workspaceId} design={design} editable={false} />
-                )}
-                {view === "approve" && protocol && <PlanBoard design={design} protocol={protocol} />}
-                {view === "plan" &&
-                  (protocol ? (
-                    <>
-                      <SapCoverage protocol={protocol} />
-                      <PlanPaper projectId={projectId} workspaceId={workspaceId} design={design} />
-                    </>
-                  ) : (
-                    needsDecisions
-                  ))}
-                <StepNav design={design} view={view} onView={go} />
-              </motion.div>
-            </AnimatePresence>
-          </div>
-          {asideOpen && <aside className="min-h-0 border-l bg-sidebar max-xl:hidden">{aside}</aside>}
-        </div>
-
-        <Sheet open={decisionsOpen} onOpenChange={setDecisionsOpen}>
-          <SheetContent side="right" className="w-full gap-0 overflow-y-auto p-0 sm:max-w-2xl">
-            <SheetHeader className="border-b px-5 py-4">
-              <SheetTitle>Change decisions</SheetTitle>
-              <p className="text-muted-foreground text-sm">
-                Saving builds the plan again; the stages show what changed.
-              </p>
-            </SheetHeader>
-            <div className="flex flex-col gap-4 p-5">{decisionsPanel}</div>
-            {editable && (
-              <div className="sticky bottom-0 flex justify-end border-t bg-background/95 px-5 py-3 backdrop-blur">
-                <Button
-                  disabled={saving}
-                  onClick={() =>
-                    decide.mutate(draft, {
-                      onSuccess: () => {
-                        toast.success(`Decisions saved for ${name}: the plan is built again.`);
-                        setDecisionsOpen(false);
-                        setView("draft");
-                      },
-                    })
-                  }
-                >
-                  <Save data-icon="inline-start" />
-                  Save and build again
-                </Button>
-              </div>
+              </DecisionGateFrame>,
+              actionHost,
             )}
-          </SheetContent>
-        </Sheet>
-        <Sheet open={stepsOpen} onOpenChange={setStepsOpen}>
-          <SheetContent side="left" className="w-72 p-0">
-            <SheetHeader className="sr-only">
-              <SheetTitle>Steps of the design</SheetTitle>
-            </SheetHeader>
-            <DesignSidebar
-              design={design}
-              view={view}
-              onView={(v) => {
-                setView(v);
-                setStepsOpen(false);
-              }}
-            />
-          </SheetContent>
-        </Sheet>
+        </StudioLayout>
 
-        <Sheet open={sheet} onOpenChange={setSheet}>
-          <SheetContent side="bottom" className="h-[80vh] p-0">
-            <SheetHeader className="sr-only">
-              <SheetTitle>Agents and activity</SheetTitle>
-            </SheetHeader>
-            {aside}
-          </SheetContent>
-        </Sheet>
-
+        {protocol && editable && (
+          <DecisionsDialog
+            section={changingPart}
+            onClose={() => changePart(null)}
+            design={design}
+            protocol={protocol}
+            standard={standard}
+            draft={draft}
+            setDraft={setDraft}
+            saving={saving}
+            savingDeviations={deviate.isPending}
+            onDeviate={(v) =>
+              deviate.mutate(v, { onSuccess: () => toast.success("Changes recorded", { description: design.title }) })
+            }
+            onSave={() =>
+              decide.mutate(draft, {
+                onSuccess: () => {
+                  toast.success("Plan built again", { description: design.title });
+                  setChangingPart(null);
+                },
+              })
+            }
+          />
+        )}
         <ReturnDialog
           open={returning}
           onOpenChange={setReturning}
@@ -1091,12 +1305,16 @@ function DesignWorkspace({
           onReturn={(reason) =>
             giveBack.mutate(reason, {
               onSuccess: () => {
-                toast.success(`Design ${name} returned.`);
+                toast.success("Design returned", { description: design.title });
                 setReturning(false);
               },
             })
           }
         />
+        {/* over the layout, in the same box, so the pointers are placed against it */}
+        <div className="pointer-events-none absolute inset-0 z-[60]">
+          <AgentCursors aims={aims} container={root} version={`${view}:${mine.at(-1)?.seq ?? 0}`} />
+        </div>
       </div>
     </AskContext.Provider>
   );

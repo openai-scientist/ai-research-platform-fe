@@ -14,6 +14,7 @@ import { fetchInvitations } from "./fetch-invitations";
 import { fetchMembers } from "./fetch-members";
 import { fetchNotifications } from "./fetch-notifications";
 import { fetchProject } from "./fetch-project";
+import { fetchReportFeedback } from "./fetch-report-feedback";
 import { fetchRuns } from "./fetch-runs";
 import { fetchWorkspaceSettings } from "./fetch-workspace-settings";
 
@@ -24,30 +25,10 @@ const run = `${project}/runs/run%2F1`;
 const list = { limit: 10, offset: 20 };
 const signal = new AbortController().signal;
 const platformSettings: PlatformSettings = {
-  max_auto_revisions: 2,
-  max_iterations: 3,
-  max_rounds: 3,
-  run_default_token_budget: 30_000_000,
-  run_max_token_budget: 60_000_000,
   allowed_signup_domains: ["example.com"],
-  max_active_runs_per_user: 2,
-  max_active_runs_total: 10,
-  user_monthly_token_limit: 120_000_000,
-  platform_monthly_token_limit: 1_000_000_000,
   credits_per_million_tokens: 1_000_000,
-  release_share_max_days: 90,
-  oversight_llm_timeout_seconds: 180,
-  oversight_contact_email: null,
-  oversight_evalue_alpha: 0.05,
-  oversight_pi_steps_by_kind: { charter: 24, stage_outcome: 1, failure: 24, close: 24 },
-  oversight_pi_proposal_steps: 24,
-  project_brief_chars: 6000,
-  project_lesson_min_runs: 3,
-  max_active_runs_per_engine: 3,
-  engine_run_retention_days: 90,
-  sweep_engine_concurrency: 5,
-  sweep_pass_seconds: 60,
-  stage_finish_grace_seconds: 300,
+  project_token_ceiling: 300_000_000,
+  usd_per_million_tokens: 2.5,
 };
 interface Contract {
   name: string;
@@ -58,6 +39,43 @@ interface Contract {
   params?: unknown;
   signal?: AbortSignal;
 }
+// These give back the data itself, or nothing.
+const unwrapped: Contract[] = [
+  {
+    name: "how far my projects are",
+    method: "get",
+    url: "/projects/progress",
+    call: () => fetchProject.progress(signal),
+    signal,
+  },
+  {
+    name: "set the token ceiling of a project",
+    method: "put",
+    url: "/admin/projects/project%20%2F1/token-ceiling",
+    call: () => fetchAdmin.setTokenCeiling(p, 50_000_000),
+    body: { token_ceiling: 50_000_000 },
+  },
+  {
+    name: "give a project a new owner",
+    method: "post",
+    url: "/admin/projects/project%20%2F1/owner",
+    call: () => fetchAdmin.giveProjectOwner(p, "u"),
+    body: { user_id: "u" },
+  },
+  {
+    name: "comment on a report",
+    method: "post",
+    url: `${project}/research/comments?study=s`,
+    call: () => fetchReportFeedback.addComment(p, "s", "Why?"),
+    body: { body: "Why?" },
+  },
+  {
+    name: "withdraw the approval of a report",
+    method: "delete",
+    url: `${project}/research/approval?study=s&line=l`,
+    call: () => fetchReportFeedback.withdrawApproval(p, "s", "l"),
+  },
+];
 const contracts: Contract[] = [
   {
     name: "invite candidates",
@@ -149,8 +167,8 @@ const contracts: Contract[] = [
     name: "update member",
     method: "put",
     url: `${project}/members/member%2F1`,
-    call: () => fetchMembers.update(p, "member/1", { role: ProjectRole.Reviewer }),
-    body: { role: "reviewer" },
+    call: () => fetchMembers.update(p, "member/1", { role: ProjectRole.Researcher }),
+    body: { role: "researcher" },
   },
   {
     name: "remove member",
@@ -385,14 +403,6 @@ const contracts: Contract[] = [
     body: platformSettings,
   },
   {
-    name: "platform limits of a project",
-    method: "get",
-    url: `${project}/platform-limits`,
-    call: () => fetchWorkspaceSettings.platformLimits(p, signal),
-    params: undefined,
-    signal,
-  },
-  {
     name: "sign a user out everywhere",
     method: "post",
     url: "/admin/users/user%2F1/sessions/revoke",
@@ -444,12 +454,26 @@ describe("API service contracts", () => {
   it.each(["active", "invited"] as const)(
     "member toolbar forwards q, role, status=%s and server pagination",
     async (status) => {
-      const params = { q: "ngo dat", role: ProjectRole.Reviewer, status, limit: 50, offset: 100 };
+      const params = { q: "ngo dat", role: ProjectRole.Researcher, status, limit: 50, offset: 100 };
       await fetchMembers.getList(p, params, signal);
       expect(adapter.mock.calls[0][0]).toMatchObject({ method: "get", url: project + "/members", params, signal });
       expect(adapter.mock.calls[0][0].params).not.toHaveProperty("email");
     },
   );
+
+  it("deletes the signed-in person's own account", async () => {
+    await fetchAuth.deleteAccount();
+    expect(adapter).toHaveBeenCalledTimes(1);
+    expect(adapter.mock.calls[0][0]).toMatchObject({ method: "delete", url: "/auth/me" });
+  });
+
+  it.each(unwrapped)("$name", async ({ method, url, call, body, params }) => {
+    await call();
+    const config = adapter.mock.calls[0][0];
+    expect(config).toMatchObject({ method, url });
+    expect(config.params).toEqual(params);
+    expect(config.data ? JSON.parse(config.data) : undefined).toEqual(body);
+  });
 
   it.each(contracts)(
     "$name preserves the backend contract",

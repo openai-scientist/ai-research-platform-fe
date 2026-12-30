@@ -6,7 +6,18 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { ChartColumnBig, ChevronDown, Download, History, Package, Pencil, ShieldAlert, Trash2 } from "lucide-react";
+import {
+  ChartColumnBig,
+  ChevronDown,
+  Download,
+  FlaskConical,
+  History,
+  Package,
+  Pencil,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -27,6 +38,9 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -48,7 +62,6 @@ import { adminKeys, connectionKeys, projectKeys } from "@/lib/api/query-keys";
 import {
   formatPackageError,
   formatVersionSourceLabel,
-  getPackageFileCount,
   isPackageVersion,
   mergeVersionDetail,
   needsVersionLayoutFallback,
@@ -61,8 +74,10 @@ import {
   type DatasetVersionItem,
   fetchDatasets,
 } from "@/lib/api/services/fetch-datasets";
+import { versionColumnCount, versionShape } from "@/lib/dataset-version-size";
 import { displayDatasetName } from "@/lib/display-filename";
-import { ProjectRole } from "@/types/enums";
+import { projectUrl, stageUrl, withStageQuery } from "@/lib/projects/project-url";
+import { ProjectRole, ProjectStatus } from "@/types/enums";
 
 import { resolveDatasetExploreAction, resolveVersionExploreAction } from "../explore/_components/explore-url";
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
@@ -70,10 +85,10 @@ import { DatasetConnectionActions, DatasetConnectionSource } from "./data-connec
 import { useDatasetApproval } from "./dataset-approval";
 import { timeAgo } from "./dataset-format";
 import { DatasetHistory } from "./dataset-history";
-import { PackageBadge } from "./dataset-package-badge";
 import { DatasetPackageView } from "./dataset-package-view";
 import { PersonalColumnsButton } from "./dataset-personal-columns";
 import { DatasetSourceIcon } from "./dataset-source-icon";
+import { DatasetUsage } from "./dataset-usage";
 import { DatasetPreview, UploadVersionButton } from "./dataset-versions";
 import { MemberByline } from "./member-byline";
 import { saveProjectFile } from "./project-file-download";
@@ -235,7 +250,6 @@ export function DatasetDetails({
     packageFeatureAvailable: packageAvailable,
   });
   const shownIsPackage = shownFlow === "package";
-  const shownFileCount = getPackageFileCount(shown);
 
   async function handleExportDataPackage() {
     if (!dataset || !shown) return;
@@ -281,7 +295,7 @@ export function DatasetDetails({
       }
     }
     toast.success(sourceRemoved ? "Dataset and its source deleted" : "Dataset deleted", { description: item.name });
-    router.push(`/projects/${project.id}/datasets`);
+    router.push(projectUrl(project, "/datasets"));
     await Promise.all(
       [projectKeys.detail(project.id), projectKeys.lists(), adminKeys.all, connectionKeys.project(project.id)].map(
         (queryKey) => queryClient.invalidateQueries({ queryKey }),
@@ -289,18 +303,16 @@ export function DatasetDetails({
     );
   }
 
+  const shownName = dataset
+    ? dataset.display_name?.trim() || displayDatasetName(dataset.name, dataset.latest_version?.original_filename)
+    : "Dataset";
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <Breadcrumb>
         <BreadcrumbList>
           <BreadcrumbItem className="min-w-0">
             <BreadcrumbLink asChild>
-              <Link
-                prefetch={false}
-                href={`/projects/${project.id}`}
-                className="max-w-48 truncate"
-                title={project.name}
-              >
+              <Link prefetch={false} href={projectUrl(project)} className="max-w-48 truncate" title={project.name}>
                 {project.name}
               </Link>
             </BreadcrumbLink>
@@ -308,15 +320,15 @@ export function DatasetDetails({
           <BreadcrumbSeparator />
           <BreadcrumbItem>
             <BreadcrumbLink asChild>
-              <Link prefetch={false} href={`/projects/${project.id}/datasets`}>
+              <Link prefetch={false} href={projectUrl(project, "/datasets")}>
                 Datasets
               </Link>
             </BreadcrumbLink>
           </BreadcrumbItem>
           <BreadcrumbSeparator />
           <BreadcrumbItem className="min-w-0">
-            <BreadcrumbPage className="max-w-48 truncate" title={dataset?.name}>
-              {dataset?.name ?? "Dataset"}
+            <BreadcrumbPage className="max-w-72 truncate" title={shownName}>
+              {shownName}
             </BreadcrumbPage>
           </BreadcrumbItem>
         </BreadcrumbList>
@@ -333,21 +345,32 @@ export function DatasetDetails({
         <>
           <header className="flex min-w-0 flex-col gap-3">
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-3">
-              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+              <div className="flex min-w-0 flex-1 basis-80 items-start gap-2.5">
                 <DatasetSourceIcon dataset={dataset} version={shown} large />
-                <h1 className="min-w-0 break-words font-heading font-semibold text-xl" title={dataset.name}>
-                  {dataset.display_name?.trim() ||
-                    displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
+                <h1 className="min-w-0 break-words pt-0.5 font-heading font-semibold text-xl" title={dataset.name}>
+                  {shownName}
+                  {!dataset.name_edited && dataset.display_name && dataset.display_name !== dataset.name && (
+                    <span className="mt-0.5 block font-normal font-sans text-muted-foreground text-xs">
+                      Suggested name. Runs call it {dataset.name}.
+                    </span>
+                  )}
                 </h1>
-                {!dataset.name_edited && dataset.display_name && dataset.display_name !== dataset.name && (
-                  <span className="text-muted-foreground text-xs">Suggested</span>
-                )}
-                {shownIsPackage && <PackageBadge count={shownFileCount} />}
               </div>
               <div className="flex max-w-full flex-wrap items-center gap-2">
+                {resolvedLatest && canWrite && project.status !== ProjectStatus.Completed && (
+                  <Button asChild>
+                    <Link
+                      prefetch={false}
+                      href={withStageQuery(stageUrl(project, "data"), { new: "1", dataset: dataset.id })}
+                    >
+                      <FlaskConical data-icon="inline-start" />
+                      Prepare this data
+                    </Link>
+                  </Button>
+                )}
                 {exploreAction &&
                   (exploreAction.href ? (
-                    <Button asChild variant="secondary">
+                    <Button asChild variant="outline">
                       <Link prefetch={false} href={exploreAction.href}>
                         <ChartColumnBig data-icon="inline-start" />
                         Open in Explore
@@ -357,7 +380,7 @@ export function DatasetDetails({
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <span className="inline-flex">
-                          <Button type="button" variant="secondary" disabled>
+                          <Button type="button" variant="outline" disabled>
                             <ChartColumnBig data-icon="inline-start" />
                             Open in Explore
                           </Button>
@@ -367,48 +390,7 @@ export function DatasetDetails({
                     </Tooltip>
                   ))}
                 <DatasetConnectionActions dataset={dataset} projectId={project.id} canWrite={canWrite} />
-                {shownIsPackage && shown && (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button variant="outline" disabled={exportPackage.isPending}>
-                        {exportPackage.isPending ? (
-                          <Spinner data-icon="inline-start" />
-                        ) : (
-                          <Download data-icon="inline-start" />
-                        )}
-                        Export
-                        <ChevronDown data-icon="inline-end" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="min-w-64">
-                      <DropdownMenuGroup>
-                        <DropdownMenuItem onSelect={() => void handleExportDataPackage()}>
-                          <Package />
-                          <span>Data Package (.zip)</span>
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem disabled className="justify-between gap-3">
-                          <span>Croissant (JSON-LD)</span>
-                          <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
-                            Coming soon
-                          </Badge>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem disabled className="justify-between gap-3">
-                          <span>DataCite (JSON)</span>
-                          <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
-                            Coming soon
-                          </Badge>
-                        </DropdownMenuItem>
-                        <DropdownMenuItem disabled className="justify-between gap-3">
-                          <span>DCAT-US 3.0 (JSON)</span>
-                          <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
-                            Coming soon
-                          </Badge>
-                        </DropdownMenuItem>
-                      </DropdownMenuGroup>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                )}
+                {canWrite && <UploadVersionButton dataset={dataset} projectId={project.id} />}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="outline">
@@ -426,10 +408,43 @@ export function DatasetDetails({
                           </a>
                         </DropdownMenuItem>
                       )}
+                      {shownIsPackage && shown && (
+                        <DropdownMenuSub>
+                          <DropdownMenuSubTrigger disabled={exportPackage.isPending}>
+                            {exportPackage.isPending ? <Spinner /> : <Download />}
+                            Export
+                          </DropdownMenuSubTrigger>
+                          <DropdownMenuSubContent className="min-w-64">
+                            <DropdownMenuItem onSelect={() => void handleExportDataPackage()}>
+                              <Package />
+                              <span>Data Package (.zip)</span>
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem disabled className="justify-between gap-3">
+                              <span>Croissant (JSON-LD)</span>
+                              <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
+                                Coming soon
+                              </Badge>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem disabled className="justify-between gap-3">
+                              <span>DataCite (JSON)</span>
+                              <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
+                                Coming soon
+                              </Badge>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem disabled className="justify-between gap-3">
+                              <span>DCAT-US 3.0 (JSON)</span>
+                              <Badge variant="outline" className="h-4 px-1.5 font-normal text-[10px]">
+                                Coming soon
+                              </Badge>
+                            </DropdownMenuItem>
+                          </DropdownMenuSubContent>
+                        </DropdownMenuSub>
+                      )}
                       {shownIsPackage && canWrite && (
                         <DropdownMenuItem onSelect={() => setPackageEditOpen(true)}>
                           <Package />
-                          Edit package roles &amp; metadata
+                          Change how files combine
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
@@ -466,16 +481,19 @@ export function DatasetDetails({
                     )}
                   </DropdownMenuContent>
                 </DropdownMenu>
-                {canWrite && <UploadVersionButton dataset={dataset} projectId={project.id} />}
               </div>
             </div>
             {resolvedLatest ? (
               <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-sm tabular-nums">
                 <span>v{resolvedLatest.version_number}</span>
                 <Dot />
-                <span>{resolvedLatest.row_count.toLocaleString("en-US")} rows</span>
-                <Dot />
-                <span>{resolvedLatest.column_names.length} columns</span>
+                {/* A multi-file dataset is analysed as its combined table: its width, not the main file's. */}
+                <span>
+                  {versionShape(resolvedLatest)}
+                  {resolvedLatest.layout === "package" &&
+                    versionColumnCount(resolvedLatest) !== resolvedLatest.column_names.length &&
+                    " after joining"}
+                </span>
                 <Dot />
                 {latestFlow === "resolving" ? (
                   <Skeleton className="inline-block h-3.5 w-24 align-middle" />
@@ -506,6 +524,26 @@ export function DatasetDetails({
                     </span>
                   </>
                 )}
+                {shownFlow === "file" && (
+                  <>
+                    <Dot />
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span
+                          // biome-ignore lint/a11y/noNoninteractiveTabindex: the explanation must be reachable by keyboard.
+                          tabIndex={0}
+                          className="inline-flex cursor-help items-center gap-1 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <ShieldCheck className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                          Original kept
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-xs">
+                        The uploaded values are never changed here. Cleaning happens on a copy in Data preparation.
+                      </TooltipContent>
+                    </Tooltip>
+                  </>
+                )}
               </p>
             ) : (
               <p className="text-muted-foreground text-sm">No versions yet</p>
@@ -522,6 +560,7 @@ export function DatasetDetails({
           />
           {latest?.source_type === "connection" && <DatasetConnectionSource dataset={dataset} />}
           {approval.banner}
+          <DatasetUsage project={project} datasetId={dataset.id} />
           {approval.dialogs}
           {shownFlow === "package" && shown && (
             <DatasetPackageView

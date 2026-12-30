@@ -18,9 +18,9 @@ import { ApiError } from "@/types/api";
 import { WorkspaceSettingsLoading, WorkspaceSettingsReload } from "./workspace-settings-state";
 
 const DESCRIPTIONS: Record<NotificationEventKey, string> = {
-  review: "A research run needs a review decision.",
-  finished: "A run finishes, fails or stops.",
-  comments: "A new discussion starts on a research run.",
+  review: "Your run stops and waits for you, a request needs a decision, or you are given a question to design.",
+  finished: "Another member ends a run you started, or a study is finished.",
+  comments: "Another member comments on a research report.",
   members: "Invitations are answered or project membership changes.",
   budget: "Project spending reaches a warning threshold or its limit.",
   integrations: "A connected chat channel cannot receive updates.",
@@ -72,7 +72,7 @@ export function WorkspaceNotifications({
     ) : (
       <WorkspaceSettingsReload pending={query.isFetching} onReload={() => void query.refetch()} />
     );
-  const events = values.events.filter((event) => event.key !== "integrations" && event.key !== "comments");
+  const events = values.events.filter((event) => event.key !== "integrations");
   return (
     <section className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-col gap-2">
@@ -86,7 +86,9 @@ export function WorkspaceNotifications({
           <Card>
             <CardHeader>
               <CardTitle>Project updates</CardTitle>
-              <CardDescription>Invitations and notices about losing project access always arrive.</CardDescription>
+              <CardDescription>
+                You always get invitations and notices about losing access, whatever you choose here.
+              </CardDescription>
             </CardHeader>
             <CardContent>
               <div className="grid grid-cols-[minmax(0,1fr)_3rem_4rem] gap-3 border-b pb-3 text-muted-foreground text-xs sm:grid-cols-[minmax(0,1fr)_5rem_6rem]">

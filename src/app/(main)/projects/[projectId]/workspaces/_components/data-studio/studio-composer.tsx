@@ -31,8 +31,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Spinner } from "@/components/ui/spinner";
+import { sendKeepingDraft } from "@/lib/runs/answer-gate";
 
 import { ChatComposerToolbar } from "../../../_components/chat-primitives";
+import { AskComposer } from "../ask-composer";
 import { useComposerBridge } from "./composer-bridge";
 import { useComposerDocked } from "./composer-decision-dock";
 import type { StudioErrorAction, StudioInlineError } from "./data-studio-errors";
@@ -49,6 +51,15 @@ interface ModeOption {
   iconTone: string;
 }
 
+/** Reset the action whenever the agent requests a different decision. */
+export function useNowComposerMode(decision?: string) {
+  const [choice, setChoice] = useState<{ decision?: string; mode: string }>({ mode: "guide" });
+  const selected = choice.decision === decision ? choice.mode : "guide";
+  let mode = decision ? "answer" : "guide";
+  if (selected === "branch" || (decision && selected === "change")) mode = selected;
+  return [mode, (next: string) => setChoice({ decision, mode: next })] as const;
+}
+
 /**
  * Data agent composer pinned at the bottom of the workspace timeline:
  * starts a turn when idle (`POST /sessions/{sid}/turns`) or queues a message while running
@@ -56,6 +67,7 @@ interface ModeOption {
  * errors inline via `StudioErrorAlert`.
  */
 export function StudioComposer({
+  allowAsk = false,
   allowBranch = true,
   setupChat = false,
   context,
@@ -75,6 +87,7 @@ export function StudioComposer({
   draftRequest,
   extraControls,
 }: {
+  allowAsk?: boolean;
   allowBranch?: boolean;
   setupChat?: boolean;
   context: string;
@@ -91,7 +104,8 @@ export function StudioComposer({
   error: StudioInlineError | null;
   onErrorAction: (action: StudioErrorAction) => void;
   onUploadDataset?: () => void;
-  onSubmit: (text: string, attachedContext: string | null) => void;
+  /** Resolve false when nothing was sent, and the text is put back. */
+  onSubmit: (text: string, attachedContext: string | null) => unknown;
   onStop: () => void;
   draftRequest?: { text: string; id: number };
   /** Compact inline pills rendered in the composer toolbar (e.g. involvement mode, seal status). */
@@ -99,16 +113,32 @@ export function StudioComposer({
 }) {
   const [attach, setAttach] = useState(true);
   const docked = useComposerDocked();
+  const uniqueId = useId();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const aui = useAui();
   const bridge = useComposerBridge();
+  const canAct = canWrite || setupChat;
+  const isReadOnlyAsk = !setupChat && !allowAsk && mode === "ask";
   const blockedByError = error?.code === "AGENT_UNAVAILABLE";
-  const blocked = mode === "guide" ? Boolean(reason) || blockedByError || canAnswer : mode !== "ask" && !canWrite;
-  const inputDisabled = blocked || (setupChat && (!canWrite || blockedByError)) || (running && !canQueueWhileRunning);
+  const blocked =
+    mode === "guide"
+      ? !canWrite || Boolean(reason) || blockedByError || canAnswer || (!setupChat && hasOpenDecision)
+      : mode !== "ask" && !canWrite;
+  const effectiveCanQueue = canQueueWhileRunning && mode !== "ask";
+  const inputDisabled = blocked || (setupChat && (!canWrite || blockedByError)) || (running && !effectiveCanQueue);
   bridge.current = {
-    submit: (text) => onSubmit(text, attach && mode !== "answer" ? context : null),
-    stop: onStop,
-    canQueue: canQueueWhileRunning,
+    submit: (text) => {
+      void sendKeepingDraft(
+        () => onSubmit(text, attach && mode !== "answer" ? context : null),
+        () => {
+          if (!aui.composer().getState().text.trim()) aui.composer().setText(text);
+        },
+      );
+      // No menu brings a removed view back here, so removing it counts for one question.
+      if (isReadOnlyAsk) setAttach(true);
+    },
+    stop: mode === "ask" ? () => undefined : onStop,
+    canQueue: effectiveCanQueue,
     disabled: inputDisabled,
   };
   useEffect(() => {
@@ -118,19 +148,34 @@ export function StudioComposer({
     return () => cancelAnimationFrame(frame);
   }, [draftRequest, aui]);
 
-  let placeholder = "Tell the agent what to do, or ask why…";
-  if (mode === "answer") placeholder = "Or type your own answer…";
-  else if (mode === "ask") placeholder = "Ask about this run…";
+  if (isReadOnlyAsk) {
+    return (
+      <AskComposer
+        context={attach ? context : null}
+        onDetach={() => setAttach(false)}
+        running={running}
+        inputRef={inputRef}
+      />
+    );
+  }
+
+  let placeholder = setupChat ? "Tell the agent what to do, or ask why…" : "Guide the next step…";
+  if (mode === "ask") placeholder = "Ask a question: the assistant explains, it changes nothing in the run";
+  else if (!setupChat && !canWrite) placeholder = reason?.text ?? "Read-only access.";
+  else if (mode === "answer") placeholder = "Or type your own answer…";
   else if (mode === "branch") placeholder = "What should the new run do differently?";
   else if (mode === "change") placeholder = "Describe your alternative…";
   else if (reason) placeholder = reason.text;
   else if (blockedByError) placeholder = "No agent model configured.";
-  else if (hasOpenDecision) placeholder = "Or type your own answer, or ask why…";
-  else if (running && canQueueWhileRunning) placeholder = "Send a note while the agent works…";
+  else if (hasOpenDecision)
+    placeholder = setupChat ? "Or type your own answer, or ask why…" : "Review the decision above…";
+  else if (running && effectiveCanQueue) placeholder = "Send a note while the agent works…";
 
   if (setupChat && (mode === "ask" || mode === "guide") && !reason && !running && !hasOpenDecision) {
     placeholder = canWrite ? "Ask Steward about your data…" : "View only";
   }
+
+  const inputId = setupChat || allowAsk ? uniqueId : "steward-message";
 
   const modeOptions: ModeOption[] = [
     ...(canWrite && canAnswer
@@ -147,15 +192,19 @@ export function StudioComposer({
           },
         ]
       : []),
-    {
-      value: "ask",
-      label: setupChat ? "Ask" : "Ask · read only",
-      shortLabel: "Ask",
-      description: "Ask a question without changing the run",
-      icon: MessageCircleQuestion,
-      pillTone: "bg-muted/70 text-foreground/85 hover:bg-muted",
-      iconTone: "text-muted-foreground",
-    },
+    ...(setupChat || allowAsk
+      ? [
+          {
+            value: "ask",
+            label: allowAsk ? "Ask · read only" : "Ask",
+            shortLabel: "Ask",
+            description: "Ask a question without changing the run",
+            icon: MessageCircleQuestion,
+            pillTone: "bg-muted/70 text-foreground/85 hover:bg-muted",
+            iconTone: "text-muted-foreground",
+          },
+        ]
+      : []),
     ...(canWrite && !canAnswer
       ? [
           {
@@ -200,11 +249,8 @@ export function StudioComposer({
       : []),
   ];
 
-  const activeMode = modeOptions.find((option) => option.value === mode) ?? modeOptions[0];
-  const ActiveModeIcon = activeMode.icon;
-
-  const uniqueId = useId();
-  const inputId = setupChat ? uniqueId : "steward-message";
+  const activeMode = modeOptions.find((option) => option.value === mode) ?? modeOptions[0] ?? null;
+  const ActiveModeIcon = activeMode?.icon ?? null;
 
   return (
     <div
@@ -212,11 +258,7 @@ export function StudioComposer({
         "flex flex-col gap-2",
         docked
           ? "px-3.5 pt-2.5 pb-2.5"
-          : cn(
-              "bg-background px-3 pt-1.5 pb-3",
-              setupChat && "bg-transparent px-4 pb-4",
-              process.env.NODE_ENV !== "production" && "max-md:pb-16",
-            ),
+          : cn("px-3 pt-1.5 pb-3", setupChat && "px-4 pb-4", process.env.NODE_ENV !== "production" && "max-md:pb-16"),
       )}
     >
       {!setupChat && error && <StudioErrorAlert error={error} onAction={onErrorAction} />}
@@ -227,13 +269,13 @@ export function StudioComposer({
           docked
             ? "gap-2 bg-transparent"
             : cn(
-                "gap-2.5 rounded-2xl border border-border bg-card px-3.5 pt-3 pb-2.5 shadow-xs focus-within:border-foreground/35 focus-within:ring-2 focus-within:ring-ring/20 dark:border-border/80 dark:focus-within:border-foreground/25 dark:focus-within:ring-0",
+                "gap-2.5 rounded-2xl border border-border bg-background px-3.5 pt-3 pb-2.5 shadow-xs focus-within:border-foreground/35 focus-within:ring-2 focus-within:ring-ring/20 dark:border-border/80 dark:focus-within:border-foreground/25 dark:focus-within:ring-0",
                 setupChat && "gap-2 rounded-xl px-3 py-3 shadow-sm",
                 blocked && "bg-muted/30",
               ),
         )}
       >
-        {!docked && attach && (
+        {!docked && attach && context && (
           <div className="flex flex-wrap items-center gap-1">
             <Badge variant="outline" className="h-auto max-w-full gap-1 pr-0">
               <span className="truncate" title={context}>
@@ -294,7 +336,7 @@ export function StudioComposer({
                     </span>
                     {attach && <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />}
                   </DropdownMenuItem>
-                  {onUploadDataset && (
+                  {onUploadDataset && canAct && (
                     <>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem onSelect={onUploadDataset} className="gap-2 rounded-lg py-1.5 text-xs">
@@ -307,52 +349,61 @@ export function StudioComposer({
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label={`Message mode: ${activeMode.label}`}
-                  className={cn(
-                    "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-medium text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-                    activeMode.pillTone,
-                  )}
-                >
-                  <ActiveModeIcon className={cn("size-3.5 shrink-0", activeMode.iconTone)} aria-hidden="true" />
-                  <span className="truncate">{extraControls ? activeMode.shortLabel : activeMode.label}</span>
-                  <ChevronDown className="size-3 shrink-0 opacity-65" aria-hidden="true" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="start" side="top" className="w-64 rounded-xl p-1">
-                <DropdownMenuGroup>
-                  {modeOptions.map((option) => {
-                    const OptionIcon = option.icon;
-                    const isSelected = option.value === activeMode.value;
-                    return (
-                      <DropdownMenuItem
-                        key={option.value}
-                        onSelect={() => setMode(option.value)}
-                        className="items-start gap-2.5 rounded-lg px-2 py-2 text-xs"
-                      >
-                        <OptionIcon className={cn("mt-0.5 size-3.5 shrink-0", option.iconTone)} aria-hidden="true" />
-                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <span className="font-medium text-foreground leading-tight">{option.label}</span>
-                          <span className="text-[11px] text-muted-foreground leading-snug">{option.description}</span>
-                        </span>
-                        {isSelected && (
-                          <Check className="mt-0.5 size-3.5 shrink-0 text-foreground" aria-hidden="true" />
-                        )}
-                      </DropdownMenuItem>
-                    );
-                  })}
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            {activeMode && ActiveModeIcon && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={`Message mode: ${activeMode.label}`}
+                    className={cn(
+                      "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-medium text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                      activeMode.pillTone,
+                    )}
+                  >
+                    <ActiveModeIcon className={cn("size-3.5 shrink-0", activeMode.iconTone)} aria-hidden="true" />
+                    <span className="truncate">{extraControls ? activeMode.shortLabel : activeMode.label}</span>
+                    <ChevronDown className="size-3 shrink-0 opacity-65" aria-hidden="true" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" side="top" className="w-64 rounded-xl p-1">
+                  <DropdownMenuGroup>
+                    {modeOptions.map((option) => {
+                      const OptionIcon = option.icon;
+                      const isSelected = option.value === activeMode.value;
+                      return (
+                        <DropdownMenuItem
+                          key={option.value}
+                          onSelect={() => setMode(option.value)}
+                          className="items-start gap-2.5 rounded-lg px-2 py-2 text-xs"
+                        >
+                          <OptionIcon className={cn("mt-0.5 size-3.5 shrink-0", option.iconTone)} aria-hidden="true" />
+                          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                            <span className="font-medium text-foreground leading-tight">{option.label}</span>
+                            <span className="text-[11px] text-muted-foreground leading-snug">{option.description}</span>
+                          </span>
+                          {isSelected && (
+                            <Check className="mt-0.5 size-3.5 shrink-0 text-foreground" aria-hidden="true" />
+                          )}
+                        </DropdownMenuItem>
+                      );
+                    })}
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+
+            {!activeMode && (
+              <span className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-muted/70 px-2.5 font-medium text-muted-foreground text-xs">
+                <Compass className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="truncate">Read only</span>
+              </span>
+            )}
 
             {extraControls}
           </div>
 
           <div className="ml-auto flex shrink-0 items-center gap-1">
-            {running && mode !== "ask" && (
+            {running && mode !== "ask" && canAct && (
               <ComposerPrimitive.Cancel
                 type="button"
                 aria-label="Stop"
@@ -370,16 +421,16 @@ export function StudioComposer({
               <Button
                 type="submit"
                 size="icon-sm"
-                aria-label={running && !canQueueWhileRunning ? "Running" : "Send"}
+                aria-label={running && !effectiveCanQueue ? "Running" : "Send"}
                 disabled={inputDisabled}
                 className="size-7 shrink-0 rounded-full bg-foreground text-background hover:bg-foreground/90"
               >
-                {running && !canQueueWhileRunning ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" />}
+                {running && !effectiveCanQueue ? <Spinner className="size-3.5" /> : <ArrowUp className="size-4" />}
               </Button>
             </ComposerPrimitive.Send>
           </div>
         </ChatComposerToolbar>
-        {running && canQueueWhileRunning && <p className="text-muted-foreground text-xs">Message will be queued</p>}
+        {running && effectiveCanQueue && <p className="text-muted-foreground text-xs">Message will be queued</p>}
       </ComposerPrimitive.Root>
     </div>
   );

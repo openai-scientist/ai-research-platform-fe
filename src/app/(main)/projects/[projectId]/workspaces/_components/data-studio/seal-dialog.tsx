@@ -18,6 +18,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
 import { invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
 import {
   fetchDataAsk,
@@ -33,6 +34,21 @@ import { StudioErrorAlert } from "./studio-error-alert";
 import { rememberSeal } from "./workspace-adapter";
 
 const count = new Intl.NumberFormat("en-US");
+
+const TIME_COLUMN_NAME_RE =
+  /(^|_)(date|datetime|timestamp|time|day|week|month|year|period|created_at|updated_at|recorded_at|observed_at)(_|$)/i;
+
+/** Detects a likely temporal ordering column from schema column types or naming conventions. */
+export function detectTimeColumn(
+  columnNames: readonly string[],
+  schemaColumns?: readonly SchemaColumn[],
+): string | null {
+  if (schemaColumns && schemaColumns.length > 0) {
+    const byType = schemaColumns.find((col) => col.type && /(date|time)/i.test(String(col.type)));
+    if (byType?.name) return byType.name;
+  }
+  return columnNames.find((name) => TIME_COLUMN_NAME_RE.test(name)) ?? null;
+}
 
 export const SEAL_METHOD_OPTIONS: { value: SealMethod; label: string; hint: string; needsColumn?: boolean }[] = [
   {
@@ -91,6 +107,7 @@ export function SealDialog({
   onOpenChange: (open: boolean) => void;
   onChooseData: () => void;
 }) {
+  const getDataRunId = useDataRunScope();
   const queryClient = useQueryClient();
   const [selectedOutcome, setSelectedOutcome] = useState(currentOutcome ?? "");
   const [method, setMethod] = useState<SealMethod>("random");
@@ -131,14 +148,24 @@ export function SealDialog({
 
     try {
       if (!currentOutcome) {
-        await fetchDataAsk.declareOutcome(projectId, workspaceId, effectiveOutcome);
+        await fetchDataAsk.declareOutcome(
+          projectId,
+          workspaceId,
+          effectiveOutcome,
+          getDataRunId(projectId, workspaceId),
+        );
       }
 
-      const { data: job } = await fetchDataAsk.seal(projectId, workspaceId, {
-        method,
-        fraction: method === "none" ? 0 : parsedFraction,
-        columns: splitColumn ? [splitColumn] : [],
-      });
+      const { data: job } = await fetchDataAsk.seal(
+        projectId,
+        workspaceId,
+        {
+          method,
+          fraction: method === "none" ? 0 : parsedFraction,
+          columns: splitColumn ? [splitColumn] : [],
+        },
+        getDataRunId(projectId, workspaceId),
+      );
       const finished = await fetchDataAsk.waitForJob(projectId, workspaceId, job.id, controller.signal);
       if (finished.status === "failed") {
         throw new ApiError(409, jobErrorCode(finished) ?? "SEAL_FAILED", formatJobErrorMessage(finished, "Seal"));
@@ -149,6 +176,7 @@ export function SealDialog({
       toast.success(method === "none" ? "Recorded exploratory-only decision." : "Confirmation rows sealed.");
       onOpenChange(false);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       if (controller.signal.aborted) return;
       setError(
         describeStudioError(err, {

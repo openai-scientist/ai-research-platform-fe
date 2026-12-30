@@ -31,6 +31,7 @@ import {
   isGoogleConnection,
 } from "@/lib/api/services/fetch-data-connections";
 import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
+import { projectUrl } from "@/lib/projects/project-url";
 
 import {
   CONNECTION_PROVIDERS,
@@ -180,7 +181,7 @@ export function DatasetConnectionImport({
   const [chosen, setChosen] = useState<ConnectionItem | null>(null);
   const [addingKind, setAddingKind] = useState<ConnectionKind | null>(null);
   const [googleKind, setGoogleKind] = useState<GoogleFileKind | null>(null);
-  const connectionsPage = `/projects/${project.id}/connections`;
+  const connectionsPage = projectUrl(project, "/connections");
   // A picked spreadsheet or folder goes straight on to choosing what to import from it.
   const [picked, setPicked] = useState<GoogleSelectionResult | null>(null);
   const google = useGoogleConnectionCallback(project.id, userId, canWrite, account, setPicked, returnPage);
@@ -401,7 +402,7 @@ export function DatasetConnectionImport({
           onComplete={(dataset) => {
             setAddingKind(null);
             if (onComplete) onComplete(dataset);
-            else router.push(`/projects/${project.id}/datasets/${dataset.id}`);
+            else router.push(projectUrl(project, `/datasets/${dataset.id}`));
           }}
         />
       )}
@@ -416,7 +417,7 @@ export function DatasetConnectionImport({
           onComplete={(dataset) => {
             setChosen(null);
             if (onComplete) onComplete(dataset);
-            else router.push(`/projects/${project.id}/datasets/${dataset.id}`);
+            else router.push(projectUrl(project, `/datasets/${dataset.id}`));
           }}
         />
       )}

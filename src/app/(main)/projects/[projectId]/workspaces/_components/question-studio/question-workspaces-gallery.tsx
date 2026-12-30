@@ -6,7 +6,7 @@ import Link from "next/link";
 
 import { useQueries } from "@tanstack/react-query";
 import { cn } from "cn";
-import { ArrowRight, HelpCircle, LayoutGrid, List, Lock, Plus, Search } from "lucide-react";
+import { ArrowRight, CheckCircle2, HelpCircle, LayoutGrid, List, Lock, Plus, Search } from "lucide-react";
 
 import { EmptyState } from "@/components/affectui/empty-state-clean";
 import { SegmentedControl } from "@/components/affectui/segmented-control-clean";
@@ -17,8 +17,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { hswRootKey } from "@/hooks/use-hsw-workflow";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { hswApi, type QuestionPhasesResponse, type QuestionProgressResponse } from "@/lib/api/services/hsw";
-
-import { workspaceUrl } from "../workspace-links";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspaceUrl } from "@/lib/projects/project-url";
 
 type ViewMode = "grid" | "list";
 type QuestionGalleryFilter = "blocked" | "all" | "active" | "draft" | "handed";
@@ -43,20 +43,63 @@ interface EnrichedQuestionWorkspace {
   pinned: boolean;
 }
 
-function MiniSevenStepProgress({ currentStep, doneCount }: { currentStep: number; doneCount: number }) {
+function MiniSevenStepProgress({
+  currentStep,
+  doneCount,
+  completed,
+  blocked,
+  phases,
+}: {
+  currentStep: number;
+  doneCount: number;
+  completed: boolean;
+  blocked: boolean;
+  phases?: QuestionPhasesResponse["phases"];
+}) {
+  if (phases && phases.length > 0) {
+    return (
+      <div
+        role="img"
+        className="flex items-center gap-1"
+        aria-label={completed ? `All ${phases.length} steps complete` : `Step ${currentStep} of ${phases.length}`}
+      >
+        {phases.map((p) => (
+          <span
+            key={p.key}
+            title={`${p.name}: ${p.state}`}
+            className={cn(
+              "h-1.5 flex-1 rounded-full transition-colors",
+              completed || p.state === "done"
+                ? "bg-emerald-500/80"
+                : p.current
+                  ? blocked
+                    ? "bg-amber-500"
+                    : "bg-sky-500"
+                  : "bg-muted",
+            )}
+          />
+        ))}
+      </div>
+    );
+  }
+
   return (
-    <div role="img" className="flex items-center gap-1" aria-label={`Step ${currentStep} of 7`}>
+    <div
+      role="img"
+      className="flex items-center gap-1"
+      aria-label={completed ? "All 7 steps complete" : `Step ${currentStep} of 7`}
+    >
       {Array.from({ length: 7 }, (_, idx) => {
         const step = idx + 1;
-        const done = step <= doneCount;
-        const current = step === currentStep;
+        const done = completed || step <= doneCount;
+        const current = !completed && step === currentStep;
         return (
           <span
             // biome-ignore lint/suspicious/noArrayIndexKey: fixed 7-step bar
             key={idx}
             className={cn(
               "h-1.5 flex-1 rounded-full transition-colors",
-              done ? "bg-emerald-500/80" : current ? "bg-sky-500" : "bg-muted",
+              done ? "bg-emerald-500/80" : current ? (blocked ? "bg-amber-500" : "bg-sky-500") : "bg-muted",
             )}
           />
         );
@@ -199,7 +242,7 @@ export function QuestionWorkspacesGallery({
       {/* Header matching DataWorkspaces gallery */}
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="font-heading text-3xl tracking-tight">Question workspaces</h1>
+          <h1 className="font-heading text-3xl tracking-tight">Hypothesis workspaces</h1>
           <p className="text-muted-foreground text-sm">
             Frame research questions, review literature evidence, and build falsifiable hypotheses from your Data Cards.
           </p>
@@ -215,7 +258,7 @@ export function QuestionWorkspacesGallery({
       {/* Filter pills + Search + Card/List view toggle */}
       {workspaces.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter question workspaces">
+          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter hypothesis workspaces">
             {(
               [
                 { key: "all", label: `All (${counts.all})` },
@@ -283,8 +326,8 @@ export function QuestionWorkspacesGallery({
       ) : workspaces.length === 0 ? (
         <EmptyState
           icon={<HelpCircle className="size-6" />}
-          title="No question workspaces yet"
-          text="Create a Question workspace to frame research questions and falsifiable hypotheses from your Data Cards."
+          title="No hypothesis workspaces yet"
+          text="Create a Hypothesis workspace to frame research questions and falsifiable hypotheses from your Data Cards."
           action={
             canWrite ? (
               <Button onClick={onCreate}>
@@ -296,13 +339,13 @@ export function QuestionWorkspacesGallery({
         />
       ) : visible.length === 0 ? (
         <div className="rounded-xl border border-dashed p-8 text-center text-muted-foreground text-sm">
-          No question workspaces match your current filter.
+          No hypothesis workspaces match your current filter.
         </div>
       ) : viewMode === "grid" ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {visible.map((item) => {
             if (item.loading) return <Skeleton key={item.workspace.id} className="h-48 w-full rounded-xl" />;
-            const href = workspaceUrl(projectId, item.workspace.id);
+            const href = workspaceUrl(projectRefOf(projectId), item.workspace.id);
             return (
               <Link
                 key={item.workspace.id}
@@ -345,12 +388,28 @@ export function QuestionWorkspacesGallery({
                   {/* 7-step progress bar */}
                   <div className="flex flex-col gap-1.5">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="text-muted-foreground">{item.stepLabel}</span>
+                      <span
+                        className={cn(
+                          "inline-flex items-center gap-1",
+                          item.status === "handed"
+                            ? "font-medium text-emerald-700 dark:text-emerald-400"
+                            : "text-muted-foreground",
+                        )}
+                      >
+                        {item.status === "handed" && <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />}
+                        {item.status === "handed" ? "Handed off · All steps done" : item.stepLabel}
+                      </span>
                       <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                        Step {item.stepNum} of 7
+                        {item.status === "handed" ? "7 / 7 done" : `Step ${item.stepNum} of 7`}
                       </span>
                     </div>
-                    <MiniSevenStepProgress currentStep={item.stepNum} doneCount={item.donePhases} />
+                    <MiniSevenStepProgress
+                      currentStep={item.stepNum}
+                      doneCount={item.donePhases}
+                      completed={item.status === "handed"}
+                      blocked={Boolean(item.progress?.open_blockers?.length)}
+                      phases={item.phases?.phases}
+                    />
                   </div>
                 </div>
 
@@ -388,22 +447,38 @@ export function QuestionWorkspacesGallery({
               {visible.map((item) => (
                 <tr key={item.workspace.id} className="transition-colors hover:bg-muted/30">
                   <td className="px-4 py-3 font-medium text-foreground">
-                    <Link href={workspaceUrl(projectId, item.workspace.id)} className="hover:underline">
+                    <Link href={workspaceUrl(projectRefOf(projectId), item.workspace.id)} className="hover:underline">
                       {item.workspace.name}
                     </Link>
                   </td>
                   <td className="max-w-md truncate px-4 py-3 text-muted-foreground">{item.primaryQuestion ?? "—"}</td>
-                  <td className="px-4 py-3 font-mono text-[11px] text-muted-foreground tabular-nums">
-                    {item.stepLabel} (Step {item.stepNum} of 7) · {item.questionsCount}{" "}
-                    {item.questionsCount === 1 ? "question" : "questions"} · {item.hypothesesCount}{" "}
-                    {item.hypothesesCount === 1 ? "hypothesis" : "hypotheses"}
+                  <td className="min-w-44 px-4 py-3">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-muted-foreground tabular-nums">
+                        <span className="truncate font-sans text-foreground/90">
+                          {item.status === "handed" ? "Handed off" : item.stepLabel}
+                        </span>
+                        <span className="shrink-0">{item.status === "handed" ? "7/7" : `${item.stepNum}/7`}</span>
+                      </div>
+                      <MiniSevenStepProgress
+                        currentStep={item.stepNum}
+                        doneCount={item.donePhases}
+                        completed={item.status === "handed"}
+                        blocked={Boolean(item.progress?.open_blockers?.length)}
+                        phases={item.phases?.phases}
+                      />
+                      <span className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                        {item.questionsCount} {item.questionsCount === 1 ? "question" : "questions"} ·{" "}
+                        {item.hypothesesCount} {item.hypothesesCount === 1 ? "hypothesis" : "hypotheses"}
+                      </span>
+                    </div>
                   </td>
                   <td className="px-4 py-3">
                     <QuestionStatusBadge status={item.status} />
                   </td>
                   <td className="px-4 py-3 text-right">
                     <Link
-                      href={workspaceUrl(projectId, item.workspace.id)}
+                      href={workspaceUrl(projectRefOf(projectId), item.workspace.id)}
                       className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
                     >
                       Open

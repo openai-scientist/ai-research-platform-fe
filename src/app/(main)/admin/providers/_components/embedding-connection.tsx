@@ -7,7 +7,14 @@ import { Network } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { adminKeys } from "@/lib/api/query-keys";
@@ -165,7 +172,10 @@ function cardStatus(settings: EmbeddingSettings, verified: boolean) {
   const provider = providerOf(settings, settings.provider);
   const label = provider?.label ?? settings.provider;
   if (provider?.needs_key && !provider.key_configured)
-    return { tone: "warn" as const, label: `${label} · Key required` };
+    return {
+      tone: "warn" as const,
+      label: `${label} · ${provider.key_unreadable ? "Save the key again" : "Key required"}`,
+    };
   if (verified) return { tone: "ok" as const, label: `${label} · Tested` };
   return { tone: "muted" as const, label };
 }
@@ -259,7 +269,7 @@ function KeyField({
         {provider.key_configured && provider.key_updated_at && (
           <span className="font-normal text-muted-foreground">
             {" "}
-            · saved {new Date(provider.key_updated_at).toLocaleDateString()}
+            · saved {new Date(provider.key_updated_at).toLocaleDateString("en-US", { dateStyle: "medium" })}
           </span>
         )}
       </label>
@@ -272,6 +282,9 @@ function KeyField({
         value={value}
         onChange={(event) => onChange(event.target.value)}
       />
+      {provider.key_unreadable && (
+        <p className="text-muted-foreground text-xs">The saved key can no longer be read. Paste it again.</p>
+      )}
       {(provider.shared_key || provider.key_link) && (
         <p className="text-muted-foreground text-xs">
           {provider.shared_key && "The platform's Hugging Face integration key; research runs use it too. "}
@@ -436,7 +449,7 @@ export function EmbeddingConnection({
               <div role="status" className="text-muted-foreground text-sm">
                 {statusText(busy)}
               </div>
-              <div className="flex justify-end gap-2">
+              <DialogFooter>
                 <Button
                   type="button"
                   variant="outline"
@@ -448,7 +461,7 @@ export function EmbeddingConnection({
                 <Button type="submit" disabled={busy || !canSaveEmbedding(settings, draft)}>
                   Test and save
                 </Button>
-              </div>
+              </DialogFooter>
             </form>
           ) : (
             <>

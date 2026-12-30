@@ -246,7 +246,7 @@ export function ModelForm({
         ) : (
           <span className="text-muted-foreground text-xs">{footerStatus}</span>
         )}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           {onCancel && (
             <Button type="button" size="sm" variant="ghost" onClick={onCancel} disabled={save.isPending}>
               Cancel

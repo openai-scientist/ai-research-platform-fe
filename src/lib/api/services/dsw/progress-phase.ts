@@ -1,10 +1,12 @@
 import { ApiError, type ApiResult } from "@/types/api";
 
 import apiService from "../../core";
+import type { DatasetPreviewData } from "../fetch-datasets";
 import { dataWorkspacePath, workspacePath } from "../fetch-workspaces";
 import type { CoverageCard, CritiqueState } from "./findings-coverage-cards-critique";
 import type { HandedConstraint, HandedVerification, Readiness } from "./handoff";
 import type { DataJob } from "./jobs";
+import { withRunScope } from "./run-scope";
 import type { RevisionItem } from "./steps-params-versions";
 
 export type PhaseKey =
@@ -18,12 +20,15 @@ export type PhaseKey =
   | "verify"
   | "handoff";
 
-export type BackendPhaseState = "not_started" | "in_progress" | "done";
+export type BackendPhaseState = "not_started" | "in_progress" | "done" | "not_applicable";
 
 export interface ProgressExitCondition {
   key: string;
   text: string;
   met: boolean;
+  minimum?: boolean;
+  evidence?: { patterns?: string[] };
+  why?: string | null;
 }
 
 export interface ProgressPhaseItem {
@@ -33,6 +38,7 @@ export interface ProgressPhaseItem {
   goal: string;
   state: BackendPhaseState;
   current: boolean;
+  ready?: boolean;
   exit: ProgressExitCondition[];
   // Phase-specific counts from backend `handoff._rows`:
   data_version?: string;
@@ -58,6 +64,9 @@ export interface ProgressPhaseItem {
 }
 
 export interface DataProgressResponse {
+  /** The points of the review that hold the handoff, each by its number among the disagreements. */
+  open_blockers?: Array<{ id: number; text?: string; clear_when?: string }>;
+  publication_review?: import("./handoff").PublicationReview;
   phases: ProgressPhaseItem[];
   critique: CritiqueState | null;
   critique_limitations: string[];
@@ -128,6 +137,8 @@ export interface VersionSchema {
   columns: SchemaColumn[];
   rows: number;
   column_count: number;
+  /** Rows open and kept aside in a version published here, counted on that version; `opened`: a test read them. */
+  split?: { exploration: number; confirmation: number; opened?: boolean } | null;
 }
 
 export type SealMethod = "none" | "random" | "tail_by_order" | "by_time" | "by_group";
@@ -208,6 +219,12 @@ export interface OpenedWorkspaceResponse {
   warnings: OpenWorkspaceWarning[];
 }
 
+/** The outcome the study declared: a constraint of the plan names it, on older servers the phase does. */
+export function outcomeOf(progress: Pick<DataProgressResponse, "constraints" | "phases"> | null | undefined) {
+  const named = progress?.constraints?.find((c) => c.kind === "outcome")?.columns[0];
+  return named ?? (progress?.phases?.find((p) => p.key === "understand")?.outcome || null);
+}
+
 const base = (projectId: string, workspaceId: string) => dataWorkspacePath(projectId, workspaceId);
 
 export const dswProgressPhase = {
@@ -215,9 +232,10 @@ export const dswProgressPhase = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<DataProgressResponse>> => {
     const response = await apiService.get<ApiResult<DataProgressResponse>>(
-      `${base(projectId, workspaceId)}/progress`,
+      withRunScope(`${base(projectId, workspaceId)}/progress`, runId),
       undefined,
       { signal },
     );
@@ -227,7 +245,7 @@ export const dswProgressPhase = {
     let phases: ProgressPhaseItem[] = [];
     try {
       const phaseResponse = await apiService.get<ApiResult<{ phases?: ProgressPhaseItem[] }>>(
-        `${workspacePath(projectId, workspaceId)}/phases`,
+        withRunScope(`${workspacePath(projectId, workspaceId)}/phases`, runId),
         undefined,
         { signal },
       );
@@ -242,10 +260,25 @@ export const dswProgressPhase = {
     projectId: string,
     workspaceId: string,
     body: PhaseChangeRequest,
+    runId?: string | null,
   ): Promise<ApiResult<PhaseChangeResponse>> => {
     const response = await apiService.post<ApiResult<PhaseChangeResponse>>(
-      `${base(projectId, workspaceId)}/phase`,
+      withRunScope(`${workspacePath(projectId, workspaceId)}/phases`, runId),
       body,
+    );
+    return response.data;
+  },
+
+  getRunPreview: async (
+    projectId: string,
+    workspaceId: string,
+    signal: AbortSignal,
+    runId?: string | null,
+  ): Promise<ApiResult<DatasetPreviewData>> => {
+    const response = await apiService.get<ApiResult<DatasetPreviewData>>(
+      withRunScope(`${base(projectId, workspaceId)}/preview`, runId),
+      undefined,
+      { signal },
     );
     return response.data;
   },
@@ -268,9 +301,10 @@ export const dswProgressPhase = {
     projectId: string,
     workspaceId: string,
     body: ChecksRequest,
+    runId?: string | null,
   ): Promise<ApiResult<DataJob<ChecksJobResult>>> => {
     const response = await apiService.post<ApiResult<DataJob<ChecksJobResult>>>(
-      `${base(projectId, workspaceId)}/checks`,
+      withRunScope(`${base(projectId, workspaceId)}/checks`, runId),
       body,
     );
     return response.data;
@@ -280,9 +314,10 @@ export const dswProgressPhase = {
     projectId: string,
     workspaceId: string,
     outcome: string,
+    runId?: string | null,
   ): Promise<ApiResult<DeclareOutcomeResponse>> => {
     const response = await apiService.post<ApiResult<DeclareOutcomeResponse>>(
-      `${base(projectId, workspaceId)}/outcome`,
+      withRunScope(`${base(projectId, workspaceId)}/outcome`, runId),
       { outcome },
     );
     return response.data;
@@ -292,9 +327,10 @@ export const dswProgressPhase = {
     projectId: string,
     workspaceId: string,
     body: SealRequest,
+    runId?: string | null,
   ): Promise<ApiResult<DataJob<ChecksJobResult>>> => {
     const response = await apiService.post<ApiResult<DataJob<ChecksJobResult>>>(
-      `${base(projectId, workspaceId)}/seal`,
+      withRunScope(`${base(projectId, workspaceId)}/seal`, runId),
       body,
     );
     return response.data;
@@ -304,9 +340,10 @@ export const dswProgressPhase = {
     projectId: string,
     workspaceId: string,
     body: OpenWorkspaceRequest,
+    runId?: string | null,
   ): Promise<ApiResult<OpenedWorkspaceResponse>> => {
     const response = await apiService.post<ApiResult<OpenedWorkspaceResponse>>(
-      `${base(projectId, workspaceId)}/open`,
+      withRunScope(`${base(projectId, workspaceId)}/open`, runId),
       body,
     );
     return response.data;

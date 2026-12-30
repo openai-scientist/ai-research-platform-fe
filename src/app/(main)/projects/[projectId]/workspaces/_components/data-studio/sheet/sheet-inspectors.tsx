@@ -1,9 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
-
-import { useQueryClient } from "@tanstack/react-query";
-import { FileText, Quote, Upload } from "lucide-react";
+import { FileText, Quote } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,7 +8,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import { useApiQuery } from "@/hooks/use-api";
-import { dswCritiqueKey, invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
+import { useDataRunScope } from "@/hooks/use-data-run-scope";
+import { dswCritiqueKey } from "@/hooks/use-dsw-workflow";
 import {
   type CleanVersionItem,
   type CoverageCard,
@@ -19,17 +17,14 @@ import {
   type DataHandoffDocument,
   type DataProgressResponse,
   type DictionaryResponse,
-  dswDictionaryContextDocuments,
   dswFindingsCoverageCardsCritique,
   type EdaItem,
   type EdaStoryResult,
   type FindingItem,
   type OutcomeViewResponse,
-  type SchemaColumn,
 } from "@/lib/api/services/dsw";
 
-import type { StudioInlineError } from "../data-studio-errors";
-import { StudioErrorAlert } from "../studio-error-alert";
+import { plainDomain } from "../../question-studio/plain-copy";
 import { dswTone } from "../studio-tone";
 import { CoveragePanel } from "../workflow/phase-4-diagnose/coverage-panel";
 import { CritiquePanel } from "../workflow/phase-4-diagnose/critique-panel";
@@ -37,11 +32,8 @@ import { formatFindingKind } from "../workflow/phase-4-diagnose/diagnose-model";
 import { EdaChartRenderer } from "../workflow/phase-6-eda/eda-chart-renderer";
 import { FeaturesPatternsPanel } from "../workflow/phase-6-eda/features-patterns-panel";
 import { ComparePanel } from "../workflow/phase-7-verify/compare-panel";
-import { HandoffSchemaAndQuestions } from "../workflow/phase-8-handoff/handoff-schema-card";
-import { PublishReadinessCard } from "../workflow/phase-8-handoff/publish-readiness-card";
-import { PurposeViewsCard } from "../workflow/phase-8-handoff/purpose-views-card";
-import type { WorkflowPhaseKey } from "../workflow/types";
-import { describeDswError } from "../workflow/workflow-errors";
+import { AttachDocumentButtons } from "./attach-document";
+import { PublishVersionDialogBody } from "./publish-version-dialog-body";
 
 export type ActiveSheetInspector =
   | { kind: "column_eda"; column: string }
@@ -49,10 +41,10 @@ export type ActiveSheetInspector =
   | { kind: "documents_context" }
   | { kind: "coverage_sorted" }
   | { kind: "verify_details" }
+  | { kind: "compare_versions" }
   | { kind: "handoff_publish" }
   | null;
 
-const ACCEPTED_DOC_TYPES = ".txt,.md,.markdown,.html,.htm,.pdf";
 const numFmt = new Intl.NumberFormat("en-US");
 
 export function SheetInspectorDialog({
@@ -62,21 +54,18 @@ export function SheetInspectorDialog({
   workspaceId,
   datasetId,
   versionId,
+  datasetName,
   canWrite,
   checked,
   progress,
   handoff,
-  handoffLoading,
   dictionary,
   context,
   findings,
   coverage,
   versions,
-  schemaColumns,
-  forbiddenColumns,
   edaStory,
   outcomeView,
-  onSelectPhase,
   onRunEda,
   edaRunning,
 }: {
@@ -86,56 +75,34 @@ export function SheetInspectorDialog({
   workspaceId: string;
   datasetId: string | null | undefined;
   versionId: string | null | undefined;
+  datasetName: string;
   canWrite: boolean;
   checked: boolean;
   progress: DataProgressResponse;
   handoff: DataHandoffDocument | undefined;
-  handoffLoading: boolean;
   dictionary: DictionaryResponse | undefined;
   context: DataContextItem | null | undefined;
   findings: readonly FindingItem[];
   coverage: CoverageCard | undefined;
   versions: readonly CleanVersionItem[];
-  schemaColumns: readonly SchemaColumn[];
-  forbiddenColumns: readonly string[];
   edaStory: EdaStoryResult | null;
   outcomeView: OutcomeViewResponse | null;
-  onSelectPhase: (phase: WorkflowPhaseKey) => void;
   onRunEda: () => void;
   edaRunning: boolean;
 }) {
-  const queryClient = useQueryClient();
-  const fileRef = useRef<HTMLInputElement | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [uploadNotice, setUploadNotice] = useState<string | null>(null);
-  const [uploadError, setUploadError] = useState<StudioInlineError | null>(null);
+  const getDataRunId = useDataRunScope();
 
+  const critiqueRun = getDataRunId(projectId, workspaceId);
   const critiqueQuery = useApiQuery(
-    dswCritiqueKey(projectId, workspaceId),
-    async (signal) => (await dswFindingsCoverageCardsCritique.getCritique(projectId, workspaceId, signal)).data,
+    [...dswCritiqueKey(projectId, workspaceId), critiqueRun ?? "default"],
+    async (signal) =>
+      (await dswFindingsCoverageCardsCritique.getCritique(projectId, workspaceId, signal, critiqueRun)).data,
     {
       enabled: checked && inspector?.kind === "verify_details",
       silentErrorCodes: ["DATA_REFUSED", "NOT_SEALED", "DATASET_FILE_MISSING", "NOT_FOUND"],
       refetchOnWindowFocus: false,
     },
   );
-
-  const handleUploadDoc = async (file: File | undefined) => {
-    if (!file || !canWrite || uploading) return;
-    setUploading(true);
-    setUploadError(null);
-    setUploadNotice(null);
-    try {
-      const res = await dswDictionaryContextDocuments.uploadDocument(projectId, workspaceId, file);
-      setUploadNotice(`Attached "${res.data.name}" (${numFmt.format(res.data.characters)} characters indexed).`);
-      await invalidateDswWorkspace(queryClient, projectId, workspaceId);
-    } catch (err) {
-      setUploadError(describeDswError(err, { area: "documents", projectId, datasetId }));
-    } finally {
-      setUploading(false);
-      if (fileRef.current) fileRef.current.value = "";
-    }
-  };
 
   if (!inspector) return null;
 
@@ -156,9 +123,12 @@ export function SheetInspectorDialog({
   } else if (inspector.kind === "verify_details") {
     title = "Independent critique & version comparison";
     description = "Compare clean versions side by side and resolve any independent critique disagreements.";
+  } else if (inspector.kind === "compare_versions") {
+    title = "Compare clean versions";
+    description = "Diff cleaning steps, changed exploration cells, rationales, and approvals between any two versions.";
   } else if (inspector.kind === "handoff_publish") {
-    title = "Publish, views & export pack";
-    description = "Check publish readiness, create purpose views, and download the notebook or review pack.";
+    title = "Publish clean dataset version";
+    description = "Freeze this validated revision so downstream research stages can use it.";
   }
 
   const columnCharts: EdaItem[] =
@@ -172,7 +142,13 @@ export function SheetInspectorDialog({
 
   return (
     <Dialog open onOpenChange={(open) => (!open ? onClose() : undefined)}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-3xl">
+      <DialogContent
+        className={
+          inspector.kind === "handoff_publish"
+            ? "max-h-[85vh] overflow-y-auto sm:max-w-xl"
+            : "max-h-[85vh] overflow-y-auto sm:max-w-3xl"
+        }
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -230,7 +206,7 @@ export function SheetInspectorDialog({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-semibold text-foreground text-sm">{outcomeView.item.title}</span>
                   <Badge variant="outline" className="font-mono text-[10px]">
-                    hypothesis · recorded look {outcomeView.look}
+                    Exploration · recorded look {outcomeView.look}
                   </Badge>
                 </div>
                 <EdaChartRenderer spec={outcomeView.item.spec} />
@@ -257,30 +233,14 @@ export function SheetInspectorDialog({
                   Source documents ({dictionary?.documents.length ?? 0})
                 </span>
                 {canWrite && (
-                  <>
-                    <input
-                      ref={fileRef}
-                      type="file"
-                      accept={ACCEPTED_DOC_TYPES}
-                      className="sr-only"
-                      onChange={(e) => void handleUploadDoc(e.target.files?.[0])}
-                    />
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      disabled={uploading}
-                      onClick={() => fileRef.current?.click()}
-                    >
-                      {uploading ? <Spinner data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
-                      {uploading ? "Uploading…" : "Attach codebook / PDF"}
-                    </Button>
-                  </>
+                  <AttachDocumentButtons
+                    projectId={projectId}
+                    workspaceId={workspaceId}
+                    datasetId={datasetId}
+                    attached={dictionary?.documents ?? []}
+                  />
                 )}
               </div>
-
-              {uploadNotice && <p className="text-emerald-700 dark:text-emerald-300">{uploadNotice}</p>}
-              {uploadError && <StudioErrorAlert error={uploadError} />}
 
               {(dictionary?.documents.length ?? 0) === 0 ? (
                 <p className="text-muted-foreground">
@@ -303,7 +263,9 @@ export function SheetInspectorDialog({
             {context && (
               <div className="flex flex-col gap-2 rounded-xl border p-3.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-foreground text-sm">Data context · {context.domain}</span>
+                  <span className="font-semibold text-foreground text-sm">
+                    Data context · {plainDomain(context.domain)}
+                  </span>
                   <Badge variant="outline" className="capitalize">
                     {context.certainty}
                   </Badge>
@@ -401,52 +363,28 @@ export function SheetInspectorDialog({
               canWrite={canWrite}
               onErrorAction={() => void critiqueQuery.refetch()}
             />
-            <ComparePanel
-              projectId={projectId}
-              workspaceId={workspaceId}
-              datasetId={datasetId}
-              versions={[...versions]}
-              canWrite={canWrite}
-            />
+            <ComparePanel projectId={projectId} workspaceId={workspaceId} versions={[...versions]} />
           </div>
         )}
 
+        {inspector.kind === "compare_versions" && (
+          <ComparePanel embedded projectId={projectId} workspaceId={workspaceId} versions={[...versions]} />
+        )}
+
         {inspector.kind === "handoff_publish" && (
-          <div className="flex flex-col gap-4">
-            <PublishReadinessCard
-              projectId={projectId}
-              workspaceId={workspaceId}
-              datasetId={datasetId}
-              versionId={versionId}
-              canWrite={canWrite}
-              checked={checked}
-              published={progress.phases?.find((p) => p.key === "handoff")?.published === true}
-              progress={progress}
-              handoff={handoff}
-              handoffLoading={handoffLoading}
-              onSelectPhase={(ph) => {
-                onClose();
-                onSelectPhase(ph);
-              }}
-            />
-            <PurposeViewsCard
-              projectId={projectId}
-              workspaceId={workspaceId}
-              datasetId={datasetId}
-              canWrite={canWrite}
-              checked={checked}
-              handoff={handoff}
-              schemaColumns={[...schemaColumns]}
-              forbiddenColumns={[...forbiddenColumns]}
-            />
-            <HandoffSchemaAndQuestions
-              projectId={projectId}
-              workspaceId={workspaceId}
-              datasetId={datasetId}
-              checked={checked}
-              handoff={handoff}
-            />
-          </div>
+          <PublishVersionDialogBody
+            projectId={projectId}
+            workspaceId={workspaceId}
+            datasetId={datasetId}
+            versionId={versionId}
+            datasetName={datasetName}
+            canWrite={canWrite}
+            checked={checked}
+            published={progress.phases?.find((p) => p.key === "handoff")?.published === true}
+            progress={progress}
+            handoff={handoff}
+            onClose={onClose}
+          />
         )}
       </DialogContent>
     </Dialog>

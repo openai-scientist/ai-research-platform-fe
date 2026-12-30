@@ -194,7 +194,7 @@ describe("deriveSheetCells", () => {
       columnAnswers: new Map([["Teacher_Quality", "error"]]),
     });
     expect(answered.headers[1].subtext).toBe("error · fix in Treat");
-    expect(answered.headers[1].subTone).toBe("emerald");
+    expect(answered.headers[1].subTone).toBe("rose");
   });
 
   it("renders Treat before/after cell diffs, added columns, and dropped duplicate rows", () => {

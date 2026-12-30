@@ -1668,25 +1668,213 @@ function tableNounFromResourceName(name: string, entity?: string | null): string
 
 export interface AsideReasonContext {
   resourceName: string;
+  filename?: string;
   format?: string;
+  column_names?: readonly string[];
   key?: string | null;
   cardinality?: string | null;
   coverage?: number | null;
   unique_on_lookup?: boolean | null;
 }
 
+export interface DocumentationHint {
+  isDoc: boolean;
+  kind: "non_tabular" | "dictionary" | "notes" | null;
+  reason: string | null;
+}
+
+const DOC_DICTIONARY_NAME_RE =
+  /(?:^|[_\-\s.])(data[_\-\s]?dict(?:ionary)?|dict(?:ionary)?|codebook|code[_\-\s]?book|glossary|lexicon|schema|variable[_\-\s]?(?:list|guide|desc(?:ription)?|meta(?:data)?|info)|column[_\-\s]?(?:dict(?:ionary)?|desc(?:ription)?|guide|meta(?:data)?)|field[_\-\s]?(?:dict(?:ionary)?|desc(?:ription)?|guide))(?:$|[_\-\s.])/;
+
+const DOC_NOTES_NAME_RE =
+  /(?:^|[_\-\s.])(readme|read[_\-\s]?me|notes?|documentation|docs|assumptions?|protocol|methodology|methods|manifest|changelog|metadata|guide|manual|appendix|license|citation|references?)(?:$|[_\-\s.])/;
+
+const DOC_META_KEY_COLS = new Set([
+  "column",
+  "columns",
+  "column_name",
+  "col",
+  "variable",
+  "variables",
+  "variable_name",
+  "var",
+  "field",
+  "fields",
+  "field_name",
+  "feature",
+  "attribute",
+]);
+
+const DOC_META_DESC_COLS = new Set([
+  "description",
+  "definition",
+  "meaning",
+  "notes",
+  "label",
+  "details",
+  "explanation",
+  "type",
+  "data_type",
+  "dtype",
+  "unit",
+  "units",
+  "format",
+  "values",
+]);
+
+/**
+ * Recognizes documentation-like files (data dictionaries, codebooks, notes, non-tabular docs)
+ * so the UI can suggest "Reference only" with a helpful reason instead of a technical "no shared key" message.
+ */
+export function isDocumentationLikeResource(input: {
+  name: string;
+  filename?: string;
+  format?: string;
+  column_names?: readonly string[];
+}): DocumentationHint {
+  if (input.format && !isTabularFormat(input.format)) {
+    return {
+      isDoc: true,
+      kind: "non_tabular",
+      reason: "Not a data table — kept as a reference file.",
+    };
+  }
+
+  const candidates = [input.filename, input.name]
+    .filter((value): value is string => Boolean(value?.trim()))
+    .map((value) => (value.split(/[\\/]/).pop() ?? value).replace(/\.[^.]+$/, "").toLowerCase());
+
+  for (const stem of candidates) {
+    if (DOC_DICTIONARY_NAME_RE.test(stem)) {
+      return {
+        isDoc: true,
+        kind: "dictionary",
+        reason: "Looks like a data dictionary — usually kept as reference, not part of the table.",
+      };
+    }
+    if (DOC_NOTES_NAME_RE.test(stem)) {
+      return {
+        isDoc: true,
+        kind: "notes",
+        reason: "Looks like documentation or notes — usually kept as reference, not part of the table.",
+      };
+    }
+  }
+
+  const cols = (input.column_names ?? []).map((col) => col.trim().toLowerCase());
+  if (cols.length >= 2 && cols.length <= 8) {
+    const hasMetaKey = cols.some((col) => DOC_META_KEY_COLS.has(col));
+    const hasMetaDesc = cols.some((col) => DOC_META_DESC_COLS.has(col));
+    if (hasMetaKey && hasMetaDesc) {
+      return {
+        isDoc: true,
+        kind: "dictionary",
+        reason: "Describes columns rather than data rows — usually kept as reference.",
+      };
+    }
+  }
+
+  return { isDoc: false, kind: null, reason: null };
+}
+
+const KNOWN_ROW_ENTITIES: Record<string, { singular: string; plural: string }> = {
+  patient: { singular: "patient", plural: "patients" },
+  participant: { singular: "participant", plural: "participants" },
+  subject: { singular: "subject", plural: "subjects" },
+  sample: { singular: "sample", plural: "samples" },
+  specimen: { singular: "specimen", plural: "specimens" },
+  visit: { singular: "visit", plural: "visits" },
+  encounter: { singular: "encounter", plural: "encounters" },
+  admission: { singular: "admission", plural: "admissions" },
+  case: { singular: "case", plural: "cases" },
+  trial: { singular: "trial", plural: "trials" },
+  study: { singular: "study", plural: "studies" },
+  person: { singular: "person", plural: "people" },
+  individual: { singular: "individual", plural: "individuals" },
+  respondent: { singular: "respondent", plural: "respondents" },
+  student: { singular: "student", plural: "students" },
+  household: { singular: "household", plural: "households" },
+  clinic: { singular: "clinic", plural: "clinics" },
+  hospital: { singular: "hospital", plural: "hospitals" },
+  site: { singular: "site", plural: "sites" },
+  order: { singular: "order", plural: "orders" },
+  customer: { singular: "customer", plural: "customers" },
+  user: { singular: "user", plural: "users" },
+  product: { singular: "product", plural: "products" },
+  store: { singular: "store", plural: "stores" },
+  sale: { singular: "sale", plural: "sales" },
+  transaction: { singular: "transaction", plural: "transactions" },
+  cell: { singular: "cell", plural: "cells" },
+  gene: { singular: "gene", plural: "genes" },
+  animal: { singular: "animal", plural: "animals" },
+  mouse: { singular: "mouse", plural: "mice" },
+  record: { singular: "record", plural: "records" },
+};
+
+/**
+ * Infers a human-friendly unit for "one row per what?" from a table's primary ID column
+ * (e.g. `patient_id` -> `{ singular: "patient", plural: "patients", idColumn: "patient_id" }`).
+ */
+export function inferRowEntity(
+  columnNames: readonly string[],
+): { singular: string; plural: string; idColumn: string } | null {
+  const candidates = columnNames.slice(0, 6);
+  for (const col of candidates) {
+    const trimmed = col.trim();
+    const lower = trimmed.toLowerCase();
+    if (!lower.endsWith("_id") || lower.length <= 3) continue;
+    const stem = lower.slice(0, -3);
+    if (stem in KNOWN_ROW_ENTITIES) {
+      const entity = KNOWN_ROW_ENTITIES[stem];
+      return { ...entity, idColumn: trimmed };
+    }
+  }
+  return null;
+}
+
+/** Strips directory paths and file extensions so filenames read cleanly in sentences. */
+export function cleanResourceStem(nameOrFilename: string): string {
+  const leaf = nameOrFilename.split(/[\\/]/).pop() ?? nameOrFilename;
+  return leaf.replace(/\.[^.]+$/, "") || leaf;
+}
+
+const GENERIC_NO_SHARED_KEY_RE = /no\s+sufficiently\s+matching\s+shared\s+key/i;
+
 /**
  * Converts a suggestion reason (plain words or snake_case code) into concise plain English
- * for the "Kept, not joined" aside list (e.g. `"one order has many payments"`, `"zip prefix repeats"`).
+ * for reference-only files (e.g. `"one order has many payments"`, `"Looks like a data dictionary…"`).
  */
 export function formatAsideReason(reason: string | null | undefined, context: AsideReasonContext): string {
   const trimmed = reason?.trim() ?? "";
+  const code = trimmed.toLowerCase();
+  const isGenericNoKey =
+    !trimmed ||
+    GENERIC_NO_SHARED_KEY_RE.test(trimmed) ||
+    code === "no_shared_key" ||
+    code === "no_shared_columns" ||
+    code === "no_key_match" ||
+    code === "no_match";
+
+  const docHint = isDocumentationLikeResource({
+    name: context.resourceName,
+    filename: context.filename,
+    format: context.format,
+    column_names: context.column_names,
+  });
+
+  if (isGenericNoKey && docHint.isDoc && docHint.reason) {
+    return docHint.reason;
+  }
+
+  if (GENERIC_NO_SHARED_KEY_RE.test(trimmed)) {
+    return "No matching column shared with the main table";
+  }
+
   // Preserve backend plain-English wording directly when it already contains spaces.
   if (trimmed && /\s/.test(trimmed)) {
     return trimmed;
   }
 
-  const code = trimmed.toLowerCase();
   const key = context.key?.trim() || null;
   const entity = key ? entityFromKeyColumn(key) : null;
   const noun = tableNounFromResourceName(context.resourceName, entity);
@@ -1695,7 +1883,7 @@ export function formatAsideReason(reason: string | null | undefined, context: As
 
   if (code === "one_to_many" || (code === "lookup_key_not_unique" && card === "1 → many")) {
     if (entity) return `one ${entity} has many ${noun}`;
-    return key ? `${humanizeColumnName(key)} repeats` : "multiple rows match each primary row";
+    return key ? `${humanizeColumnName(key)} repeats` : "multiple rows match each main row";
   }
 
   if (
@@ -1707,7 +1895,7 @@ export function formatAsideReason(reason: string | null | undefined, context: As
   ) {
     if (entity && card === "1 → many") return `one ${entity} has many ${noun}`;
     if (key) return `${humanizeColumnName(key)} repeats`;
-    return "join key repeats";
+    return "matching ID repeats in this file";
   }
 
   if (code === "no_shared_key" || code === "no_shared_columns" || code === "no_key_match" || code === "no_match") {
@@ -1723,15 +1911,15 @@ export function formatAsideReason(reason: string | null | undefined, context: As
   }
 
   if (code === "not_tabular" || code === "non_tabular" || (context.format && !isTabularFormat(context.format))) {
-    return "not a tabular file";
+    return "Not a data table — kept as a reference file.";
   }
 
   if (code === "stack_columns_differ") {
-    return "columns differ from primary table";
+    return "columns differ from main table";
   }
 
   if (code === "stack_types_differ") {
-    return "column types differ from primary table";
+    return "column types differ from main table";
   }
 
   if (code === "empty_table" || code === "no_rows") {
@@ -1745,10 +1933,10 @@ export function formatAsideReason(reason: string | null | undefined, context: As
   if (context.unique_on_lookup === false) {
     if (entity && card === "1 → many") return `one ${entity} has many ${noun}`;
     if (key) return `${humanizeColumnName(key)} repeats`;
-    return "join key repeats";
+    return "matching ID repeats in this file";
   }
 
-  return "kept with package";
+  return "kept as reference";
 }
 
 export interface JoinKeyOption {
@@ -2252,10 +2440,12 @@ export function buildRelationDiagramModel(
     const secondaryHead = secondaryStackHeadByMember.get(node.name);
     const reason =
       !sug?.reason && secondaryHead
-        ? `stacks with ${secondaryHead}`
+        ? `same columns as ${secondaryHead}`
         : formatAsideReason(sug?.reason, {
             resourceName: node.name,
+            filename: node.filename,
             format: node.format,
+            column_names: node.column_names,
             key: sug?.key ?? null,
             cardinality: sug?.cardinality ?? null,
             coverage: sug?.coverage ?? null,
@@ -2321,6 +2511,395 @@ export function formatRelationSummary(
   }
 
   return relPart;
+}
+
+export interface CombinedTableSummaryResource {
+  name: string;
+  filename?: string;
+  original_filename?: string | null;
+  format: string;
+  role: PackageResourceRole;
+  key: string | null;
+  row_count: number | null;
+  column_names: readonly string[];
+  approximate?: boolean;
+}
+
+/**
+ * Produces a single plain-English line describing the combined analysis table for a researcher:
+ * e.g. `"5,000 patients × 27 columns, from diabetes_clinic_cohort; data_dictionary kept as reference"`.
+ */
+export function formatCombinedTableSummary(
+  resources: readonly CombinedTableSummaryResource[],
+  combineReport?: CombineReport | null,
+): string {
+  const primary = resources.find((item) => item.role === "primary") ?? null;
+  if (!primary) {
+    return "Choose a main table to build your analysis table.";
+  }
+
+  const stacks = resources.filter((item) => item.role === "stack");
+  const lookups = resources.filter((item) => item.role === "lookup");
+  const asides = resources.filter((item) => item.role === "aside");
+
+  const refused = Boolean(combineReport && (combineReport.status === "refused" || combineReport.refusals.length > 0));
+  const approximate = Boolean(combineReport?.approximate || primary.approximate);
+  const totalRows =
+    !refused && combineReport?.total_rows != null ? combineReport.total_rows : (primary.row_count ?? null);
+  let totalCols: number | null = primary.column_names.length > 0 ? primary.column_names.length : null;
+  if (!refused && combineReport?.total_columns != null) {
+    totalCols = combineReport.total_columns;
+  }
+
+  const entity = inferRowEntity(primary.column_names);
+  const singularWord = entity ? entity.singular : "row";
+  const pluralWord = entity ? entity.plural : "rows";
+  const rowWord = totalRows === 1 ? singularWord : pluralWord;
+
+  const shapeParts: string[] = [];
+  if (totalRows !== null) {
+    shapeParts.push(`${approximate ? "~" : ""}${totalRows.toLocaleString("en-US")} ${rowWord}`);
+  }
+  if (totalCols !== null) {
+    shapeParts.push(`${totalCols.toLocaleString("en-US")} ${totalCols === 1 ? "column" : "columns"}`);
+  }
+
+  const primaryLabel = cleanResourceStem(primary.original_filename ?? primary.filename ?? primary.name);
+  const sourceParts: string[] = [primaryLabel];
+  if (stacks.length === 1) {
+    sourceParts.push(`+ ${cleanResourceStem(stacks[0].original_filename ?? stacks[0].filename ?? stacks[0].name)}`);
+  } else if (stacks.length > 1) {
+    sourceParts.push(`+ ${stacks.length} stacked files`);
+  }
+  if (lookups.length === 1) {
+    const lkLabel = cleanResourceStem(lookups[0].original_filename ?? lookups[0].filename ?? lookups[0].name);
+    sourceParts.push(lookups[0].key ? `+ ${lkLabel} (by ${lookups[0].key})` : `+ ${lkLabel}`);
+  } else if (lookups.length > 1) {
+    sourceParts.push(`+ ${lookups.length} joined tables`);
+  }
+
+  const mainPhrase =
+    shapeParts.length > 0
+      ? `${shapeParts.join(" × ")}, from ${sourceParts.join(" ")}`
+      : `Analysis table from ${sourceParts.join(" ")}`;
+
+  if (asides.length === 1) {
+    const asideLabel = cleanResourceStem(asides[0].original_filename ?? asides[0].filename ?? asides[0].name);
+    return `${mainPhrase}; ${asideLabel} kept as reference`;
+  }
+  if (asides.length > 1) {
+    return `${mainPhrase}; ${asides.length} files kept as reference`;
+  }
+  return mainPhrase;
+}
+
+export interface ResourceRoleOptionsAssessment {
+  docHint: DocumentationHint;
+  primaryName: string | null;
+  primaryLabel: string;
+  primaryRows: number | null;
+  primaryCols: number | null;
+  stack: {
+    available: boolean;
+    unavailableReason: string | null;
+    effectSummary: string | null;
+  };
+  lookup: {
+    available: boolean;
+    unavailableReason: string | null;
+    keyOptions: JoinKeyOption[];
+    needsManualKey: boolean;
+    selectedKey: string | null;
+    selectedVia: string | null;
+    columnsAdded: string[];
+    columnClashes: string[];
+    repeatWarning: string | null;
+    matchSummary: string | null;
+    effectSummary: string | null;
+  };
+  aside: {
+    effectSummary: string;
+  };
+  suggestion: {
+    role: PackageResourceRole;
+    key: string | null;
+    badgeLabel: string;
+    reason: string;
+    canApply: boolean;
+  } | null;
+}
+
+/**
+ * Evaluates all three non-primary choices (`stack`, `lookup`, `aside`) for a file in the package builder,
+ * giving plain-English availability reasons, matching column pairs, coverage stats, and before -> after effects.
+ */
+export function assessResourceRoleOptions(
+  resources: readonly (CombinedTableSummaryResource & { isTabular?: boolean })[],
+  targetName: string,
+  suggestion?: PackageRelationSuggestion | null,
+  combineReport?: CombineReport | null,
+): ResourceRoleOptionsAssessment {
+  const target = resources.find((item) => item.name === targetName);
+  const primary = resources.find((item) => item.role === "primary") ?? null;
+  const primaryLabel = primary
+    ? cleanResourceStem(primary.original_filename ?? primary.filename ?? primary.name)
+    : "the main table";
+  const primaryRows = primary?.row_count ?? null;
+  const primaryCols = primary && primary.column_names.length > 0 ? primary.column_names.length : null;
+  const isTabular = target ? (target.isTabular ?? isTabularFormat(target.format)) : false;
+
+  const docHint = target
+    ? isDocumentationLikeResource({
+        name: target.name,
+        filename: target.original_filename ?? target.filename,
+        format: target.format,
+        column_names: target.column_names,
+      })
+    : { isDoc: false, kind: null, reason: null };
+
+  const sugEntry =
+    primary && (!suggestion?.primary || suggestion.primary === primary.name)
+      ? suggestion?.resources.find((item) => item.name === targetName)
+      : undefined;
+  const contrib = combineReport?.contributions.find((item) => item.resource === targetName);
+  const targetRefusals = (combineReport?.refusals ?? []).filter(
+    (refusal) =>
+      refusal.resource === targetName ||
+      refusal.resource === target?.filename ||
+      refusal.resource === target?.original_filename,
+  );
+
+  // --- Stack assessment ---
+  let stackAvailable = false;
+  let stackUnavailableReason: string | null = null;
+  let stackEffectSummary: string | null = null;
+
+  if (!target || !primary) {
+    stackUnavailableReason = "Choose a main table first.";
+  } else if (!isTabular) {
+    stackUnavailableReason = "Not a table file.";
+  } else if (primary.column_names.includes(STACK_SOURCE_COLUMN)) {
+    stackUnavailableReason = `Main table already has a "${STACK_SOURCE_COLUMN}" column.`;
+  } else if (primary.column_names.length > 0 && target.column_names.length > 0) {
+    if (sameColumnSet(primary.column_names, target.column_names)) {
+      stackAvailable = true;
+    } else {
+      stackUnavailableReason = `Columns don't match ${primaryLabel} (${target.column_names.length} vs ${primary.column_names.length} columns).`;
+    }
+  } else {
+    // Column headers unknown locally — allow selecting so server can validate.
+    stackAvailable = true;
+  }
+
+  if (stackAvailable && target && primaryRows !== null) {
+    const baseRows =
+      combineReport &&
+      combineReport.status !== "refused" &&
+      combineReport.total_rows !== null &&
+      target.role === "stack"
+        ? Math.max(0, combineReport.total_rows - (target.row_count ?? 0))
+        : primaryRows;
+    const afterRows = baseRows + (target.row_count ?? 0);
+    const colText = primaryCols !== null ? ` · same ${primaryCols} columns` : "";
+    stackEffectSummary =
+      target.row_count !== null
+        ? `${baseRows.toLocaleString("en-US")} → ${afterRows.toLocaleString("en-US")} rows (+${target.row_count.toLocaleString("en-US")})${colText}`
+        : `Appends rows below ${primaryLabel}${colText}`;
+  }
+
+  // --- Lookup assessment ---
+  const keyOptions = target && isTabular && primary ? availableJoinKeysForResource(resources, target.name) : [];
+  const primaryHasColumns = Boolean(primary && primary.column_names.length > 0);
+  const targetHasColumns = Boolean(target && target.column_names.length > 0);
+  const needsManualKey = Boolean(
+    target && isTabular && keyOptions.length === 0 && (!targetHasColumns || !primaryHasColumns),
+  );
+
+  let lookupAvailable = false;
+  let lookupUnavailableReason: string | null = null;
+  if (!target || !primary) {
+    lookupUnavailableReason = "Choose a main table first.";
+  } else if (!isTabular) {
+    lookupUnavailableReason = "Not a table file.";
+  } else if (keyOptions.length > 0 || needsManualKey) {
+    lookupAvailable = true;
+  } else {
+    lookupUnavailableReason = `No column name matches ${primaryLabel}.`;
+  }
+
+  const preferredKey =
+    (target?.role === "lookup" ? target.key : null) ??
+    (sugEntry?.key && keyOptions.some((opt) => opt.key === sugEntry.key) ? sugEntry.key : null) ??
+    keyOptions[0]?.key ??
+    null;
+  const matchedOption = preferredKey ? keyOptions.find((opt) => opt.key === preferredKey) : undefined;
+  const selectedVia =
+    matchedOption?.via ?? (sugEntry?.via && sugEntry.key === preferredKey ? sugEntry.via : (primary?.name ?? null));
+
+  // Combined columns already present from primary + other active lookups
+  const existingCols = new Set<string>(primary?.column_names ?? []);
+  for (const res of resources) {
+    if (res.role === "lookup" && res.name !== targetName) {
+      for (const col of res.column_names) existingCols.add(col);
+    }
+  }
+  const columnsAdded =
+    target && preferredKey ? target.column_names.filter((col) => col !== preferredKey && !existingCols.has(col)) : [];
+  const columnClashes =
+    target && preferredKey ? target.column_names.filter((col) => col !== preferredKey && existingCols.has(col)) : [];
+
+  let repeatWarning: string | null = null;
+  const nonUniqueRefusal = targetRefusals.find((r) => r.reason.toLowerCase() === "lookup_key_not_unique");
+  if (nonUniqueRefusal) {
+    repeatWarning = formatCombineRefusal(nonUniqueRefusal);
+  } else if (sugEntry && sugEntry.key === preferredKey && sugEntry.unique_on_lookup === false) {
+    const plain = formatAsideReason(sugEntry.reason ?? "lookup_key_not_unique", {
+      resourceName: targetName,
+      filename: target?.filename,
+      format: target?.format,
+      column_names: target?.column_names,
+      key: sugEntry.key,
+      cardinality: sugEntry.cardinality,
+      coverage: sugEntry.coverage,
+      unique_on_lookup: sugEntry.unique_on_lookup,
+    });
+    repeatWarning = `${plain} — joining on ${sugEntry.key} would duplicate rows.`;
+  } else if (columnClashes.length > 0) {
+    repeatWarning = `Shares non-key column${columnClashes.length > 1 ? "s" : ""} (${columnClashes.slice(0, 3).join(", ")}) with the combined table.`;
+  }
+
+  let matchSummary: string | null = null;
+  if (contrib && contrib.matched_rows !== null && contrib.missed_rows !== null) {
+    const total = contrib.matched_rows + contrib.missed_rows;
+    const pct = total > 0 ? Math.round((contrib.matched_rows / total) * 100) : 0;
+    matchSummary =
+      contrib.missed_rows === 0
+        ? `${pct}% match (${contrib.matched_rows.toLocaleString("en-US")} matched, 0 unmatched)`
+        : `${pct}% match (${contrib.matched_rows.toLocaleString("en-US")} matched, ${contrib.missed_rows.toLocaleString("en-US")} unmatched)`;
+  } else if (sugEntry && preferredKey && sugEntry.key === preferredKey) {
+    const pct = normalizeCoveragePercent(sugEntry.coverage);
+    const card = formatRelationCardinality(sugEntry.cardinality, sugEntry.unique_on_lookup);
+    const parts: string[] = [];
+    if (pct !== null) parts.push(`${pct}% of main rows match`);
+    if (card) parts.push(card);
+    if (parts.length > 0) matchSummary = parts.join(" · ");
+  }
+
+  let lookupEffectSummary: string | null = null;
+  if (lookupAvailable && preferredKey && existingCols.size > 0) {
+    const beforeCols = existingCols.size;
+    const afterCols = beforeCols + columnsAdded.length;
+    if (columnsAdded.length > 0) {
+      const previewCols = columnsAdded.slice(0, 3).join(", ");
+      const more = columnsAdded.length > 3 ? `, +${columnsAdded.length - 3} more` : "";
+      lookupEffectSummary = `${beforeCols} → ${afterCols} columns (+${columnsAdded.length}: ${previewCols}${more})`;
+    } else {
+      lookupEffectSummary = `Stays ${beforeCols} columns (no new columns to add)`;
+    }
+  }
+
+  // --- Aside assessment ---
+  const beforeRowText = primaryRows !== null ? `${primaryRows.toLocaleString("en-US")} rows` : null;
+  const beforeColText = existingCols.size > 0 ? `${existingCols.size} columns` : null;
+  const tableShapeText = [beforeRowText, beforeColText].filter(Boolean).join(" × ");
+  const asideEffectSummary = tableShapeText
+    ? `Table stays ${tableShapeText} · file remains available to view and export.`
+    : "Kept alongside the dataset to view and export without changing the analysis table.";
+
+  // --- Helpful suggestion banner ---
+  let suggestionBanner: ResourceRoleOptionsAssessment["suggestion"] = null;
+  if (docHint.isDoc && docHint.reason) {
+    suggestionBanner = {
+      role: "aside",
+      key: null,
+      badgeLabel: "Suggested: Reference only",
+      reason: docHint.reason,
+      canApply: target?.role !== "aside",
+    };
+  } else if (target?.role === "aside" && sugEntry?.confidence === "check") {
+    if (sugEntry.role === "stack" && stackAvailable) {
+      suggestionBanner = {
+        role: "stack",
+        key: null,
+        badgeLabel: "Suggested: More rows",
+        reason: sugEntry.reason
+          ? formatAsideReason(sugEntry.reason, { resourceName: targetName, format: target.format })
+          : `Same columns as ${primaryLabel} — can append its rows below the main table.`,
+        canApply: true,
+      };
+    } else if ((sugEntry.role === "lookup" || sugEntry.key) && sugEntry.key && lookupAvailable) {
+      const details = formatRelationEdgeLabel({
+        key: sugEntry.key,
+        cardinality: sugEntry.cardinality,
+        coverage: sugEntry.coverage,
+        unique_on_lookup: sugEntry.unique_on_lookup,
+      });
+      suggestionBanner = {
+        role: "lookup",
+        key: sugEntry.key,
+        badgeLabel: `Suggested: Extra details via ${sugEntry.key}`,
+        reason: sugEntry.reason
+          ? `${details} (${formatAsideReason(sugEntry.reason, {
+              resourceName: targetName,
+              format: target.format,
+              key: sugEntry.key,
+              cardinality: sugEntry.cardinality,
+              coverage: sugEntry.coverage,
+              unique_on_lookup: sugEntry.unique_on_lookup,
+            })})`
+          : details,
+        canApply: true,
+      };
+    }
+  } else if (target?.role === "aside" && sugEntry?.reason && !GENERIC_NO_SHARED_KEY_RE.test(sugEntry.reason)) {
+    const plain = formatAsideReason(sugEntry.reason, {
+      resourceName: targetName,
+      filename: target.filename,
+      format: target.format,
+      column_names: target.column_names,
+      key: sugEntry.key,
+      cardinality: sugEntry.cardinality,
+      coverage: sugEntry.coverage,
+      unique_on_lookup: sugEntry.unique_on_lookup,
+    });
+    suggestionBanner = {
+      role: "aside",
+      key: null,
+      badgeLabel: "Kept as reference",
+      reason: plain,
+      canApply: false,
+    };
+  }
+
+  return {
+    docHint,
+    primaryName: primary?.name ?? null,
+    primaryLabel,
+    primaryRows,
+    primaryCols,
+    stack: {
+      available: stackAvailable,
+      unavailableReason: stackUnavailableReason,
+      effectSummary: stackEffectSummary,
+    },
+    lookup: {
+      available: lookupAvailable,
+      unavailableReason: lookupUnavailableReason,
+      keyOptions,
+      needsManualKey,
+      selectedKey: preferredKey,
+      selectedVia,
+      columnsAdded,
+      columnClashes,
+      repeatWarning,
+      matchSummary,
+      effectSummary: lookupEffectSummary,
+    },
+    aside: {
+      effectSummary: asideEffectSummary,
+    },
+    suggestion: suggestionBanner,
+  };
 }
 
 interface LocalColumnProfile {

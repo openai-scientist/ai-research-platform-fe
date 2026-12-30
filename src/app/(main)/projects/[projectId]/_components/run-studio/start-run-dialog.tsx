@@ -20,6 +20,7 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { toast } from "sonner";
 
+import { GlossaryTerm } from "@/components/glossary-term";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
@@ -157,7 +158,8 @@ export function StopsPreview({ mode }: { mode: ReviewMode }) {
         </ul>
       ) : (
         <p className="text-muted-foreground text-sm">
-          The PI makes every call. You can still pause, watch, or read every decision in the activity log.
+          The <GlossaryTerm term="pi">PI agent</GlossaryTerm> makes every call. You can still pause, watch, or read
+          every decision in the activity log.
         </p>
       )}
       <p className="text-muted-foreground text-xs">
@@ -345,7 +347,7 @@ export function TopicInput({
         className="font-(family-name:--font-lora) min-h-24 text-[17px] text-foreground leading-snug placeholder:text-muted-foreground/70 md:text-[17px]"
         autoFocus={autoFocus}
       />
-      <FieldDescription>One question. Popper splits it into sub-questions itself.</FieldDescription>
+      <FieldDescription>One question. The agents split it into sub-questions.</FieldDescription>
     </Field>
   );
 }
@@ -435,7 +437,9 @@ export function IntentInput({ draft }: { draft: TopicDraft }) {
           placeholder="e.g. Decide what sleep advice to give first-year students"
           className="text-foreground placeholder:text-muted-foreground/70"
         />
-        <FieldDescription>One sentence. It tells the PI what a useful answer looks like.</FieldDescription>
+        <FieldDescription>
+          One sentence. It tells the <GlossaryTerm term="pi">PI agent</GlossaryTerm> what a useful answer looks like.
+        </FieldDescription>
       </Field>
     </>
   );
@@ -504,7 +508,7 @@ export function CaseContextFields({ draft }: { draft: TopicDraft }) {
         />
       </Field>
 
-      <FieldDescription>Every stage reads these. Left empty, the PI makes its own assumptions.</FieldDescription>
+      <FieldDescription>Every stage reads these. Left empty, the PI agent makes its own assumptions.</FieldDescription>
     </div>
   );
 }
@@ -775,7 +779,7 @@ export function StartRunDialog({
                     )}
                   </div>
                   <Field>
-                    <FieldLabel>How often should Popper stop and ask you?</FieldLabel>
+                    <FieldLabel>How often should the agents stop and ask you?</FieldLabel>
                     <RadioGroup
                       value={mode}
                       onValueChange={(v) => setMode(v as ReviewMode)}

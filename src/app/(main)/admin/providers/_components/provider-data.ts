@@ -31,7 +31,7 @@ export function telemetryNote(query: ProviderMetricsQuery) {
   if (query.isPending) return "Loading provider telemetry…";
   if (query.data === null) return "This backend version does not provide provider telemetry.";
   if (query.isError && !query.data) return "Provider telemetry is unavailable.";
-  return "No gateway requests in this window.";
+  return "No AI requests in this window.";
 }
 
 export function hostOf(url: string) {

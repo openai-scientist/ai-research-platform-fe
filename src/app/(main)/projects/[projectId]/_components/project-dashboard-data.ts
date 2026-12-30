@@ -21,8 +21,11 @@ export type ProjectDashboard = {
   live?: boolean;
   sampleInsights?: boolean;
   objective: string;
-  datasetVersion: string;
+  /** Null when it is not known what the current run reads: nothing is shown then. */
+  datasetVersion: string | null;
   researchQuestion: string;
+  /** What `researchQuestion` is: a Data run has a goal, not a question. */
+  questionLabel?: string;
   activeHypothesis: {
     id: string;
     statement: string;
@@ -30,9 +33,17 @@ export type ProjectDashboard = {
     origin: string;
   };
   runPhase: RunPhase;
-  run: { id: string; startedAt: string; status?: RunStatus | null; stage?: string | null; href?: string };
-  /** The newest run's budget: tokens for a pipeline run, dollars for an older one. */
-  latestRunBudget?: { used: number; limit: number; unit: "tokens" | "usd" } | null;
+  run: {
+    id: string;
+    startedAt: string;
+    status?: RunStatus | null;
+    /** Instead of the status's own name. */
+    statusLabel?: string;
+    stage?: string | null;
+    href?: string;
+  };
+  /** The page that lists runs like the newest one. */
+  runsHref?: string;
   candidateHypotheses: { total: number; selected: number };
   nextMove: string;
   /** Where the next move is made; the run itself unless a new run is the move. */
@@ -43,7 +54,6 @@ export type ProjectDashboard = {
     running: number;
     failed: number;
     needsReview: number;
-    paused?: number;
     stopped?: number;
   };
   experimentActivity: {
@@ -52,7 +62,6 @@ export type ProjectDashboard = {
     failed: number;
     needsReview: number;
     running?: number;
-    paused?: number;
     stopped?: number;
   }[];
   outcomes: { finding: number; negative: number; inconclusive: number };
@@ -71,6 +80,8 @@ export type ProjectDashboard = {
     title: string;
     method: string;
     state: string;
+    /** The run waits for someone. */
+    waits?: boolean;
     updatedAt: string;
     href?: string;
   }[];

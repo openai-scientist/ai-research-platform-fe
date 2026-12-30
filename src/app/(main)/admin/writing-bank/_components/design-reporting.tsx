@@ -27,7 +27,7 @@ import {
   type Threat,
   useBankReference,
 } from "./bank-reference";
-import { type OpenReference, ReferenceSheet, SlotText } from "./reference-sheets";
+import { type OpenReference, ReferenceDialog, SlotText } from "./reference-dialogs";
 import { humanize, humanizeId, plural } from "./writing-bank-format";
 
 /**
@@ -884,7 +884,7 @@ export function DesignReporting({
           />
         )}
       </div>
-      <ReferenceSheet open={open} reference={reference} places={places} onClose={() => setOpen(null)} />
+      <ReferenceDialog open={open} reference={reference} places={places} onClose={() => setOpen(null)} />
     </Card>
   );
 }

@@ -105,7 +105,14 @@ function IntegrationLogo({ logo }: { readonly logo: IntegrationDefinition["logo"
   );
 }
 
-function IntegrationStatus({ saved, required }: { readonly saved: boolean; readonly required?: boolean }) {
+function IntegrationStatus({
+  saved,
+  required,
+}: {
+  readonly saved: IntegrationItem | undefined;
+  readonly required?: boolean;
+}) {
+  if (saved?.unreadable) return <StatusChip tone="warn">Save the key again</StatusChip>;
   if (saved) return <StatusChip tone="ok">Key saved</StatusChip>;
   if (required) return <StatusChip tone="warn">Required · no key</StatusChip>;
   return <StatusChip tone="muted">No key</StatusChip>;
@@ -161,7 +168,7 @@ function IntegrationDialog({
             <div className="flex min-w-0 flex-col gap-1">
               <DialogTitle className="flex flex-wrap items-center gap-2">
                 {label}
-                <IntegrationStatus saved={Boolean(saved)} required={required} />
+                <IntegrationStatus saved={saved} required={required} />
               </DialogTitle>
               <DialogDescription>{description}</DialogDescription>
             </div>
@@ -257,6 +264,11 @@ function IntegrationDialog({
   );
 }
 
+function integrationMeta(integration: IntegrationDefinition, saved: IntegrationItem | undefined) {
+  if (saved?.unreadable) return "The saved key can no longer be read.";
+  return saved?.updated_at ? `Updated ${timeAgo(saved.updated_at)}` : integration.description;
+}
+
 function IntegrationCard({
   integration,
   saved,
@@ -270,8 +282,8 @@ function IntegrationCard({
       <ConnectionCard
         mark={<IntegrationLogo logo={integration.logo} />}
         title={integration.label}
-        status={<IntegrationStatus saved={Boolean(saved)} required={integration.required} />}
-        meta={saved?.updated_at ? `Updated ${timeAgo(saved.updated_at)}` : integration.description}
+        status={<IntegrationStatus saved={saved} required={integration.required} />}
+        meta={integrationMeta(integration, saved)}
         actionLabel={`${saved ? "Manage" : "Add"} the ${integration.label} key`}
         onOpen={() => setOpen(true)}
       />
@@ -292,7 +304,7 @@ export function IntegrationSettings() {
     .filter((item) => !known.has(item.name))
     .map((item) => ({ name: item.name, label: item.name, description: "Saved by an earlier setup." }));
   const all = [...INTEGRATIONS, ...others];
-  const connected = all.filter((item) => saved.has(item.name)).length;
+  const connected = all.filter((item) => saved.has(item.name) && !saved.get(item.name)?.unreadable).length;
 
   return (
     <ConnectionSection

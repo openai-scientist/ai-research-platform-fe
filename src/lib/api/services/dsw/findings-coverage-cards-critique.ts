@@ -3,6 +3,7 @@ import type { ApiResult } from "@/types/api";
 import apiService from "../../core";
 import { dataWorkspacePath } from "../fetch-workspaces";
 import type { DocumentExtractItem } from "./dictionary-context-documents";
+import { withRunScope } from "./run-scope";
 
 export type FindingStatus = "error" | "signal" | "unknown";
 export type FindingSource = "library" | "agent" | "rejected";
@@ -133,24 +134,58 @@ export interface SandboxRunItem {
   sequence: number;
 }
 
-export type CritiqueState = "running" | "done" | "not_independent" | "stale";
+export type CritiqueState = "running" | "done" | "not_independent" | "stale" | "failed" | "unavailable";
+
+/** `limit`: the point is right and stays, as a limitation of the data. */
+export type CritiqueAnswer = "fixed" | "limit" | "disagree";
+
+/** A point of the review as it stands now: only the reviewer closes it, whatever was answered. */
+export interface CritiquePoint {
+  /** Its number in the list of disagreements. */
+  id: number;
+  where: string;
+  harm: string;
+  /** `blocks`: it breaks an integrity rule and holds the handoff; `minor`: no answer is asked. */
+  level: "blocks" | "important" | "minor";
+  answer: CritiqueAnswer | "mentioned" | null;
+  reason: string;
+  /** "the researcher" or "the assistant". */
+  by: string;
+  /** What the reviewer said when it read again after the answer; null when nobody did. */
+  closed: boolean | null;
+  why: string;
+}
 
 export interface CritiqueDisagreement {
-  kind: "missed" | "step" | "conclusion";
+  kind?: "missed" | "step" | "conclusion";
   text: string;
   critic_evidence: string[];
   assistant_evidence: string[];
   status: "open" | "unreproduced" | "rejected";
   reason?: string;
   unsourced_numbers?: string[];
-  resolved?: { choice: CritiqueDecisionChoice; reason: string; by: string };
+  /** Absent for one whose evidence did not hold. */
+  point?: CritiquePoint;
 }
 
-export type CritiqueDecisionChoice = "assistant" | "critic" | "neither";
-
 export interface CritiqueDecisionRequest {
-  choice: CritiqueDecisionChoice;
+  answer: CritiqueAnswer;
   reason: string;
+}
+
+type CritiqueWire = { points?: CritiquePoint[]; critique?: { disagreements?: Partial<CritiqueDisagreement>[] } };
+
+/** Each disagreement with its point as it stands; newer reviews name all their evidence in one list. */
+export function withPoints(critique: CritiqueResponse): CritiqueResponse {
+  const wire = critique as CritiqueWire | null;
+  if (!wire?.critique?.disagreements) return critique;
+  const disagreements = wire.critique.disagreements.map((item, index) => ({
+    ...item,
+    critic_evidence: item.critic_evidence ?? (item as { evidence?: string[] }).evidence ?? [],
+    assistant_evidence: item.assistant_evidence ?? [],
+    point: wire.points?.find((point) => point.id === index),
+  }));
+  return { ...wire, critique: { ...wire.critique, disagreements } } as CritiqueResponse;
 }
 
 export type CritiqueResponse =
@@ -162,7 +197,8 @@ export type CritiqueResponse =
       state: Exclude<CritiqueState, "running">;
       dataset_version: string | null;
       limitations: string[];
-      critique: {
+      /** Absent while a critique that failed or became unavailable is reported by its state alone. */
+      critique?: {
         state: string;
         model?: string | null;
         reason?: string;
@@ -185,9 +221,10 @@ export const dswFindingsCoverageCardsCritique = {
     workspaceId: string,
     source?: FindingSource,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<FindingItem[]>> => {
     const response = await apiService.get<ApiResult<FindingItem[]>>(
-      `${base(projectId, workspaceId)}/findings`,
+      withRunScope(`${base(projectId, workspaceId)}/findings`, runId),
       source ? { source } : undefined,
       { signal },
     );
@@ -199,9 +236,10 @@ export const dswFindingsCoverageCardsCritique = {
     workspaceId: string,
     findingId: string,
     body: ClassificationRequest,
+    runId?: string | null,
   ): Promise<ApiResult<FindingItem>> => {
     const response = await apiService.post<ApiResult<FindingItem>>(
-      `${base(projectId, workspaceId)}/findings/${encodeURIComponent(findingId)}/classification`,
+      withRunScope(`${base(projectId, workspaceId)}/findings/${encodeURIComponent(findingId)}/classification`, runId),
       body,
     );
     return response.data;
@@ -212,9 +250,10 @@ export const dswFindingsCoverageCardsCritique = {
     workspaceId: string,
     findingId: string,
     body: RestorationRequest = {},
+    runId?: string | null,
   ): Promise<ApiResult<FindingItem>> => {
     const response = await apiService.post<ApiResult<FindingItem>>(
-      `${base(projectId, workspaceId)}/findings/${encodeURIComponent(findingId)}/restore`,
+      withRunScope(`${base(projectId, workspaceId)}/findings/${encodeURIComponent(findingId)}/restore`, runId),
       body,
     );
     return response.data;
@@ -262,17 +301,24 @@ export const dswFindingsCoverageCardsCritique = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<CritiqueResponse>> => {
     const response = await apiService.get<ApiResult<CritiqueResponse>>(
-      `${base(projectId, workspaceId)}/critique`,
+      withRunScope(`${base(projectId, workspaceId)}/critique`, runId),
       undefined,
       { signal },
     );
-    return response.data;
+    return { ...response.data, data: withPoints(response.data.data) };
   },
 
-  startCritique: async (projectId: string, workspaceId: string): Promise<ApiResult<{ state: "running" }>> => {
-    const response = await apiService.post<ApiResult<{ state: "running" }>>(`${base(projectId, workspaceId)}/critique`);
+  startCritique: async (
+    projectId: string,
+    workspaceId: string,
+    runId?: string | null,
+  ): Promise<ApiResult<{ state: "running" }>> => {
+    const response = await apiService.post<ApiResult<{ state: "running" }>>(
+      withRunScope(`${base(projectId, workspaceId)}/critique`, runId),
+    );
     return response.data;
   },
 
@@ -281,9 +327,10 @@ export const dswFindingsCoverageCardsCritique = {
     workspaceId: string,
     index: number,
     body: CritiqueDecisionRequest,
+    runId?: string | null,
   ): Promise<ApiResult<Record<string, unknown>>> => {
     const response = await apiService.post<ApiResult<Record<string, unknown>>>(
-      `${base(projectId, workspaceId)}/critique/disagreements/${index}/decision`,
+      withRunScope(`${base(projectId, workspaceId)}/critique/disagreements/${index}/decision`, runId),
       body,
     );
     return response.data;

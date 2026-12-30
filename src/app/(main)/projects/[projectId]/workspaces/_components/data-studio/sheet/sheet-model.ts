@@ -9,11 +9,23 @@ import type {
   SealMethod,
   StepItem,
 } from "@/lib/api/services/dsw";
+import { NON_PROBLEM_KINDS } from "@/lib/api/services/dsw/studio-summary";
 
 import { cellKey, isBlankCell, MAX_PREVIEW_ROWS } from "../../../../_components/dataset-sheet-utils";
 import { formatFindingKind } from "../workflow/phase-4-diagnose/diagnose-model";
 import type { ImpactSummary } from "../workflow/phase-5-treat/treat-model";
 import type { WorkflowPhaseKey } from "../workflow/types";
+import { isExploratoryLook } from "./outcome-intent";
+
+/** What was decided about a column: the verdict of Diagnose, or that Treat already fixed the error. */
+export type ColumnAnswer = FindingStatus | "cleaned";
+
+const COLUMN_ANSWERS: Record<ColumnAnswer, string> = {
+  error: "error · fix in Treat",
+  cleaned: "cleaned",
+  signal: "checked · not an error",
+  unknown: "limitation",
+};
 
 export type SheetHeaderBandKind =
   | "status"
@@ -866,8 +878,6 @@ export interface OutcomeRelationHeaderInfo {
   aboveNoise: boolean;
   predicted: boolean;
   unexpected: boolean;
-  /** Normalized 0..1 bar strength for header visual. */
-  strength: number;
   pValueLabel: string | null;
 }
 
@@ -911,7 +921,7 @@ export interface DeriveSheetInput {
   /** Active hover preview from the docked decision panel. */
   hoverPreview: SheetHoverPreview | null;
   /** Diagnosed column answers recorded during this session or from backend findings. */
-  columnAnswers?: ReadonlyMap<string, FindingStatus>;
+  columnAnswers?: ReadonlyMap<string, ColumnAnswer>;
   /** Treat diff preview (for 06 Treat and 08 Verify v2 mode). */
   treatDiff?: TreatDiffPreview | null;
   /** Selected expected predictor columns in 07 Explore before opening the outcome gate. */
@@ -931,31 +941,35 @@ function findOddCellsFromFindings(
   const colIdx = new Map(columns.map((c, i) => [c, i] as const));
 
   for (const finding of findings) {
-    if (
-      finding.source === "rejected" ||
-      finding.kind === "clear" ||
-      finding.kind === "skipped" ||
-      finding.kind === "noise_reference" ||
-      finding.kind === "leakage_reference"
-    ) {
-      continue;
-    }
+    if (finding.source === "rejected" || NON_PROBLEM_KINDS.has(finding.kind)) continue;
 
     for (const col of finding.columns) {
       columnFindingCounts.set(col, (columnFindingCounts.get(col) ?? 0) + 1);
       const cIdx = colIdx.get(col);
       if (cIdx === undefined) continue;
 
-      if (finding.kind === "missing_word") {
+      if (
+        finding.kind === "missing_word" ||
+        finding.kind === "label_variant" ||
+        finding.kind === "sparse_category" ||
+        finding.kind === "sparse_categories" ||
+        finding.kind === "rare_category"
+      ) {
         const levelsObj = finding.counts?.levels;
         const tokens =
           levelsObj && typeof levelsObj === "object" && !Array.isArray(levelsObj)
             ? new Set(Object.keys(levelsObj as Record<string, unknown>).map((t) => t.trim().toLowerCase()))
             : null;
         if (tokens && tokens.size > 0) {
+          const reasonPrefix =
+            finding.kind === "missing_word"
+              ? "Disguised missing"
+              : finding.kind === "label_variant"
+                ? "Label variant"
+                : "Sparse category";
           for (let r = 0; r < rows.length; r++) {
             const val = rows[r]?.[cIdx]?.trim().toLowerCase() ?? "";
-            if (tokens.has(val)) oddCells.set(cellKey(r, col), `Disguised missing (${finding.check})`);
+            if (tokens.has(val)) oddCells.set(cellKey(r, col), `${reasonPrefix} (${finding.check})`);
           }
         }
       } else if (finding.kind === "end_code" || finding.kind === "zero_at_end") {
@@ -1026,21 +1040,19 @@ function buildOutcomeRelationMap(
   const map = new Map<string, OutcomeRelationHeaderInfo>();
   if (!outcomeView) return map;
 
-  const beatSet = new Set(outcomeView.against_prediction.beat_the_bar);
-  const unexpectedSet = new Set(outcomeView.against_prediction.not_expected);
-  const didNotSet = new Set(outcomeView.against_prediction.did_not);
-
+  const comparison = isExploratoryLook(outcomeView.prediction) ? null : outcomeView.against_prediction;
+  const beatSet = new Set(comparison?.beat_the_bar);
+  const unexpectedSet = new Set(comparison?.not_expected);
+  const didNotSet = new Set(comparison?.did_not);
   for (const row of outcomeView.above_noise) {
     const col = typeof row.column === "string" ? row.column : null;
     if (!col) continue;
     const pVal = asNumber(row.p_value);
-    const strength = pVal !== null ? Math.max(0.35, Math.min(1, 1 - Math.min(pVal, 0.25) / 0.25)) : 0.78;
     const pValueLabel = pVal !== null ? (pVal < 0.001 ? "p < 0.001" : `p = ${pVal.toFixed(3)}`) : null;
     map.set(col, {
       aboveNoise: true,
       predicted: beatSet.has(col),
       unexpected: unexpectedSet.has(col),
-      strength,
       pValueLabel,
     });
   }
@@ -1051,7 +1063,6 @@ function buildOutcomeRelationMap(
         aboveNoise: false,
         predicted: true,
         unexpected: false,
-        strength: 0.18,
         pValueLabel: null,
       });
     }
@@ -1157,8 +1168,8 @@ export function deriveSheetCells(input: DeriveSheetInput): {
       subtext = "forbidden · post-outcome";
       subTone = "rose";
     } else if (answer) {
-      subtext = answer === "error" ? "error · fix in Treat" : answer === "signal" ? "signal · kept" : "limitation";
-      subTone = "emerald";
+      subtext = COLUMN_ANSWERS[answer];
+      subTone = answer === "error" ? "rose" : answer === "signal" || answer === "cleaned" ? "emerald" : "muted";
     } else if (diffCount > 0 && (input.mode.headerBand === "treat_diff" || input.mode.headerBand === "verify_diff")) {
       subtext = `diff · ${diffCount} ${diffCount === 1 ? "cell" : "cells"}`;
       subTone = "emerald";

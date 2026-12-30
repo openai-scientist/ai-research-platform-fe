@@ -9,12 +9,13 @@ export type WorkspaceKind = (typeof WORKSPACE_KINDS)[number];
 
 export const WORKSPACE_KIND_INFO: Record<WorkspaceKind, { label: string; stage: string; description: string }> = {
   data: {
-    label: "Data",
+    label: "Data preparation",
     stage: "Dataset",
-    description: "Check a dataset version, keep confirmation rows aside and explore it with questions.",
+    description:
+      "Check, clean and explore one dataset with the agent, then publish a Data Card for the next stages. Your files are in Datasets.",
   },
   question: {
-    label: "Question",
+    label: "Hypothesis",
     stage: "Hypothesis",
     description: "Turn what you saw in the data into a hypothesis the study can test.",
   },
@@ -26,7 +27,7 @@ export const WORKSPACE_KIND_INFO: Record<WorkspaceKind, { label: string; stage: 
   execution: {
     label: "Execution",
     stage: "Execution",
-    description: "Run the planned experiment and follow its results.",
+    description: "Run a design that was approved in Design, and follow its results.",
   },
 };
 
@@ -36,6 +37,20 @@ export interface ProjectWorkspace {
   kind: string;
   name: string;
   last_seq: number;
+  created_at?: string;
+  archived_at?: string | null;
+  stage_workspace_id?: string | null;
+}
+
+/** Backend lists older workspaces first; use the id to break timestamp ties when available. */
+export function defaultStageWorkspace(items: readonly ProjectWorkspace[], kind: WorkspaceKind) {
+  return items
+    .filter(
+      (item) => item.kind === kind && !item.archived_at && !item.stage_workspace_id && !/^\[dsw-run:/i.test(item.name),
+    )
+    .sort((a, b) =>
+      a.created_at && b.created_at ? a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id) : 0,
+    )[0];
 }
 
 export const isWorkspaceKind = (value: string): value is WorkspaceKind =>

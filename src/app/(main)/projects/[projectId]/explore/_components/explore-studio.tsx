@@ -13,7 +13,7 @@ import {
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { BookOpen, ChevronDown, PanelRight, Sparkles, Table2, Upload } from "lucide-react";
+import { BookOpen, PanelRight, Sparkles, Table2, Upload } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -30,13 +30,11 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
@@ -63,6 +61,7 @@ import {
   useProjectDocumentsQuery,
   useRequestDocumentClassificationMutation,
 } from "@/hooks/use-project-files-query";
+import { TOKEN_LIMIT_EVENT } from "@/lib/api/core";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import { requestContentName } from "@/lib/api/services/content-name-suggestion";
 import {
@@ -140,6 +139,7 @@ import {
 } from "./explore-ingest";
 import { useExploreModeConfirmation } from "./explore-mode-confirmation";
 import {
+  blankSession,
   buildExploreStarterPrompts,
   buildExploreStarterQuestions,
   buildFollowUpSuggestions,
@@ -155,6 +155,7 @@ import {
   isExploreAccessDenied,
   isSourceUnreadable,
   isUncombinedCollectionSource,
+  openingSession,
   type PendingExploreStep,
   removeLoadConfirmation,
   resolveAutoSelectedCollectionResource,
@@ -164,6 +165,7 @@ import {
   stepTitle,
   toggleSourceSelection,
   upsertLoadConfirmation,
+  usedSessions,
 } from "./explore-model";
 import {
   clampExplorePanelWidth,
@@ -198,6 +200,8 @@ import {
   isPapersDisabledError,
   isPapersFeatureEnabled,
   isPaperUploadFileAccepted,
+  isReferenceSelectable,
+  lastReferences,
   PAPER_UPLOAD_ACCEPT,
 } from "./explore-papers";
 import {
@@ -226,6 +230,7 @@ import { ExploreSourcesDialog } from "./explore-sources-dialog";
 import { cancelAskWithFallback, generateAskRequestId, isAskCancelledError } from "./explore-timer";
 import { stripExploreBootstrapQuery } from "./explore-url";
 import { matchesClarificationSources } from "./explore-verification";
+import { finishIngestAfterLeaving } from "./finish-ingest";
 import { canFollowUpStep } from "./thread-tree";
 
 import "./explore.css";
@@ -294,14 +299,36 @@ export function ExploreStudioSkeleton() {
 }
 
 const EMPTY_COLUMNS_MAP = new Map<string, string[]>();
+const EXPLORE_MODES = [
+  { value: "data", label: "Data", title: "Ask questions about selected datasets" },
+  { value: "papers", label: "Documents", title: "Ask questions about selected documents" },
+] as const;
+
 const EMPTY_DATASET_RESOURCES: Record<string, string[]> = {};
+
+/** Browser storage can be blocked: Explore then opens on the latest analysis. */
+function readStored(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // nothing to remember it with
+  }
+}
 
 /**
  * Julius-style Project Explore page: one session = one conversation.
  * - Top bar: current session title top-left, Data/Sources panel triggers + corner History popover & '+' top-right
  * - Empty session: centred entry with composer, loaded source chips, and starter questions
  * - Active session: centred conversation stream (max ~760px) when no panel is open; narrows cleanly to the left
- *   when the resizable right panel (Result / Data / Sources) opens (full-screen Sheet below md)
+ *   when the resizable right panel (Result / Data / Sources) opens (a dialog below md)
  */
 export function ExploreStudio({
   project,
@@ -376,17 +403,20 @@ export function ExploreStudio({
     setDraftCreatedAt((current) => current || new Date().toISOString());
   }, []);
 
-  // Pick the most recent session automatically on initial load unless starting a draft ?load session.
+  // A reload goes on with the analysis that was open, unless starting a draft ?load session.
+  const lastSessionKey = `explore:last-session:${projectId}:${userId}`;
   useEffect(() => {
     if (creatingNewSession) return;
-    if (sessionId === null && sessionList.length > 0) {
-      setSessionId(sessionList[0].id);
-    } else if (sessionId !== null && sessionsQuery.isSuccess && !sessionList.some((item) => item.id === sessionId)) {
-      setSessionId(sessionList[0]?.id ?? null);
-    }
-  }, [creatingNewSession, sessionId, sessionList, sessionsQuery.isSuccess]);
+    const known = sessionId !== null && sessionList.some((item) => item.id === sessionId);
+    if (known || (sessionId === null ? sessionList.length === 0 : !sessionsQuery.isSuccess)) return;
+    setSessionId(openingSession(sessionList, readStored(lastSessionKey)));
+  }, [creatingNewSession, lastSessionKey, sessionId, sessionList, sessionsQuery.isSuccess]);
 
   const activeSessionId = creatingNewSession ? null : sessionId;
+  useEffect(() => {
+    if (activeSessionId) writeStored(lastSessionKey, activeSessionId);
+  }, [activeSessionId, lastSessionKey]);
+  const historySessions = useMemo(() => usedSessions(sessionList, activeSessionId), [sessionList, activeSessionId]);
   const sessionDetailQuery = useExploreSessionQuery(
     projectId,
     activeSessionId,
@@ -397,6 +427,12 @@ export function ExploreStudio({
     sessionDetailQuery.data?.session ?? sessionList.find((item) => item.id === activeSessionId) ?? null;
 
   const stepsLoading = activeSessionId !== null && sessionDetailQuery.isPending;
+  // the server could not be reached: the analysis is still there, so the empty start screen would mislead
+  const detailError = sessionDetailQuery.data ? null : sessionDetailQuery.error;
+  const stepsFailed =
+    activeSessionId !== null &&
+    detailError !== null &&
+    !(detailError instanceof ApiError && detailError.status >= 400 && detailError.status < 500);
 
   const { sessionSteps, stepsById, chainById } = useMemo(() => {
     const steps = activeSessionId ? (sessionDetailQuery.data?.steps ?? []) : [];
@@ -457,17 +493,20 @@ export function ExploreStudio({
   const hasCheckablePapers = readySelectedPaperCount > 0;
   const hasLoadedSources = hasLoadedData || hasLoadedPapers;
 
-  const [referenceSelection, setReferenceSelection] = useState<{ sessionId: string | null; ids: string[] }>({
+  // `ids` is null until the researcher chooses: a reopened analysis then shows what it consulted before.
+  const [referenceSelection, setReferenceSelection] = useState<{ sessionId: string | null; ids: string[] | null }>({
     sessionId: activeSessionId,
-    ids: [],
+    ids: null,
   });
   const activateCreatedSession = useCallback((id: string) => {
     setSessionId(id);
-    setReferenceSelection((prev) => ({ sessionId: id, ids: prev.sessionId === null ? prev.ids : [] }));
+    setReferenceSelection((prev) => ({ sessionId: id, ids: prev.sessionId === null ? prev.ids : null }));
   }, []);
-  const referenceDocumentIds = referenceSelection.sessionId === activeSessionId ? referenceSelection.ids : [];
+  const savedReferences = useMemo(() => lastReferences(sessionSteps), [sessionSteps]);
+  const chosenReferences = referenceSelection.sessionId === activeSessionId ? referenceSelection.ids : null;
+  const referenceDocumentIds = chosenReferences ?? savedReferences;
   const referenceDocuments = papers.filter(
-    (paper) => referenceDocumentIds.includes(paper.project_file_id) && isPaperSelectable(paper),
+    (paper) => referenceDocumentIds.includes(paper.project_file_id) && isReferenceSelectable(paper),
   );
 
   const [explicitMode, setExplicitMode] = useState<ExploreWorkspaceMode | null>(null);
@@ -549,7 +588,11 @@ export function ExploreStudio({
     suggestionsSourceKey,
     canReadDatasets && Boolean(activeSessionId) && (hasLoadedData || hasCheckablePapers),
   );
-  const sessionSuggestions = suggestionsQuery.data ?? [];
+  // A question this session has asked already is no longer a suggestion.
+  const sessionSuggestions = useMemo(() => {
+    const asked = new Set(sessionSteps.map((step) => step.question.trim().toLowerCase()));
+    return (suggestionsQuery.data ?? []).filter((suggestion) => !asked.has(suggestion.text.trim().toLowerCase()));
+  }, [suggestionsQuery.data, sessionSteps]);
 
   const activePaperFileIdForProfile =
     panel.open && (panel.tab === "paper" || panel.tab === "profile")
@@ -920,7 +963,7 @@ export function ExploreStudio({
       const cleaned = stripExploreBootstrapQuery(window.location.href);
       const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
       if (cleaned !== current) {
-        window.history.replaceState(window.history.state, "", cleaned);
+        window.history.replaceState(null, "", cleaned);
       }
     }
     if (!canAsk || !access.context || sourcesQuery.isPending || bootstrapVersionRef.current === initialVersionId)
@@ -983,15 +1026,23 @@ export function ExploreStudio({
       initialVersionId ||
       !access.context ||
       papersQuery.isPending ||
+      sessionsQuery.isPending ||
       bootstrapPaperRef.current === initialPaperId
     )
       return;
     bootstrapPaperRef.current = initialPaperId;
     const cleaned = stripExploreBootstrapQuery(window.location.href);
-    window.history.replaceState(window.history.state, "", cleaned);
+    // `null`, not the current state: with it Next.js keeps the old address and puts `?paper=` back later.
+    window.history.replaceState(null, "", cleaned);
     const paper = papersByFileId.get(initialPaperId);
     if (!canAsk || !papersEnabled || !paper || !isPaperSelectable(paper)) {
       toast.error("This paper is not available in Explore.");
+      return;
+    }
+    const unused = blankSession(sessionList, userId, initialPaperId);
+    if (unused) {
+      setCreatingNewSession(false);
+      setSessionId(unused.id);
       return;
     }
     setBusy(true);
@@ -1028,6 +1079,9 @@ export function ExploreStudio({
     papersQuery.isPending,
     projectId,
     queryClient,
+    sessionList,
+    sessionsQuery.isPending,
+    userId,
   ]);
 
   const followUpStep = useMemo(() => {
@@ -1223,7 +1277,7 @@ export function ExploreStudio({
       setCreatingNewSession(startNewSession);
       setPanelExpanded(false);
       setSessionId(nextSessionId);
-      setReferenceSelection({ sessionId: nextSessionId, ids: [] });
+      setReferenceSelection({ sessionId: nextSessionId, ids: null });
       setExplicitMode(null);
       setPanel((current) =>
         options?.keepHistoryOpen && current.open && current.tab === "history"
@@ -1600,6 +1654,11 @@ export function ExploreStudio({
   const handleCreateNewSession = async () => {
     if (!canAsk) return;
     setAskError(null);
+    const blank = blankSession(sessionList, userId);
+    if (blank && (blank.id !== activeSessionId || sessionSteps.length === 0)) {
+      resetSessionView(blank.id, false);
+      return;
+    }
     setBusy(true);
     try {
       const created = (await fetchExplore.createSession(projectId, {})).data;
@@ -1996,7 +2055,7 @@ export function ExploreStudio({
     setBusyPaperId(file.id);
     try {
       await fetchPapers.index(projectId, { project_file_id: file.id });
-      toast.success("Document indexing queued", { description: file.filename });
+      toast.success("Document will be read for search", { description: file.filename });
       void queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
     } catch (error) {
       toast.error(error instanceof Error && error.message ? error.message : "Could not index document.");
@@ -2017,13 +2076,13 @@ export function ExploreStudio({
           items: current.items.map((item) => (item.project_file_id === updated.project_file_id ? updated : item)),
         };
       });
-      toast.success("Re-indexing started", { description: getPaperDisplayTitle(paper) });
+      toast.success("Reading the document again", { description: getPaperDisplayTitle(paper) });
       void queryClient.invalidateQueries({ queryKey: paperKeys.all(projectId) });
     } catch (error) {
       if (isPapersDisabledError(error)) {
         setPapersForceDisabled(true);
       }
-      toast.error(error instanceof Error && error.message ? error.message : "Could not retry indexing.");
+      toast.error(error instanceof Error && error.message ? error.message : "Could not start reading again.");
     } finally {
       setBusyPaperId(null);
     }
@@ -2174,8 +2233,11 @@ export function ExploreStudio({
   );
 
   const pollAndLoadIngestJob = useCallback(
-    async (jobId: string, target: { datasetId: string; versionId: string | null }) => {
+    async (jobId: string, target: { datasetId: string; versionId: string | null; datasetName: string }) => {
       const signal = ingestAbortRef.current?.signal;
+      const finishAway = () =>
+        finishIngestAfterLeaving({ projectId, sessionId: activeSessionIdRef.current, queryClient, ...target });
+      if (signal?.aborted) return finishAway();
       try {
         const result = await pollReadableExploreSource({
           fetchSources: async (pollSignal) => {
@@ -2187,14 +2249,14 @@ export function ExploreStudio({
           versionId: target.versionId,
           signal,
         });
-        if (result.kind === "aborted") return;
+        if (result.kind === "aborted") return finishAway();
         if (result.kind === "failed") {
           dispatchIngestJob(jobId, { type: "FAILED", message: result.message });
           return;
         }
         await attachIngestedSourceToSession(jobId, result.source);
       } catch (error) {
-        if (signal?.aborted) return;
+        if (signal?.aborted) return finishAway();
         dispatchIngestJob(jobId, {
           type: "FAILED",
           message:
@@ -2215,7 +2277,6 @@ export function ExploreStudio({
           { name: job.datasetName, file: job.file },
           (progress) => dispatchIngestJob(job.id, { type: "UPLOAD_PROGRESS", progress }),
         );
-        if (signal?.aborted) return;
         const versionId = meta.upload.version_id || dataset.latest_version?.id || null;
         if (versionId && !dataset.latest_version?.name_suggestion)
           void requestContentName(projectId, "dataset", versionId, dataset.id).then((ok) => {
@@ -2228,14 +2289,13 @@ export function ExploreStudio({
           versionId,
         });
         await invalidateProjectDatasetCaches();
-        await pollAndLoadIngestJob(job.id, { datasetId: dataset.id, versionId });
+        await pollAndLoadIngestJob(job.id, { datasetId: dataset.id, versionId, datasetName: dataset.name });
       } catch (error) {
-        if (signal?.aborted) return;
-        dispatchIngestJob(job.id, {
-          type: "FAILED",
-          message:
-            error instanceof Error && error.message ? error.message : "Unable to upload the dataset. Please try again.",
-        });
+        const message =
+          error instanceof Error && error.message ? error.message : "Unable to upload the dataset. Please try again.";
+        // on another page by now: the row that would say this is gone
+        if (signal?.aborted) toast.error(message, { description: job.file.name });
+        else dispatchIngestJob(job.id, { type: "FAILED", message });
       }
     },
     [dispatchIngestJob, invalidateProjectDatasetCaches, pollAndLoadIngestJob, projectId],
@@ -2284,6 +2344,7 @@ export function ExploreStudio({
         await pollAndLoadIngestJob(job.id, {
           datasetId: dataset.id,
           versionId: dataset.latest_version?.id ?? null,
+          datasetName: dataset.name,
         });
       })();
     },
@@ -2295,7 +2356,11 @@ export function ExploreStudio({
       const next = transitionIngestJob(job, { type: "RETRY" });
       setIngestJobs((prev) => prev.map((item) => (item.id === job.id ? next : item)));
       if (next.datasetId) {
-        void pollAndLoadIngestJob(next.id, { datasetId: next.datasetId, versionId: next.versionId });
+        void pollAndLoadIngestJob(next.id, {
+          datasetId: next.datasetId,
+          versionId: next.versionId,
+          datasetName: next.datasetName,
+        });
       } else {
         void runUploadIngestJob(next);
       }
@@ -2348,7 +2413,7 @@ export function ExploreStudio({
     appendEntryTurn({
       userPrompt: "What can I ask?",
       kind: "help",
-      assistantText: "Project Explore lets you explore datasets from this project in an interactive session:",
+      assistantText: "You can ask about this project's own data, in plain words:",
     });
   }, [appendEntryTurn]);
 
@@ -2368,7 +2433,7 @@ export function ExploreStudio({
         appendEntryTurn({
           userPrompt: trimmed,
           kind: "help",
-          assistantText: "Project Explore lets you explore datasets from this project in an interactive session:",
+          assistantText: "You can ask about this project's own data, in plain words:",
         });
         return;
       }
@@ -3270,6 +3335,14 @@ export function ExploreStudio({
   const loadedAskFailure: ExploreAskFailure | null =
     askFailure ?? (askError ? { question: null, parentId: null, error: askError } : null);
 
+  // what went wrong is said once, in a toast; a spent token budget opens its own dialog
+  const failure = loadedAskFailure?.error ?? null;
+  useEffect(() => {
+    if (!failure) return;
+    if (failure.code === "PROJECT_BUDGET_EXCEEDED") window.dispatchEvent(new Event(TOKEN_LIMIT_EVENT));
+    else toast.error(failure.title, { description: failure.message });
+  }, [failure]);
+
   const formulatorUnavailable = askError?.code === "FORMULATOR_OFF" || askFailure?.error.code === "FORMULATOR_OFF";
   const papersUnavailable =
     !papersEnabled || askError?.code === "PAPERS_OFF" || askFailure?.error.code === "PAPERS_OFF";
@@ -3369,7 +3442,12 @@ export function ExploreStudio({
     ((Boolean(followUpStep) && !followHidden) || (ideasOpen && sessionSuggestions.length === 0));
 
   const showConversation =
-    sessionSteps.length > 0 || pending !== null || stoppedTurn !== null || loadedAskFailure !== null || stepsLoading;
+    sessionSteps.length > 0 ||
+    pending !== null ||
+    stoppedTurn !== null ||
+    loadedAskFailure !== null ||
+    stepsLoading ||
+    stepsFailed;
 
   const currentDatasetNames = useMemo(
     () =>
@@ -3443,7 +3521,6 @@ export function ExploreStudio({
       sourcesByVersion={sourcesByVersion}
       sourcesLoading={sourcesQuery.isPending}
       sourcesError={sourcesError}
-      sourceActionError={askError}
       loadedVersionIds={activeVersionIds}
       datasetResources={activeDatasetResources}
       columnsByVersion={columnsByVersion}
@@ -3489,7 +3566,7 @@ export function ExploreStudio({
       onImportFromConnection={canAsk ? openConnectionImport : undefined}
       onRetryIngest={handleRetryIngest}
       onDismissIngest={handleDismissIngest}
-      sessions={sessionList}
+      sessions={historySessions}
       currentSessionId={activeSessionId}
       currentFirstQuestion={sessionSteps[0]?.question ?? null}
       generatingTitleSessionIds={generatingTitleSessionIds}
@@ -3517,7 +3594,6 @@ export function ExploreStudio({
     loadedPaperFileIds: activePaperFileIds,
     projectDocuments,
     sourcesError,
-    askError,
     ingestJobs,
     canAsk,
     busyVersionId,
@@ -3550,57 +3626,33 @@ export function ExploreStudio({
 
   const workspaceModeSelector = papersEnabled ? (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            aria-label={`Explore mode: ${workspaceMode === "data" ? "Data" : "Documents"}`}
-            className="h-7 gap-1 rounded-full border-primary/20 bg-primary/10 px-2.5 text-primary transition-colors duration-200 hover:bg-primary/15 hover:text-primary motion-reduce:transition-none"
+      <ToggleGroup
+        type="single"
+        value={workspaceMode}
+        onValueChange={(value) => {
+          if (value === "data" || value === "papers") handleWorkspaceModeChange(value);
+        }}
+        spacing={0}
+        aria-label="Explore mode"
+        className="h-7 rounded-full bg-muted p-0.5"
+      >
+        {EXPLORE_MODES.map((mode) => (
+          <ToggleGroupItem
+            key={mode.value}
+            value={mode.value}
+            title={mode.title}
+            className="h-6 min-w-0 rounded-full! px-2.5! text-muted-foreground text-xs hover:bg-transparent data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-sm dark:data-[state=on]:bg-input"
           >
-            {workspaceMode === "data" ? "Data" : "Documents"}
-            <ChevronDown data-icon="inline-end" aria-hidden="true" />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          side="top"
-          className="w-72 max-w-[calc(100vw-2rem)] rounded-xl p-1.5 duration-150 motion-reduce:animate-none"
-        >
-          <DropdownMenuRadioGroup
-            value={workspaceMode}
-            onValueChange={(value) => {
-              if (value === "data" || value === "papers") handleWorkspaceModeChange(value);
-            }}
-            aria-label="Explore mode"
-          >
-            <DropdownMenuRadioItem
-              value="data"
-              className="min-h-13 items-center gap-3 rounded-lg py-2 pr-8 pl-3 transition-colors duration-150 motion-reduce:transition-none"
-            >
-              <span className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                <span className="font-medium text-sm">Data</span>
-                <span className="text-muted-foreground text-xs">Ask questions about selected datasets</span>
-              </span>
-            </DropdownMenuRadioItem>
-            <DropdownMenuRadioItem
-              value="papers"
-              className="min-h-13 items-center gap-3 rounded-lg py-2 pr-8 pl-3 transition-colors duration-150 motion-reduce:transition-none"
-            >
-              <span className="flex min-w-0 flex-col gap-0.5 leading-tight">
-                <span className="font-medium text-sm">Documents</span>
-                <span className="text-muted-foreground text-xs">Ask questions about selected documents</span>
-              </span>
-            </DropdownMenuRadioItem>
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+            {mode.label}
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
       {workspaceMode === "data" && (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button type="button" variant="outline" size="xs">
-              References ({referenceDocumentIds.length})
+              <BookOpen data-icon="inline-start" className="sm:hidden" aria-hidden />
+              <span className="max-sm:sr-only">References</span> ({referenceDocumentIds.length})
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" side="top" className="w-72 max-w-[calc(100vw-2rem)]">
@@ -3619,10 +3671,12 @@ export function ExploreStudio({
             {referenceDocumentIds.length >= 24 && (
               <p className="p-2 text-xs text-muted-foreground">Up to 24 references</p>
             )}
-            {papers.filter(isPaperSelectable).length === 0 && (
-              <span className="block p-2 text-xs text-muted-foreground">No indexed documents available.</span>
+            {papers.filter(isReferenceSelectable).length === 0 && (
+              <span className="block p-2 text-xs text-muted-foreground">
+                No documents to consult yet. Upload a data dictionary or notes in Documents.
+              </span>
             )}
-            {papers.filter(isPaperSelectable).map((document) => (
+            {papers.filter(isReferenceSelectable).map((document) => (
               <DropdownMenuCheckboxItem
                 key={document.project_file_id}
                 checked={referenceDocumentIds.includes(document.project_file_id)}
@@ -3864,7 +3918,7 @@ export function ExploreStudio({
             onHistoryOpenChange={setHistoryOpen}
             historyContent={
               <ExploreHistoryPanel
-                sessions={sessionList}
+                sessions={historySessions}
                 currentSessionId={activeSessionId}
                 currentFirstQuestion={sessionSteps[0]?.question ?? null}
                 sourcesByVersion={sourcesByVersion}
@@ -3888,7 +3942,7 @@ export function ExploreStudio({
         </div>
       </header>
 
-      {/* Main wide workspace: centered chat + optional on-demand right detail panel (Sheet below md) */}
+      {/* Main wide workspace: centered chat + optional on-demand right detail panel (a dialog below md) */}
       <div ref={workspaceContainerRef} className="flex min-h-0 w-full min-w-0 flex-1 overflow-hidden">
         <div
           className={cn(
@@ -3913,7 +3967,7 @@ export function ExploreStudio({
               turns={entryTurns}
               loadConfirmations={loadConfirmations}
               ingestJobs={ingestJobs}
-              recentSessions={sessionList.slice(0, 3)}
+              recentSessions={historySessions.slice(0, 4)}
               sourcesByVersion={sourcesByVersion}
               starterPrompts={sessionSuggestions.length === 0 ? starterPrompts : []}
               canAsk={canAsk}
@@ -4010,7 +4064,6 @@ export function ExploreStudio({
                       : undefined
                   }
                   onClearContext={() => undefined}
-                  onErrorAction={handleErrorAction}
                   onLoadVersion={
                     canAsk
                       ? (source) => {
@@ -4046,6 +4099,7 @@ export function ExploreStudio({
               userId={userId}
               steps={sessionSteps}
               stepsLoading={stepsLoading}
+              onReloadSteps={stepsFailed ? () => void sessionDetailQuery.refetch() : undefined}
               openedStepId={panel.tab === "result" && !panel.reportChartId ? panel.stepId : null}
               openedReportStepId={panel.tab === "report" ? (panelReportStep?.id ?? panel.reportStepId) : null}
               activeCitationKey={activeCitationKey}
@@ -4181,7 +4235,6 @@ export function ExploreStudio({
                       : undefined
                   }
                   onClearContext={() => setFollowUpStepId(null)}
-                  onErrorAction={handleErrorAction}
                   onLoadVersion={
                     canAsk
                       ? (source) => {
@@ -4270,31 +4323,29 @@ export function ExploreStudio({
       <ExploreSourcesDialog
         open={sourcesDialogOpen}
         onOpenChange={setSourcesDialogOpen}
-        isMobile={false}
         onNestedEscape={confirmationOpen ? cancelConfirmation : undefined}
         {...sharedSourcesPickerProps}
       />
       {sourceModeDialog}
 
-      {/* Below md: full-screen Sheet for the right panel */}
-      <Sheet
+      {/* Below md: a dialog holds the right panel */}
+      <Dialog
         open={panel.open && isBelowMd}
         onOpenChange={(open) => {
           if (!open) handleClosePanel();
         }}
       >
-        <SheetContent
-          side="right"
+        <DialogContent
           showCloseButton={false}
-          className="inset-0 flex h-dvh w-screen max-w-none flex-col gap-0 border-l-0 p-0 sm:max-w-none"
+          className="flex h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl"
         >
-          <SheetTitle className="sr-only">Explore detail panel</SheetTitle>
-          <SheetDescription className="sr-only">
+          <DialogTitle className="sr-only">Explore detail panel</DialogTitle>
+          <DialogDescription className="sr-only">
             Inspect result charts, loaded session data, sources, and session history.
-          </SheetDescription>
+          </DialogDescription>
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{detailPanel}</div>
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

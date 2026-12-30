@@ -86,7 +86,7 @@ export function SetupContract({
           ) : (
             <ClipboardList aria-hidden className={`size-4 shrink-0 ${dswTone.dataIcon}`} />
           )}
-          <h3 className="font-semibold text-sm">{done ? "Locked contract" : "Workspace contract"}</h3>
+          <h3 className="font-semibold text-sm">{done ? "Setup, locked" : "Setup so far"}</h3>
         </div>
         <Badge variant="secondary" className={`h-5 px-2 text-[11px] ${done ? dswTone.complete : ""}`}>
           {done ? "Sealed" : "Draft"}
@@ -165,9 +165,7 @@ export function SetupContract({
           />
         </dl>
         <div className="border-t bg-muted/25 px-3.5 py-2 text-[11px] text-muted-foreground">
-          {done
-            ? "Every run in this workspace inherits this contract."
-            : "Locked automatically once checks and seal finish."}
+          {done ? "Every run of this stage uses this setup." : "Locked automatically once checks and seal finish."}
         </div>
       </div>
     </section>

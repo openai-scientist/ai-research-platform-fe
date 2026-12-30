@@ -33,7 +33,7 @@ const FORMED: Record<string, string> = {
 };
 
 function noSplitText(sealed: boolean, blind: boolean): string {
-  if (sealed) return "The analysis runs once on the sealed rows, after the plan is locked.";
+  if (sealed) return "The analysis runs once on the rows kept aside, after the plan is locked.";
   if (blind) return "The relation stays hidden until the plan is locked; then the analysis runs once on every row.";
   return "No split: the estimate reads the rows once.";
 }
@@ -61,7 +61,7 @@ export function InputsBoard({ design }: { design: Design }) {
             {QUESTION_TYPES[q.question_type].label}
           </Badge>
         </div>
-        <p className="font-heading text-lg leading-snug">{q.text}</p>
+        <p className="font-(family-name:--font-lora) font-normal text-lg leading-snug">{q.text}</p>
         <div className="flex flex-wrap gap-1.5 text-xs">
           <Badge variant="secondary">{FORMED[q.looked] ?? FORMED.unknown}</Badge>
           {q.external && <Badge variant="outline">Typed in by hand, not checked</Badge>}

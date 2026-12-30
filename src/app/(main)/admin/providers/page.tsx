@@ -2,12 +2,14 @@ import { redirect } from "next/navigation";
 
 import type { Metadata } from "next";
 
+import { APP_CONFIG } from "@/config/app-config";
+
 import { AdminPageHeader } from "../_components/admin-primitives";
 import { ProviderSettingsTabs } from "./_components/provider-settings-tabs";
 
 export const metadata: Metadata = {
-  title: "Models & Providers · OpenAI Scientist",
-  description: "Monitor providers and manage research models, integration keys, and token limits.",
+  title: `Models & Providers · ${APP_CONFIG.name}`,
+  description: "Monitor providers and manage research models, integration keys, the token price and the token ceiling.",
 };
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ tab?: string | string[] }> }) {
@@ -18,7 +20,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ t
       <AdminPageHeader
         eyebrow="AI Platform"
         title="Models & Providers"
-        description="Monitor providers and manage research models, integration keys, and token limits."
+        description="Monitor providers and manage research models, integration keys, the token price and the token ceiling."
       />
       <ProviderSettingsTabs />
     </div>

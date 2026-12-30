@@ -1,33 +1,35 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  ActionBarPrimitive,
   type AppendMessage,
   AssistantRuntimeProvider,
-  ComposerPrimitive,
   MessagePrimitive,
   type MessageState,
-  type ReasoningMessagePartProps,
-  type TextMessagePartProps,
   type ThreadMessageLike,
   ThreadPrimitive,
-  type ToolCallMessagePartProps,
   useExternalStoreRuntime,
 } from "@assistant-ui/react";
-import { cn } from "cn";
-import { ArrowUp, Check, LoaderCircle, X } from "lucide-react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { Check, ChevronDown, Copy, Sparkles } from "lucide-react";
 import { toast } from "sonner";
-import { type OrbState, ThinkingOrb } from "thinking-orbs";
 
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Spinner } from "@/components/ui/spinner";
 import { showApiError } from "@/hooks/use-api";
 import type { StreamState } from "@/hooks/use-workspace-stream";
-import { type AskScreen, fetchDesign, type StreamDelta, type StudyRecordItem } from "@/lib/api/services/fetch-design";
+import type { AskScreen, StreamDelta, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { PulseDot } from "../run-studio/run-bits";
+import { DraftAnswerText } from "../../explore/_components/explore-live-activity";
+import { AskComposer } from "../../workspaces/_components/ask-composer";
+import { AgentLiveActivity } from "../../workspaces/_components/data-studio/agent-live-activity";
+import type { LiveThinkingStep } from "../../workspaces/_components/data-studio/timeline-reducer";
+import { ChatUserBubble } from "../chat-primitives";
+import { pointText } from "./design-labels";
+
+import "../../explore/_components/explore.css";
 
 const TOOL_TITLES: Record<string, string> = {
   design_list: "Listed the designs",
@@ -39,311 +41,279 @@ const TOOL_TITLES: Record<string, string> = {
   design_write_run_function: "Wrote the run function",
   design_dry_run: "Started the dry run",
   design_dry_run_wait: "Waited for the dry run",
+  design_inputs: "Read the question and the data",
+  design_create: "Drafted a plan",
+  design_decide: "Settled part of the plan",
+  design_compute: "Computed on the data",
+  design_critique: "Asked for the independent review",
+  design_own_method: "Wrote a method for the plan",
+  design_request: "Asked another stage for more",
+  design_record_answer: "Recorded your answer",
+  design_write_report: "Wrote the report of the plans",
+  answer_review: "Answered the review",
+  propose_phase_change: "Moved to the next phase",
+  ask_researcher: "Asked you a question",
   read_input: "Read a pinned input",
+  execution_study: "Read the study and its plan",
+  execution_status: "Checked the runs",
+  execution_reading: "Read the results",
+  execution_analyse: "Ran an exploratory analysis",
+  execution_request: "Sent a request to Design",
+  execution_deviation: "Proposed a departure from the plan",
+  execution_draft_conclusion: "Drafted a conclusion",
+  read_skill: "Read its instructions",
 };
 
-const SUGGESTIONS = [
-  "Why does this design split the rows this way?",
-  "Which metric fits an outcome with few positives?",
-  "What should my smallest difference be, and why?",
-];
-
-type Sent = { turn: string; text: string; platform?: boolean };
+type Sent = { turn: string; text: string; platform?: boolean; at: number };
 
 /** A question asked from the page, with what it was asked about. */
 export type Asked = { id: number; text: string; focus?: AskScreen["focus"] };
 
-/** Where the researcher's own words end in a turn's text (the screen follows), and the first words of
-    a turn the platform asked for after a failed dry run. */
-const SCREEN = "\n\n<screen>";
-const FIX = "[dry run failed]";
-
-/** The researcher's words of a recorded question about this design, or null when it is about another one. */
-function questionOf(text: string, prefixes: string[]): { text: string; platform: boolean } | null {
-  const prefix = prefixes.find((p) => text.startsWith(p));
-  if (!prefix) return null;
-  const words = text.slice(prefix.length).split(SCREEN)[0].trim();
-  if (words.startsWith(FIX)) return { text: "The dry run failed. Find the cause and fix it.", platform: true };
-  return { text: words, platform: false };
+interface Turn {
+  steps: LiveThinkingStep[];
+  text: string;
+  finished: boolean;
+  startedAt: number;
+  platform: boolean;
 }
 
+const short = (text: string, max = 140) => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length <= max ? flat : `${flat.slice(0, max - 1).trimEnd()}…`;
+};
+
 /** One turn of the assistant, as the study record and the live stream tell it. */
-function assistantMessage(
-  turn: string,
+export function turnOf(
+  sent: Sent,
   records: StudyRecordItem[],
   live: Record<string, StreamDelta & { full: string }>,
-): ThreadMessageLike {
-  const mine = records.filter((r) => String(r.payload.turn_id ?? "") === turn);
-  const parts: Exclude<ThreadMessageLike["content"], string>[number][] = [];
-  const tools = new Map<string, { name: string; args: Record<string, unknown>; done?: StudyRecordItem }>();
+): Turn {
+  const steps: LiveThinkingStep[] = [];
   let text = "";
   let finished = false;
-  for (const r of mine) {
+  for (const r of records) {
     const p = r.payload;
+    if (String(p.turn_id ?? "") !== sent.turn) continue;
+    // a thought lasts until the next thing happens
+    const last = steps.at(-1);
+    if (last?.kind === "reasoning") last.status = "done";
     if (r.kind === "agent.reasoning" && typeof p.text === "string" && p.text.trim())
-      parts.push({ type: "reasoning", text: p.text });
+      steps.push({ id: r.id, kind: "reasoning", label: short(p.text), status: "running", at: r.created_at });
     if (r.kind === "tool.started") {
-      const id = String(p.call_id ?? r.seq);
-      const given =
-        typeof p.arguments === "object" && p.arguments !== null ? (p.arguments as Record<string, unknown>) : {};
-      // the agent says why it makes each call: shown under the call
-      tools.set(id, { name: String(p.tool ?? ""), args: { ...given, why: p.why ?? null } });
-      parts.push({ type: "tool-call", toolCallId: id, toolName: String(p.tool ?? "tool"), args: {} });
+      const tool = String(p.tool ?? "tool");
+      steps.push({
+        id: r.id,
+        callId: String(p.call_id ?? r.seq),
+        kind: "tool",
+        label: TOOL_TITLES[tool] ?? (typeof p.title === "string" ? p.title : tool.replaceAll("_", " ")),
+        // the agent says why it makes each call: shown under the call
+        detail: typeof p.why === "string" && p.why.trim() ? p.why.trim() : null,
+        status: "running",
+        at: r.created_at,
+      });
     }
     if (r.kind === "tool.finished") {
-      const id = String(p.call_id ?? "");
-      const known = tools.get(id);
-      if (known) known.done = r;
+      const step = steps.find((x) => x.callId === String(p.call_id ?? ""));
+      if (step) {
+        step.status = p.status === "error" ? "error" : "done";
+        step.durationMs = Number(p.duration_ms ?? 0);
+      }
     }
     if (r.kind === "message.done") text = String(p.text ?? "");
     if (r.kind === "turn.finished") finished = true;
   }
-  // a tool call shows its arguments and, once finished, how it ended
-  const content = parts.map((part) => {
-    if (part.type !== "tool-call") return part;
-    const known = tools.get(part.toolCallId ?? "");
-    return {
-      ...part,
-      args: (known?.args ?? {}) as never,
-      result: known?.done
-        ? { status: String(known.done.payload.status ?? "done"), ms: Number(known.done.payload.duration_ms ?? 0) }
-        : undefined,
-    };
-  });
-  const streaming = live[turn]?.full ?? "";
-  const shown = text || streaming;
-  if (shown) content.push({ type: "text", text: shown });
   return {
-    id: `assistant-${turn}`,
-    role: "assistant",
-    content,
-    status: finished ? { type: "complete", reason: "stop" } : { type: "running" },
+    steps,
+    text: text || (live[sent.turn]?.full ?? ""),
+    finished,
+    startedAt: sent.at,
+    platform: Boolean(sent.platform),
   };
 }
 
-function orbOf(message: MessageState): OrbState {
-  const parts = message.content;
-  const last = parts.at(-1);
-  if (last?.type === "tool-call" && last.result === undefined) return "searching";
-  if (last?.type === "text") return "composing";
-  if (last?.type === "reasoning") return "solving";
-  return "working";
-}
+const ANSWER = "text-[13.5px] leading-relaxed sm:text-[13.5px]";
 
-function Text({ text }: TextMessagePartProps) {
+/** What the assistant is doing, then its answer as it is written: the same in every studio. */
+function TurnBody({ turn }: { turn: Turn }) {
+  // an answer that was there from the start is shown at once
+  const [watched] = useState(!turn.finished);
   return (
-    <div className="min-w-0 break-words text-sm leading-relaxed [&_h1]:font-semibold [&_h2]:font-semibold [&_h3]:mt-2 [&_h3]:font-semibold [&_li]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-1.5 [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:text-xs [&_td]:py-1 [&_td]:pr-3 [&_th]:pr-3 [&_th]:text-left [&_ul]:list-disc [&_ul]:pl-5">
-      <Markdown remarkPlugins={[remarkGfm]}>{text}</Markdown>
-    </div>
-  );
-}
-
-function Reasoning({ text }: ReasoningMessagePartProps) {
-  return <p className="line-clamp-4 border-l-2 pl-2.5 text-muted-foreground text-xs italic leading-relaxed">{text}</p>;
-}
-
-function ToolRow({ toolName, args, result }: ToolCallMessagePartProps) {
-  const done = result as { status?: string; ms?: number } | undefined;
-  const said = (args as { why?: unknown }).why;
-  const why = typeof said === "string" && said.trim() ? said : null;
-  return (
-    <div className="flex items-start gap-2 text-muted-foreground text-xs">
-      {done ? (
-        <Check
-          className={cn("mt-0.5 size-3.5 shrink-0", done.status === "error" ? "text-rose-600" : "text-emerald-600")}
-          aria-hidden
+    <>
+      {!turn.finished && (
+        <AgentLiveActivity
+          startedAtMs={turn.startedAt}
+          steps={turn.steps}
+          writing={Boolean(turn.text)}
+          defaultCollapsed
         />
-      ) : (
-        <LoaderCircle className="mt-0.5 size-3.5 shrink-0 animate-spin" aria-hidden />
       )}
-      <span className="min-w-0">
-        <span className="text-foreground/80">{TOOL_TITLES[toolName] ?? toolName.replaceAll("_", " ")}</span>
-        {done?.ms ? <span className="ml-1.5 tabular-nums">{done.ms} ms</span> : null}
-        {why && <span className="block">{why}</span>}
-      </span>
-    </div>
+      {turn.text && (
+        <DraftAnswerText
+          text={turn.text}
+          writing={!turn.finished}
+          animate={watched}
+          fadeWords={false}
+          className={ANSWER}
+        />
+      )}
+    </>
   );
 }
 
 function UserMessage({ message }: { message: MessageState }) {
-  if (message.metadata.custom.platform) {
+  // what the platform asked for is said by the heading of its answer
+  if (message.metadata.custom.platform) return null;
+  return (
+    <MessagePrimitive.Root className="flex w-full justify-end">
+      <ChatUserBubble className="max-w-[85%] rounded-2xl rounded-br-sm bg-sidebar-accent px-3.5 py-2.5 text-[13.5px] text-sidebar-accent-foreground leading-relaxed">
+        <MessagePrimitive.Parts />
+      </ChatUserBubble>
+    </MessagePrimitive.Root>
+  );
+}
+
+function AssistantMessage({ turn, platformTitle }: { turn: Turn | undefined; platformTitle?: string }) {
+  if (!turn) return null;
+  if (turn.platform && platformTitle && turn.finished) {
     return (
-      <MessagePrimitive.Root className="flex justify-center">
-        <div className="max-w-[92%] rounded-full bg-amber-500/12 px-3 py-1 text-center text-amber-900 text-xs dark:text-amber-200">
-          Asked by the platform: <MessagePrimitive.Parts />
-        </div>
+      <MessagePrimitive.Root className="min-w-0">
+        <Collapsible
+          // a review that ends with a question must be seen
+          defaultOpen={/\?["”’'*_)\s]*$/.test(turn.text ?? "")}
+          className="group overflow-hidden rounded-xl border border-border/70 bg-muted/30"
+        >
+          <CollapsibleTrigger className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2 text-left text-muted-foreground text-xs outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Sparkles className="size-3 shrink-0 text-teal-600 dark:text-teal-400" aria-hidden />
+              <span className="truncate font-medium text-foreground/85">{platformTitle}</span>
+            </span>
+            <ChevronDown
+              className="size-3.5 shrink-0 transition-transform group-data-[state=open]:rotate-180"
+              aria-hidden
+            />
+          </CollapsibleTrigger>
+          <CollapsibleContent className="border-border/60 border-t px-3 py-2.5">
+            {turn.text ? (
+              <TurnBody turn={turn} />
+            ) : (
+              <p className="text-muted-foreground text-xs">Completed without notes.</p>
+            )}
+          </CollapsibleContent>
+        </Collapsible>
       </MessagePrimitive.Root>
     );
   }
   return (
-    <MessagePrimitive.Root className="flex justify-end">
-      <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-muted px-3 py-2 text-sm">
-        <MessagePrimitive.Parts />
-      </div>
+    <MessagePrimitive.Root className="flex min-w-0 flex-col gap-3">
+      <TurnBody turn={turn} />
+      {turn.finished && turn.text && (
+        <ActionBarPrimitive.Root className="-mt-2 flex items-center">
+          <ActionBarPrimitive.Copy asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="group h-6 gap-1 px-1.5 text-muted-foreground text-xs hover:text-foreground"
+            >
+              <Copy className="size-3 group-data-[copied=true]:hidden" aria-hidden />
+              <Check
+                className="hidden size-3 text-emerald-600 group-data-[copied=true]:inline dark:text-emerald-400"
+                aria-hidden
+              />
+              <span className="group-data-[copied=true]:hidden">Copy</span>
+              <span className="hidden group-data-[copied=true]:inline">Copied</span>
+            </Button>
+          </ActionBarPrimitive.Copy>
+        </ActionBarPrimitive.Root>
+      )}
     </MessagePrimitive.Root>
   );
 }
 
-function AssistantMessage({ message }: { message: MessageState }) {
-  const running = message.status?.type === "running";
-  const empty = message.content.length === 0;
-  return (
-    <MessagePrimitive.Root className="grid grid-cols-[auto_minmax(0,1fr)] gap-2.5">
-      <span className="mt-0.5">
-        {running ? (
-          <ThinkingOrb state={orbOf(message)} size={20} aria-label="The assistant is working" />
-        ) : (
-          <span className="grid size-5 place-items-center rounded-full bg-blue-500/12 font-semibold text-[8.5px] text-blue-700 ring-1 ring-blue-500/30 ring-inset dark:text-blue-300">
-            As
-          </span>
-        )}
-      </span>
-      <div className="flex min-w-0 flex-col gap-1.5">
-        {empty && running && <p className="text-muted-foreground text-sm">Thinking…</p>}
-        <MessagePrimitive.Parts components={{ Text, Reasoning, tools: { Fallback: ToolRow } }} />
-      </div>
-    </MessagePrimitive.Root>
-  );
+/** How a studio's assistant is asked, and what it says of itself. */
+export interface AssistantSource {
+  /** Sends a question, with the view it was asked from and what is on screen; answers with the turn that takes it. */
+  ask(text: string, view: string | null, now: AskScreen | null): Promise<string>;
+  /** The question a recorded turn was given, or null when the turn is not part of this conversation. */
+  heard(record: StudyRecordItem): { text: string; platform: boolean } | null;
+  title: string;
+  help: string;
+  suggestions: string[];
+  /** The heading of what the assistant wrote when the platform asked it. */
+  platformTitle: string;
 }
 
 /**
- * Ask the assistant of the Design Workspace. The thread is assistant-ui's, fed by the Workspace's own stream: the
- * study record gives the turn, its thoughts and tool calls; the live deltas give the answer as it is written.
+ * "Ask the assistant" of the Design and Execution studios. The thread is fed by the Workspace's own stream: the study
+ * record gives the turn, its thoughts and tool calls; the live deltas give the answer as it is written.
  */
-/** The changes the assistant waits on you for (the run function it wrote): what it would do and why, with the code,
-    and Approve or Reject. Nothing changes until you decide. */
-export function Approvals({
-  projectId,
-  workspaceId,
-  records,
-  disabled,
-}: {
-  projectId: string;
-  workspaceId: string;
-  records: StudyRecordItem[];
-  disabled: boolean;
-}) {
-  const [busy, setBusy] = useState<string | null>(null);
-  const decided = new Set(records.filter((r) => r.kind === "approval.decided").map((r) => String(r.payload.call_id)));
-  const pending = records.filter((r) => r.kind === "approval.requested" && !decided.has(String(r.payload.call_id)));
-  if (!pending.length) return null;
-
-  async function act(r: StudyRecordItem, approve: boolean) {
-    const callId = String(r.payload.call_id);
-    setBusy(callId);
-    try {
-      const sessions = await fetchDesign.waitingSessions(projectId, workspaceId);
-      const session = sessions.find((x) => x.turn_id === String(r.payload.turn_id));
-      if (!session) {
-        toast.error("This change no longer waits for you.");
-        return;
-      }
-      await fetchDesign.decide(projectId, workspaceId, session.id, callId, approve);
-      toast.success(approve ? "Change approved." : "Change rejected.");
-    } catch (error) {
-      showApiError(error);
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  return (
-    <div className="flex flex-col gap-2 px-3 pt-3">
-      {pending.map((r) => {
-        const args = (r.payload.arguments ?? {}) as Record<string, unknown>;
-        const source = typeof args.source === "string" ? args.source : null;
-        const why = String(args.why_text ?? r.payload.why ?? "");
-        const callId = String(r.payload.call_id);
-        return (
-          <section key={callId} className="flex flex-col gap-2 rounded-xl bg-amber-500/10 p-3 text-sm">
-            <span className="font-medium">The assistant wants to change the run function</span>
-            {why && <span className="text-muted-foreground text-xs">{why}</span>}
-            {source && (
-              <pre className="max-h-48 overflow-auto rounded-lg bg-background p-2 font-mono text-[11px] leading-snug ring-1 ring-foreground/10">
-                {source}
-              </pre>
-            )}
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                className="bg-emerald-600 text-white hover:bg-emerald-700"
-                disabled={disabled || busy === callId}
-                onClick={() => void act(r, true)}
-              >
-                <Check data-icon="inline-start" />
-                Approve
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="bg-rose-500/10 text-rose-800 hover:bg-rose-500/18 dark:text-rose-200"
-                disabled={disabled || busy === callId}
-                onClick={() => void act(r, false)}
-              >
-                <X data-icon="inline-start" />
-                Reject
-              </Button>
-            </div>
-          </section>
-        );
-      })}
-    </div>
-  );
-}
-
 export function DesignAssistant({
-  projectId,
-  workspaceId,
-  designId,
-  designTitle,
+  source,
   records,
   live,
   stream,
   disabled,
+  closed,
   pending,
+  onTaken,
   screen,
+  context,
+  draftRef,
+  proposals,
 }: {
-  projectId: string;
-  workspaceId: string;
-  designId: string;
-  designTitle: string;
+  source: AssistantSource;
   records: StudyRecordItem[];
   live: Record<string, StreamDelta & { full: string }>;
   stream: StreamState;
   disabled: boolean;
+  /** Why no question can be asked here (no run to work in), said to the person. */
+  closed?: string | null;
   /** A question asked from elsewhere on the screen, sent once by its id. */
   pending?: Asked | null;
+  /** The pending question was taken up: it must not be sent again when this panel comes back. */
+  onTaken?(): void;
+  /** What the researcher has open, in the words of the page: shown in the box and sent with each question. */
+  context: string;
   /** What the researcher has on screen now, sent with each question. */
   screen?: () => AskScreen;
+  /** The unsent question, held by the screen: this panel is unmounted while a narrow screen has it closed. */
+  draftRef: RefObject<string>;
+  /** What the assistant proposed and nobody used yet, over the composer. */
+  proposals?: ReactNode;
 }) {
   const [sent, setSent] = useState<Sent[]>([]);
   const [sending, setSending] = useState(false);
+  const [attach, setAttach] = useState(true);
+  const unasked = disabled || Boolean(closed);
 
-  // The conversation about this design is read back from the study record: each turn records the question it was
+  // The conversation is read back from the study record: each turn records the question it was
   // asked, so a reload or another device shows the same thread. A question just sent shows until its record arrives.
-  const prefixes = useMemo(
-    () => [`About the design "${designTitle}" (id ${designId}): `, `About the design "${designTitle}": `],
-    [designTitle, designId],
-  );
-  const messages = useMemo<ThreadMessageLike[]>(() => {
+  const { messages, turns } = useMemo(() => {
     const asked: Sent[] = records.flatMap((r) => {
       if (r.kind !== "turn.started" || r.payload.role === "critic" || typeof r.payload.text !== "string") return [];
-      const found = questionOf(r.payload.text, prefixes);
-      return found ? [{ turn: String(r.payload.turn_id), ...found }] : [];
+      const found = source.heard(r);
+      return found ? [{ turn: String(r.payload.turn_id), at: Date.parse(r.created_at), ...found }] : [];
     });
     const known = new Set(asked.map((m) => m.turn));
     const thread = [...asked, ...sent.filter((m) => !known.has(m.turn))];
-    return thread.flatMap((m) => [
-      {
-        id: `user-${m.turn}`,
-        role: "user" as const,
-        content: m.text,
-        metadata: { custom: { platform: Boolean(m.platform) } },
-      },
-      assistantMessage(m.turn, records, live),
-    ]);
-  }, [prefixes, sent, records, live]);
-  const running = sending || messages.some((m) => m.role === "assistant" && m.status?.type === "running");
+    const turns = new Map(thread.map((m) => [m.turn, turnOf(m, records, live)]));
+    const messages = thread.flatMap((m): ThreadMessageLike[] => {
+      const turn = turns.get(m.turn);
+      const custom = { platform: Boolean(m.platform), turn: m.turn };
+      return [
+        { id: `user-${m.turn}`, role: "user", content: pointText(m.text), metadata: { custom } },
+        {
+          id: `assistant-${m.turn}`,
+          role: "assistant",
+          content: turn?.text ? [{ type: "text", text: turn.text }] : [],
+          status: turn?.finished ? { type: "complete", reason: "stop" } : { type: "running" },
+          metadata: { custom },
+        },
+      ];
+    });
+    return { messages, turns };
+  }, [source, sent, records, live]);
+  const running = sending || [...turns.values()].some((t) => !t.finished);
 
   async function onNew(message: AppendMessage) {
     const text = message.content
@@ -357,9 +327,17 @@ export function DesignAssistant({
   const asked = useRef<number | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: send once per asked question
   useEffect(() => {
-    if (!pending || asked.current === pending.id || disabled) return;
+    if (!pending || asked.current === pending.id || unasked) return;
     asked.current = pending.id;
-    void send(pending.text, pending.focus);
+    onTaken?.();
+    if (!running) return void send(pending.text, pending.focus);
+    // the assistant takes one question at a time: this one waits in the box, after what is written there
+    screen?.();
+    const composer = runtime.thread.composer;
+    composer.setText([composer.getState().text.trim(), pending.text].filter(Boolean).join("\n\n"));
+    toast.info("The assistant is still working.", {
+      description: "Your question is in the box. Send it when it is done.",
+    });
   }, [pending?.id]);
 
   async function send(text: string, focus?: AskScreen["focus"]) {
@@ -367,13 +345,16 @@ export function DesignAssistant({
     setSending(true);
     try {
       const now = screen?.();
-      const { turn_id } = await fetchDesign.ask(projectId, workspaceId, designId, {
-        text,
-        screen: now ? { ...now, focus: focus ?? now.focus ?? null } : null,
-      });
-      setSent((list) => [...list, { turn: turn_id, text }]);
+      // removing the view counts for one question
+      setAttach(true);
+      const seen = now ? { ...now, focus: focus ?? now.focus ?? null } : null;
+      const turn_id = await source.ask(text, attach ? context : null, seen);
+      setSent((list) => [...list, { turn: turn_id, text, at: Date.now() }]);
     } catch (error) {
       showApiError(error);
+      // the composer was emptied on send: give the question back, unless another is already being typed
+      const composer = runtime.thread.composer;
+      if (!composer.getState().text) composer.setText(text);
     } finally {
       setSending(false);
     }
@@ -382,36 +363,40 @@ export function DesignAssistant({
   const runtime = useExternalStoreRuntime<ThreadMessageLike>({
     messages,
     isRunning: running,
-    isDisabled: disabled,
+    isDisabled: unasked,
     convertMessage: (m) => m,
     onNew,
   });
+
+  // put back what was being typed, never sending it; sending empties the composer, and so the kept text
+  useEffect(() => {
+    const composer = runtime.thread.composer;
+    composer.setText(draftRef.current);
+    return composer.subscribe(() => {
+      draftRef.current = composer.getState().text;
+    });
+  }, [runtime, draftRef]);
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadPrimitive.Root className="flex h-full min-h-0 flex-col">
         <ThreadPrimitive.Viewport
           data-cursor="assistant-thread"
-          className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden py-3 pr-4 pl-3"
+          className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden px-3.5 py-3.5"
         >
           <ThreadPrimitive.Empty>
-            <div className="flex flex-col gap-3 pt-2">
-              <div className="flex items-center gap-2.5">
-                <ThinkingOrb state="breathing" size={32} aria-label="The assistant" />
-                <div className="min-w-0">
-                  <p className="font-medium text-sm">Ask about this design</p>
-                  <p className="text-muted-foreground text-xs leading-relaxed">
-                    It reads the design through its tools, never a row of data. It proposes; you decide.
-                  </p>
-                </div>
+            <div className="flex flex-col gap-3 px-1 pt-2 text-xs">
+              <div className="flex flex-col gap-1.5">
+                <p className="font-medium text-foreground">{source.title}</p>
+                <p className="text-muted-foreground leading-relaxed">{source.help}</p>
               </div>
               <div className="flex flex-col gap-1.5">
-                {SUGGESTIONS.map((prompt) => (
+                {(closed ? [] : source.suggestions).map((prompt) => (
                   <ThreadPrimitive.Suggestion
                     key={prompt}
                     prompt={prompt}
                     send
-                    className="rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-muted disabled:opacity-60"
+                    className="cursor-pointer rounded-xl border border-border/80 bg-background px-3 py-2 text-left text-foreground/90 leading-snug transition-colors hover:border-foreground/25 hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {prompt}
                   </ThreadPrimitive.Suggestion>
@@ -421,30 +406,36 @@ export function DesignAssistant({
           </ThreadPrimitive.Empty>
           <ThreadPrimitive.Messages>
             {({ message }) =>
-              message.role === "user" ? <UserMessage message={message} /> : <AssistantMessage message={message} />
+              message.role === "user" ? (
+                <UserMessage message={message} />
+              ) : (
+                <AssistantMessage
+                  turn={turns.get(String(message.metadata.custom.turn))}
+                  platformTitle={source.platformTitle}
+                />
+              )
             }
           </ThreadPrimitive.Messages>
         </ThreadPrimitive.Viewport>
-        <Approvals projectId={projectId} workspaceId={workspaceId} records={records} disabled={disabled} />
-        <div className="flex flex-col gap-1.5 border-t p-3">
-          <ComposerPrimitive.Root className="flex items-end gap-2 rounded-xl bg-background p-1.5 ring-1 ring-foreground/10 focus-within:ring-ring">
-            <ComposerPrimitive.Input
-              rows={1}
-              placeholder={disabled ? "You can read this design only." : "Ask about this design…"}
-              className="max-h-32 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none placeholder:text-muted-foreground"
-            />
-            <ComposerPrimitive.Send
-              aria-label="Send"
-              className="grid size-8 shrink-0 place-items-center rounded-lg bg-foreground text-background disabled:opacity-40"
-            >
-              <ArrowUp className="size-4" />
-            </ComposerPrimitive.Send>
-          </ComposerPrimitive.Root>
-          <p className="flex items-center gap-1.5 text-muted-foreground text-xs">
-            <PulseDot className={stream === "live" ? "bg-emerald-500" : "bg-amber-500"} pulse={stream === "live"} />
-            {stream === "live" ? "Live: the answer streams as it is written" : "Connecting to the live stream…"}
-          </p>
-        </div>
+        {proposals}
+        {closed ? (
+          <p className="border-t px-3 py-3 text-muted-foreground text-xs">{closed}</p>
+        ) : (
+          <AskComposer
+            context={attach ? context : null}
+            onDetach={() => setAttach(false)}
+            running={running}
+            disabled={disabled}
+            placeholder={disabled ? "You can read this only." : undefined}
+            notice={
+              stream !== "live" && (
+                <p role="status" className="flex items-center gap-2 px-1 text-muted-foreground text-xs">
+                  <Spinner className="size-3" /> Connecting to the live stream…
+                </p>
+              )
+            }
+          />
+        )}
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
   );

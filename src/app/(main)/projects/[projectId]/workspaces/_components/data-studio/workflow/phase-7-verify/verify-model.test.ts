@@ -4,7 +4,9 @@ import type { CompareVersionsResult } from "@/lib/api/services/dsw";
 
 import {
   englishVerdict,
+  plainVerdict,
   splitLabel,
+  unlistedNotes,
   viewCompare,
   viewCondition,
   viewLimitations,
@@ -85,6 +87,45 @@ describe("verification", () => {
     expect(viewLimitations([{ kind: "mystery" }])[0].kind).toBe("other");
   });
 
+  it("names the issue that was kept and the step that was left open", () => {
+    const [kept, open, bare] = viewLimitations([
+      {
+        kind: "limitation",
+        limitation: "kept_as_is",
+        text: "rows that repeat another row exactly in the table, kept as it is: They may be distinct records.",
+      },
+      {
+        kind: "limitation",
+        limitation: "phase_exit_unmet",
+        text: "Intake: a seal over rows that change along the file keeps their order, or says why (not known yet: not settled: student_id) (not met when the study moved to Understand)",
+      },
+      { kind: "limitation", limitation: "phase_exit_unmet" },
+    ]);
+    expect(kept).toMatchObject({
+      title: "Rows that repeat another row exactly: kept as found",
+      reason: "They may be distinct records.",
+    });
+    expect(open.title).toBe(
+      "The data changes along the file (student_id), so check that the rows kept aside are like the rest",
+    );
+    expect(bare.title).toBe("An earlier step was left with something open");
+  });
+
+  it("leaves out the notes the list of limitations says already", () => {
+    const listed = [{ title: "Values far from all the others in sleep_hours: kept as found" }];
+    expect(
+      unlistedNotes(
+        [
+          { why: "values far from all the others in sleep_hours, kept as it is: Could be valid." },
+          { why: "values far from all the others in absences, kept as it is: Could be valid." },
+          { reason: "one row per student was not checked" },
+          {},
+        ],
+        listed,
+      ),
+    ).toHaveLength(2);
+  });
+
   it("splits the label tail", () => {
     expect(splitLabel("Sạch v1 theo bộ kiểm tra s, còn 2 giới hạn; changed: 0 rows dropped")).toEqual({
       headline: "Sạch v1 theo bộ kiểm tra s, còn 2 giới hạn",
@@ -127,7 +168,18 @@ describe("englishVerdict", () => {
       "Clean v3 by check suite 1.2, 4 limitations remain",
     );
     expect(englishVerdict("Sạch v1 theo bộ kiểm tra s, còn 1 giới hạn")).toContain("1 limitation remains");
-    expect(englishVerdict("Chưa sạch v2: chưa đạt rebuild", ["a"])).toBe("Not clean v2: 1 condition not met");
+    expect(englishVerdict("Chưa sạch v2: chưa đạt rebuild", ["a"])).toBe(
+      "Checks still open on v2: 1 condition not met",
+    );
     expect(englishVerdict("something else")).toBeNull();
+  });
+
+  it("does not call a version with open checks unclean", () => {
+    expect(plainVerdict("Not clean v2: not met rerun (seed differs); changed: rows")).toBe(
+      "Checks still open on v2: not met rerun (seed differs)",
+    );
+    expect(plainVerdict("Clean v3 by checks 1.2, 4 limitations left")).toBe(
+      "Clean v3 by checks 1.2, 4 limitations left",
+    );
   });
 });

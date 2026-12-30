@@ -157,7 +157,6 @@ export function SetupSteward({
         version: flow.datasetName,
         sealed: false,
         locks: flow.locks,
-        review: "Setup",
         pending: Number(openAsk) + Number(openApproval),
       }}
       contextNode={
@@ -167,12 +166,11 @@ export function SetupSteward({
               version: flow.datasetName,
               sealed: Boolean(flow.sealed),
               locks: flow.locks,
-              review: "Setup, once per workspace",
               pending: 0,
             }}
           />
           <p className="px-3.5 pb-3.5 text-muted-foreground text-xs">
-            Runs use the workspace dataset and any reserved test data.
+            Runs use this dataset and any reserved test data.
           </p>
         </div>
       }

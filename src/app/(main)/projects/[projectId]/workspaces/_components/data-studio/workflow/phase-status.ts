@@ -285,9 +285,12 @@ export function derivePhaseStatus(
       if (!checked || cols === 0) {
         status = "not_started";
         summary = "Awaiting loaded table";
-      } else if (item.state === "done" || outcome) {
+      } else if (item.state === "done") {
         status = "done";
         summary = outcome ? `${plural(cols, "column")} · outcome: ${outcome}` : plural(cols, "column");
+      } else if (outcome) {
+        status = item.state === "in_progress" || isCurrent ? "in_progress" : "not_started";
+        summary = `${plural(cols, "column")} · outcome: ${outcome}`;
       } else {
         status = "needs_you";
         needsYou = true;
@@ -360,10 +363,11 @@ export function derivePhaseStatus(
         summary = "Blocked by seal";
       } else if (item.state === "done") {
         status = "done";
-        summary = plural(looks, "outcome look");
+        summary = looks > 0 ? plural(looks, "outcome look") : plural(predictions, "prediction");
       } else if (item.state === "in_progress" || predictions > 0) {
-        status = "in_progress";
-        summary = predictions > 0 ? plural(predictions, "prediction") : "In progress";
+        status = "needs_you";
+        needsYou = true;
+        summary = predictions > 0 ? plural(predictions, "prediction") : "Ready to explore";
       } else {
         status = "not_started";
         summary = "Prediction required";
@@ -374,6 +378,8 @@ export function derivePhaseStatus(
     case "verify": {
       const verifications = num(item.verifications);
       const critique = item.critique ?? progress.critique ?? null;
+      const handoffItem = findPhaseItem(progress, "handoff");
+      const handoffDone = handoffItem?.published === true || handoffItem?.state === "done";
       if (critique === "running") {
         status = "in_progress";
         summary = "Independent critique running";
@@ -381,12 +387,18 @@ export function derivePhaseStatus(
         status = "needs_you";
         needsYou = true;
         summary = "Critique stale · re-verify";
-      } else if (item.state === "done") {
+      } else if (item.state === "done" || handoffDone) {
         status = "done";
         summary = critique === "not_independent" ? "Verified · no critic model" : "Verified clean";
-      } else if (verifications > 0 || item.state === "in_progress") {
-        status = "in_progress";
-        summary = `${plural(verifications, "check")} · review needed`;
+      } else if (verifications > 0) {
+        status = "needs_you";
+        needsYou = true;
+        summary =
+          critique === "done" ? "Verified · ready for Handoff" : `${plural(verifications, "check")} · review needed`;
+      } else if (item.state === "in_progress") {
+        status = "needs_you";
+        needsYou = true;
+        summary = "Ready to validate";
       } else {
         status = "not_started";
         summary = "Not verified yet";
@@ -402,11 +414,15 @@ export function derivePhaseStatus(
       if (published || item.state === "done") {
         status = "done";
         summary = "Published";
+      } else if (isCurrent || item.state === "in_progress") {
+        status = "needs_you";
+        needsYou = true;
+        summary = open > 0 ? `${plural(open, "timing question")} open` : "Ready to hand off";
       } else if (checked && open > 0) {
         status = "needs_you";
         needsYou = true;
         summary = `${plural(open, "timing question")} open`;
-      } else if (item.state === "in_progress" || views > 0 || answers > 0) {
+      } else if (views > 0 || answers > 0) {
         status = "in_progress";
         summary = `${plural(views, "view")} · ${plural(answers, "answer")}`;
       } else {
@@ -414,6 +430,22 @@ export function derivePhaseStatus(
         summary = "Not ready to publish";
       }
       break;
+    }
+  }
+  // A returned phase can still have artifacts from an earlier pass.
+  // Use the plan for status and the artifacts only for detail.
+  if (progress.phases.some((phase) => phase.key === "handoff" && phase.published)) {
+    status = "done";
+    needsYou = false;
+    summary = key === "handoff" ? "Published" : "Done";
+  } else if (progress.phases.some((phase) => phase.current)) {
+    if (!isCurrent) {
+      status = item.state === "done" || item.state === "not_applicable" ? "done" : "not_started";
+      needsYou = false;
+      summary = status === "done" ? "Done" : "Not started";
+    } else if (status === "done" || status === "not_started") {
+      status = "in_progress";
+      summary = item.ready === true ? "Ready to continue" : "In progress";
     }
   }
 

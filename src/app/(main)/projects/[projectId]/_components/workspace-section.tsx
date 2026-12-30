@@ -16,7 +16,6 @@ import { DatasetDetails } from "./dataset-details";
 import { DatasetsSection } from "./datasets-section";
 import { DesignDetail } from "./design/design-detail";
 import { DesignSection } from "./design/design-section";
-import { ExperimentsSection } from "./experiments-section";
 import { MemberDirectory } from "./member-directory";
 import { ProjectFilesSection } from "./project-files-section";
 import { SettingsSection } from "./settings-section";
@@ -27,7 +26,6 @@ const screens: Record<string, ComponentType<WorkspaceProps>> = {
   connections: ConnectionsSection,
   datasets: DatasetsSection,
   design: DesignSection,
-  experiments: ExperimentsSection,
   members: MemberDirectory,
   settings: SettingsSection,
 };

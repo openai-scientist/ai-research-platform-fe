@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 
 import { useWorkspaceDatasetInfo } from "@/hooks/use-data-studio";
-import { useDatasetVersionsQuery, useDatasetVersionUsageQuery } from "@/hooks/use-datasets-query";
+import { useDatasetVersionsQuery } from "@/hooks/use-datasets-query";
 import type { DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
 
 import type { WorkspaceSummary } from "./workspace-model";
@@ -20,7 +20,6 @@ export function useWorkspaceDataset(projectId: string, summary: WorkspaceSummary
   const info = useWorkspaceDatasetInfo(projectId, handoff, Boolean(handoff));
   const datasetId = info.data?.datasetId ?? "";
   const versions = useDatasetVersionsQuery(projectId, datasetId, { limit: 100 }, { silentErrorCodes: ["FORBIDDEN"] });
-  const usage = useDatasetVersionUsageQuery(projectId, datasetId, { silentErrorCodes: ["FORBIDDEN"] });
   const list: DatasetVersionItem[] = useMemo(
     () => [...(versions.data?.data ?? [])].sort((a, b) => b.version_number - a.version_number),
     [versions.data],
@@ -28,7 +27,6 @@ export function useWorkspaceDataset(projectId: string, summary: WorkspaceSummary
   return {
     info: info.data,
     versions: list,
-    usage: usage.data?.data ?? [],
     pending: info.isPending || versions.isPending,
   };
 }

@@ -26,7 +26,6 @@ export enum UserStatus {
 export enum ProjectRole {
   ProjectManager = "project_manager",
   Researcher = "researcher",
-  Reviewer = "reviewer",
 }
 
 export enum PlatformRole {
@@ -58,4 +57,16 @@ export enum NotificationKind {
   DatasetPendingApproval = "dataset_pending_approval",
   DatasetApproved = "dataset_approved",
   DatasetRejected = "dataset_rejected",
+  ApprovalRequested = "approval_requested",
+  ReleaseShared = "release_shared",
+  LinkRequested = "link_requested",
+  LinkDecided = "link_decided",
+  LinkAnswered = "link_answered",
+  DesignSubmitted = "design_submitted",
+  DesignDecided = "design_decided",
+  DesignAssigned = "design_assigned",
+  StudyFinished = "study_finished",
+  TokensRequested = "tokens_requested",
+  TokensDecided = "tokens_decided",
+  DocumentsRead = "documents_read",
 }

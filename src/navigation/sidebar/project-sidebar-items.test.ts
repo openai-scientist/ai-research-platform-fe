@@ -2,37 +2,39 @@ import { describe, expect, it } from "vitest";
 
 import { ProjectRole } from "@/types/enums";
 
-import { getProjectFooterItems, getProjectSidebarItems, PROJECT_RESEARCH_GROUP_ID } from "./project-sidebar-items";
+import { getProjectSidebarItems } from "./project-sidebar-items";
 
 describe("project sidebar sections", () => {
-  it("orders Overview, RESEARCH, and LIBRARY with Documents included", () => {
-    const groups = getProjectSidebarItems("project");
-    expect(groups.map((group) => group.label ?? "Overview")).toEqual(["Overview", "RESEARCH", "LIBRARY"]);
-    expect(groups[1]?.id).toBe(PROJECT_RESEARCH_GROUP_ID);
+  it("goes from the sources through the four stages to the report, with Settings last", () => {
+    const groups = getProjectSidebarItems("project", ProjectRole.ProjectManager);
     expect(
-      groups[1]?.items.map((item) => ({ id: item.id, title: item.title, url: "url" in item ? item.url : null })),
+      groups.map(({ label, items }) => [label, ...items.map((item) => ("url" in item ? item.url : item.title))]),
     ).toEqual([
-      { id: "project-experiments", title: "Research flow", url: "/projects/project/experiments" },
-      { id: "project-explore", title: "Explore", url: "/projects/project/explore" },
-      { id: "project-design", title: "Design", url: "/projects/project/design" },
+      [undefined, "/projects/project"],
+      ["SOURCES", "/projects/project/datasets", "/projects/project/files", "/projects/project/connections"],
+      [
+        "RESEARCH",
+        "/projects/project/explore",
+        "/projects/project/dataset",
+        "/projects/project/hypothesis",
+        "/projects/project/design",
+        "/projects/project/execution",
+        "/projects/project/report",
+      ],
+      ["PROJECT", "/projects/project/settings"],
     ]);
-
-    const items = groups.flatMap((group) => group.items);
-    expect(items.some((item) => item.id === "project-files")).toBe(true);
-    expect(items.some((item) => item.id === "project-settings")).toBe(false);
-    expect(items.some((item) => item.id === "project-members")).toBe(false);
-    expect(items.some((item) => item.id === "project-activity")).toBe(false);
   });
 });
 
-describe("project footer navigation", () => {
+describe("the pages of a role", () => {
+  const itemsOf = (role: ProjectRole | null) => getProjectSidebarItems("project", role).flatMap(({ items }) => items);
+
   it.each([
     [ProjectRole.ProjectManager, true],
     [ProjectRole.Researcher, false],
-    [ProjectRole.Reviewer, false],
     [null, false],
   ] as const)("shows Settings for %s: %s", (role, visible) => {
-    const items = getProjectFooterItems("project", role);
+    const items = itemsOf(role);
     expect(items.some((item) => item.id === "project-settings")).toBe(visible);
     expect(items.some((item) => item.id === "project-members")).toBe(!visible);
   });
@@ -40,10 +42,9 @@ describe("project footer navigation", () => {
   it.each([
     [ProjectRole.ProjectManager, false],
     [ProjectRole.Researcher, true],
-    [ProjectRole.Reviewer, false],
     [null, false],
   ] as const)("shows the Activity page for %s: %s", (role, visible) => {
-    const items = getProjectFooterItems("project", role);
+    const items = itemsOf(role);
     expect(items.some((item) => item.id === "project-activity")).toBe(visible);
   });
 });

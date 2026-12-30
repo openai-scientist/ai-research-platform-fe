@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { ArrowRight, ChevronRight, CircleCheck, CircleX, Flag, Lock, PenLine, Play } from "lucide-react";
+import { ArrowRight, ChevronRight, CircleCheck, CircleX, Flag, Lock, Play } from "lucide-react";
 import { motion } from "motion/react";
 
 import { ManagementStatusBadge } from "@/components/management-status-badge";
@@ -299,7 +299,7 @@ export function LiveRunCard({ session, onOpen }: { session: RunSession; onOpen(f
           className={cn("ml-auto", state.gate && "bg-amber-500 text-amber-950 hover:bg-amber-500/85")}
           onClick={() => onOpen(card.current)}
         >
-          {state.gate ? "Review now" : state.completed ? "View results" : failed ? "View run" : "Open workspace"}
+          {state.gate ? "Review now" : state.completed ? "View results" : failed ? "View run" : "Open the run"}
           <ArrowRight />
         </Button>
       </div>
@@ -363,7 +363,7 @@ export function LiveRunCard({ session, onOpen }: { session: RunSession; onOpen(f
           <span>
             <b className="block font-semibold">The run stopped</b>
             <span className="text-muted-foreground text-xs">
-              {state.failure ?? "Popper could not finish this run."}
+              {state.failure ?? "The agents could not finish this run."}
             </span>
           </span>
         </div>
@@ -428,10 +428,10 @@ function PastRunRow({ run }: { run: RunItem }) {
   const title = runTitle(run);
   return (
     <>
-      <span className="font-mono font-semibold text-xs">{run.label ?? run.id.slice(0, 8)}</span>
+      <span className="font-mono font-semibold text-xs">{run.label ?? "Run"}</span>
       <ManagementStatusBadge status={run.status} />
       <span className="min-w-0 max-md:col-span-3 max-md:row-start-2">
-        <b className="block truncate font-medium">{title ?? `Run ${run.id.slice(0, 8)}`}</b>
+        <b className="block truncate font-medium">{title ?? run.label ?? "Untitled run"}</b>
         <span className="text-muted-foreground text-xs">
           {/* Pipeline runs count tokens, not dollars. */}
           {run.pipeline_key

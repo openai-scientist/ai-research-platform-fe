@@ -27,11 +27,11 @@ const trafficConfig = {
 } satisfies ChartConfig;
 
 const VIEWS = {
-  daily: { label: "14 days", description: "Gateway requests per day over the last 14 days (UTC)." },
-  minutes: { label: "30 min", description: "Gateway requests per minute over the last 30 completed minutes (UTC)." },
+  daily: { label: "14 days", description: "AI requests per day over the last 14 days (UTC)." },
+  minutes: { label: "30 min", description: "AI requests per minute over the last 30 completed minutes (UTC)." },
   reliability: {
     label: "Success rate",
-    description: "Share of gateway requests that succeeded, per day over the last 14 days (UTC).",
+    description: "Share of AI requests that were answered, per day over the last 14 days (UTC).",
   },
 } as const;
 
@@ -203,7 +203,7 @@ function SuccessRate({ data }: { readonly data: ReturnType<typeof reliabilitySer
   );
 }
 
-/** Gateway requests per day or per minute, or the daily success rate. */
+/** AI requests per day or per minute, or the daily success rate. */
 export function TrafficChart({
   metrics,
   loading,
@@ -229,10 +229,10 @@ export function TrafficChart({
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Gateway traffic</CardTitle>
+      <CardHeader className="max-sm:has-data-[slot=card-action]:grid-cols-1">
+        <CardTitle>AI requests</CardTitle>
         <CardDescription>{VIEWS[view].description}</CardDescription>
-        <CardAction>
+        <CardAction className="max-sm:col-start-1 max-sm:row-span-1 max-sm:row-start-3 max-sm:mt-2 max-sm:justify-self-start">
           <Tabs value={view} onValueChange={(value) => setView(value as TrafficView)}>
             <TabsList aria-label="Traffic view">
               {(Object.keys(VIEWS) as TrafficView[]).map((key) => (

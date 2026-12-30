@@ -1,0 +1,1021 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+import { cn } from "cn";
+import { BookOpen, Check, ChevronRight, Clock, Cpu, ShieldCheck, SlidersHorizontal, Sparkles } from "lucide-react";
+import { toast } from "sonner";
+
+import { Badge } from "@/components/ui/badge";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import type { ConfigurationSetting } from "@/lib/api/services/workspace-configuration";
+
+import { UNSET_SENTINEL, valuesEqual } from "./config-drafts-model";
+import { ConfigHistory, ConfigOriginAndReset, ConfigSaveBar } from "./config-settings-shared";
+import { useConfigDrafts } from "./use-config-drafts";
+
+export type WorkspaceConfigSection = "research" | "agent";
+
+const RESEARCH_KEYS = new Set([
+  "question.directions",
+  "question.full_texts",
+  "question.counterevidence",
+  "literature.sources",
+  "literature.recent_years",
+]);
+
+const AGENT_KEYS = new Set(["agent.explanation", "agent.model", "agent.effort", "critic.model", "critic.effort"]);
+
+interface ResearchPreset {
+  id: "exploratory" | "standard" | "thorough";
+  name: string;
+  badge: string;
+  description: string;
+  summary: readonly string[];
+  values: Record<string, number | null>;
+}
+
+const RESEARCH_PRESETS: readonly ResearchPreset[] = [
+  {
+    id: "exploratory",
+    name: "Exploratory",
+    badge: "Fast",
+    description: "Focused framing across a couple of directions with a lean full-text pass.",
+    summary: ["2 directions", "3 full texts", "1 contrary search"],
+    values: {
+      "question.directions": 2,
+      "question.full_texts": 3,
+      "question.counterevidence": 1,
+    },
+  },
+  {
+    id: "standard",
+    name: "Standard",
+    badge: "Recommended",
+    description: "Let the agent adapt breadth, full-text reading depth, and counterevidence checks dynamically.",
+    summary: ["Auto directions", "Auto full texts", "Auto contrary"],
+    values: {
+      "question.directions": null,
+      "question.full_texts": null,
+      "question.counterevidence": null,
+    },
+  },
+  {
+    id: "thorough",
+    name: "Thorough",
+    badge: "Rigorous",
+    description: "Broad question exploration, deep full-text verification, and extra contrary-evidence searches.",
+    summary: ["4 directions", "8 full texts", "3 contrary searches"],
+    values: {
+      "question.directions": 4,
+      "question.full_texts": 8,
+      "question.counterevidence": 3,
+    },
+  },
+];
+
+const LITERATURE_SOURCES: readonly { id: string; label: string; detail: string }[] = [
+  { id: "openalex", label: "OpenAlex", detail: "Broad scholarly graph & open metadata" },
+  { id: "crossref", label: "Crossref", detail: "DOI registry & publisher records" },
+  { id: "arxiv", label: "arXiv", detail: "Preprints in CS, stats, physics & bio" },
+  { id: "semantic_scholar", label: "Semantic Scholar", detail: "Citation graph & paper abstracts" },
+];
+
+const RECENCY_PRESETS: readonly { label: string; value: number | null }[] = [
+  { label: "Any year", value: null },
+  { label: "Last 3 yrs", value: 3 },
+  { label: "Last 5 yrs", value: 5 },
+  { label: "Last 10 yrs", value: 10 },
+];
+
+const EXPLANATION_OPTIONS: readonly {
+  value: "brief" | "standard" | "teaching";
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: "brief",
+    label: "Brief",
+    description: "The result and what it rests on, with minimal commentary.",
+  },
+  {
+    value: "standard",
+    label: "Standard",
+    description: "Concise reasoning alongside each step and decision.",
+  },
+  {
+    value: "teaching",
+    label: "Teaching",
+    description: "Walks through the methodology behind each step at your pace.",
+  },
+];
+
+const EFFORT_OPTIONS: readonly { value: string; label: string }[] = [
+  { value: "__default__", label: "Platform default" },
+  { value: "none", label: "None" },
+  { value: "minimal", label: "Minimal" },
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+  { value: "xhigh", label: "Extra high" },
+  { value: "max", label: "Maximum" },
+];
+
+const EXPECTATION_ROWS: readonly {
+  key: string;
+  label: string;
+  unit: string;
+  placeholder: string;
+  describe: (val: number | null) => { before: string; highlight: string; after: string };
+}[] = [
+  {
+    key: "question.directions",
+    label: "Directions to open",
+    unit: "directions",
+    placeholder: "Auto",
+    describe: (val) =>
+      val === null
+        ? { before: "The ", highlight: "agent decides", after: " how many kinds of question to look at." }
+        : {
+            before: "Expect the study to open around ",
+            highlight: `${val} ${val === 1 ? "direction" : "directions"}`,
+            after: " before settling on a primary question.",
+          },
+  },
+  {
+    key: "question.full_texts",
+    label: "Papers to read in full",
+    unit: "papers",
+    placeholder: "Auto",
+    describe: (val) =>
+      val === null
+        ? { before: "The ", highlight: "agent decides", after: " how many papers to read past the abstract." }
+        : {
+            before: "Expect the agent to read ",
+            highlight: `${val} ${val === 1 ? "study" : "studies"}`,
+            after: " in full, not only the abstract.",
+          },
+  },
+  {
+    key: "question.counterevidence",
+    label: "Searches for contrary evidence",
+    unit: "searches",
+    placeholder: "Auto",
+    describe: (val) =>
+      val === null
+        ? { before: "The ", highlight: "agent decides", after: " how often to look for results that disagree." }
+        : {
+            before: "Expect ",
+            highlight: `${val} contrary ${val === 1 ? "search" : "searches"}`,
+            after: " for results that disagree, are mixed or show no effect.",
+          },
+  },
+];
+
+/** How the page names a setting and explains it, where the server's wording is too technical. */
+const SETTING_WORDS: Record<string, { title?: string; help?: string }> = {
+  "question.full_texts": { title: "Papers to read in full" },
+  "literature.sources": { help: "The agent and its reviewer search only the sources ticked here." },
+  "literature.recent_years": { title: "How recent papers must be" },
+  "agent.model": { help: "The AI model that does the work. With Platform default, the platform chooses it." },
+  "agent.effort": { help: "More effort gives more careful answers, takes longer and uses more tokens." },
+  "critic.model": {
+    help: "The AI model that checks the agent's work. Choose a different one from the agent's, so the check is independent.",
+  },
+  "critic.effort": { help: "More effort finds more problems, takes longer and uses more tokens." },
+};
+
+const SETTING_TITLE_FALLBACK: Record<string, string> = {
+  "question.directions": "Directions to open",
+  "question.full_texts": "Papers to read in full",
+  "question.counterevidence": "Searches for contrary evidence",
+  "literature.sources": "Literature sources",
+  "literature.recent_years": "How recent papers must be",
+  "agent.explanation": "Explanation detail",
+  "agent.model": "Agent model",
+  "agent.effort": "Agent reasoning effort",
+  "critic.model": "Reviewer model",
+  "critic.effort": "Reviewer reasoning effort",
+};
+
+function formatConfigValue(key: string, value: unknown): string {
+  if (value === null || value === undefined || value === "") return "Auto / inherited";
+  if (Array.isArray(value)) {
+    if (value.length === 0) return "None";
+    return value.map((item) => LITERATURE_SOURCES.find((s) => s.id === String(item))?.label ?? String(item)).join(", ");
+  }
+  if (key === "literature.recent_years" && typeof value === "number") {
+    return `${value} ${value === 1 ? "year" : "years"}`;
+  }
+  if (key === "agent.explanation") {
+    return EXPLANATION_OPTIONS.find((c) => c.value === value)?.label ?? String(value);
+  }
+  if (key.endsWith(".effort")) {
+    return EFFORT_OPTIONS.find((c) => c.value === value)?.label ?? String(value);
+  }
+  return String(value);
+}
+
+function parseNullableCount(raw: string): { ok: true; value: number | null } | { ok: false; message: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: null };
+  if (!/^\d+$/.test(trimmed)) return { ok: false, message: "Enter a whole number between 1 and 1,000." };
+  const n = Number(trimmed);
+  if (!Number.isInteger(n) || n < 1 || n > 1000) {
+    return { ok: false, message: "Enter a whole number between 1 and 1,000." };
+  }
+  return { ok: true, value: n };
+}
+
+const inResearch = (key: string) => RESEARCH_KEYS.has(key);
+const inAgent = (key: string) => AGENT_KEYS.has(key);
+
+export function WorkspaceConfigSettings({
+  projectId,
+  workspaceId,
+  section,
+  canWrite,
+  compactHeader = false,
+}: {
+  /** Null for the Platform's configuration, which every project inherits (Platform Admin only). */
+  projectId: string | null;
+  /** Null for the project's own configuration, which every Workspace of it inherits. */
+  workspaceId: string | null;
+  section: WorkspaceConfigSection;
+  canWrite: boolean;
+  /** Omit duplicate top headings/descriptions when the parent already renders a section title column. */
+  compactHeader?: boolean;
+}) {
+  const includes = section === "research" ? inResearch : inAgent;
+  const [expectationsOpen, setExpectationsOpen] = useState(false);
+  const {
+    configQuery,
+    settingsByKey: givenSettings,
+    drafts,
+    setDrafts,
+    textDrafts,
+    setTextDrafts,
+    effectiveValue,
+    isKeyDirty,
+    dirtyKeys,
+    isDirty,
+    setKeyValue,
+    markKeyReset,
+    discard,
+    save,
+    saving,
+    rollback,
+    rollingBackVersion,
+    versions,
+  } = useConfigDrafts({ projectId, workspaceId, includes, canWrite });
+  // The server's own titles also go to the agents, so plainer words for the page live here.
+  const settingsByKey = useMemo(
+    () => new Map([...givenSettings].map(([key, setting]) => [key, { ...setting, ...SETTING_WORDS[key] }])),
+    [givenSettings],
+  );
+  let place = "project";
+  if (!projectId) place = "platform";
+  else if (workspaceId) place = "workspace";
+
+  const activeResearchPresetId = useMemo(() => {
+    if (section !== "research") return null;
+    for (const preset of RESEARCH_PRESETS) {
+      const matches = Object.entries(preset.values).every(([k, expected]) => {
+        if (!settingsByKey.has(k)) return true;
+        return valuesEqual(effectiveValue(k), expected);
+      });
+      if (matches) return preset.id;
+    }
+    return null;
+  }, [effectiveValue, section, settingsByKey]);
+
+  const applyResearchPreset = (preset: ResearchPreset) => {
+    if (!canWrite || saving) return;
+    setTextDrafts((current) => {
+      const next = { ...current };
+      for (const k of Object.keys(preset.values)) delete next[k];
+      return next;
+    });
+    setDrafts((current) => {
+      const next = { ...current };
+      for (const [k, val] of Object.entries(preset.values)) {
+        const setting = settingsByKey.get(k);
+        if (!setting) continue;
+        if (valuesEqual(val, setting.value)) {
+          delete next[k];
+        } else {
+          next[k] = val;
+        }
+      }
+      return next;
+    });
+  };
+
+  const validate = (): string | null => {
+    const sources = drafts["literature.sources"];
+    if (isKeyDirty("literature.sources") && Array.isArray(sources) && sources.length === 0) {
+      return "Select at least one literature source.";
+    }
+    // Validate independent reviewer model differs from agent model when both are set explicitly.
+    if (section === "agent" && isDirty) {
+      const agentModel = effectiveValue("agent.model");
+      const criticModel = effectiveValue("critic.model");
+      if (typeof agentModel === "string" && agentModel.trim() && agentModel === criticModel) {
+        return "The reviewer's model must differ from the agent's model so reviews stay independent.";
+      }
+    }
+    return null;
+  };
+
+  const openRuns = configQuery.data?.open_runs ?? [];
+  const hasRunScopedSettings = Array.from(settingsByKey.values()).some((s) => s.applies === "run");
+
+  if (configQuery.isPending) {
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="grid gap-3 md:grid-cols-3">
+          <Skeleton className="h-28 w-full rounded-xl" />
+          <Skeleton className="h-28 w-full rounded-xl" />
+          <Skeleton className="h-28 w-full rounded-xl" />
+        </div>
+        <Skeleton className="h-56 w-full rounded-xl" />
+      </div>
+    );
+  }
+
+  if (settingsByKey.size === 0) {
+    return (
+      <div className="rounded-xl border border-dashed bg-muted/20 px-5 py-8 text-center text-muted-foreground text-sm">
+        No configurable settings are available for the {place} yet.
+      </div>
+    );
+  }
+
+  const renderOriginAndReset = (setting: ConfigurationSetting) => (
+    <ConfigOriginAndReset
+      setting={setting}
+      modified={isKeyDirty(setting.key)}
+      willUnset={drafts[setting.key] === UNSET_SENTINEL}
+      canWrite={canWrite}
+      saving={saving}
+      onReset={markKeyReset}
+    />
+  );
+  const hasExpectations = EXPECTATION_ROWS.some((row) => settingsByKey.has(row.key));
+  const hasDirtyExpectations = EXPECTATION_ROWS.some((row) => isKeyDirty(row.key));
+  const showExpectationsExpanded =
+    !compactHeader || expectationsOpen || activeResearchPresetId === null || hasDirtyExpectations;
+
+  const literatureSourcesSetting = settingsByKey.get("literature.sources");
+  const activeSources = Array.isArray(effectiveValue("literature.sources"))
+    ? (effectiveValue("literature.sources") as string[])
+    : [];
+  const recentYearsSetting = settingsByKey.get("literature.recent_years");
+  const activeRecentYears =
+    typeof effectiveValue("literature.recent_years") === "number"
+      ? (effectiveValue("literature.recent_years") as number)
+      : null;
+
+  const explanationSetting = settingsByKey.get("agent.explanation");
+  const activeExplanation = String(effectiveValue("agent.explanation") ?? "standard");
+  const agentModelSetting = settingsByKey.get("agent.model");
+  const agentEffortSetting = settingsByKey.get("agent.effort");
+  const criticModelSetting = settingsByKey.get("critic.model");
+  const criticEffortSetting = settingsByKey.get("critic.effort");
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save(validate);
+      }}
+      noValidate
+      className="flex flex-col gap-5"
+    >
+      {openRuns.length > 0 && hasRunScopedSettings && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-border/80 bg-muted/30 px-3.5 py-2.5 text-muted-foreground text-xs">
+          <Clock className="mt-0.5 size-3.5 shrink-0 text-foreground/70" aria-hidden />
+          <p className="leading-relaxed">
+            <strong className="font-medium text-foreground">
+              {openRuns.length} active {openRuns.length === 1 ? "run" : "runs"}
+            </strong>{" "}
+            {projectId ? `in this ${place}` : "on the platform"} will keep the{" "}
+            <span className="font-medium text-foreground">Next run</span> settings they opened with. Changes marked{" "}
+            <span className="font-medium text-foreground">Takes effect now</span> apply immediately.
+          </p>
+        </div>
+      )}
+
+      <fieldset disabled={!canWrite || saving} className="flex min-w-0 flex-col gap-5">
+        {section === "research" && hasExpectations && (
+          <>
+            {/* Tier 1: Research Depth Presets */}
+            <section aria-label="How deep the search goes" className="flex flex-col gap-2.5">
+              {(!compactHeader || activeResearchPresetId === null) && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  {!compactHeader && (
+                    <div>
+                      <h3 className="font-semibold text-foreground text-sm">How deep the search goes</h3>
+                      <p className="text-muted-foreground text-xs">
+                        Set how broadly and deeply the agent investigates questions and literature. Most studies keep
+                        Standard.
+                      </p>
+                    </div>
+                  )}
+                  {activeResearchPresetId === null && (
+                    <Badge
+                      variant="outline"
+                      className="border-amber-600/30 bg-amber-500/10 font-medium text-[11px] text-amber-800 dark:border-amber-400/35 dark:text-amber-300"
+                    >
+                      Custom expectations
+                    </Badge>
+                  )}
+                </div>
+              )}
+
+              <div className="grid gap-2.5 md:grid-cols-3">
+                {RESEARCH_PRESETS.map((preset) => {
+                  const selected = activeResearchPresetId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={selected}
+                      disabled={!canWrite || saving}
+                      onClick={() => applyResearchPreset(preset)}
+                      className={cn(
+                        "flex cursor-pointer flex-col gap-2 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-70",
+                        selected
+                          ? "border-teal-700/50 bg-teal-500/[0.06] ring-1 ring-teal-700/20 dark:border-teal-400/50 dark:bg-teal-400/[0.08]"
+                          : "border-border bg-card hover:border-foreground/25 hover:bg-muted/20",
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-foreground text-sm">{preset.name}</span>
+                        <span
+                          className={cn(
+                            "rounded-full px-2 py-0.5 font-medium text-[10.5px]",
+                            selected
+                              ? "bg-teal-700/15 text-teal-800 dark:bg-teal-400/20 dark:text-teal-200"
+                              : "bg-secondary text-muted-foreground",
+                          )}
+                        >
+                          {selected ? "Active" : preset.badge}
+                        </span>
+                      </div>
+                      <p className="text-muted-foreground text-xs leading-relaxed">{preset.description}</p>
+                      <div className="mt-auto flex flex-wrap gap-x-3 gap-y-1 border-border/70 border-t border-dashed pt-2 font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                        {preset.summary.map((line) => (
+                          <span key={line}>{line}</span>
+                        ))}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Tier 2: Research Expectations */}
+            <Collapsible
+              open={showExpectationsExpanded}
+              onOpenChange={setExpectationsOpen}
+              className="flex flex-col gap-2.5"
+            >
+              {compactHeader ? (
+                <CollapsibleTrigger asChild>
+                  <button
+                    type="button"
+                    className="inline-flex cursor-pointer items-center gap-1.5 self-start font-medium text-muted-foreground text-xs transition-colors hover:text-foreground"
+                  >
+                    <ChevronRight
+                      className={cn("size-3.5 transition-transform", showExpectationsExpanded && "rotate-90")}
+                      aria-hidden
+                    />
+                    Fine-tune directions, full texts &amp; contrary searches
+                  </button>
+                </CollapsibleTrigger>
+              ) : (
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="flex items-center gap-1.5 font-semibold text-foreground text-sm">
+                    <SlidersHorizontal className="size-3.5 text-muted-foreground" aria-hidden />
+                    Research expectations
+                  </h3>
+                  <span className="text-muted-foreground text-xs">
+                    A guide for the agent, not a limit. Leave a box empty to let the agent decide.
+                  </span>
+                </div>
+              )}
+
+              <CollapsibleContent>
+                <div className="divide-y overflow-hidden rounded-xl border bg-card">
+                  {EXPECTATION_ROWS.map((row) => {
+                    const setting = settingsByKey.get(row.key);
+                    if (!setting) return null;
+                    const val = effectiveValue(row.key);
+                    const numericVal = typeof val === "number" ? val : null;
+                    const displayRaw =
+                      row.key in textDrafts ? textDrafts[row.key] : numericVal === null ? "" : String(numericVal);
+                    const copy = row.describe(numericVal);
+                    const modified = isKeyDirty(row.key);
+                    const inputId = `hsw-cfg-${row.key}`;
+
+                    return (
+                      <div
+                        key={row.key}
+                        className={cn(
+                          "flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 transition-colors sm:flex-nowrap",
+                          modified && "bg-amber-500/[0.05]",
+                        )}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label htmlFor={inputId} className="font-medium text-foreground text-[13px]">
+                              {setting.title || row.label}
+                            </label>
+                            {renderOriginAndReset(setting)}
+                          </div>
+                          <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
+                            {copy.before}
+                            <span className="font-medium text-foreground">{copy.highlight}</span>
+                            {copy.after}
+                          </p>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          <Input
+                            id={inputId}
+                            type="number"
+                            min={1}
+                            max={1000}
+                            step={1}
+                            value={displayRaw}
+                            placeholder={row.placeholder}
+                            disabled={!canWrite || saving}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              setTextDrafts((curr) => ({ ...curr, [row.key]: raw }));
+                              const parsed = parseNullableCount(raw);
+                              if (parsed.ok) {
+                                setKeyValue(row.key, parsed.value);
+                              }
+                            }}
+                            onBlur={() => {
+                              const raw = textDrafts[row.key];
+                              if (raw === undefined) return;
+                              const parsed = parseNullableCount(raw);
+                              if (!parsed.ok) {
+                                toast.error(`${setting.title || row.label}: ${parsed.message}`);
+                                setTextDrafts((curr) => {
+                                  const next = { ...curr };
+                                  delete next[row.key];
+                                  return next;
+                                });
+                              }
+                            }}
+                            className={cn(
+                              "h-8 w-22 text-right font-mono text-xs tabular-nums",
+                              modified && "border-amber-500/60 focus-visible:border-amber-500",
+                            )}
+                          />
+                          <span className="w-16 font-mono text-muted-foreground text-xs">{row.unit}</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+          </>
+        )}
+
+        {/* Tier 3: Literature Sources & Recency */}
+        {section === "research" && (literatureSourcesSetting ?? recentYearsSetting) && (
+          <section aria-label="Literature search scope" className="flex flex-col gap-2.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 font-semibold text-foreground text-sm">
+                <BookOpen className="size-3.5 text-muted-foreground" aria-hidden />
+                Literature search scope
+              </h3>
+              <span className="text-muted-foreground text-xs">
+                Where the agent and its reviewer look for papers, and how old the papers may be.
+              </span>
+            </div>
+
+            <div className="divide-y overflow-hidden rounded-xl border bg-card">
+              {literatureSourcesSetting && (
+                <div
+                  className={cn(
+                    "flex flex-col gap-3 px-4 py-3.5 transition-colors",
+                    isKeyDirty("literature.sources") && "bg-amber-500/[0.05]",
+                  )}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="font-medium text-foreground text-[13px]">{literatureSourcesSetting.title}</p>
+                      <p className="mt-0.5 text-muted-foreground text-xs">{literatureSourcesSetting.help}</p>
+                    </div>
+                    {renderOriginAndReset(literatureSourcesSetting)}
+                  </div>
+
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {LITERATURE_SOURCES.map((source) => {
+                      const checked = activeSources.includes(source.id);
+                      return (
+                        <button
+                          key={source.id}
+                          type="button"
+                          aria-pressed={checked}
+                          disabled={!canWrite || saving}
+                          onClick={() => {
+                            if (checked) {
+                              if (activeSources.length <= 1) {
+                                toast.warning("Keep at least one literature source enabled.");
+                                return;
+                              }
+                              setKeyValue(
+                                "literature.sources",
+                                activeSources.filter((item) => item !== source.id),
+                              );
+                            } else {
+                              setKeyValue("literature.sources", [...activeSources, source.id]);
+                            }
+                          }}
+                          className={cn(
+                            "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-65",
+                            checked
+                              ? "border-teal-700/45 bg-teal-500/[0.06] dark:border-teal-400/45 dark:bg-teal-400/[0.08]"
+                              : "border-border bg-background hover:bg-muted/30",
+                          )}
+                        >
+                          <span
+                            aria-hidden
+                            className={cn(
+                              "mt-0.5 grid size-4 shrink-0 place-items-center rounded border transition-colors",
+                              checked
+                                ? "border-teal-700 bg-teal-700 text-white dark:border-teal-400 dark:bg-teal-400 dark:text-slate-950"
+                                : "border-input bg-background",
+                            )}
+                          >
+                            {checked && <Check className="size-3" strokeWidth={3} />}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block font-medium text-foreground text-xs">{source.label}</span>
+                            <span className="block text-[11px] text-muted-foreground leading-snug">
+                              {source.detail}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {recentYearsSetting && (
+                <div
+                  className={cn(
+                    "flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 transition-colors sm:flex-nowrap",
+                    isKeyDirty("literature.recent_years") && "bg-amber-500/[0.05]",
+                  )}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label htmlFor="hsw-cfg-recent-years" className="font-medium text-foreground text-[13px]">
+                        {recentYearsSetting.title}
+                      </label>
+                      {renderOriginAndReset(recentYearsSetting)}
+                    </div>
+                    <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
+                      {activeRecentYears === null
+                        ? "Searches include papers from any publication year. Papers cited by DOI are always read."
+                        : `Searches return papers published within the last ${activeRecentYears} ${activeRecentYears === 1 ? "year" : "years"}. Cited DOIs are still read.`}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {RECENCY_PRESETS.map((chip) => {
+                        const selected = activeRecentYears === chip.value;
+                        return (
+                          <button
+                            key={chip.label}
+                            type="button"
+                            disabled={!canWrite || saving}
+                            onClick={() => {
+                              setTextDrafts((curr) => {
+                                const next = { ...curr };
+                                delete next["literature.recent_years"];
+                                return next;
+                              });
+                              setKeyValue("literature.recent_years", chip.value);
+                            }}
+                            className={cn(
+                              "cursor-pointer rounded-full border px-2.5 py-0.5 font-medium text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+                              selected
+                                ? "border-foreground bg-foreground text-background"
+                                : "border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground",
+                            )}
+                          >
+                            {chip.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    <Input
+                      id="hsw-cfg-recent-years"
+                      type="number"
+                      min={1}
+                      max={1000}
+                      step={1}
+                      placeholder="Any"
+                      value={
+                        "literature.recent_years" in textDrafts
+                          ? textDrafts["literature.recent_years"]
+                          : activeRecentYears === null
+                            ? ""
+                            : String(activeRecentYears)
+                      }
+                      disabled={!canWrite || saving}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setTextDrafts((curr) => ({ ...curr, "literature.recent_years": raw }));
+                        const parsed = parseNullableCount(raw);
+                        if (parsed.ok) {
+                          setKeyValue("literature.recent_years", parsed.value);
+                        }
+                      }}
+                      onBlur={() => {
+                        const raw = textDrafts["literature.recent_years"];
+                        if (raw === undefined) return;
+                        const parsed = parseNullableCount(raw);
+                        if (!parsed.ok) {
+                          toast.error(`${recentYearsSetting.title}: ${parsed.message}`);
+                          setTextDrafts((curr) => {
+                            const next = { ...curr };
+                            delete next["literature.recent_years"];
+                            return next;
+                          });
+                        }
+                      }}
+                      className={cn(
+                        "h-8 w-22 text-right font-mono text-xs tabular-nums",
+                        isKeyDirty("literature.recent_years") && "border-amber-500/60 focus-visible:border-amber-500",
+                      )}
+                    />
+                    <span className="w-12 font-mono text-muted-foreground text-xs">years</span>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {section === "agent" && (
+          <>
+            {/* Tier 1: Explanation Style */}
+            {explanationSetting && (
+              <section aria-label="Explanation detail" className="flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="flex items-center gap-1.5 font-semibold text-foreground text-sm">
+                      <Sparkles className="size-3.5 text-muted-foreground" aria-hidden />
+                      {explanationSetting.title}
+                    </h3>
+                    <p className="text-muted-foreground text-xs">
+                      Choose how much rationale and background the agent includes alongside each step.
+                    </p>
+                  </div>
+                  {renderOriginAndReset(explanationSetting)}
+                </div>
+
+                <div className="grid gap-2.5 md:grid-cols-3">
+                  {EXPLANATION_OPTIONS.map((opt) => {
+                    const selected = activeExplanation === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={selected}
+                        disabled={!canWrite || saving}
+                        onClick={() => setKeyValue("agent.explanation", opt.value)}
+                        className={cn(
+                          "flex cursor-pointer flex-col gap-1.5 rounded-xl border p-3.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-70",
+                          selected
+                            ? "border-foreground bg-muted/40 ring-1 ring-foreground/20"
+                            : "border-border bg-card hover:border-foreground/25 hover:bg-muted/20",
+                        )}
+                      >
+                        <span className="font-semibold text-foreground text-sm">{opt.label}</span>
+                        <span className="text-muted-foreground text-xs leading-relaxed">{opt.description}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Tier 3: Agent & Independent Reviewer Models */}
+            {(agentModelSetting ?? agentEffortSetting ?? criticModelSetting ?? criticEffortSetting) && (
+              <section aria-label="Models and reasoning effort" className="flex flex-col gap-2.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="flex items-center gap-1.5 font-semibold text-foreground text-sm">
+                    <Cpu className="size-3.5 text-muted-foreground" aria-hidden />
+                    Models &amp; reasoning effort
+                  </h3>
+                  <span className="text-muted-foreground text-xs">
+                    Use a different model for the reviewer, so its check is independent.
+                  </span>
+                </div>
+
+                <div className="divide-y overflow-hidden rounded-xl border bg-card">
+                  {agentModelSetting && (
+                    <div
+                      className={cn(
+                        "flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:flex-nowrap",
+                        isKeyDirty("agent.model") && "bg-amber-500/[0.05]",
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-foreground text-[13px]">{agentModelSetting.title}</span>
+                          {renderOriginAndReset(agentModelSetting)}
+                        </div>
+                        <p className="mt-0.5 text-muted-foreground text-xs">{agentModelSetting.help}</p>
+                      </div>
+                      <Select
+                        value={
+                          typeof effectiveValue("agent.model") === "string" && effectiveValue("agent.model")
+                            ? String(effectiveValue("agent.model"))
+                            : "__default__"
+                        }
+                        onValueChange={(v) => setKeyValue("agent.model", v === "__default__" ? null : v)}
+                        disabled={!canWrite || saving || !agentModelSetting.choices?.length}
+                      >
+                        <SelectTrigger aria-label="Agent model" className="h-8 w-56 bg-background text-xs">
+                          <SelectValue placeholder="Platform default" />
+                        </SelectTrigger>
+                        <SelectContent position="popper" align="end">
+                          <SelectGroup>
+                            <SelectItem value="__default__">Platform default</SelectItem>
+                            {(agentModelSetting.choices ?? []).map((modelName) => (
+                              <SelectItem key={modelName} value={modelName}>
+                                {modelName}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+
+                  {agentEffortSetting && (
+                    <div
+                      className={cn(
+                        "flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:flex-nowrap",
+                        isKeyDirty("agent.effort") && "bg-amber-500/[0.05]",
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-foreground text-[13px]">{agentEffortSetting.title}</span>
+                          {renderOriginAndReset(agentEffortSetting)}
+                        </div>
+                        <p className="mt-0.5 text-muted-foreground text-xs">{agentEffortSetting.help}</p>
+                      </div>
+                      <Select
+                        value={
+                          typeof effectiveValue("agent.effort") === "string" && effectiveValue("agent.effort")
+                            ? String(effectiveValue("agent.effort"))
+                            : "__default__"
+                        }
+                        onValueChange={(v) => setKeyValue("agent.effort", v === "__default__" ? null : v)}
+                        disabled={!canWrite || saving}
+                      >
+                        <SelectTrigger aria-label="Agent reasoning effort" className="h-8 w-56 bg-background text-xs">
+                          <SelectValue placeholder="Platform default" />
+                        </SelectTrigger>
+                        <SelectContent position="popper" align="end">
+                          <SelectGroup>
+                            {EFFORT_OPTIONS.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+
+                  {criticModelSetting && (
+                    <div
+                      className={cn(
+                        "flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:flex-nowrap",
+                        isKeyDirty("critic.model") && "bg-amber-500/[0.05]",
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-medium text-foreground text-[13px]">
+                            <ShieldCheck className="size-3.5 text-muted-foreground" aria-hidden />
+                            {criticModelSetting.title}
+                          </span>
+                          {renderOriginAndReset(criticModelSetting)}
+                        </div>
+                        <p className="mt-0.5 text-muted-foreground text-xs">{criticModelSetting.help}</p>
+                      </div>
+                      <Select
+                        value={
+                          typeof effectiveValue("critic.model") === "string" && effectiveValue("critic.model")
+                            ? String(effectiveValue("critic.model"))
+                            : "__default__"
+                        }
+                        onValueChange={(v) => setKeyValue("critic.model", v === "__default__" ? null : v)}
+                        disabled={!canWrite || saving || !criticModelSetting.choices?.length}
+                      >
+                        <SelectTrigger aria-label="Reviewer model" className="h-8 w-56 bg-background text-xs">
+                          <SelectValue placeholder="Platform default" />
+                        </SelectTrigger>
+                        <SelectContent position="popper" align="end">
+                          <SelectGroup>
+                            <SelectItem value="__default__">Platform default</SelectItem>
+                            {(criticModelSetting.choices ?? []).map((modelName) => (
+                              <SelectItem key={modelName} value={modelName}>
+                                {modelName}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+
+                  {criticEffortSetting && (
+                    <div
+                      className={cn(
+                        "flex flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:flex-nowrap",
+                        isKeyDirty("critic.effort") && "bg-amber-500/[0.05]",
+                      )}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium text-foreground text-[13px]">{criticEffortSetting.title}</span>
+                          {renderOriginAndReset(criticEffortSetting)}
+                        </div>
+                        <p className="mt-0.5 text-muted-foreground text-xs">{criticEffortSetting.help}</p>
+                      </div>
+                      <Select
+                        value={
+                          typeof effectiveValue("critic.effort") === "string" && effectiveValue("critic.effort")
+                            ? String(effectiveValue("critic.effort"))
+                            : "__default__"
+                        }
+                        onValueChange={(v) => setKeyValue("critic.effort", v === "__default__" ? null : v)}
+                        disabled={!canWrite || saving}
+                      >
+                        <SelectTrigger
+                          aria-label="Reviewer reasoning effort"
+                          className="h-8 w-56 bg-background text-xs"
+                        >
+                          <SelectValue placeholder="Platform default" />
+                        </SelectTrigger>
+                        <SelectContent position="popper" align="end">
+                          <SelectGroup>
+                            {EFFORT_OPTIONS.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+          </>
+        )}
+      </fieldset>
+
+      {/* Change history & rollback */}
+      <ConfigHistory
+        versions={versions}
+        headVersion={configQuery.data?.version}
+        includes={includes}
+        labelOf={(key) => settingsByKey.get(key)?.title ?? SETTING_TITLE_FALLBACK[key] ?? key}
+        format={formatConfigValue}
+        canWrite={canWrite}
+        saving={saving}
+        rollingBackVersion={rollingBackVersion}
+        onRollback={(version) => void rollback(version)}
+      />
+
+      {/* Sticky bottom SaveBar (matches DSW Quality rules SaveBar) */}
+      <ConfigSaveBar count={dirtyKeys.length} saving={saving} onDiscard={discard} />
+    </form>
+  );
+}

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 
+import { ProposedPapers } from "./proposed-papers";
 import type { ApprovalRequestItem } from "./timeline-reducer";
 import { PHASE_META_BY_KEY } from "./workflow/phase-status";
 import type { WorkflowPhaseKey } from "./workflow/types";
@@ -29,19 +30,17 @@ export function ApprovalRequestCard({
   item: ApprovalRequestItem;
   canWrite: boolean;
   submitting: boolean;
-  onDecide: (input: { callId: string; approve: boolean; prediction?: string; rejectReason?: string }) => void;
+  onDecide: (input: { callId: string; approve: boolean; rejectReason?: string }) => void;
   onOpenPhase?: (phase: WorkflowPhaseKey, sourceId: string) => void;
 }) {
-  const predictionId = useId();
   const rejectReasonId = useId();
-  const [prediction, setPrediction] = useState("");
   const [rejecting, setRejecting] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
 
   const isOpen = item.state === "open";
   const isBudget = item.reason === "budget";
   const disabled = !canWrite || submitting;
-  const approveDisabled = disabled || (item.needsPrediction && !prediction.trim());
+  const approveDisabled = disabled;
   const phaseMeta = item.artifactPhase ? PHASE_META_BY_KEY[item.artifactPhase] : null;
 
   return (
@@ -96,6 +95,8 @@ export function ApprovalRequestCard({
             </div>
           )}
 
+          {item.preview.papers && <ProposedPapers papers={item.preview.papers} />}
+
           {item.preview.metrics.length > 0 && (
             <div className="grid grid-cols-2 gap-1.5">
               {item.preview.metrics.map((metric) => (
@@ -123,24 +124,6 @@ export function ApprovalRequestCard({
       {isOpen ? (
         canWrite ? (
           <div className="flex flex-col gap-2">
-            {item.needsPrediction && (
-              <div className="flex flex-col gap-1">
-                <label htmlFor={predictionId} className="font-medium text-foreground text-xs">
-                  What do you expect to happen?{" "}
-                  <span className="text-amber-700 dark:text-amber-300">(Guided mode)</span>
-                </label>
-                <Input
-                  id={predictionId}
-                  value={prediction}
-                  disabled={disabled}
-                  maxLength={4000}
-                  placeholder="State your prediction before approving…"
-                  onChange={(event) => setPrediction(event.target.value)}
-                  className="h-8 bg-background text-xs"
-                />
-              </div>
-            )}
-
             {rejecting && (
               <div className="flex flex-col gap-1">
                 <label htmlFor={rejectReasonId} className="font-medium text-foreground text-xs">
@@ -158,24 +141,7 @@ export function ApprovalRequestCard({
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                disabled={approveDisabled}
-                onClick={() =>
-                  onDecide({
-                    callId: item.callId,
-                    approve: true,
-                    prediction: prediction.trim() || undefined,
-                  })
-                }
-                className="h-8 whitespace-nowrap px-3 text-xs"
-              >
-                {submitting ? <Spinner className="size-3" /> : <Check className="size-3.5" />}
-                {isBudget ? "Continue" : "Approve"}
-              </Button>
-
+            <div className="flex flex-wrap items-center justify-end gap-2">
               {!rejecting ? (
                 <Button
                   type="button"
@@ -221,11 +187,26 @@ export function ApprovalRequestCard({
                   </Button>
                 </>
               )}
+              <Button
+                type="button"
+                size="sm"
+                disabled={approveDisabled}
+                onClick={() =>
+                  onDecide({
+                    callId: item.callId,
+                    approve: true,
+                  })
+                }
+                className="h-8 whitespace-nowrap px-3 text-xs"
+              >
+                {submitting ? <Spinner className="size-3" /> : <Check className="size-3.5" />}
+                {isBudget ? "Continue" : "Approve"}
+              </Button>
             </div>
           </div>
         ) : (
           <p className="text-[11.5px] text-muted-foreground">
-            Read-only access: a project writer needs to approve or reject this change.
+            Only the person who started this run or a Project Manager can approve or reject this change.
           </p>
         )
       ) : (

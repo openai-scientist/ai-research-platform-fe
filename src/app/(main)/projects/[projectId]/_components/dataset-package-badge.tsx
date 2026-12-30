@@ -6,26 +6,30 @@ import type { PackageResourceRole } from "@/lib/api/services/dataset-package-sch
 
 export const RESOURCE_ROLE_META: Record<
   PackageResourceRole,
-  { label: string; description: string; badgeClassName: string }
+  { label: string; shortLabel: string; description: string; badgeClassName: string }
 > = {
   primary: {
-    label: "Primary",
-    description: "Main table that studies and analyses read.",
+    label: "Main table",
+    shortLabel: "Main",
+    description: "The starting table that studies and analyses read.",
     badgeClassName: "border-sky-500/40 bg-sky-500/10 text-sky-900 dark:text-sky-200",
   },
   stack: {
-    label: "Stack",
-    description: "Same columns as primary; rows are appended underneath.",
+    label: "More rows",
+    shortLabel: "More rows",
+    description: "Same columns as the main table; rows are appended underneath.",
     badgeClassName: "border-emerald-500/40 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200",
   },
   lookup: {
-    label: "Lookup",
-    description: "Reference table joined onto primary by a shared key column.",
+    label: "Extra details",
+    shortLabel: "Joined",
+    description: "Adds extra columns to the main table by matching a shared ID column.",
     badgeClassName: "border-violet-500/40 bg-violet-500/10 text-violet-900 dark:text-violet-200",
   },
   aside: {
-    label: "Aside",
-    description: "Kept and described in the package (codebooks, notes, extras), not combined.",
+    label: "Reference only",
+    shortLabel: "Reference",
+    description: "Kept with the dataset (data dictionary, notes, or unused table), not part of the analysis table.",
     badgeClassName: "border-border bg-muted/60 text-muted-foreground",
   },
 };

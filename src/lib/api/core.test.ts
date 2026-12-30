@@ -1,11 +1,36 @@
 import axios, { AxiosError, CanceledError, type InternalAxiosRequestConfig } from "axios";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 
 import { PUBLIC_AUTH_PATHS } from "@/lib/auth/auth-config";
 import { ApiError } from "@/types/api";
 
-import { ApiService } from "./core";
+import { ApiService, validationMessage } from "./core";
 import { failure, respond, success } from "./test-utils";
+
+describe("validationMessage", () => {
+  it.each([
+    [
+      "body.postgres.config.host",
+      "Value error, host must be a DNS name or an IP address",
+      "Host must be a DNS name or an IP address.",
+    ],
+    [
+      "body.display_name",
+      "String should have at least 2 characters",
+      "Display name should have at least 2 characters.",
+    ],
+    ["body.tags.0", "Field required", "Tags is required."],
+    ["query.limit", "Extra inputs are not permitted", "Limit: Extra inputs are not permitted."],
+  ])("names the field of %s", (field, message, expected) => {
+    expect(validationMessage([{ field, message }])).toBe(expected);
+  });
+
+  it("leaves details that do not come from the request form alone", () => {
+    expect(validationMessage([{ field: "holdout", message: "sealed" }])).toBeNull();
+    expect(validationMessage([])).toBeNull();
+  });
+});
 
 describe("session API client", () => {
   const adapter = vi.fn<(config: InternalAxiosRequestConfig) => Promise<ReturnType<typeof respond>>>();
@@ -69,6 +94,27 @@ describe("session API client", () => {
     release?.();
     await mutation;
     expect(adapter.mock.calls.at(-1)?.[0].headers.get("X-CSRF-Token")).toBe("new");
+  });
+
+  it("reads once more when the way to the server broke off, and says an error of the API at once", async () => {
+    vi.useFakeTimers();
+    adapter.mockImplementationOnce(async (config) => respond(config, "Internal Server Error", 500));
+    const read = api.get("/projects");
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(read).resolves.toMatchObject({ status: 200 });
+    expect(adapter).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+
+    adapter.mockClear();
+    adapter.mockImplementation(async (config) => respond(config, failure("INTERNAL_ERROR"), 500));
+    await expect(api.get("/projects")).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
+    expect(adapter).toHaveBeenCalledTimes(1);
+
+    adapter.mockClear();
+    api.setCsrfToken("csrf");
+    adapter.mockImplementation(async (config) => respond(config, "Internal Server Error", 500));
+    await expect(api.post("/projects")).rejects.toMatchObject({ status: 500 });
+    expect(adapter).toHaveBeenCalledTimes(1);
   });
 
   it.each([200, 403])("refreshes invalid CSRF once for an error response with HTTP %s", async (status) => {
@@ -225,5 +271,96 @@ describe("session API client", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  describe("the run of a design page", () => {
+    const design = "/projects/p/workspaces/w/design/designs/d";
+    const at = (search: string) => vi.stubGlobal("window", { location: { pathname: "/projects/p/design/d", search } });
+    const sent = () => adapter.mock.calls.at(-1)?.[0].params;
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("goes with the design and session calls of the project", async () => {
+      at("?runId=r");
+      api.setCsrfToken("csrf");
+      await api.get(design);
+      expect(sent()).toEqual({ run_id: "r" });
+      await api.post("/projects/p/workspaces/w/sessions", {});
+      expect(sent()).toEqual({ run_id: "r" });
+      await api.post(`${design}/submit`);
+      expect(sent()).toEqual({ run_id: "r" });
+    });
+
+    it("leaves other calls and other projects alone", async () => {
+      at("?runId=r");
+      for (const url of ["/projects/p/workspaces", "/projects/p/workspaces/w/runs", "/projects/p/history"]) {
+        await api.get(url);
+        expect(sent()).toBeUndefined();
+      }
+      await api.get("/projects/other/workspaces/w/design/designs/d");
+      expect(sent()).toBeUndefined();
+    });
+
+    it("keeps a run the caller named", async () => {
+      at("?runId=r");
+      await api.get(design, { run_id: "mine" });
+      expect(sent()).toEqual({ run_id: "mine" });
+    });
+
+    it("sends none with reads only", async () => {
+      at("?runId=none");
+      api.setCsrfToken("csrf");
+      await api.get(design);
+      expect(sent()).toEqual({ run_id: "none" });
+      await api.post(`${design}/submit`);
+      expect(sent()).toBeUndefined();
+    });
+  });
+
+  describe("a run that closes under a request", () => {
+    const url = "/projects/p/workspaces/w/data/progress?run_id=r";
+    let said: MockInstance;
+    const notActive = failure("RUN_MISMATCH");
+
+    beforeEach(() => {
+      said = vi.spyOn(toast, "error").mockReturnValue("");
+      vi.stubGlobal("window", new EventTarget());
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    const refuse = async (config: InternalAxiosRequestConfig) => respond(config, notActive, 409);
+
+    it("reads again without a word when the closed run answers", async () => {
+      adapter.mockImplementationOnce(refuse);
+      const read = api.get(url);
+      await vi.runAllTimersAsync();
+      await expect(read).resolves.toMatchObject({ status: 200 });
+      expect(said).not.toHaveBeenCalled();
+    });
+
+    it("says so once when the run stays refused", async () => {
+      adapter.mockImplementation(refuse);
+      const read = expect(api.get(url)).rejects.toMatchObject({ code: "RUN_MISMATCH" });
+      await vi.runAllTimersAsync();
+      await read;
+      expect(adapter).toHaveBeenCalledTimes(2);
+      expect(said).toHaveBeenCalledTimes(1);
+    });
+
+    it("never sends a write twice", async () => {
+      adapter.mockImplementation((config) =>
+        config.url === "/auth/csrf-token"
+          ? Promise.resolve(respond(config, success({ csrf_token: "csrf" })))
+          : refuse(config),
+      );
+      const write = expect(api.post(url)).rejects.toMatchObject({ code: "RUN_MISMATCH" });
+      await vi.runAllTimersAsync();
+      await write;
+      expect(adapter.mock.calls.filter(([config]) => config.method === "post")).toHaveLength(1);
+      expect(said).toHaveBeenCalledTimes(1);
+    });
   });
 });

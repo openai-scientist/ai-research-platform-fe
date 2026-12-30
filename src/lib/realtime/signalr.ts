@@ -10,32 +10,44 @@ import { NotificationKind } from "@/types/enums";
 
 export type NotificationConnectionStatus = "connecting" | "connected" | "reconnecting";
 
+const KINDS = new Set<string>(Object.values(NotificationKind));
 const snapshotSchema = z.object({
-  items: z.array(
-    z.object({
-      id: z.string(),
-      kind: z.enum(NotificationKind),
-      project_id: z.string(),
-      project_name: z.string(),
-      run_id: z.string().nullable(),
-      dataset_id: z.string().nullable().optional(),
-      dataset_name: z.string().nullable().optional(),
-      note: z.string().nullable().optional(),
-      actor_user_id: z.string().nullable(),
-      actor_display_name: z.string().nullable(),
-      created_at: z.iso.datetime({ offset: true }),
-      read_at: z.iso.datetime({ offset: true }).nullable(),
-    }),
+  // a kind this client does not know yet is left out, not the whole snapshot with it
+  items: z.preprocess(
+    (items) =>
+      Array.isArray(items)
+        ? items.filter((item) => typeof item === "object" && item !== null && KINDS.has(String(item.kind)))
+        : items,
+    z.array(
+      z.object({
+        id: z.string(),
+        kind: z.enum(NotificationKind),
+        project_id: z.string(),
+        project_name: z.string(),
+        dataset_id: z.string().nullable().optional(),
+        dataset_name: z.string().nullable().optional(),
+        note: z.string().nullable().optional(),
+        workspace_id: z.string().nullable().optional(),
+        subject_id: z.string().nullable().optional(),
+        actor_user_id: z.string().nullable(),
+        actor_display_name: z.string().nullable(),
+        created_at: z.iso.datetime({ offset: true }),
+        read_at: z.iso.datetime({ offset: true }).nullable(),
+      }),
+    ),
   ),
   unread_count: z.number().int().nonnegative(),
 });
 const sessionEndedSchema = z.object({
   code: z.enum(["SESSION_EXPIRED", "USER_SUSPENDED", "UNAUTHENTICATED"]),
 });
+const projectsChangedSchema = z.object({ project_ids: z.array(z.string()) });
 const reconnectDelays = [1000, 2000, 5000, 10000, 30000];
 
 interface NotificationHandlers {
   onSnapshot: (snapshot: NotificationSnapshot) => void;
+  /** The work of these projects moved on; null when the stream was away and may have missed some. */
+  onProjectsChanged: (projectIds: string[] | null) => void;
   onStatus: (status: NotificationConnectionStatus) => void;
   onSessionEnded: (code: SessionEndedCode) => void;
   onError: (error: Error) => void;
@@ -47,6 +59,7 @@ export function subscribeNotifications(userId: string, handlers: NotificationHan
   let stream: EventSource | null = null;
   let disposed = false;
   let attempt = 0;
+  let connectedBefore = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   const controller = new AbortController();
 
@@ -122,6 +135,7 @@ export function subscribeNotifications(userId: string, handlers: NotificationHan
       const base = new URL(`${getApiBaseUrl()}/`, window.location.origin);
       const current = new EventSource(new URL("notifications/stream?limit=50", base), { withCredentials: true });
       stream = current;
+      let first = true;
       current.addEventListener("notifications", (event) => {
         if (disposed || stream !== current) return;
         try {
@@ -129,9 +143,22 @@ export function subscribeNotifications(userId: string, handlers: NotificationHan
           attempt = 0;
           handlers.onSnapshot(snapshot);
           handlers.onStatus("connected");
+          if (first && connectedBefore) handlers.onProjectsChanged(null);
+          first = false;
+          connectedBefore = true;
         } catch {
           handlers.onError(new Error("Unable to load live notifications. Reconnecting."));
           scheduleRecovery();
+        }
+      });
+      current.addEventListener("projects-changed", (event) => {
+        if (disposed || stream !== current) return;
+        try {
+          handlers.onProjectsChanged(
+            projectsChangedSchema.parse(JSON.parse((event as MessageEvent<string>).data)).project_ids,
+          );
+        } catch {
+          // The lists still read themselves again on their own timer.
         }
       });
       current.addEventListener("session-ended", (event) => {
@@ -145,6 +172,8 @@ export function subscribeNotifications(userId: string, handlers: NotificationHan
       });
       current.onerror = () => {
         if (disposed || stream !== current) return;
+        // the browser opens the same stream again by itself: its next snapshot is a first one
+        first = true;
         handlers.onStatus("reconnecting");
         if (current.readyState === EventSource.CLOSED) scheduleRecovery();
       };

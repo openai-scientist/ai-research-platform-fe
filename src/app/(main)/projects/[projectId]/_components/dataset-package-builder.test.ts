@@ -123,8 +123,8 @@ describe("DatasetPackageBuilderDialog layout", () => {
     });
 
     expect(html).toContain("Create a data package");
-    expect(html).toContain("Resources &amp; combine");
-    expect(html).toContain("Metadata");
+    expect(html).toContain("Files &amp; table setup");
+    expect(html).toContain("Details");
     expect(html).toContain("Create package");
     assertSharedScrollableDialogLayout(html);
   });
@@ -208,9 +208,126 @@ describe("DatasetPackageBuilderDialog layout", () => {
     });
 
     expect(html).toContain("Edit data package");
-    expect(html).toContain("Resources &amp; combine");
+    expect(html).toContain("Files &amp; table setup");
     expect(html).toContain("Save package");
     assertSharedScrollableDialogLayout(html);
+  });
+
+  it("renders guided file cards (no graph canvas) for a 2-file clinical cohort + data dictionary package", () => {
+    const clinicalVersion: PackageVersionDetail = {
+      id: "ver-clinical",
+      dataset_id: "ds-clin",
+      version_number: 1,
+      original_filename: "clinical.zip",
+      size_bytes: 462000,
+      sha256: "abc",
+      package_sha256: "abc",
+      descriptor_key: null,
+      row_count: 5000,
+      column_names: ["patient_id", "age", "sex", ...Array.from({ length: 24 }, (_, i) => `c${i}`)],
+      created_by_user_id: "u-1",
+      created_at: "2026-12-10T10:00:00Z",
+      layout: "package",
+      resource_count: 2,
+      descriptor: null,
+      resources: [
+        {
+          id: "r-cohort",
+          name: "diabetes-clinic-cohort",
+          path: "diabetes_clinic_cohort.csv",
+          original_filename: "diabetes_clinic_cohort.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 455569,
+          row_count: 5000,
+          column_names: ["patient_id", "age", "sex", ...Array.from({ length: 24 }, (_, i) => `c${i}`)],
+          schema: null,
+          role: "primary",
+          key: null,
+          position: 0,
+          sha256: "aaa",
+          md5: null,
+        },
+        {
+          id: "r-dict",
+          name: "data-dictionary",
+          path: "data_dictionary.csv",
+          original_filename: "data_dictionary.csv",
+          format: "csv",
+          mediatype: "text/csv",
+          bytes: 6863,
+          row_count: 81,
+          column_names: ["file", "column", "type", "description"],
+          schema: null,
+          role: "aside",
+          key: null,
+          position: 1,
+          sha256: "bbb",
+          md5: null,
+        },
+      ],
+      combine: {
+        status: "ok",
+        total_rows: 5000,
+        total_columns: 27,
+        primary_resource: "diabetes-clinic-cohort",
+        contributions: [],
+        refusals: [],
+        approximate: false,
+      },
+      relations: {
+        primary: "diabetes-clinic-cohort",
+        resources: [
+          {
+            name: "diabetes-clinic-cohort",
+            role: "primary",
+            key: null,
+            via: null,
+            cardinality: null,
+            coverage: null,
+            unique_on_lookup: null,
+            confidence: "none",
+            reason: null,
+          },
+          {
+            name: "data-dictionary",
+            role: "aside",
+            key: null,
+            via: null,
+            cardinality: null,
+            coverage: null,
+            unique_on_lookup: null,
+            confidence: "none",
+            reason: "No sufficiently matching shared key with the combined table was found",
+          },
+        ],
+        stacks: [],
+        sampled: false,
+      },
+    };
+
+    const html = renderDialog({
+      open: true,
+      onOpenChange: () => undefined,
+      projectId: "proj-1",
+      datasetId: "ds-clin",
+      datasetName: "Diabetes Clinic Cohort",
+      initialVersion: clinicalVersion,
+    });
+
+    expect(html).toContain('data-slot="package-guided-builder"');
+    expect(html).not.toContain('data-slot="relations-flow-canvas"');
+    expect(html).toContain(
+      "5,000 patients × 27 columns, from diabetes_clinic_cohort; data_dictionary kept as reference",
+    );
+    expect(html).toContain("Which file is your main table?");
+    expect(html).toContain("Suggested: Reference only");
+    expect(html).toContain("Looks like a data dictionary");
+    expect(html).toContain("More rows of the same table");
+    expect(html).toContain("Extra details by a matching column");
+    expect(html).toContain("Reference only — not part of the table");
+    expect(html).not.toContain("No sufficiently matching shared key");
+    expect(html).not.toContain("Kept, not joined");
   });
 
   it("disables submit and shows the refusal reason next to the button when combination is refused", () => {
@@ -490,18 +607,36 @@ describe("DatasetPackageBuilderDialog layout", () => {
       initialSuggestion: suggestion,
     });
 
-    expect(html).toContain("Detected 2 relationships · combined table: 112,650 rows × 34 columns");
-    expect(html).toContain("order_id · many → 1 · 100% match");
-    expect(html).toContain("customer_id · many → 1 · 100% match");
-    expect(html).toContain("order_id · many → 1 · 72% match");
+    expect(html).toContain('data-slot="package-guided-builder"');
+    expect(html).toContain("112,650 orders × 34 columns");
+    expect(html).toContain("order_id");
+    expect(html).toContain("customer_id");
+    expect(html).toContain("Suggested: Extra details via order_id");
     expect(html).toContain("Apply");
-    expect(html).toContain("Kept, not joined");
     expect(html).toContain("one order has many payments");
-    expect(html).toContain("Customize");
-    // Relation cards wrap full names with break-words instead of truncating to "oli…".
+    expect(html).toContain("Map");
+    expect(html).toContain("Table");
+    // Full filenames wrap cleanly instead of truncating to "oli…".
     expect(html).toContain("olist_order_items_dataset");
-    expect(html).not.toMatch(/class="[^"]*truncate[^"]*">olist_order_items_dataset/);
     expect(html).not.toContain('data-slot="package-submit-refusal"');
+
+    // Relationship map view remains available for large multi-file packages.
+    const diagramHtml = renderDialog({
+      open: true,
+      onOpenChange: () => undefined,
+      projectId: "proj-1",
+      datasetId: "ds-1",
+      datasetName: "Olist",
+      initialVersion: olistVersion,
+      initialSuggestion: suggestion,
+      initialViewMode: "diagram",
+    });
+    expect(diagramHtml).toContain("Detected 2 relationships · combined table: 112,650 rows × 34 columns");
+    expect(diagramHtml).toContain("order_id · many → 1 · 100% match");
+    expect(diagramHtml).toContain("customer_id · many → 1 · 100% match");
+    expect(diagramHtml).toContain("order_id · many → 1 · 72% match");
+    expect(diagramHtml).toContain("Reference only (not combined)");
+    expect(diagramHtml).toContain("one order has many payments");
   });
 
   it("orders lookup positions topologically in PATCH payloads so chained lookups follow their providers", () => {
@@ -727,12 +862,24 @@ describe("DatasetPackageBuilderDialog layout", () => {
       initialVersion: versionWithEmbeddedRelations,
     });
 
-    expect(html).toContain("Detected 1 relationship · combined table: 1,000 rows × 3 columns");
-    expect(html).toContain("order_id · many → 1 · 100% match");
-    expect(html).toContain("Stackable file groups");
-    expect(html).toContain("Stack head");
-    expect(html).toContain("sales-january");
-    expect(html).toContain("Stacks with: sales-february");
+    expect(html).toContain("1,000 orders × 3 columns, from order-items + orders (by order_id)");
+    expect(html).toContain("order_id");
+    expect(html).toContain("Same columns as");
+    expect(html).toContain("sales-february");
+    expect(html).toContain("Use as main table");
+
+    const diagramHtml = renderDialog({
+      open: true,
+      onOpenChange: () => undefined,
+      projectId: "proj-1",
+      datasetId: "ds-1",
+      datasetName: "Commerce",
+      initialVersion: versionWithEmbeddedRelations,
+      initialViewMode: "diagram",
+    });
+    expect(diagramHtml).toContain("Detected 1 relationship · combined table: 1,000 rows × 3 columns");
+    expect(diagramHtml).toContain("Stackable file groups");
+    expect(diagramHtml).toContain("Stack head");
   });
 
   it("renders backend role-aside check candidates as dashed suggestions with Apply, review summary, and aside reasons (REL-03)", () => {
@@ -893,19 +1040,31 @@ describe("DatasetPackageBuilderDialog layout", () => {
       initialVersion: versionWithCheckCandidate,
     });
 
-    expect(html).toContain(
-      "No relationships applied · 1 suggestion to review · combined table: 112,650 rows × 7 columns",
-    );
-    expect(html).not.toContain("No relationships detected");
-    expect(html).toContain('data-slot="relation-branch" data-suggested="true"');
-    expect(html).toContain("border-dashed");
+    expect(html).toContain("Suggested: Extra details via seller_id");
     expect(html).toContain("seller_id · many → 1 · 100% match");
     expect(html).toContain("Apply");
-    expect(html).toContain("Kept, not joined");
     expect(html).toContain("order_id repeats in olist-order-payments-dataset");
-    expect(html).toContain("kept with package");
+
+    const diagramHtml = renderDialog({
+      open: true,
+      onOpenChange: () => undefined,
+      projectId: "proj-1",
+      datasetId: "ds-1",
+      datasetName: "Olist",
+      initialVersion: versionWithCheckCandidate,
+      initialViewMode: "diagram",
+    });
+
+    expect(diagramHtml).toContain(
+      "No relationships applied · 1 suggestion to review · combined table: 112,650 rows × 7 columns",
+    );
+    expect(diagramHtml).not.toContain("No relationships detected");
+    expect(diagramHtml).toContain('data-slot="relation-branch" data-suggested="true"');
+    expect(diagramHtml).toContain("border-dashed");
+    expect(diagramHtml).toContain("Reference only (not combined)");
+    expect(diagramHtml).toContain("kept as reference");
     // Seller check candidate is rendered on the diagram, not duplicated inside the aside list.
-    const asideSection = html.split('data-slot="relations-aside-list"')[1] ?? "";
+    const asideSection = diagramHtml.split('data-slot="relations-aside-list"')[1] ?? "";
     expect(asideSection).not.toContain("olist-sellers-dataset");
     expect(asideSection).toContain("olist-order-payments-dataset");
     expect(asideSection).toContain("olist-geolocation-dataset");
@@ -978,8 +1137,6 @@ describe("DatasetPackageBuilderDialog layout", () => {
       initialViewMode: "customize",
     });
 
-    expect(html).toContain('aria-pressed="true"');
-    expect(html).toContain("Auto diagram");
     expect(html).toContain('data-slot="customize-role-table"');
     expect(html).toContain("sticky top-0 z-10 bg-muted");
   });
@@ -1171,6 +1328,7 @@ describe("DatasetPackageBuilderDialog layout", () => {
       datasetId: "ds-1",
       datasetName: "Olist",
       initialVersion: { ...baseOlistVersion, relations: olistRelations },
+      initialViewMode: "diagram",
     });
 
     // 2. Suggest endpoint passed via `initialSuggestion` (when version detail has no embedded relations)
@@ -1182,15 +1340,15 @@ describe("DatasetPackageBuilderDialog layout", () => {
       datasetName: "Olist",
       initialVersion: baseOlistVersion,
       initialSuggestion: olistRelations,
+      initialViewMode: "diagram",
     });
 
     for (const html of [htmlFromUpload, htmlFromSuggest]) {
       const asideSection = html.split('data-slot="relations-aside-list"')[1] ?? "";
-      expect(asideSection).toContain("No sufficiently matching shared key with the combined table was found");
+      expect(asideSection).toContain("No matching column shared with the main table");
       expect(asideSection).toContain("order_id repeats in olist-order-payments-dataset");
       expect(asideSection).toContain("order_id repeats in olist-order-reviews-dataset");
-      // Fallback appears only for the single aside resource whose reason is null.
-      expect(asideSection.match(/kept with package/g)).toHaveLength(1);
+      expect(asideSection).toContain("Looks like documentation or notes");
     }
   });
 

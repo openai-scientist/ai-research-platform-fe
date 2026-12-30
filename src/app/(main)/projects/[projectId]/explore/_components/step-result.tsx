@@ -20,6 +20,7 @@ import {
   planChart,
   readChartEncoding,
   suggestDefaultEncoding,
+  withServerFacts,
   writeChartEncoding,
 } from "./ask-chart-spec";
 import { ChartEncodingShelf } from "./chart-encoding-shelf";
@@ -34,7 +35,9 @@ import {
   stepTitle,
   summarizeStepTables,
 } from "./explore-model";
+import { columnNames } from "./explore-report";
 import { FormattedRichText } from "./explore-rich-text";
+import { FindingActions } from "./finding-actions";
 import { type ColumnMark, csvFileName, toCsv } from "./thread-tree";
 
 const SURFACE = "rounded-xl border border-border/80 bg-muted/20 dark:border-border/65 dark:bg-muted/15";
@@ -94,6 +97,7 @@ export function StepResult({
   step,
   stepNumber,
   parentNumber,
+  projectId,
   tabs = null,
   schemaColumns = [],
   canWrite = false,
@@ -116,6 +120,8 @@ export function StepResult({
   step: ExploreStep;
   stepNumber: string;
   parentNumber: string | null;
+  /** Given when the answer can be taken on into a research run. */
+  projectId?: string;
   tabs?: ReactNode;
   schemaColumns?: readonly SchemaColumn[];
   canWrite?: boolean;
@@ -203,9 +209,10 @@ export function StepResult({
   const activeEncoding = rowsHidden ? defaultEncoding : (encodingOverride ?? defaultEncoding);
   const activePlan = useMemo(() => {
     if (rowsHidden) return basePlan;
-    if (!activeEncoding) return null;
-    return buildChartSpec(step.columns, step.rows, activeEncoding, schemaColumns) ?? basePlan;
-  }, [rowsHidden, activeEncoding, step.columns, step.rows, schemaColumns, basePlan]);
+    if (!activeEncoding) return basePlan;
+    const built = buildChartSpec(step.columns, step.rows, activeEncoding, schemaColumns);
+    return withServerFacts(built, activeEncoding, step.chart) ?? basePlan;
+  }, [rowsHidden, activeEncoding, step.columns, step.rows, step.chart, schemaColumns, basePlan]);
 
   const isEncodingModified =
     !rowsHidden && encodingOverride !== null && !areEncodingsEqual(encodingOverride, defaultEncoding);
@@ -387,7 +394,8 @@ export function StepResult({
               </figcaption>
               {explanation && <ExplanationBlock text={explanation} />}
               <div className={`flex min-w-0 flex-col gap-3 p-3.5 ${SURFACE}`}>
-                {activeEncoding && (
+                {/* Averages of neighbouring rows cannot be counted or grouped another way. */}
+                {activeEncoding && !basePlan?.averaged && (
                   <ChartEncodingShelf
                     encoding={activeEncoding}
                     columnInfos={columnInfos}
@@ -399,7 +407,11 @@ export function StepResult({
                   />
                 )}
                 <div ref={chartCaptureRef} className="min-w-0 overflow-hidden rounded-lg bg-card p-1.5">
-                  <AskChart plan={activePlan} />
+                  <AskChart
+                    plan={activePlan}
+                    rowsBehind={step.row_count ?? undefined}
+                    names={columnNames(step.refined_goal)}
+                  />
                 </div>
                 <ChartInsightSection
                   insight={step.insight}
@@ -539,6 +551,8 @@ export function StepResult({
               The query returned no rows.
             </div>
           )}
+
+          {projectId && canWrite && <FindingActions projectId={projectId} step={step} />}
         </div>
       </div>
     </div>

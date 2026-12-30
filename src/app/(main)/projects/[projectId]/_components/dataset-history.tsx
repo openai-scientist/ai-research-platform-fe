@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { packageVersionDetailQueryKey } from "@/hooks/use-dataset-packages";
-import { useDatasetVersionUsageQuery, useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
+import { useInfiniteDatasetVersions } from "@/hooks/use-datasets-query";
 import {
   formatPackageVersionLabel,
   getPackageFileCount,
@@ -30,20 +30,23 @@ import {
   type PackageVersionDetailResponse,
 } from "@/lib/api/services/fetch-datasets";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
+import { hasSeparateTables, versionDataBytes, versionShape } from "@/lib/dataset-version-size";
 import { displayFilename } from "@/lib/display-filename";
 
 import { resolveVersionExploreAction } from "../explore/_components/explore-url";
 import { CONNECTION_PROVIDERS } from "./data-connections/connection-display";
 import { formatSize, timeAgo } from "./dataset-format";
 import { PackageBadge } from "./dataset-package-badge";
-import { VersionHash, VersionRuns, VersionUploader } from "./dataset-version-integrity";
+import { VersionHash, VersionUploader } from "./dataset-version-integrity";
 import { LoadMore } from "./workspace-ui";
 
 /** What changed from the version before: rows gained or lost, columns added or dropped. */
 function changes(version: DatasetVersionItem, previous?: DatasetVersionItem) {
   if (!previous) return [];
   const out: { text: string; tone: "up" | "down" }[] = [];
-  const rows = version.row_count - previous.row_count;
+  // tables that are not joined have no count of rows to compare
+  const compared = !hasSeparateTables(version) && !hasSeparateTables(previous);
+  const rows = compared ? version.row_count - previous.row_count : 0;
   if (rows)
     out.push({
       text: `${rows > 0 ? "+" : "−"}${Math.abs(rows).toLocaleString("en-US")} rows`,
@@ -89,8 +92,6 @@ export function DatasetHistory({
   const queryClient = useQueryClient();
   const query = useInfiniteDatasetVersions(projectId, dataset.id, { enabled: open });
   const versions = query.versions;
-  const usage = useDatasetVersionUsageQuery(projectId, dataset.id, { enabled: open });
-  const usageOf = (id: string) => usage.data?.data.find((item) => item.version_id === id);
   const latestId = dataset.latest_version?.id;
 
   return (
@@ -185,8 +186,7 @@ export function DatasetHistory({
                         {source(version)}
                       </p>
                       <p className="text-muted-foreground text-xs tabular-nums">
-                        {version.row_count.toLocaleString("en-US")} rows · {version.column_names.length} columns ·{" "}
-                        {formatSize(version.size_bytes)}
+                        {versionShape(version)} · {formatSize(versionDataBytes(version))}
                       </p>
                       <VersionUploader
                         projectId={projectId}
@@ -194,7 +194,6 @@ export function DatasetHistory({
                         createdAt={version.created_at}
                       />
                       <VersionHash hash={version.package_sha256 ?? version.sha256} />
-                      <VersionRuns projectId={projectId} usage={usageOf(version.id)} />
                       {delta.length > 0 && (
                         <ul className="mt-0.5 flex flex-wrap gap-1" aria-label="Changes from the version before">
                           {delta.map((item) => (

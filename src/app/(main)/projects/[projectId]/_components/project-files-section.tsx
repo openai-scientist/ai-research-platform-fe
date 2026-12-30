@@ -67,6 +67,22 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
     enabled: papersEnabled && hasInProgressPapers(papers),
   });
 
+  // Indexing ends minutes after it is asked for: say how a retry went, with the reason when it failed.
+  const retriedRef = useRef(new Set<string>());
+  useEffect(() => {
+    for (const id of retriedRef.current) {
+      const item = papersByFileId.get(id);
+      if (!item || ["queued", "parsing", "embedding"].includes(item.status)) continue;
+      retriedRef.current.delete(id);
+      const name = item.filename ?? "Document";
+      if (item.status === "failed") {
+        toast.error(`${name} could not be indexed`, {
+          description: item.error?.trim() || undefined,
+        });
+      } else toast.success("Document ready to search", { description: name });
+    }
+  }, [papersByFileId]);
+
   const handleRetryIndexing = async (file: ProjectFileItem) => {
     if (!canWrite || !papersEnabled || reindexPaper.isPending) return;
     setReindexingFileId(file.id);
@@ -77,7 +93,8 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
         await fetchPapers.index(project.id, { project_file_id: file.id });
         await papersQuery.refetch();
       }
-      toast.success("Document indexing queued", { description: file.filename });
+      retriedRef.current.add(file.id);
+      toast.success("Document will be read for search", { description: file.filename });
     } catch (error) {
       if (!papersByFileId.has(file.id)) {
         toast.error(error instanceof Error && error.message ? error.message : "Could not index document.");
@@ -96,7 +113,7 @@ export function ProjectFilesSection({ project, canWrite, header }: WorkspaceProp
 
   const fit = useFitPageSize(
     view === "grid"
-      ? { rowHeight: GRID_ROW, chrome: GRID_CHROME, columns: gridColumns, min: 1 }
+      ? { rowHeight: GRID_ROW, chrome: GRID_CHROME, columns: gridColumns, min: 4 }
       : { rowHeight: LIST_ROW, chrome: LIST_CHROME },
   );
   const kind = filters.kind === "all" ? undefined : filters.kind;

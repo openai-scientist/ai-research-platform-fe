@@ -7,4 +7,5 @@ export * from "./jobs";
 export * from "./progress-phase";
 export * from "./skills";
 export * from "./steps-params-versions";
+export * from "./studio-summary";
 export * from "./verify-compare";

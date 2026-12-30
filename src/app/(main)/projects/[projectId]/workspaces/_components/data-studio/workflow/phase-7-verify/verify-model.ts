@@ -1,6 +1,10 @@
 import type { CompareVersionsResult, VerificationCondition, VerificationResult } from "@/lib/api/services/dsw";
 
+import { findingWords } from "../../../../../_components/finding-words";
+import { plainCheckName } from "../../sheet/check-names";
 import { type FindingRef, type ImpactSummary, parseImpact, type Tone } from "../phase-5-treat/treat-model";
+
+export const UNIT_UNKNOWN_TITLE = "What one row stands for is not settled";
 
 export const CONDITION_META: Record<string, { title: string; question: string }> = {
   findings: {
@@ -91,7 +95,10 @@ export function viewCondition(condition: VerificationCondition): ConditionView {
     }
     for (const failing of list(condition.failing) as Array<Record<string, unknown>>) {
       const reason = (str(failing.reason) ?? "refused").replaceAll("_", " ");
-      problems.push(`Step ${str(failing.step) ?? "?"}: ${reason}.`);
+      const rawStep = str(failing.step);
+      const stepLabel =
+        rawStep && !/^[a-z_]+[-:][a-f0-9]{8,}|^[a-f0-9-]{16,}$/i.test(rawStep) ? `Step ${rawStep}` : "Treatment step";
+      problems.push(`${stepLabel}: ${reason}.`);
     }
   } else if (condition.name === "rebuild") {
     if (str(condition.error)) {
@@ -99,8 +106,11 @@ export function viewCondition(condition: VerificationCondition): ConditionView {
     }
     const recorded = str(condition.recorded_sha256);
     const rebuilt = str(condition.rebuilt_sha256);
-    if (recorded) facts.push({ label: "Recorded hash", value: recorded.slice(0, 16), mono: true });
-    if (rebuilt) facts.push({ label: "Rebuilt hash", value: rebuilt.slice(0, 16), mono: true });
+    if (recorded && rebuilt) {
+      facts.push({ label: "Output checksum matches record", value: recorded === rebuilt ? "Yes" : "Mismatch" });
+    } else if (recorded || rebuilt) {
+      facts.push({ label: "Output checksum", value: "Recorded" });
+    }
     if (typeof condition.recipe_matches === "boolean") {
       facts.push({ label: "Recipe matches record", value: condition.recipe_matches ? "Yes" : "No" });
     }
@@ -129,6 +139,65 @@ export interface LimitationView {
   kind: "finding" | "coverage" | "limitation" | "other";
   title: string;
   detail: string | null;
+  /** The code of a recorded limitation. */
+  code?: string | null;
+  /** Why an issue was kept as found, when it was said. */
+  reason?: string | null;
+}
+
+const LIMITATION_NAMES: Record<string, string> = {
+  unit_unknown: UNIT_UNKNOWN_TITLE,
+  phase_exit_unmet: "An earlier step was left with something open",
+  findings_open: "Some findings were left open",
+  timing_open: "It is not settled which columns exist at prediction time",
+  code_meaning_unknown: "The meaning of some codes is not known",
+  treated_on_assumption: "Some cleaning rests on an assumption",
+  seal_mixes_periods: "The split mixes earlier and later rows",
+  random_seal_splits_units: "Rows of one case may be on both sides of the split",
+  seal_not_stratified: "The rows kept aside may not have the same mix as the rest",
+  outcome_read_before_declared: "The outcome was read before it was named",
+  late_outcome: "The outcome was looked at late",
+  no_outcome: "No outcome column is named",
+  code_step_rebuild_only: "A cleaning step written as code was only checked by running it again",
+};
+
+const LEFT_AS_FOUND = "An issue was kept as found";
+
+const started = (text: string) => text.replace(/^\s*[a-z]/, (c) => c.toUpperCase());
+
+function limitationTitle(name: string | null, text: string | null): string {
+  if (name === "kept_as_is") {
+    const check = /^(\w+) on .+? kept as it is\b/.exec(text ?? "")?.[1];
+    if (check) return `${plainCheckName(check)} kept as found`;
+    const issue = /^(.+?), kept as it is(?=[:.\s]|$)/.exec(text ?? "")?.[1];
+    return issue ? `${started(findingWords(issue).replace(/ in the table$/, ""))}: kept as found` : LEFT_AS_FOUND;
+  }
+  if (name === "phase_exit_unmet" && text) {
+    return started(
+      findingWords(text)
+        .replace(/^Left open when the run moved on: /, "")
+        .replace(/\.$/, ""),
+    );
+  }
+  return (name ? LIMITATION_NAMES[name] : undefined) ?? (name ?? "limitation").replaceAll("_", " ");
+}
+
+/** Why an issue was kept: what its record says after the issue itself. */
+function keptReason(text: string | null): string | null {
+  const why = /, kept as it is: ([\s\S]+)$/.exec(text ?? "")?.[1]?.trim();
+  return why ? started(why) : null;
+}
+
+/** The readiness notes that the list of limitations does not say already. */
+export function unlistedNotes(notes: readonly Record<string, unknown>[], listed: readonly { title: string }[]) {
+  const same = (title: string) => title.replaceAll("_", " ").toLowerCase();
+  const titles = new Set(listed.map((item) => same(item.title)));
+  return notes.flatMap((note) => {
+    const text = str(note.why) ?? str(note.reason) ?? str(note.text) ?? str(note.name);
+    if (!text) return [];
+    const title = limitationTitle("kept_as_is", text);
+    return title !== LEFT_AS_FOUND && titles.has(same(title)) ? [] : [started(findingWords(text))];
+  });
 }
 
 /** Plain-language limits from the verification: findings left unknown, error kinds not checked, recorded limits. */
@@ -158,8 +227,10 @@ export function viewLimitations(limitations: readonly Record<string, unknown>[])
       return {
         key: `${str(raw.id) ?? index}`,
         kind,
-        title: (str(raw.limitation) ?? "limitation").replaceAll("_", " "),
+        title: limitationTitle(str(raw.limitation), str(raw.text)),
         detail: str(raw.text),
+        code: str(raw.limitation),
+        reason: str(raw.limitation) === "kept_as_is" ? keptReason(str(raw.text)) : null,
       };
     }
     return { key: `other:${index}`, kind: "other", title: kind ?? "limitation", detail: null };
@@ -245,7 +316,7 @@ function describeStep(value: unknown): string {
   return "step";
 }
 
-/** Reads the four answers of `POST /compare`: what differs, impact, why, who approved. */
+/** Reads the four comparison answers: what differs, impact, why, who approved. */
 export function viewCompare(result: CompareVersionsResult): CompareView {
   const why = (result.why ?? []).map((entry) => {
     const findings = list(entry.findings).flatMap((f) => {
@@ -269,8 +340,8 @@ export function viewCompare(result: CompareVersionsResult): CompareView {
   if (Array.isArray(rawText)) text = strings(rawText);
   else if (typeof rawText === "string" && rawText) text = [rawText];
   return {
-    onlyInA: list(result.steps.a).map(describeStep),
-    onlyInB: list(result.steps.b).map(describeStep),
+    onlyInA: list(result.steps?.a).map(describeStep),
+    onlyInB: list(result.steps?.b).map(describeStep),
     impact: parseImpact((result.impact ?? {}) as Record<string, unknown>),
     why,
     who,
@@ -280,6 +351,17 @@ export function viewCompare(result: CompareVersionsResult): CompareView {
 
 const CLEAN_LABEL = /^Sạch v(\d+) theo bộ kiểm tra (.+?), còn (\d+) giới hạn/u;
 const NOT_CLEAN_LABEL = /^Chưa sạch v(\d+)/u;
+
+/** "Not clean v2: not met rerun (why); changed: …" as "Checks still open on v2: not met rerun (why)": a
+ * published version can have open checks, and "not clean" beside "Published" reads as a contradiction. */
+export function plainVerdict(label: string): string {
+  const open = /^not clean v(\d+)/i.exec(label);
+  if (!open) return label;
+  return `Checks still open on v${open[1]}${label
+    .slice(open[0].length)
+    .split(/;\s*changed:/i)[0]
+    .trimEnd()}`;
+}
 
 /** English reading of the backend's verdict ("Sạch vN theo bộ kiểm tra X, còn K giới hạn"); null when the label is not one of its two forms. */
 export function englishVerdict(label: string, failing: readonly string[] = []): string | null {
@@ -291,8 +373,8 @@ export function englishVerdict(label: string, failing: readonly string[] = []): 
   const notClean = NOT_CLEAN_LABEL.exec(label);
   if (notClean) {
     return failing.length > 0
-      ? `Not clean v${notClean[1]}: ${failing.length} ${failing.length === 1 ? "condition" : "conditions"} not met`
-      : `Not clean v${notClean[1]}`;
+      ? `Checks still open on v${notClean[1]}: ${failing.length} ${failing.length === 1 ? "condition" : "conditions"} not met`
+      : `Checks still open on v${notClean[1]}`;
   }
   return null;
 }

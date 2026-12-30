@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 
 import { cn } from "cn";
 
@@ -11,8 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ProjectMemberItem } from "@/lib/api/services/fetch-members";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
-import { type AssignableProjectRole, isAssignableProjectRole } from "@/lib/auth/project-access";
 import { getInitials } from "@/lib/utils";
+import { ProjectRole } from "@/types/enums";
 
 import { timeAgo } from "./dataset-format";
 import { MemberActions } from "./member-actions";
@@ -71,24 +71,57 @@ export function MemberRole({
   member,
   editable,
   disabled,
+  viewerOwns = false,
   onChange,
 }: {
   member: ProjectMemberItem;
   editable: boolean;
   disabled: boolean;
-  onChange: (role: AssignableProjectRole) => void;
+  /** The person looking owns the project, and so can take the Project Manager role back. */
+  viewerOwns?: boolean;
+  onChange: (role: ProjectRole) => void;
 }) {
-  if (!editable || !isAssignableProjectRole(member.role)) return <RoleBadge role={member.role} />;
-  return (
+  const [next, setNext] = useState<ProjectRole | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const promoting = next === ProjectRole.ProjectManager;
+  // A pending invitation keeps its role: as a Project Manager it could no longer be cancelled here.
+  if (!editable || member.status !== "active") return <RoleBadge role={member.role} />;
+  const select = (
     <RoleSelect
       label={`Role of ${nameOf(member)}`}
       value={member.role}
       disabled={disabled}
       className={cn("h-8 w-40 border-transparent", ROLE_CLASSNAMES[member.role])}
       onChange={(role) => {
-        if (role !== member.role) onChange(role);
+        if (role === member.role) return;
+        setNext(role);
+        setConfirmOpen(true);
       }}
     />
+  );
+  return (
+    <>
+      {select}
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={`Make ${nameOf(member)} a ${promoting ? "Project Manager" : "Researcher"}?`}
+        description={
+          promoting
+            ? `They can manage members and settings and approve datasets and handoffs. ${
+                viewerOwns
+                  ? "As the owner, you can change them back to Researcher."
+                  : "You can't change their role or remove them from this page afterwards."
+              }`
+            : "They can no longer manage members and settings or approve datasets and handoffs."
+        }
+        confirmLabel={promoting ? "Make Project Manager" : "Make Researcher"}
+        disabled={disabled}
+        onConfirm={() => {
+          if (next) onChange(next);
+        }}
+      />
+    </>
   );
 }
 
@@ -97,6 +130,8 @@ export function MemberRow({
   you,
   owner,
   editable,
+  roleEditable = editable,
+  viewerOwns,
   disabled,
   onRoleChange,
   onRemove,
@@ -105,14 +140,24 @@ export function MemberRow({
   you: boolean;
   owner: boolean;
   editable: boolean;
+  roleEditable?: boolean;
+  viewerOwns?: boolean;
   disabled: boolean;
-  onRoleChange: (role: AssignableProjectRole) => void;
+  onRoleChange: (role: ProjectRole) => void;
   onRemove: () => Promise<unknown>;
 }) {
   return (
     <Row
       person={<MemberIdentity member={member} you={you} owner={owner} />}
-      role={<MemberRole member={member} editable={editable} disabled={disabled} onChange={onRoleChange} />}
+      role={
+        <MemberRole
+          member={member}
+          editable={roleEditable}
+          viewerOwns={viewerOwns}
+          disabled={disabled}
+          onChange={onRoleChange}
+        />
+      }
       date={<time dateTime={member.created_at}>{day.format(new Date(member.created_at))}</time>}
       actions={editable ? <MemberActions member={member} disabled={disabled} onRemove={onRemove} /> : null}
     />
@@ -143,7 +188,7 @@ export function InvitationRow({
   member: ProjectMemberItem;
   editable: boolean;
   disabled: boolean;
-  onRoleChange: (role: AssignableProjectRole) => void;
+  onRoleChange: (role: ProjectRole) => void;
   onResend: () => unknown;
   onCancel: () => unknown;
 }) {
@@ -174,7 +219,7 @@ export function InvitationActions({
 }) {
   return (
     <div className="flex items-center justify-end gap-1">
-      {member.invite_expired && (
+      {member.invite_expired && String(member.role) !== "reviewer" && (
         <Button variant="outline" size="sm" disabled={disabled} onClick={() => void onResend()}>
           Resend
         </Button>

@@ -91,11 +91,87 @@ describe("planChart", () => {
 
   it("returns null for what it cannot draw", () => {
     expect(planChart(null, columns, rows)).toBeNull();
-    expect(planChart({ chart_type: "Pie Chart", encodings: { x: "g", y: "mean_v" } }, columns, rows)).toBeNull();
+    expect(planChart({ chart_type: "World Map", encodings: { x: "g", y: "mean_v" } }, columns, rows)).toBeNull();
     expect(planChart({ chart_type: "Bar Chart", encodings: { x: "g", y: "nope" } }, columns, rows)).toBeNull();
-    expect(planChart({ chart_type: "Bar Chart", encodings: { x: "mean_v", y: "g" } }, columns, rows)).toBeNull();
     expect(planChart({ chart_type: "Bar Chart", encodings: { x: "g", y: "mean_v" } }, columns, [])).toBeNull();
     expect(planChart({ chart_type: "Scatter Plot", encodings: { x: "g", y: "mean_v" } }, columns, rows)).toBeNull();
+  });
+
+  it("draws a regression as points with a trend line", () => {
+    const points = Array.from({ length: 10 }, (_, i) => ({ hours: i + 1, ms: 300 - 5 * (i + 1) }));
+    const chart = {
+      chart_type: "Regression",
+      encodings: { x: "hours", y: "ms" },
+      config: { regressionMethod: "linear" },
+    };
+    const plan = planChart(chart, ["hours", "ms"], points);
+    expect(plan?.kind).toBe("scatter");
+    expect(plan?.trends?.[0].fit.slope).toBeCloseTo(-5);
+    expect(plan?.trends?.[0].fit.explained).toBeCloseTo(1);
+    expect(plan?.trends?.[0].fit.line).toHaveLength(2);
+    const curve = planChart({ ...chart, config: { regressionMethod: "quad" } }, ["hours", "ms"], points);
+    expect(curve?.trends?.[0].fit.slope).toBeNull();
+  });
+
+  it("takes the line and the boxes the server worked out over every row", () => {
+    const line = [
+      { x: 1, y: 9 },
+      { x: 3, y: 5 },
+    ];
+    const trends = [{ label: null, slope: -2, explained: 0.5, count: 480, line }];
+    const points = [
+      { hours: 1, ms: 9 },
+      { hours: 2, ms: 9 },
+      { hours: 3, ms: 9 },
+    ];
+    const chart = { chart_type: "Regression", encodings: { x: "hours", y: "ms" }, config: { trends, averaged: true } };
+    const plan = planChart(chart, ["hours", "ms"], points);
+    expect(plan?.trends).toEqual([{ key: "s0", label: "ms", fit: { slope: -2, explained: 0.5, count: 480, line } }]);
+    expect(plan?.averaged).toBe(true);
+
+    const summed = [
+      { office: "East", lowest: 1, lower_quarter: 2, median: 3, upper_quarter: 4, highest: 5, rows: 160 },
+    ];
+    const boxes = planChart(
+      { chart_type: "Boxplot", encodings: { x: "office", y: "median" }, config: { measure: "ms" } },
+      Object.keys(summed[0]),
+      summed,
+    );
+    expect(boxes).toMatchObject({ kind: "box", yKey: "ms" });
+    expect(boxes?.data).toEqual([{ office: "East", low: 1, q1: 2, middle: 3, q3: 4, high: 5, rows: 160 }]);
+  });
+
+  it("draws the other charts an answer may name", () => {
+    const plan = (chart_type: string, encodings: Record<string, string>, data: Record<string, unknown>[] = rows) =>
+      planChart({ chart_type, encodings }, Object.keys(data[0]), data);
+
+    expect(plan("Pie Chart", { size: "mean_v", color: "g" })).toMatchObject({ kind: "bar", xKey: "g", yKey: "mean_v" });
+    expect(plan("Bar Chart", { x: "mean_v", y: "g" })).toMatchObject({ kind: "bar", xKey: "g", yKey: "mean_v" });
+    expect(plan("Grouped Bar Chart", { x: "g", y: "mean_v", group: "k" })?.series.map((s) => s.label)).toEqual([
+      "x",
+      "y",
+    ]);
+    expect(plan("Bar Chart", { x: "g", y: "mean_v", color: "g" })?.series).toHaveLength(1);
+    expect(plan("Lollipop Chart", { x: "g", y: "mean_v" })?.kind).toBe("dot");
+
+    const boxes = plan("Boxplot", { x: "g", y: "mean_v" });
+    expect(boxes?.kind).toBe("box");
+    expect(boxes?.data[0]).toEqual({ g: "a", low: 1.5, q1: 1.875, middle: 2.25, q3: 2.625, high: 3, rows: 2 });
+
+    const ages = Array.from({ length: 50 }, (_, i) => ({ age: 20 + i }));
+    const spread = plan("Density Plot", { x: "age" }, ages);
+    expect(spread?.kind).toBe("hist");
+    expect(spread?.data.reduce((sum, bar) => sum + Number(bar.rows), 0)).toBe(50);
+  });
+
+  it("keeps a scatter whose color has too many values, without the color", () => {
+    const points = Array.from({ length: 20 }, (_, i) => ({ a: i, b: i * 2, age: i }));
+    const plan = planChart(
+      { chart_type: "Scatter Plot", encodings: { x: "a", y: "b", color: "age" } },
+      ["a", "b", "age"],
+      points,
+    );
+    expect(plan?.series).toHaveLength(1);
   });
 
   it("leaves the chart out past the group limit", () => {

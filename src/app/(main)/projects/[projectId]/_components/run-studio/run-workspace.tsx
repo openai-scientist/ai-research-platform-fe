@@ -12,8 +12,8 @@ import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { useApiMutation } from "@/hooks/use-api";
 import { useProjectDetailQuery } from "@/hooks/use-projects-query";
@@ -704,11 +704,11 @@ function RunWorkspace({
     <WorkspaceContext.Provider value={ctx}>
       <div className="flex min-h-0 flex-1 flex-col">
         <header className="flex min-h-14 flex-wrap items-center gap-x-2.5 gap-y-1.5 border-b px-3 py-2 md:flex-nowrap md:pr-4">
-          <Button variant="ghost" size="sm" onClick={closeWorkspace} title="Leave the workspace. The run keeps going.">
+          <Button variant="ghost" size="sm" onClick={closeWorkspace} title="Leave this page. The run keeps going.">
             <ArrowLeft />
             Research flow
           </Button>
-          <Separator orientation="vertical" className="h-5 max-md:hidden" />
+          <Separator orientation="vertical" className="h-5 data-vertical:self-center max-md:hidden" />
           <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
             <b className="whitespace-nowrap font-mono font-semibold text-sm">{session.label}</b>
             <span className="truncate text-muted-foreground text-sm max-md:hidden">{state.topic}</span>
@@ -1161,11 +1161,11 @@ function RunWorkspace({
             )}
           </div>
         )}
-        <Sheet open={detailsOpen} onOpenChange={setDetailsOpen}>
-          <SheetContent side="bottom" className="h-[80vh] p-0">
-            <SheetHeader className="sr-only">
-              <SheetTitle>Steps and activity</SheetTitle>
-            </SheetHeader>
+        <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
+          <DialogContent className="flex h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+            <DialogHeader className="sr-only">
+              <DialogTitle>Steps and activity</DialogTitle>
+            </DialogHeader>
             <RunAside
               state={state}
               holding={holding}
@@ -1184,8 +1184,8 @@ function RunWorkspace({
               executionAside={executionAside}
               openGate={executionAside ? executionOtherGate : asideGate}
             />
-          </SheetContent>
-        </Sheet>
+          </DialogContent>
+        </Dialog>
       </div>
     </WorkspaceContext.Provider>
   );
@@ -1280,7 +1280,6 @@ export function RunWorkspaceHost({ projectId }: { projectId: string }) {
     told.current = gate.id;
     toast.warning(`${label} needs you`, {
       description: compactToastLine(gate.title || "A decision is needed to continue."),
-      position: "bottom-right",
       duration: 12_000,
       action: { label: "Review now", onClick: () => openWorkspace(runId) },
     });
@@ -1302,12 +1301,10 @@ export function RunWorkspaceHost({ projectId }: { projectId: string }) {
     if (completed && !before.completed && away)
       toast.success(`${label} finished`, {
         description: withPaper ? "The paper is in Findings." : "The hypotheses are ready.",
-        position: "bottom-right",
       });
     if (failed && !before.failed)
       toast.error(`${label} stopped`, {
-        description: compactToastLine(failure ?? "Popper could not finish this run.", 160),
-        position: "bottom-right",
+        description: compactToastLine(failure ?? "The agents could not finish this run.", 160),
       });
   }, [runId, completed, failed, away, label, withPaper, failure, live]);
 

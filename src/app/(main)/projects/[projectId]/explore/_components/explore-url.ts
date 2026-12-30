@@ -1,5 +1,7 @@
 import type { DatasetItem, DatasetVersionItem } from "@/lib/api/services/fetch-datasets";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { type ProjectRef, projectUrl } from "@/lib/projects/project-url";
 
 import { formatSourceUnreadableReason, getSourceUnavailableReason, isSourceSelectable } from "./explore-model";
 
@@ -9,15 +11,15 @@ export interface ExploreLinkAction {
 }
 
 /** URL to the project's Explore page, optionally bootstrapping a new session with a dataset version (`?load=`). */
-export function exploreUrl(projectId: string, versionId?: string | null): string {
-  const base = `/projects/${encodeURIComponent(projectId)}/explore`;
+export function exploreUrl(project: ProjectRef, versionId?: string | null): string {
+  const base = projectUrl(project, "/explore");
   if (!versionId) return base;
   const params = new URLSearchParams({ load: versionId });
   return `${base}?${params.toString()}`;
 }
 
-export function explorePaperUrl(projectId: string, fileId: string): string {
-  return `/projects/${encodeURIComponent(projectId)}/explore?${new URLSearchParams({ paper: fileId })}`;
+export function explorePaperUrl(project: ProjectRef, fileId: string): string {
+  return projectUrl(project, `/explore?${new URLSearchParams({ paper: fileId })}`);
 }
 
 export function parseExploreBootstrapPaperId(query: Record<string, string | string[] | undefined>): string | null {
@@ -66,7 +68,7 @@ export function resolveDatasetExploreAction(input: {
   if (datasetSources.length > 0) {
     const latestSelectable = datasetSources.find((source) => isSourceSelectable(source));
     if (latestSelectable) {
-      return { href: exploreUrl(input.projectId, latestSelectable.version_id), disabledReason: null };
+      return { href: exploreUrl(projectRefOf(input.projectId), latestSelectable.version_id), disabledReason: null };
     }
     const newest = datasetSources[0];
     return {
@@ -83,7 +85,7 @@ export function resolveDatasetExploreAction(input: {
     return { href: null, disabledReason: LOCAL_STORAGE_REASON };
   }
 
-  return { href: exploreUrl(input.projectId, latest.id), disabledReason: null };
+  return { href: exploreUrl(projectRefOf(input.projectId), latest.id), disabledReason: null };
 }
 
 /**
@@ -113,5 +115,5 @@ export function resolveVersionExploreAction(input: {
     };
   }
 
-  return { href: exploreUrl(input.projectId, input.version.id), disabledReason: null };
+  return { href: exploreUrl(projectRefOf(input.projectId), input.version.id), disabledReason: null };
 }

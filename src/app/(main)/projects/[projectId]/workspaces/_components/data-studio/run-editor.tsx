@@ -3,33 +3,17 @@
 import { useState } from "react";
 
 import { cn } from "cn";
-import {
-  CheckCircle2,
-  ChevronRight,
-  Clock,
-  Database,
-  FileText,
-  Lock,
-  LockOpen,
-  Shield,
-  Sparkles,
-  Target,
-  Wrench,
-  XCircle,
-} from "lucide-react";
+import { ChevronRight, FileText } from "lucide-react";
 
 import { EmptyState } from "@/components/affectui/empty-state-clean";
 import { SegmentedControl } from "@/components/affectui/segmented-control-clean";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { DraftAnswerText } from "../../../explore/_components/explore-live-activity";
+import { DatasetResearchPackagePreview } from "./dataset-research-package-preview";
 import type { DataSheetWorkspaceController } from "./sheet/use-data-sheet-workspace";
 import { dswTone } from "./studio-tone";
 import type { TimelineItem } from "./timeline-reducer";
-import { stepKindLabel, versionLabel } from "./workflow/phase-5-treat/treat-model";
 import { PHASE_META_BY_KEY } from "./workflow/phase-status";
 import type { WorkflowPhaseKey } from "./workflow/types";
 
@@ -300,348 +284,32 @@ function RunReportPanel({ items, sheet }: { items: TimelineItem[]; sheet: DataSh
   );
 }
 
-function DataCardPanel({ sheet, version }: { sheet: DataSheetWorkspaceController; version?: string }) {
-  const lockedConstraints = sheet.constraints.filter((c) => c.binding);
-  const advisoryConstraints = sheet.constraints.filter((c) => !c.binding);
-  const candidateQuestions = sheet.handoff?.candidate_questions ?? [];
-
-  return (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-muted/20 p-4 sm:p-6">
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
-        {/* Dataset Passport Hero */}
-        <section
-          aria-label="Dataset passport"
-          className="flex flex-col overflow-hidden rounded-2xl bg-card shadow-2xs ring-1 ring-border"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-teal-500/[0.04] px-5 py-4">
-            <div className="flex min-w-0 items-center gap-3">
-              <span className={`grid size-10 shrink-0 place-items-center rounded-xl border ${dswTone.data}`}>
-                <Database aria-hidden className="size-4.5" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="truncate font-semibold text-base">{version ?? sheet.activeDatasetName}</h2>
-                <p className="text-muted-foreground text-xs">Data card · handoff passport for downstream research</p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {sheet.headVersion && (
-                <Badge variant="secondary" className={`font-mono text-xs ${dswTone.data}`}>
-                  {versionLabel(sheet.headVersion)}
-                </Badge>
-              )}
-              <Badge variant="secondary" className={sheet.sealed ? dswTone.complete : dswTone.attention}>
-                {sheet.sealed ? (
-                  <Lock data-icon="inline-start" className="size-3" />
-                ) : (
-                  <LockOpen data-icon="inline-start" className="size-3" />
-                )}
-                {sheet.sealed ? "Holdout sealed" : "Not sealed"}
-              </Badge>
-            </div>
-          </div>
-
-          <dl className="grid grid-cols-2 divide-x divide-y sm:grid-cols-4 sm:divide-y-0">
-            <div className="flex flex-col gap-0.5 px-5 py-3.5">
-              <dt className="font-medium text-[11px] text-muted-foreground uppercase tracking-wide">Rows</dt>
-              <dd className="font-mono font-semibold text-base tabular-nums">{numFmt.format(sheet.totalRows)}</dd>
-            </div>
-            <div className="flex flex-col gap-0.5 px-5 py-3.5">
-              <dt className="font-medium text-[11px] text-muted-foreground uppercase tracking-wide">Columns</dt>
-              <dd className="font-mono font-semibold text-base tabular-nums">{sheet.columns.length}</dd>
-            </div>
-            <div className="flex flex-col gap-0.5 px-5 py-3.5">
-              <dt className="font-medium text-[11px] text-muted-foreground uppercase tracking-wide">Outcome</dt>
-              <dd className="truncate">
-                {sheet.declaredOutcome ? (
-                  <Badge variant="secondary" className={`gap-1 font-mono text-xs ${dswTone.analysis}`}>
-                    <Target className="size-3" aria-hidden />
-                    {sheet.declaredOutcome}
-                  </Badge>
-                ) : (
-                  <span className="text-muted-foreground text-sm">Not set</span>
-                )}
-              </dd>
-            </div>
-            <div className="flex flex-col gap-0.5 px-5 py-3.5">
-              <dt className="font-medium text-[11px] text-muted-foreground uppercase tracking-wide">Cleaning steps</dt>
-              <dd className="font-mono font-semibold text-base tabular-nums">{sheet.sortedSteps.length}</dd>
-            </div>
-          </dl>
-        </section>
-
-        {/* Constraints & Guardrails */}
-        <section
-          aria-label="Constraints"
-          className="flex flex-col overflow-hidden rounded-2xl bg-card shadow-2xs ring-1 ring-border"
-        >
-          <div className="flex items-center justify-between gap-2 border-b px-5 py-3">
-            <div className="flex items-center gap-2">
-              <Shield className={`size-4 ${dswTone.attentionIcon}`} aria-hidden />
-              <h3 className="font-semibold text-sm">Constraints &amp; guardrails</h3>
-            </div>
-            <span className="font-mono text-muted-foreground text-xs tabular-nums">
-              {lockedConstraints.length} locked · {advisoryConstraints.length} advisory
-            </span>
-          </div>
-
-          {sheet.constraints.length === 0 && sheet.forbiddenColumns.length === 0 ? (
-            <p className="px-5 py-5 text-muted-foreground text-xs">No constraints recorded yet.</p>
-          ) : (
-            <div className="flex flex-col divide-y">
-              {sheet.constraints.map((c) => (
-                <div key={`${c.kind}:${c.rule}`} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
-                  <Badge
-                    variant="secondary"
-                    className={cn(
-                      "h-5 shrink-0 px-2 text-[10.5px]",
-                      c.binding ? dswTone.attention : "text-muted-foreground",
-                    )}
-                  >
-                    {c.binding ? "Locked" : "Advisory"}
-                  </Badge>
-                  <span className="min-w-0 flex-1 text-foreground/90 text-xs leading-relaxed">{c.rule}</span>
-                  {c.columns.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {c.columns.map((col) => (
-                        <Badge key={col} variant="outline" className="h-5 font-mono text-[10.5px]">
-                          {col}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-              {sheet.forbiddenColumns.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2 px-5 py-3 text-xs">
-                  <span className="font-medium text-muted-foreground">Forbidden predictors:</span>
-                  {sheet.forbiddenColumns.map((col) => (
-                    <Badge key={col} variant="secondary" className={`h-5 font-mono text-[10.5px] ${dswTone.rejected}`}>
-                      {col}
-                    </Badge>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-
-        {/* Cleaning Recipe */}
-        <section
-          aria-label="Cleaning recipe"
-          className="flex flex-col overflow-hidden rounded-2xl bg-card shadow-2xs ring-1 ring-border"
-        >
-          <div className="flex items-center justify-between gap-2 border-b px-5 py-3">
-            <div className="flex items-center gap-2">
-              <Wrench className={`size-4 ${dswTone.analysisIcon}`} aria-hidden />
-              <h3 className="font-semibold text-sm">Cleaning recipe</h3>
-            </div>
-            <span className="font-mono text-muted-foreground text-xs tabular-nums">
-              {sheet.sortedSteps.length} {sheet.sortedSteps.length === 1 ? "step" : "steps"}
-            </span>
-          </div>
-
-          {sheet.sortedSteps.length === 0 ? (
-            <p className="px-5 py-5 text-muted-foreground text-xs">
-              No cleaning steps recorded yet. Approved steps from Phase 6 (Treat) will appear here.
-            </p>
-          ) : (
-            <ol className="divide-y">
-              {sheet.sortedSteps.map((s, idx) => {
-                const StateIcon = s.state === "approved" ? CheckCircle2 : s.state === "rejected" ? XCircle : Clock;
-                const stateTone =
-                  s.state === "approved"
-                    ? dswTone.complete
-                    : s.state === "rejected"
-                      ? dswTone.rejected
-                      : dswTone.attention;
-                return (
-                  <li key={s.id} className="flex flex-wrap items-start gap-3 px-5 py-3.5 text-xs">
-                    <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border bg-muted/50 font-mono text-[10.5px] text-muted-foreground">
-                      {idx + 1}
-                    </span>
-                    <div className="flex min-w-0 flex-1 flex-col gap-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-sm text-foreground">{stepKindLabel(s.kind)}</span>
-                        <Badge variant="secondary" className={`h-5 gap-1 px-2 text-[10.5px] capitalize ${stateTone}`}>
-                          <StateIcon className="size-3" aria-hidden />
-                          {s.state}
-                        </Badge>
-                        <span className="text-muted-foreground">by {s.proposed_by}</span>
-                      </div>
-                      {s.reason && <p className="text-muted-foreground leading-relaxed">{s.reason}</p>}
-                      {s.columns.length > 0 && (
-                        <div className="mt-0.5 flex flex-wrap gap-1">
-                          {s.columns.map((col) => (
-                            <Badge key={col} variant="outline" className="h-4.5 font-mono text-[10px]">
-                              {col}
-                            </Badge>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </section>
-
-        {/* Candidate Research Questions */}
-        {candidateQuestions.length > 0 && (
-          <section
-            aria-label="Candidate questions"
-            className="flex flex-col overflow-hidden rounded-2xl bg-card shadow-2xs ring-1 ring-border"
-          >
-            <div className="flex items-center gap-2 border-b px-5 py-3">
-              <Sparkles className={`size-4 ${dswTone.dataIcon}`} aria-hidden />
-              <h3 className="font-semibold text-sm">Candidate questions for downstream study</h3>
-            </div>
-            <ul className="divide-y">
-              {candidateQuestions.map((q) => (
-                <li key={q.text} className="px-5 py-3 text-sm text-foreground/90 leading-relaxed">
-                  {q.text}
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-      </div>
-    </div>
-  );
-}
-
-type DeliverableTab = "data" | "issues" | "explore" | "card";
-
-function deliverableTabFor(view: View, phase: WorkflowPhaseKey): DeliverableTab {
-  if (view === "card") return "card";
-  if (phase === "survey" || phase === "diagnose" || phase === "treat") return "issues";
-  if (phase === "explore") return "explore";
-  if (phase === "verify" || phase === "handoff") return "card";
-  return "data";
+function DataCardPanel({
+  sheet,
+  items,
+  version,
+}: {
+  sheet: DataSheetWorkspaceController;
+  items: TimelineItem[];
+  version?: string;
+}) {
+  return <DatasetResearchPackagePreview sheet={sheet} items={items} version={version} />;
 }
 
 export function RunEditor({
   sheet,
   items,
   view,
-  select,
-  onSelectPhase,
-  children,
-  waiting,
-  working: _working,
   version,
+  children,
 }: {
   sheet: DataSheetWorkspaceController;
   items: TimelineItem[];
   view: View;
-  select: (v: View) => void;
-  onSelectPhase?: (phase: WorkflowPhaseKey) => void;
-  children: React.ReactNode;
-  waiting: boolean;
-  working: boolean;
   version?: string;
+  children: React.ReactNode;
 }) {
-  const isReport = view === "report";
-  const activeTab = deliverableTabFor(view, sheet.activePhase);
-  const waitingPhase =
-    items.findLast((i) => (i.kind === "ask_question" || i.kind === "approval_request") && i.state === "open")?.phase ??
-    sheet.activePhase;
-  const waitingTab = deliverableTabFor("grid", waitingPhase);
-
-  const findingsCount = sheet.allFindings.length;
-  const stepsCount = sheet.sortedSteps?.length ?? 0;
-  const issuesBadge =
-    stepsCount > 0 ? `${findingsCount} · ${stepsCount}` : findingsCount > 0 ? String(findingsCount) : null;
-
-  const tabs: { key: DeliverableTab; label: string; badge?: string | null }[] = [
-    { key: "data", label: "Data" },
-    { key: "issues", label: "Quality & Clean", badge: issuesBadge },
-    { key: "explore", label: "Explore" },
-    { key: "card", label: "Data Card" },
-  ];
-
-  const handleTabChange = (next: DeliverableTab) => {
-    if (next === "data") {
-      select("grid");
-      if (sheet.activePhase !== "choose" && sheet.activePhase !== "intake" && sheet.activePhase !== "understand") {
-        onSelectPhase?.("understand");
-      }
-      return;
-    }
-    if (next === "issues") {
-      select("grid");
-      if (sheet.activePhase !== "survey" && sheet.activePhase !== "diagnose" && sheet.activePhase !== "treat") {
-        onSelectPhase?.("survey");
-      }
-      return;
-    }
-    if (next === "explore") {
-      select("grid");
-      if (sheet.activePhase !== "explore") onSelectPhase?.("explore");
-      return;
-    }
-    if (next === "card") {
-      select("grid");
-      if (sheet.activePhase !== "verify" && sheet.activePhase !== "handoff") {
-        onSelectPhase?.("handoff");
-      }
-    }
-  };
-
-  return (
-    <>
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-card px-2">
-        <Tabs
-          value={isReport ? "" : activeTab}
-          onValueChange={(v) => handleTabChange(v as DeliverableTab)}
-          className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
-        >
-          <TabsList aria-label="Run deliverables" variant="line" className="w-max">
-            {tabs.map((tab) => (
-              <TabsTrigger key={tab.key} value={tab.key} aria-controls="run-view" className="gap-1.5 whitespace-nowrap">
-                {waiting && tab.key === waitingTab && (
-                  <span role="img" className="text-amber-600" aria-label="Needs you">
-                    ●
-                  </span>
-                )}
-                <span>{tab.label}</span>
-                {tab.badge && (
-                  <span className="rounded-full bg-muted px-1.5 py-px font-mono text-[10.5px] text-muted-foreground tabular-nums">
-                    {tab.badge}
-                  </span>
-                )}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
-
-        <Button
-          type="button"
-          size="xs"
-          variant={isReport ? "secondary" : "ghost"}
-          onClick={() => select(isReport ? "grid" : "report")}
-          aria-pressed={isReport}
-          className="h-7 shrink-0 gap-1.5 whitespace-nowrap text-xs"
-        >
-          <FileText className="size-3.5" aria-hidden />
-          Report
-        </Button>
-      </div>
-
-      <div
-        id="run-view"
-        role="tabpanel"
-        aria-label={isReport ? "Run report" : (tabs.find((t) => t.key === activeTab)?.label ?? "Workspace view")}
-        className="flex min-h-0 flex-1 flex-col"
-      >
-        {view === "grid" ? (
-          children
-        ) : view === "report" ? (
-          <RunReportPanel items={items} sheet={sheet} />
-        ) : (
-          <DataCardPanel sheet={sheet} version={version} />
-        )}
-      </div>
-    </>
-  );
+  if (view === "report") return <RunReportPanel items={items} sheet={sheet} />;
+  if (view === "card") return <DataCardPanel sheet={sheet} items={items} version={version} />;
+  return children;
 }

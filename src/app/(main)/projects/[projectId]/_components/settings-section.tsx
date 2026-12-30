@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 
 import { cn } from "cn";
-import { Archive, Check, Copy } from "lucide-react";
+import { Archive } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -16,11 +16,12 @@ import { useRestoreProjectMutation } from "@/hooks/use-projects-query";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import { ProjectRole, ProjectStatus } from "@/types/enums";
 
+import { WorkspaceConfigSettings } from "../workspaces/_components/workspace-config-settings";
 import { MembersSection } from "./members-section";
 import { ProjectEmailSettings } from "./project-email-settings";
 import { SettingsApiProvider, useProjectSettings, wireField } from "./settings-api";
 import { fieldSupported, openTab, tabVisible } from "./settings-capabilities";
-import { SettingsAccess, SettingsData, SettingsLiterature, SettingsModels, SettingsReview } from "./settings-extra";
+import { SettingsAccess, SettingsData, SettingsReview } from "./settings-extra";
 import { ChoiceRow, useDraft } from "./settings-kit";
 import { SettingsDangerZone, StatusRow } from "./settings-lifecycle";
 import {
@@ -33,8 +34,8 @@ import {
   useUnsavedWarning,
 } from "./settings-panel";
 import { FieldSupportProvider } from "./settings-support";
-import { SettingsRuns } from "./settings-system";
 import { WorkspaceActivity } from "./workspace-activity";
+import { timeZoneOptions } from "./workspace-settings-format";
 import { WorkspaceSpending } from "./workspace-spending";
 import { perform, type WorkspaceProps } from "./workspace-ui";
 
@@ -49,9 +50,8 @@ const GROUPS: { label: string; tabs: { id: string; label: string }[] }[] = [
   {
     label: "Research",
     tabs: [
-      { id: "runs", label: "Research runs" },
-      { id: "models", label: "AI models" },
-      { id: "literature", label: "Literature" },
+      { id: "models", label: "AI agents" },
+      { id: "literature", label: "Literature & questions" },
       { id: "review", label: "Review & publishing" },
     ],
   },
@@ -60,7 +60,7 @@ const GROUPS: { label: string; tabs: { id: string; label: string }[] }[] = [
     tabs: [{ id: "data", label: "Data & storage" }],
   },
   {
-    label: "Workspace",
+    label: "Usage",
     tabs: [
       { id: "spending", label: "Spending" },
       { id: "notifications", label: "Notifications" },
@@ -72,38 +72,14 @@ const GROUPS: { label: string; tabs: { id: string; label: string }[] }[] = [
 const TABS = GROUPS.flatMap((group) => group.tabs);
 type Tab = string;
 
-function CopyValue({ value, label }: { value: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return (
-    <div className="flex min-w-0 items-center gap-1 sm:pt-0.5">
-      <code className="min-w-0 truncate font-mono text-muted-foreground text-sm">{value}</code>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="shrink-0 text-muted-foreground"
-        aria-label={copied ? `${label} copied` : `Copy ${label.toLowerCase()}`}
-        onClick={() =>
-          navigator.clipboard.writeText(value).then(
-            () => setCopied(true),
-            () => toast.error("Couldn't copy to the clipboard."),
-          )
-        }
-      >
-        {copied ? <Check className="text-emerald-600" /> : <Copy />}
-      </Button>
-    </div>
-  );
-}
-
 const sameTags = (a: string[], b: string[]) => a.length === b.length && a.every((tag, index) => tag === b[index]);
 
 /** Everything that describes the project, edited and saved together. */
+/** Every IANA time zone the browser knows, and the saved one even if the list lacks it. */
+function browserTimeZones() {
+  return typeof Intl.supportedValuesOf === "function" ? Intl.supportedValuesOf("timeZone") : [];
+}
+
 function GeneralTab({ project, readOnly }: { project: ProjectItem; readOnly: boolean }) {
   const settings = useProjectSettings();
   const initial = {
@@ -124,7 +100,8 @@ function GeneralTab({ project, readOnly }: { project: ProjectItem; readOnly: boo
     objective.trim() !== initial.objective.trim() ||
     domain.trim() !== initial.domain.trim() ||
     !sameTags(tags, initial.tags);
-  const prefs = useDraft("general", { visibility: "members" });
+  const prefs = useDraft("general", { language: "en", timezone: "Asia/Ho_Chi_Minh" });
+  const zones = useMemo(() => timeZoneOptions(browserTimeZones(), prefs.values.timezone), [prefs.values.timezone]);
   useUnsavedWarning(dirty);
 
   const discard = () => {
@@ -220,26 +197,35 @@ function GeneralTab({ project, readOnly }: { project: ProjectItem; readOnly: boo
           </SettingsRow>
         </SettingsGroup>
       </form>
-      <SettingsGroup title="Workspace">
+      <SettingsGroup title="Language and time">
         <ChoiceRow
-          id="settings-visibility"
-          field="visibility"
-          label="Visibility"
-          value={prefs.values.visibility}
-          onChange={prefs.set("visibility")}
+          id="settings-language"
+          field="language"
+          label="Language"
+          hint="Every agent of a run answers and writes in this language."
+          value={prefs.values.language}
+          onChange={prefs.set("language")}
           disabled={readOnly}
           wide
           options={[
-            { value: "members", label: "Members only" },
-            { value: "organization", label: "Organization visibility (unavailable)", disabled: true },
+            { value: "en", label: "English" },
+            { value: "vi", label: "Vietnamese" },
           ]}
+        />
+        <ChoiceRow
+          id="settings-timezone"
+          field="timezone"
+          label="Time zone"
+          hint="Dates in the project, and the day the monthly budget resets."
+          value={prefs.values.timezone}
+          onChange={prefs.set("timezone")}
+          disabled={readOnly}
+          wide
+          options={zones}
         />
       </SettingsGroup>
       <SettingsGroup title="About">
         <StatusRow project={project} />
-        <SettingsRow label="Project ID">
-          <CopyValue value={project.id} label="Project ID" />
-        </SettingsRow>
         <SettingsRow label="Created">
           <p className="text-muted-foreground text-sm sm:pt-1.5">
             {new Date(project.created_at).toLocaleDateString("en-US", {
@@ -383,9 +369,22 @@ function SettingsContent({ workspace }: { workspace: WorkspaceProps }) {
               accessPanel={<SettingsAccess projectId={project.id} readOnly={archived} embedded />}
             />
           )}
-          {tab === "runs" && <SettingsRuns readOnly={archived} />}
-          {tab === "models" && <SettingsModels readOnly={archived} />}
-          {tab === "literature" && <SettingsLiterature readOnly={archived} />}
+          {(tab === "models" || tab === "literature") && (
+            <div className="flex flex-col gap-4">
+              <SettingsHeading title={tab === "models" ? "AI agents" : "Literature & questions"} />
+              <p className="-mt-2 text-muted-foreground text-sm">
+                {tab === "models"
+                  ? "How the agents of every stage in this project work. An open run keeps what it started with."
+                  : "How the Hypothesis stage searches and reads the literature. An open run keeps what it started with."}
+              </p>
+              <WorkspaceConfigSettings
+                projectId={project.id}
+                workspaceId={null}
+                section={tab === "models" ? "agent" : "research"}
+                canWrite={!archived}
+              />
+            </div>
+          )}
           {tab === "review" && <SettingsReview readOnly={archived} />}
           {tab === "data" && <SettingsData readOnly={archived} />}
           {tab === "spending" && (

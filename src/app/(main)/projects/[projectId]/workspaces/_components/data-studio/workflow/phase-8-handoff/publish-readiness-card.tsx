@@ -5,10 +5,8 @@ import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
-  Check,
   CheckCircle2,
   Circle,
-  Copy,
   Download,
   FileArchive,
   FileCode2,
@@ -29,16 +27,25 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { useApiQuery } from "@/hooks/use-api";
-import { dswRootKey, invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
+import { dswRootKey, invalidateDswWorkspace, useDswWorkingRevisionQuery } from "@/hooks/use-dsw-workflow";
 import {
+  canPublishRevision,
   type DataHandoffDocument,
   type DataProgressResponse,
   dswHandoff,
   type HandedConstraint,
-  type ReadinessLevel,
 } from "@/lib/api/services/dsw";
+import { stageRuns } from "@/lib/api/services/stage-runs";
 
 import type { StudioInlineError } from "../../data-studio-errors";
+import {
+  currentHandoffForVersion,
+  deriveReadinessView,
+  formatLimitationRecord,
+  openReason,
+  type ReadinessStatus,
+} from "../../readiness-model";
 import { StudioErrorAlert } from "../../studio-error-alert";
 import type { WorkflowPhaseKey } from "../types";
 import { describeHandoffError, formatConstraintValue, partitionConstraints } from "./handoff-helpers";
@@ -54,15 +61,35 @@ const SILENT_CODES = [
   "WORKSPACE_NOT_OPENED",
 ] as const;
 
-function readinessTone(level: ReadinessLevel): string {
-  switch (level) {
+function readinessTone(status: ReadinessStatus): string {
+  switch (status) {
     case "confirmation":
       return "border-emerald-600/30 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300";
     case "analysis":
       return "border-sky-600/30 bg-sky-500/15 text-sky-800 dark:text-sky-300";
-    default:
+    case "exploration":
+    case "preparing":
       return "border-amber-600/35 bg-amber-500/15 text-amber-900 dark:text-amber-200";
+    case "not_assessed":
+      return "text-muted-foreground";
   }
+}
+
+function verificationStatusText(clean: boolean | undefined): string {
+  if (clean === true) return "Verified clean";
+  if (clean === false) return "Checks open";
+  return "Not verified";
+}
+
+function tierStatusText(reached: boolean, assessed: boolean): string {
+  if (reached) return "Reached";
+  return assessed ? "Not reached" : "Not assessed";
+}
+
+function verificationTone(clean: boolean | null): string {
+  if (clean === true) return "border-emerald-600/30 bg-emerald-500/12 text-emerald-800 dark:text-emerald-300";
+  if (clean === false) return "border-amber-600/35 bg-amber-500/15 text-amber-900 dark:text-amber-200";
+  return "text-muted-foreground";
 }
 
 function ConstraintItemRow({ constraint }: { constraint: HandedConstraint }) {
@@ -106,7 +133,7 @@ export function PublishReadinessCard({
   checked,
   published,
   progress,
-  handoff,
+  handoff: snapshot,
   handoffLoading,
   onSelectPhase,
 }: {
@@ -122,34 +149,29 @@ export function PublishReadinessCard({
   handoffLoading: boolean;
   onSelectPhase: (phase: WorkflowPhaseKey) => void;
 }) {
+  const getDataRunId = useDataRunScope();
   const queryClient = useQueryClient();
 
-  const [copiedHash, setCopiedHash] = useState(false);
   const [restatement, setRestatement] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<StudioInlineError | null>(null);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
 
-  // Discover latest Working Revision number for this workspace from dataset version lineage (if opened via /data/open)
-  const lineageQuery = useApiQuery(
-    [...dswRootKey(projectId, workspaceId), "lineage", datasetId ?? "", versionId ?? ""],
-    async (signal) =>
-      (await dswHandoff.getDatasetVersionLineage(projectId, datasetId ?? "", versionId ?? "", signal)).data,
-    {
-      enabled: Boolean(checked && projectId && datasetId && versionId),
-      silentErrorCodes: SILENT_CODES,
-      refetchOnWindowFocus: false,
-    },
-  );
-
-  const revisionNumber = useMemo(() => {
-    const match = (lineageQuery.data?.workspaces ?? []).find((w) => w.workspace_id === workspaceId);
-    return match?.revision ?? null;
-  }, [lineageQuery.data?.workspaces, workspaceId]);
+  // Discover latest Working Revision number for this workspace run
+  const workingRevision = useDswWorkingRevisionQuery({
+    projectId,
+    workspaceId,
+    datasetId,
+    versionId,
+    enabled: Boolean(checked && projectId),
+  });
+  const revisionNumber = workingRevision.revisionNumber;
+  const activeRunId = workingRevision.runId;
 
   const previewQuery = useApiQuery(
-    [...dswRootKey(projectId, workspaceId), "publish-preview", revisionNumber ?? 0],
-    async (signal) => (await dswHandoff.getPublishPreview(projectId, workspaceId, revisionNumber ?? 1, signal)).data,
+    [...dswRootKey(projectId, workspaceId), "publish-preview", activeRunId ?? "default", revisionNumber ?? 0],
+    async (signal) =>
+      (await dswHandoff.getPublishPreview(projectId, workspaceId, revisionNumber ?? 1, signal, activeRunId)).data,
     {
       enabled: Boolean(checked && revisionNumber !== null),
       silentErrorCodes: SILENT_CODES,
@@ -157,32 +179,63 @@ export function PublishReadinessCard({
     },
   );
 
-  const readiness = handoff?.readiness ?? progress.readiness;
-  const verification = handoff?.verification ?? progress.verification;
-  const constraints = handoff?.constraints ?? progress.constraints;
+  const handoff = currentHandoffForVersion(snapshot, progress.clean_version);
+  const readiness = progress.readiness ?? handoff?.readiness;
+  const verification = progress.verification ?? handoff?.verification;
+  const constraints = progress.constraints ?? handoff?.constraints;
   const { binding, informational } = useMemo(() => partitionConstraints(constraints), [constraints]);
+  const readinessView = useMemo(() => deriveReadinessView(readiness), [readiness]);
+  const verificationLimitations = useMemo(
+    () =>
+      (verification?.limitations ?? [])
+        .map((lim) => formatLimitationRecord(lim))
+        .filter((item): item is NonNullable<typeof item> => item !== null),
+    [verification?.limitations],
+  );
+  const critiqueLimitations = useMemo(
+    () => (progress.critique_limitations ?? []).map((item) => item.trim()).filter(Boolean),
+    [progress.critique_limitations],
+  );
+  const readinessLimitationCount = readinessView.scoped.length + critiqueLimitations.length;
+  const verificationStatusLabel = verificationStatusText(verification?.clean);
 
-  const handleCopyRecipeHash = (hash: string) => {
-    if (typeof navigator === "undefined" || !navigator.clipboard) return;
-    void navigator.clipboard.writeText(hash).then(() => {
-      setCopiedHash(true);
-      window.setTimeout(() => setCopiedHash(false), 1500);
-    });
-  };
-
+  const publishAllowed =
+    previewQuery.isSuccess && !previewQuery.isFetching && canPublishRevision(previewQuery.data, restatement);
   const handlePublish = async () => {
-    if (!canWrite || revisionNumber === null || publishing) return;
+    if (!canWrite || revisionNumber === null || publishing || !publishAllowed) return;
     setPublishing(true);
     setPublishError(null);
     setPublishNotice(null);
     try {
-      const res = await dswHandoff.publishRevision(projectId, workspaceId, revisionNumber, {
-        restatement: restatement.trim() || null,
-      });
+      const runId = getDataRunId(projectId, workspaceId);
+      const trimmedNote = restatement.trim() || null;
+      const res = await dswHandoff.publishRevision(
+        projectId,
+        workspaceId,
+        revisionNumber,
+        { restatement: trimmedNote },
+        runId,
+      );
+      if (runId) {
+        try {
+          await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
+            handoff: true,
+            handOn: true,
+            revision: revisionNumber,
+            restatement: trimmedNote,
+          });
+        } catch {
+          // Keep the published dataset version even if the run is already finished or a turn is still winding down.
+        }
+      }
       setPublishNotice(`Published dataset version v${res.data.version_number} from revision ${revisionNumber}.`);
       setRestatement("");
-      await invalidateDswWorkspace(queryClient, projectId, workspaceId);
+      await Promise.all([
+        invalidateDswWorkspace(queryClient, projectId, workspaceId),
+        queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] }),
+      ]);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       setPublishError(describeHandoffError(err, { area: "publish", projectId, datasetId }));
     } finally {
       setPublishing(false);
@@ -191,143 +244,199 @@ export function PublishReadinessCard({
 
   return (
     <div className="@container flex flex-col gap-4">
-      {/* Row 1: Readiness Levels & Publish / Export State */}
+      {/* Row 1: Research Readiness & Verification (separate cards) + Publish / Export State */}
       <div className="grid min-w-0 items-start gap-4 @2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-        {/* Readiness checklist */}
-        <Card>
-          <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
-            <div className="flex min-w-0 flex-col gap-1">
-              <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
-                <ShieldCheck className="size-4 text-muted-foreground" aria-hidden="true" />
-                <span>Readiness & verification</span>
-                {readiness && (
-                  <Badge variant="outline" className={`capitalize ${readinessTone(readiness.level)}`}>
-                    Level: {readiness.level}
+        <div className="flex min-w-0 flex-col gap-4">
+          {/* Research readiness card */}
+          <Card>
+            <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-col gap-1">
+                <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
+                  <ShieldCheck className="size-4 text-muted-foreground" aria-hidden="true" />
+                  <span>Research readiness</span>
+                  <Badge variant="outline" className={readinessTone(readinessView.status)}>
+                    {readinessView.label}
                   </Badge>
-                )}
-              </CardTitle>
-              <CardDescription>
-                Machine-checked readiness ladder (exploration → analysis → confirmation). The highest level where every
-                condition holds determines what claims downstream stages may make.
-              </CardDescription>
-            </div>
-          </CardHeader>
-
-          <CardContent className="flex flex-col gap-4">
-            {handoffLoading && !readiness && (
-              <div className="flex flex-col gap-2" role="status" aria-label="Loading readiness">
-                <Skeleton className="h-24 w-full rounded-lg" />
-                <Skeleton className="h-24 w-full rounded-lg" />
+                  {readinessView.status !== "not_assessed" && (
+                    <Badge variant="secondary" className="font-mono text-[11px]">
+                      {readinessLimitationCount} {readinessLimitationCount === 1 ? "limitation" : "limitations"}
+                    </Badge>
+                  )}
+                </CardTitle>
+                <CardDescription>
+                  Code-checked readiness ladder (Preparing → Exploration → Analysis → Confirmation). The highest tier
+                  where all evidenced conditions hold determines what downstream claims are supported.
+                </CardDescription>
               </div>
-            )}
+            </CardHeader>
 
-            {!handoffLoading && !readiness && (
-              <Empty className="border">
-                <EmptyHeader>
-                  <EmptyTitle>Readiness unavailable</EmptyTitle>
-                  <EmptyDescription>Load and check a dataset version in Phase 1 to compute readiness.</EmptyDescription>
-                </EmptyHeader>
-              </Empty>
-            )}
+            <CardContent className="flex flex-col gap-4">
+              {handoffLoading && readinessView.status === "not_assessed" && (
+                <div className="flex flex-col gap-2" role="status" aria-label="Loading readiness">
+                  <Skeleton className="h-24 w-full rounded-lg" />
+                  <Skeleton className="h-24 w-full rounded-lg" />
+                </div>
+              )}
 
-            {readiness && (
-              <>
-                <div className="flex flex-col gap-3">
-                  {readiness.levels.map((lvl) => (
-                    <div key={lvl.level} className="flex flex-col gap-2 rounded-lg border bg-muted/15 p-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-semibold text-foreground text-xs capitalize">{lvl.level}</span>
-                        <Badge
-                          variant="outline"
-                          className={
-                            lvl.reached
-                              ? "border-emerald-600/30 bg-emerald-500/12 text-[10px] text-emerald-800 dark:text-emerald-300"
-                              : "text-[10px] text-muted-foreground"
-                          }
-                        >
-                          {lvl.reached ? "Reached" : "Not reached"}
-                        </Badge>
+              {!handoffLoading && readinessView.status === "not_assessed" && (
+                <Empty className="border">
+                  <EmptyHeader>
+                    <EmptyTitle>Not assessed</EmptyTitle>
+                    <EmptyDescription>
+                      Research readiness has not been assessed yet. Load and check a dataset version to evaluate the
+                      readiness conditions.
+                    </EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )}
+
+              {readinessView.status !== "not_assessed" && (
+                <>
+                  {readinessView.primaryReason && (
+                    <p className="rounded-lg border bg-muted/20 px-3 py-2 text-muted-foreground text-xs leading-relaxed">
+                      <span className="font-medium text-foreground">Reason: </span>
+                      {readinessView.primaryReason}
+                    </p>
+                  )}
+
+                  <div className="flex flex-col gap-3">
+                    {readinessView.levels.map((lvl) => (
+                      <div key={lvl.level} className="flex flex-col gap-2 rounded-lg border bg-muted/15 p-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-foreground text-xs">{lvl.label}</span>
+                          <Badge
+                            variant="outline"
+                            className={
+                              lvl.reached
+                                ? "border-emerald-600/30 bg-emerald-500/12 text-[10px] text-emerald-800 dark:text-emerald-300"
+                                : "text-[10px] text-muted-foreground"
+                            }
+                          >
+                            {tierStatusText(lvl.reached, lvl.assessed)}
+                          </Badge>
+                        </div>
+                        {lvl.conditions.length === 0 ? (
+                          <p className="text-muted-foreground text-xs">No conditions evaluated for this tier yet.</p>
+                        ) : (
+                          <ul className="flex flex-col gap-1.5 text-xs">
+                            {lvl.conditions.map((cond) => (
+                              <li key={cond.name} className="flex items-start gap-2">
+                                {cond.holds ? (
+                                  <CheckCircle2
+                                    className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Circle
+                                    className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <div className="flex min-w-0 flex-col">
+                                  <span className="font-mono text-[11px] text-foreground">{cond.name}</span>
+                                  <span className="text-muted-foreground leading-snug">
+                                    {cond.holds ? cond.why : openReason(cond.why)}
+                                  </span>
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
-                      <ul className="flex flex-col gap-1.5 text-xs">
-                        {lvl.conditions.map((cond) => (
-                          <li key={cond.name} className="flex items-start gap-2">
-                            {cond.holds ? (
-                              <CheckCircle2
-                                className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <Circle
-                                className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400"
-                                aria-hidden="true"
-                              />
-                            )}
-                            <div className="flex min-w-0 flex-col">
-                              <span className="font-mono text-[11px] text-foreground">{cond.name}</span>
-                              <span className="text-muted-foreground leading-snug">{cond.why}</span>
-                            </div>
+                    ))}
+                  </div>
+
+                  {/* Scoped column / view readiness limitations */}
+                  {readinessView.scoped.length > 0 && (
+                    <Alert className="border-amber-500/35 bg-amber-500/10">
+                      <AlertTriangle className="text-amber-700 dark:text-amber-300" />
+                      <AlertTitle className="text-amber-950 dark:text-amber-100">
+                        Scoped readiness limitations ({readinessView.scoped.length})
+                      </AlertTitle>
+                      <AlertDescription className="flex flex-col gap-1.5 text-amber-900/90 text-xs dark:text-amber-200/90">
+                        {readinessView.scoped.map((item) => (
+                          <div key={`${item.limitation}:${item.columns.join(",")}`} className="flex flex-col gap-0.5">
+                            <span>
+                              Columns <code className="font-mono">{item.columns.join(", ")}</code> held at{" "}
+                              <strong className="capitalize">{item.level}</strong>
+                              {item.views.length > 0
+                                ? ` (affects ${item.views.length} view${item.views.length === 1 ? "" : "s"})`
+                                : ""}
+                              : {item.why}
+                            </span>
+                          </div>
+                        ))}
+                      </AlertDescription>
+                    </Alert>
+                  )}
+
+                  {/* Critique limitations attached to readiness */}
+                  {critiqueLimitations.length > 0 && (
+                    <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/15 p-3 text-xs">
+                      <span className="font-medium text-foreground">
+                        Critique limitations ({critiqueLimitations.length})
+                      </span>
+                      <ul className="flex flex-col gap-1 text-muted-foreground">
+                        {critiqueLimitations.map((text) => (
+                          <li key={text} className="leading-snug">
+                            {text}
                           </li>
                         ))}
                       </ul>
                     </div>
-                  ))}
-                </div>
-
-                {/* Scoped column / view readiness limitations */}
-                {readiness.scoped.length > 0 && (
-                  <Alert className="border-amber-500/35 bg-amber-500/10">
-                    <AlertTriangle className="text-amber-700 dark:text-amber-300" />
-                    <AlertTitle className="text-amber-950 dark:text-amber-100">
-                      Scoped readiness limitations ({readiness.scoped.length})
-                    </AlertTitle>
-                    <AlertDescription className="flex flex-col gap-1.5 text-amber-900/90 text-xs dark:text-amber-200/90">
-                      {readiness.scoped.map((item) => (
-                        <div key={item.limitation} className="flex flex-col gap-0.5">
-                          <span>
-                            Columns <code className="font-mono">{item.columns.join(", ")}</code> held at{" "}
-                            <strong className="capitalize">{item.level}</strong>
-                            {item.views.length > 0
-                              ? ` (affects ${item.views.length} view${item.views.length === 1 ? "" : "s"})`
-                              : ""}
-                            : {item.why}
-                          </span>
-                        </div>
-                      ))}
-                    </AlertDescription>
-                  </Alert>
-                )}
-
-                {/* Verification & label strip */}
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background p-3 text-xs">
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="font-medium text-foreground">
-                      Verification:{" "}
-                      {verification ? (
-                        verification.clean ? (
-                          <span className="text-emerald-700 dark:text-emerald-300">Clean</span>
-                        ) : (
-                          <span className="text-amber-700 dark:text-amber-300">Not clean</span>
-                        )
-                      ) : (
-                        <span className="text-muted-foreground">Not verified yet</span>
-                      )}
-                    </span>
-                    <span className="text-muted-foreground">
-                      {progress.label ??
-                        verification?.label ??
-                        "Run Phase 7 verification to certify the 5 clean-data conditions."}
-                    </span>
-                  </div>
-                  {!verification?.clean && (
-                    <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase("verify")}>
-                      Go to Verify
-                    </Button>
                   )}
+                </>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Independent Verification card */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
+                <CheckCircle2 className="size-4 text-muted-foreground" aria-hidden="true" />
+                <span>Verification</span>
+                <Badge variant="outline" className={verificationTone(verification ? verification.clean : null)}>
+                  {verificationStatusLabel}
+                </Badge>
+              </CardTitle>
+              <CardDescription>
+                Checks clean-revision rebuild and cleaning integrity separately from research readiness.
+              </CardDescription>
+            </CardHeader>
+
+            <CardContent className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <p className="min-w-0 flex-1 text-muted-foreground leading-relaxed">
+                  {verification?.label.trim() ||
+                    progress.label?.trim() ||
+                    "Run Phase 7 verification to certify the 5 clean-data conditions."}
+                </p>
+                {!verification?.clean && (
+                  <Button type="button" size="xs" variant="outline" onClick={() => onSelectPhase("verify")}>
+                    Go to Verify
+                  </Button>
+                )}
+              </div>
+
+              {verificationLimitations.length > 0 && (
+                <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/15 p-3 text-xs">
+                  <span className="font-medium text-foreground">
+                    Verification limitations ({verificationLimitations.length})
+                  </span>
+                  <ul className="flex flex-col gap-1 text-muted-foreground">
+                    {verificationLimitations.map((lim) => (
+                      <li key={lim.id} className="leading-snug">
+                        {lim.code && <code className="mr-1.5 font-mono text-[11px] text-foreground">{lim.code}</code>}
+                        {lim.text}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-              </>
-            )}
-          </CardContent>
-        </Card>
+              )}
+            </CardContent>
+          </Card>
+        </div>
 
         {/* Publish state, preview & reproducible exports */}
         <Card>
@@ -364,25 +473,6 @@ export function PublishReadinessCard({
                     {numFmt.format(handoff.clean_version.rows)} rows · {numFmt.format(handoff.clean_version.columns)}{" "}
                     cols · {numFmt.format(handoff.clean_version.steps)} steps
                   </span>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                  <span className="truncate font-mono" title={handoff.clean_version.tier2_sha256}>
-                    tier2: {handoff.clean_version.tier2_sha256.slice(0, 12)}…
-                    {handoff.clean_version.tier2_sha256.slice(-6)}
-                  </span>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => handleCopyRecipeHash(handoff.clean_version.recipe_sha256)}
-                  >
-                    {copiedHash ? (
-                      <Check data-icon="inline-start" className="text-emerald-600" />
-                    ) : (
-                      <Copy data-icon="inline-start" />
-                    )}
-                    {copiedHash ? "Copied recipe hash" : "Copy recipe hash"}
-                  </Button>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                   <span>Schema v{handoff.schema_version}</span>
@@ -459,7 +549,8 @@ export function PublishReadinessCard({
                   <FieldGroup>
                     <Field>
                       <FieldLabel htmlFor="publish-restatement">
-                        Summary in your own words (required in guided mode)
+                        Summary in your own words{" "}
+                        {previewQuery.data?.publication_review?.requires_restatement && "(required)"}
                       </FieldLabel>
                       <FieldDescription>
                         Describe what this clean version did and what limitations still remain.
@@ -478,7 +569,7 @@ export function PublishReadinessCard({
                       <Button
                         type="button"
                         size="sm"
-                        disabled={publishing || (previewQuery.data?.integrity_errors.length ?? 0) > 0}
+                        disabled={publishing || !publishAllowed}
                         onClick={() => void handlePublish()}
                       >
                         {publishing ? <Spinner data-icon="inline-start" /> : <Rocket data-icon="inline-start" />}
@@ -499,14 +590,20 @@ export function PublishReadinessCard({
 
                 <div className="flex flex-wrap items-center gap-2">
                   <Button asChild size="xs" variant="outline">
-                    <a href={dswHandoff.notebookDownloadUrl(projectId, workspaceId, revisionNumber)} download>
+                    <a
+                      href={dswHandoff.notebookDownloadUrl(projectId, workspaceId, revisionNumber, activeRunId)}
+                      download
+                    >
                       <FileCode2 data-icon="inline-start" />
                       Notebook (.ipynb)
                       <Download data-icon="inline-end" />
                     </a>
                   </Button>
                   <Button asChild size="xs" variant="outline">
-                    <a href={dswHandoff.reviewPackDownloadUrl(projectId, workspaceId, revisionNumber)} download>
+                    <a
+                      href={dswHandoff.reviewPackDownloadUrl(projectId, workspaceId, revisionNumber, activeRunId)}
+                      download
+                    >
                       <FileArchive data-icon="inline-start" />
                       Review pack (.zip)
                       <Download data-icon="inline-end" />
@@ -516,7 +613,7 @@ export function PublishReadinessCard({
               </>
             )}
 
-            {checked && revisionNumber === null && !lineageQuery.isPending && (
+            {checked && revisionNumber === null && !workingRevision.isPending && (
               <div className="flex flex-col gap-2 rounded-lg border border-dashed bg-muted/20 p-3 text-xs">
                 <p className="text-muted-foreground leading-relaxed">
                   No Working Revision is linked to this workspace yet. Open a Working Revision with a study purpose in

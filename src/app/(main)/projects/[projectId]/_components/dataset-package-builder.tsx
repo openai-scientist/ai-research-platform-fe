@@ -7,15 +7,18 @@ import {
   AlertTriangle,
   Archive,
   FileText,
+  GitBranch,
+  LayoutList,
   Package,
   Plus,
   RefreshCw,
   Sheet,
-  SlidersHorizontal,
+  Table2,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { SuggestionInput } from "@/components/suggestion-input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -80,6 +83,7 @@ import { fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { formatSize } from "./dataset-format";
 import { RESOURCE_ROLE_META, ResourceRoleBadge } from "./dataset-package-badge";
 import { DatasetPackageCombineReport } from "./dataset-package-combine-report";
+import { DatasetPackageFileCards } from "./dataset-package-file-cards";
 import { inspectPackageFiles, isZipFile, packageNameFor, resourceSlugFor } from "./dataset-package-inspect";
 import { DatasetPackageRelations } from "./dataset-package-relations";
 
@@ -99,8 +103,16 @@ export interface BuilderResourceRow {
   file?: File;
 }
 
-const LICENSE_SUGGESTIONS = ["CC-BY-4.0", "CC0-1.0", "MIT", "ODbL-1.0", "Apache-2.0"] as const;
+const COMMON_LICENSES = [
+  { value: "CC-BY-4.0", hint: "Creative Commons Attribution" },
+  { value: "CC0-1.0", hint: "Public domain" },
+  { value: "ODbL-1.0", hint: "Open Database License" },
+  { value: "MIT", hint: "MIT License" },
+  { value: "Apache-2.0", hint: "Apache License" },
+];
 const EMPTY_INITIAL_FILES: File[] = [];
+
+export type PackageBuilderViewMode = "auto" | "diagram" | "customize";
 
 export interface UsePackageBuilderDraftOptions {
   open: boolean;
@@ -108,7 +120,8 @@ export interface UsePackageBuilderDraftOptions {
   initialVersion?: PackageVersionDetail | null;
   datasetName?: string;
   singleZip: boolean;
-  initialViewMode?: "auto" | "customize";
+  initialViewMode?: PackageBuilderViewMode;
+  initialTab?: "resources" | "metadata";
 }
 
 export interface UploadedPackageTarget {
@@ -118,7 +131,7 @@ export interface UploadedPackageTarget {
 }
 
 /**
- * Manages draft rows, role edits, metadata, combine preview, and Auto/Customize view mode
+ * Manages draft rows, role edits, metadata, combine preview, and view mode
  * for `DatasetPackageBuilderDialog`. Guards initialization by open session key so parent
  * re-renders or background query refetches never loop or wipe in-progress edits.
  */
@@ -129,6 +142,7 @@ export function usePackageBuilderDraft({
   datasetName,
   singleZip,
   initialViewMode = "auto",
+  initialTab = "resources",
 }: UsePackageBuilderDraftOptions) {
   const [targetMode, setTargetMode] = useState<"new" | "existing">("new");
   const [selectedDatasetId, setSelectedDatasetId] = useState("");
@@ -144,13 +158,13 @@ export function usePackageBuilderDraft({
     Boolean(open && !initialVersion && !singleZip && initialFiles.length > 0),
   );
   const [localSuggestion, setLocalSuggestion] = useState<PackageRelationSuggestion | null>(null);
-  const [viewMode, setViewMode] = useState<"auto" | "customize">(initialViewMode);
+  const [viewMode, setViewMode] = useState<PackageBuilderViewMode>(initialViewMode);
   const [metadata, setMetadata] = useState<PackageMetadataFormState>(() =>
     initialVersion
       ? metadataFormFromDescriptor(initialVersion.descriptor)
       : { ...EMPTY_PACKAGE_METADATA, title: datasetName ?? packageNameFor(initialFiles) },
   );
-  const [activeTab, setActiveTab] = useState<"resources" | "metadata">("resources");
+  const [activeTab, setActiveTab] = useState<"resources" | "metadata">(initialTab);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [rolesEdited, setRolesEdited] = useState(false);
   // After uploading a zip, the builder transitions to configuring the server-parsed package version.
@@ -177,7 +191,7 @@ export function usePackageBuilderDraft({
     if (initializedSessionRef.current === sessionKey) return;
     initializedSessionRef.current = sessionKey;
 
-    setActiveTab("resources");
+    setActiveTab(initialTab);
     setUploadProgress(null);
     setUploadedTarget(null);
     setRolesEdited(false);
@@ -221,7 +235,7 @@ export function usePackageBuilderDraft({
         initializedSessionRef.current = null;
       }
     };
-  }, [open, sessionKey, initialFiles, initialVersion, datasetName, singleZip, initialViewMode]);
+  }, [open, sessionKey, initialFiles, initialVersion, datasetName, singleZip, initialViewMode, initialTab]);
 
   const primaryRow = useMemo(() => rows.find((row) => row.role === "primary") ?? null, [rows]);
 
@@ -551,8 +565,10 @@ export interface DatasetPackageBuilderProps {
   initialVersion?: PackageVersionDetail | null;
   /** Optional pre-fetched relation suggestions (e.g. from DatasetPackageView). */
   initialSuggestion?: PackageRelationSuggestion | null;
-  /** Optional initial editor mode (defaults to `"auto"`). */
-  initialViewMode?: "auto" | "customize";
+  /** Optional initial editor mode (defaults to `"auto"` guided file cards). */
+  initialViewMode?: PackageBuilderViewMode;
+  /** Optional initial tab (defaults to `"resources"`). */
+  initialTab?: "resources" | "metadata";
   onSuccess?: (result: { datasetId: string; versionId?: string }) => void;
 }
 
@@ -566,6 +582,7 @@ export function DatasetPackageBuilderDialog({
   initialVersion = null,
   initialSuggestion = null,
   initialViewMode = "auto",
+  initialTab = "resources",
   onSuccess,
 }: DatasetPackageBuilderProps) {
   const queryClient = useQueryClient();
@@ -606,7 +623,7 @@ export function DatasetPackageBuilderDialog({
     localSuggestion,
     setLocalSuggestion,
     viewMode,
-    toggleViewMode,
+    setViewMode,
     metadata,
     setMetadata,
     activeTab,
@@ -633,6 +650,7 @@ export function DatasetPackageBuilderDialog({
     datasetName,
     singleZip,
     initialViewMode,
+    initialTab,
   });
 
   const createDatasetPackage = useCreateDatasetPackageMutation(projectId, setUploadProgress, setFileProgress);
@@ -696,7 +714,20 @@ export function DatasetPackageBuilderDialog({
     setSelectedDatasetId(firstExistingDatasetId);
   }, [open, needsDatasetTarget, selectedDatasetId, firstExistingDatasetId, setSelectedDatasetId]);
 
-  const effectiveViewMode: "auto" | "customize" = suggestRouteUnavailable ? "customize" : viewMode;
+  const diagramModel = useMemo(
+    () => buildRelationDiagramModel(rows, activeSuggestion, combineReport),
+    [rows, activeSuggestion, combineReport],
+  );
+  // Only offer the graph map / compact table switcher when a package is large or multi-linked enough to benefit.
+  const showAdvancedViews = rows.length >= 4 || diagramModel.relationshipCount + diagramModel.checkSuggestionCount >= 2;
+
+  let effectiveViewMode: PackageBuilderViewMode = viewMode;
+  if (suggestRouteUnavailable && effectiveViewMode === "diagram") {
+    effectiveViewMode = "auto";
+  }
+  if (!showAdvancedViews && effectiveViewMode === "diagram") {
+    effectiveViewMode = "auto";
+  }
 
   const awaitingZipUpload = singleZip && !uploadedTarget;
   const submitBlockReason =
@@ -1097,19 +1128,35 @@ export function DatasetPackageBuilderDialog({
     </label>
   ) : null;
 
-  const viewModeToggle = !suggestRouteUnavailable ? (
-    <Button
-      type="button"
-      variant={effectiveViewMode === "customize" ? "secondary" : "outline"}
+  const viewModeSwitcher = showAdvancedViews ? (
+    <ToggleGroup
+      type="single"
+      variant="outline"
       size="sm"
-      disabled={busy || detectingRelations}
-      aria-pressed={effectiveViewMode === "customize"}
-      className="whitespace-nowrap"
-      onClick={toggleViewMode}
+      spacing={0}
+      value={effectiveViewMode}
+      aria-label="Package layout view"
+      onValueChange={(value) => {
+        if (value === "auto" || value === "diagram" || value === "customize") {
+          setViewMode(value);
+        }
+      }}
     >
-      <SlidersHorizontal data-icon="inline-start" />
-      {effectiveViewMode === "customize" ? "Auto diagram" : "Customize"}
-    </Button>
+      <ToggleGroupItem value="auto" disabled={busy || detectingRelations} className="whitespace-nowrap">
+        <LayoutList data-icon="inline-start" />
+        Cards
+      </ToggleGroupItem>
+      {!suggestRouteUnavailable && (
+        <ToggleGroupItem value="diagram" disabled={busy || detectingRelations} className="whitespace-nowrap">
+          <GitBranch data-icon="inline-start" />
+          Map
+        </ToggleGroupItem>
+      )}
+      <ToggleGroupItem value="customize" disabled={busy || detectingRelations} className="whitespace-nowrap">
+        <Table2 data-icon="inline-start" />
+        Table
+      </ToggleGroupItem>
+    </ToggleGroup>
   ) : null;
 
   return (
@@ -1128,8 +1175,8 @@ export function DatasetPackageBuilderDialog({
           </DialogTitle>
           <DialogDescription>
             {awaitingZipUpload
-              ? "Upload the archive to inspect its files, schemas, and any included datapackage.json or dataset-metadata.json."
-              : `Relationships are detected automatically across up to ${MAX_PACKAGE_RESOURCES} files. Click any table or join line to adjust, or open Customize for the full role table.`}
+              ? "Upload the archive to inspect its files and columns before choosing how they combine."
+              : "Choose which file is your main table, then tell us whether each other file adds rows, adds extra columns, or stays as reference."}
           </DialogDescription>
         </DialogHeader>
 
@@ -1241,17 +1288,50 @@ export function DatasetPackageBuilderDialog({
                 }}
               >
                 <TabsList className="w-full justify-start sm:w-fit">
-                  <TabsTrigger value="resources">
-                    Resources &amp; combine
+                  <TabsTrigger value="resources" className="whitespace-nowrap">
+                    Files &amp; table setup
                     <Badge variant="secondary" className="ml-1 h-4 px-1.5 text-[10px] tabular-nums">
                       {rows.length}
                     </Badge>
                   </TabsTrigger>
-                  <TabsTrigger value="metadata">Metadata</TabsTrigger>
+                  <TabsTrigger value="metadata" className="whitespace-nowrap">
+                    Details
+                  </TabsTrigger>
                 </TabsList>
 
                 <TabsContent value="resources" className="mt-4 flex min-w-0 flex-col gap-5">
-                  {effectiveViewMode === "auto" ? (
+                  {effectiveViewMode === "auto" && (
+                    <div className="flex min-w-0 flex-col gap-4">
+                      <DatasetPackageFileCards
+                        resources={rows}
+                        suggestion={activeSuggestion}
+                        combineReport={combineReport}
+                        detecting={detectingRelations}
+                        disabled={busy}
+                        canRemoveFiles={canAddMoreLocalFiles}
+                        onChangeRole={updateResourceRoleByName}
+                        onChangeKey={updateResourceKeyByName}
+                        onApplySuggestion={applySuggestionByName}
+                        onRemoveFile={removeDraftRow}
+                        headerAction={
+                          addFilesButton || viewModeSwitcher ? (
+                            <div className="flex flex-wrap items-center gap-2">
+                              {addFilesButton}
+                              {viewModeSwitcher}
+                            </div>
+                          ) : undefined
+                        }
+                      />
+
+                      {!detectingRelations && combineReport && combineReport.status === "refused" && (
+                        <div className="min-w-0 rounded-lg border bg-muted/20 p-3.5">
+                          <DatasetPackageCombineReport report={combineReport} title="What needs adjusting" compact />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {effectiveViewMode === "diagram" && (
                     <div className="flex min-w-0 flex-col gap-4">
                       <DatasetPackageRelations
                         resources={rows}
@@ -1268,31 +1348,33 @@ export function DatasetPackageBuilderDialog({
                         headerAction={
                           <div className="flex flex-wrap items-center gap-2">
                             {addFilesButton}
-                            {viewModeToggle}
+                            {viewModeSwitcher}
                           </div>
                         }
                       />
 
                       {!detectingRelations && combineReport && combineReport.status === "refused" && (
                         <div className="min-w-0 rounded-lg border bg-muted/20 p-3.5">
-                          <DatasetPackageCombineReport report={combineReport} title="Combine preview" compact />
+                          <DatasetPackageCombineReport report={combineReport} title="What needs adjusting" compact />
                         </div>
                       )}
                     </div>
-                  ) : (
+                  )}
+
+                  {effectiveViewMode === "customize" && (
                     <>
                       <div className="flex min-w-0 flex-col gap-2">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
-                            <h3 className="font-medium text-sm">Resources</h3>
+                            <h3 className="font-medium text-sm">All files</h3>
                             <p className="text-muted-foreground text-xs">
-                              Choose one Primary table. Selecting Primary on another file moves the previous Primary to
-                              Aside.
+                              Choose one Main table. Selecting Main table on another file moves the previous one to
+                              Reference only.
                             </p>
                           </div>
                           <div className="flex flex-wrap items-center gap-2">
                             {addFilesButton}
-                            {viewModeToggle}
+                            {viewModeSwitcher}
                           </div>
                         </div>
 
@@ -1510,23 +1592,7 @@ export function DatasetPackageBuilderDialog({
                       {!inspecting && rows.length > 0 && (
                         <div className="flex min-w-0 flex-col gap-4">
                           <div className="min-w-0 rounded-lg border bg-muted/20 p-3.5">
-                            <DatasetPackageCombineReport report={combineReport} title="Combine preview" compact />
-                          </div>
-                          <div className="min-w-0 rounded-lg border bg-muted/20 p-3.5">
-                            <p className="mb-2.5 font-medium text-sm">Relations preview</p>
-                            <DatasetPackageRelations
-                              resources={rows}
-                              suggestion={activeSuggestion}
-                              combineReport={combineReport}
-                              customized={rolesEdited}
-                              editable
-                              disabled={busy}
-                              onChangeRole={updateResourceRoleByName}
-                              onChangeKey={updateResourceKeyByName}
-                              onApplySuggestion={applySuggestionByName}
-                              compact
-                              hideSummary
-                            />
+                            <DatasetPackageCombineReport report={combineReport} title="How files combine" compact />
                           </div>
                         </div>
                       )}
@@ -1562,20 +1628,16 @@ export function DatasetPackageBuilderDialog({
                     <div className="grid gap-4 sm:grid-cols-2">
                       <Field>
                         <FieldLabel htmlFor="package-meta-license">License</FieldLabel>
-                        <Input
+                        <SuggestionInput
                           id="package-meta-license"
-                          list="package-license-options"
+                          placeholder="e.g. CC-BY-4.0"
+                          suggestions={COMMON_LICENSES}
+                          menuLabel="Choose a common license"
                           value={metadata.license}
-                          onChange={(event) => setMetadata((current) => ({ ...current, license: event.target.value }))}
-                          placeholder="e.g. CC-BY-4.0, MIT, CC0-1.0"
+                          onChange={(license) => setMetadata((current) => ({ ...current, license }))}
                           disabled={busy}
                         />
-                        <datalist id="package-license-options">
-                          {LICENSE_SUGGESTIONS.map((item) => (
-                            <option key={item} value={item} />
-                          ))}
-                        </datalist>
-                        <FieldDescription>SPDX identifier or license name.</FieldDescription>
+                        <FieldDescription>Choose a common license or type another.</FieldDescription>
                       </Field>
                       <Field>
                         <FieldLabel htmlFor="package-meta-doi">DOI</FieldLabel>

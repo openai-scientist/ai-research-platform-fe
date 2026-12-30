@@ -91,8 +91,15 @@ export function MissingFigure({ plan, n }: { plan: MissingPlan; n: number | stri
 
 /* ---- balance: a love plot ----------------------------------------------------------------------------------- */
 
+const HELD = {
+  main: "adjusted for",
+  beside: "only in a check",
+  none: "not adjusted for",
+  out: "left out",
+} as const;
+
 export function LovePlot({ balance, n, labels }: { balance: Balance; n: number | string; labels: [string, string] }) {
-  if (balance.verdict === "pending") return <Waiting>{balance.text}</Waiting>;
+  if (balance.verdict === "pending" || balance.rows.length === 0) return <Waiting>{balance.text}</Waiting>;
   const rows = balance.rows;
   const span = Math.max(0.5, ...rows.map((r) => Math.abs(r.smd) * 1.15));
   const W = 520;
@@ -104,7 +111,7 @@ export function LovePlot({ balance, n, labels }: { balance: Balance; n: number |
   return (
     <Figure
       n={n}
-      title={`Balance of the two groups: the standardized difference of each adjusted column (${labels[0]} minus ${labels[1]}).`}
+      title={`Balance of the two groups: the standardized difference of each column (${labels[0]} minus ${labels[1]}).`}
       caption={balance.text}
       legend={[
         { label: "Within 0.1", swatch: "bg-emerald-500" },
@@ -143,9 +150,14 @@ export function LovePlot({ balance, n, labels }: { balance: Balance; n: number |
                 <text x={left - 10} y={y + 4} textAnchor="end" fontSize={11} fill="var(--color-foreground)">
                   {r.column.length > 18 ? `${r.column.slice(0, 17)}…` : r.column}
                 </text>
+                {r.held && r.held !== "main" && (
+                  <text x={left - 10} y={y + 14} textAnchor="end" fontSize={8.5} fill="var(--color-muted-foreground)">
+                    {HELD[r.held]}
+                  </text>
+                )}
                 <line x1={left} x2={W - 16} y1={y} y2={y} stroke="var(--color-border)" />
                 <circle cx={x(r.smd)} cy={y} r={6} fill={tone}>
-                  <title>{`${r.column}: ${r.smd.toFixed(2)} (${r.a} vs ${r.b})`}</title>
+                  <title>{`${r.column}: ${r.smd.toFixed(2)} (${r.a} vs ${r.b})${r.held ? `, ${HELD[r.held]}` : ""}`}</title>
                 </circle>
               </g>
             );
@@ -161,22 +173,21 @@ export function LovePlot({ balance, n, labels }: { balance: Balance; n: number |
 export function SizeGauge({ size, n }: { size: SampleSize; n: number | string }) {
   const top = Math.max(size.n, size.required) * 1.12;
   const at = (v: number) => `${Math.min(100, (v / top) * 100)}%`;
+  // newer plans show the two counts and judge neither
+  const fill = { true: "bg-emerald-500", false: "bg-rose-500", null: "bg-sky-500" }[`${size.enough ?? null}`];
   return (
     <Figure
       n={n}
       title="Rows the models need, by Riley's criteria, against the rows there are."
       caption={`${size.text} ${size.r2_basis}`}
       legend={[
-        { label: "Rows there are", swatch: size.enough ? "bg-emerald-500" : "bg-rose-500" },
+        { label: "Rows there are", swatch: fill },
         { label: "Each criterion", swatch: "bg-foreground" },
       ]}
     >
       <div className="flex flex-col gap-4 p-4 sm:p-5">
         <div className="relative h-9 w-full rounded-lg bg-muted">
-          <div
-            className={cn("absolute inset-y-0 left-0 rounded-lg", size.enough ? "bg-emerald-500/70" : "bg-rose-500/70")}
-            style={{ width: at(size.n) }}
-          />
+          <div className={cn("absolute inset-y-0 left-0 rounded-lg opacity-70", fill)} style={{ width: at(size.n) }} />
           {size.criteria.map((c) => (
             <div key={c.name} className="absolute inset-y-[-4px] w-0.5 bg-foreground" style={{ left: at(c.required) }}>
               <span className="sr-only">{`${c.name}: ${c.required}`}</span>

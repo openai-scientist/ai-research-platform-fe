@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { ExploreDocumentPreview } from "./explore-document-preview";
+import { aroundQuote, ExploreDocumentPreview } from "./explore-document-preview";
 import type { ActivePaperCitationTarget } from "./explore-papers";
 
 const target: ActivePaperCitationTarget = {
@@ -17,6 +17,16 @@ const target: ActivePaperCitationTarget = {
   confirmed: false,
 };
 describe("document citation preview", () => {
+  it("finds the quoted passage in the document however its lines are broken", () => {
+    const text = "# Notes\nThe tracker failed\nfor some (a few) people.\nEnd.";
+    expect(aroundQuote(text, "tracker failed for some (a few) people.")).toEqual([
+      "# Notes\nThe ",
+      "tracker failed\nfor some (a few) people.",
+      "\nEnd.",
+    ]);
+    expect(aroundQuote(text, "not there")).toBeNull();
+    expect(aroundQuote(text, "")).toBeNull();
+  });
   it("shows a row and sheet with the source quote", () => {
     const html = renderToStaticMarkup(
       createElement(ExploreDocumentPreview, {
@@ -35,7 +45,7 @@ describe("document citation preview", () => {
     );
     expect(section).toContain("Methods / Measures");
     const empty = renderToStaticMarkup(createElement(ExploreDocumentPreview, { target: { ...target, quote: "" } }));
-    expect(empty).toContain("No citation excerpt is available");
+    expect(empty).toContain("Click a number such as [1]");
     expect(empty).not.toContain("Page 1");
   });
 });

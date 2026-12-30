@@ -89,6 +89,12 @@ export function explanationMarkdown(detail: unknown, sectionTitles?: Record<Expl
   return parts.join("\n\n");
 }
 
+/** The detailed explanation without its result when a short answer already gives the result above it. */
+export function detailAfter(takeaway: string | null, detail: unknown): string {
+  if (!takeaway?.trim() || !detail || typeof detail !== "object") return explanationMarkdown(detail);
+  return explanationMarkdown({ ...detail, result: "" });
+}
+
 /** The detailed explanation's JSON as far as it has been written, as Markdown. */
 export function explanationDraftMarkdown(json: string, titles?: Record<ExplanationSectionKey, string>): string {
   return explanationMarkdown(parsePartialJson(json), titles);

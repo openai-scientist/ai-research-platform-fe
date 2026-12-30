@@ -32,7 +32,7 @@ export default function ContactPage() {
           <Link href="/privacy" className="underline underline-offset-4">
             Privacy Policy
           </Link>
-          .
+          . You can also delete your account yourself: open the account menu, then Account and Security.
         </li>
         <li>Removing the platform&apos;s access to your Google Drive, if deleting the connection did not work.</li>
         <li>A security issue you found. Describe it without using it to reach other people&apos;s data.</li>

@@ -32,19 +32,30 @@ import { SegmentedControl } from "@/components/affectui/segmented-control-clean"
 import { ThinkingLoader } from "@/components/affectui/thinking-loader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Textarea } from "@/components/ui/textarea";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
+import { versionShape } from "@/lib/dataset-version-size";
+import { projectUrl } from "@/lib/projects/project-url";
 
 import { useDatasetVersionPreview } from "../../../_components/dataset-sheet-utils";
 import { AddDataDialog, type AddDataTab } from "./add-data-dialog";
 import { datasetDetailHref } from "./data-studio-errors";
+import { suggestOutcomeColumns } from "./outcome-suggestions";
 import { planSplit } from "./setup-adapter";
 import { type ColumnReviewIssue, SetupColumnsStep } from "./setup-columns-step";
 import { DatasetPreview } from "./setup-dataset-preview";
@@ -63,22 +74,6 @@ type DatasetFilter = "all" | "open" | "sealed";
 
 const normalize = (text: string) => text.toLowerCase().replace(/_/g, " ");
 const friendlyName = (name: string) => name.replace(/_/g, " ").replace(/^./, (letter) => letter.toUpperCase());
-
-function quickTargetSuggestions(names: readonly string[]): string[] {
-  const matched = names.filter((name) =>
-    /(^|_)(score|outcome|result|completed|rating|target|label|churn|status|y)(_|$)/i.test(name),
-  );
-  if (matched.length >= 3) return matched.slice(0, 4);
-  const extras: string[] = [];
-  if (names.length > 0 && !matched.includes(names[names.length - 1])) {
-    extras.push(names[names.length - 1]);
-  }
-  for (const name of names) {
-    if (matched.length + extras.length >= 4) break;
-    if (!matched.includes(name) && !extras.includes(name)) extras.push(name);
-  }
-  return [...matched, ...extras].slice(0, 4);
-}
 
 const STRATEGY_LABEL: Record<string, string> = {
   random: "Random",
@@ -181,7 +176,7 @@ export function SetupWizard({
   );
 
   const quickChips = useMemo(() => {
-    const base = quickTargetSuggestions(columnNames);
+    const base = suggestOutcomeColumns(columnNames);
     if (flow.outcome && !base.includes(flow.outcome)) {
       return [flow.outcome, ...base.slice(0, 3)];
     }
@@ -290,8 +285,8 @@ export function SetupWizard({
         : "Checking data quality & column types",
       flow.intent === "predict"
         ? `Sealing ${flow.holdout}% holdout split & unlocking Phase 3`
-        : "Preparing workspace summary",
-      "Opening workspace studio",
+        : "Preparing the summary",
+      "Opening the studio",
     ],
     [activeSelection?.datasetName, flow.intent, flow.outcome, flow.holdout],
   );
@@ -306,7 +301,7 @@ export function SetupWizard({
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-8 sm:px-8">
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-5">
+          <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div className="flex flex-col gap-1">
                 <h1 className="font-semibold text-xl tracking-tight">Choose your data</h1>
@@ -369,7 +364,7 @@ export function SetupWizard({
               <EmptyState
                 icon={<Database className={dswTone.dataIcon} />}
                 title="No datasets in this project yet"
-                text="Upload a CSV or Excel file, or connect a data source to set up this workspace."
+                text="Upload a CSV or Excel file, or connect a data source to begin."
                 action={
                   !demoItems && canWrite ? (
                     <div className="flex flex-wrap items-center justify-center gap-2">
@@ -447,9 +442,7 @@ export function SetupWizard({
                             )}
                           </span>
                           {version && (
-                            <span className="text-muted-foreground text-xs tabular-nums">
-                              {formatCount(version.row_count)} rows · {version.column_names.length} columns
-                            </span>
+                            <span className="text-muted-foreground text-xs tabular-nums">{versionShape(version)}</span>
                           )}
                           {colMatch && (
                             <span className="truncate font-mono text-[11px] text-muted-foreground">
@@ -570,7 +563,7 @@ export function SetupWizard({
                           <span className="truncate font-medium">{item.name}</span>
                           {version && (
                             <span className="text-[11px] text-muted-foreground tabular-nums">
-                              v{version.version_number} · {formatCount(version.row_count)} rows
+                              v{version.version_number} · {versionShape(version)}
                             </span>
                           )}
                         </span>
@@ -617,7 +610,7 @@ export function SetupWizard({
 
       {/* Main calm progressive content */}
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-8 sm:px-8">
-        <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
           {/* Plain-English Question */}
           <div className="flex flex-col gap-1">
             <h1 className="font-semibold text-xl tracking-tight">
@@ -932,7 +925,7 @@ export function SetupWizard({
             </div>
 
             <div className="px-4 pt-3 pb-2.5">
-              <textarea
+              <Textarea
                 id="setup-purpose"
                 rows={3}
                 disabled={!canWrite || busy}
@@ -949,7 +942,7 @@ export function SetupWizard({
                     ? `e.g., Which customer attributes best predict ${flow.outcome} without target leakage?`
                     : `e.g., What patterns, anomalies, or key drivers exist across ${activeSelection.datasetName}?`
                 }
-                className="field-sizing-content block max-h-48 min-h-20 w-full resize-none bg-transparent text-foreground text-sm leading-relaxed outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                className="block max-h-48 min-h-20 resize-none rounded-none border-0 bg-transparent! p-0 text-foreground text-sm leading-relaxed focus-visible:ring-0 disabled:opacity-60"
               />
             </div>
 
@@ -1005,8 +998,8 @@ export function SetupWizard({
                 </Button>
               </div>
               <p className="text-muted-foreground text-xs leading-relaxed">
-                Your data looks readable. To start structured Data Workspace runs, pick a target column to seal a test
-                split — or jump straight into Explore to ask free-form questions.
+                Your data looks readable. To start a run, pick a target column to seal a test split — or jump straight
+                into Explore to ask free-form questions.
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 {canWrite && (
@@ -1025,7 +1018,7 @@ export function SetupWizard({
                   </Button>
                 )}
                 <Button asChild size="sm" variant="ghost">
-                  <Link href={`/projects/${project.id}/explore`}>
+                  <Link href={projectUrl(project, "/explore")}>
                     Open in Explore
                     <ArrowUpRight data-icon="inline-end" />
                   </Link>
@@ -1119,11 +1112,11 @@ export function SetupWizard({
           <div className="flex min-h-0 flex-1 flex-col">
             <SetupLocksStep flow={flow} slot={null} columnNames={columnNames} hideHeader />
           </div>
-          <div className="flex shrink-0 justify-end">
-            <Button type="button" size="sm" onClick={() => setExclusionsOpen(false)}>
+          <DialogFooter className="shrink-0">
+            <Button type="button" onClick={() => setExclusionsOpen(false)}>
               Done
             </Button>
-          </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -1144,11 +1137,11 @@ export function SetupWizard({
           <div className="flex min-h-0 flex-1 flex-col">
             <SetupColumnsStep flow={flow} checked slot={null} hideHeader />
           </div>
-          <div className="flex shrink-0 justify-end">
-            <Button type="button" size="sm" onClick={() => setProfileOpen(false)}>
+          <DialogFooter className="shrink-0">
+            <Button type="button" onClick={() => setProfileOpen(false)}>
               Done
             </Button>
-          </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

@@ -688,14 +688,14 @@ export function ExploreHistoryPanel({
           <div data-history-toolbar="true" className="flex shrink-0 items-center gap-2 px-3.5 pt-2 pb-3">
             <div className="flex h-7.5 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-border/80 bg-muted/35 px-2 transition-[background-color,border-color,box-shadow] focus-within:border-foreground/30 focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/20 dark:border-border/70 dark:bg-muted/25 dark:focus-within:border-foreground/25 dark:focus-within:bg-background/90">
               <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <input
+              <Input
                 ref={searchInputRef}
                 type="search"
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
                 placeholder="Search sessions…"
                 aria-label="Search sessions"
-                className="min-w-0 flex-1 bg-transparent text-foreground text-xs outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
+                className="h-auto flex-1 rounded-none border-0 bg-transparent! p-0 text-foreground text-xs focus-visible:ring-0 md:text-xs [&::-webkit-search-cancel-button]:hidden"
               />
               {searchQuery ? (
                 <button

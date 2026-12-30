@@ -5,11 +5,11 @@ import { useState } from "react";
 import { Lock } from "lucide-react";
 import { toast } from "sonner";
 
+import { SelectField } from "@/components/select-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
@@ -155,7 +155,7 @@ export function ValidationStep({
           <dd>{v.group_by.join(", ") || "One row per unit"}</dd>
         </div>
         <div>
-          <dt className="text-muted-foreground">Sealed rows</dt>
+          <dt className="text-muted-foreground">Rows kept aside</dt>
           <dd>{sealedText(v.sealed, v.blind)}</dd>
         </div>
         <div>
@@ -221,13 +221,12 @@ export function ValidationStep({
           <div className="grid gap-3 sm:grid-cols-2">
             <Field className="gap-1.5">
               <FieldLabel htmlFor="dev-field">Setting</FieldLabel>
-              <NativeSelect id="dev-field" value={field} onChange={(e) => setField(e.target.value)}>
-                {DEVIABLE.map((d) => (
-                  <NativeSelectOption key={d.field} value={d.field}>
-                    {d.label}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+              <SelectField
+                id="dev-field"
+                value={field}
+                options={DEVIABLE.map((d) => ({ value: d.field, label: d.label }))}
+                onChange={setField}
+              />
               <FieldDescription>Now: {settingWords(field, current(protocol, field))}</FieldDescription>
             </Field>
             <Field className="gap-1.5">

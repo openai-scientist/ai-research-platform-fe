@@ -157,7 +157,7 @@ export function formatCheckedSourcesPlaceholder(input: {
   const paperPart = paperCount > 0 ? `${paperCount} ${paperCount === 1 ? "document" : "documents"}` : null;
 
   if (!datasetPart && !paperPart) {
-    return "Select a dataset or document in Sources to ask…";
+    return "Add a dataset or document first, then ask your question…";
   }
   if (datasetPart && paperPart) {
     return `Ask about ${datasetPart} and ${paperPart}…`;
@@ -356,6 +356,16 @@ export function hasStepSourcesChanged(
   return false;
 }
 
+/** The file name the researcher knows: the one it was uploaded with, not the one it was given from its content. */
+export function paperFileName(paper: Pick<PaperIndexItem, "filename" | "uploaded_filename">): string {
+  return paper.uploaded_filename?.trim() || paper.filename?.trim() || "";
+}
+
+/** Both names of the file, in small letters, to search in. */
+export function paperFileNames(paper: Pick<PaperIndexItem, "filename" | "uploaded_filename">): string {
+  return `${paper.filename ?? ""} ${paper.uploaded_filename ?? ""}`.toLowerCase();
+}
+
 export function getPaperDisplayTitle(
   paper:
     | Pick<PaperIndexItem, "title" | "filename" | "project_file_id" | "profile_preview" | "display_name">
@@ -412,9 +422,20 @@ export function formatPaperProgress(progress: number | null | undefined): number
 
 /** Derives status dot tone, label, checkability, and profile pending/error flags (Amendment F1). */
 export function getPaperStatusMeta(
-  paper: Pick<PaperIndexItem, "status" | "progress" | "profile_error">,
+  paper: Pick<PaperIndexItem, "status" | "progress" | "profile_error" | "document_type">,
 ): PaperStatusMeta {
   const hasProfileError = Boolean(paper.profile_error?.trim());
+  // Only a paper gets a profile: for any other document, being searchable is the end of the road.
+  if (paper.document_type === "document" && (paper.status === "searchable" || paper.status === "ready")) {
+    return {
+      tone: "ready",
+      label: "Ready",
+      checkable: true,
+      inProgress: false,
+      profilePending: false,
+      profileFailed: false,
+    };
+  }
   switch (paper.status) {
     case "ready":
       return {
@@ -428,7 +449,7 @@ export function getPaperStatusMeta(
     case "profiling":
       return {
         tone: "working",
-        label: "Profile pending",
+        label: "Summary pending",
         checkable: true,
         inProgress: true,
         profilePending: true,
@@ -437,7 +458,7 @@ export function getPaperStatusMeta(
     case "searchable":
       return {
         tone: hasProfileError ? "ready" : "pending",
-        label: hasProfileError ? "Searchable" : "Profile pending",
+        label: hasProfileError ? "Searchable" : "Summary pending",
         checkable: true,
         inProgress: !hasProfileError,
         profilePending: !hasProfileError,
@@ -446,7 +467,7 @@ export function getPaperStatusMeta(
     case "embedding":
       return {
         tone: "working",
-        label: "Embedding",
+        label: "Preparing",
         checkable: false,
         inProgress: true,
         profilePending: false,
@@ -456,7 +477,7 @@ export function getPaperStatusMeta(
       const pct = formatPaperProgress(paper.progress);
       return {
         tone: "working",
-        label: pct !== null ? `Parsing ${pct}%` : "Parsing",
+        label: pct !== null ? `Reading ${pct}%` : "Reading",
         checkable: false,
         inProgress: true,
         profilePending: false,
@@ -514,6 +535,25 @@ export function isPaperSelectable(
 ): boolean {
   if (!paper) return false;
   return getPaperStatusMeta(paper).checkable;
+}
+
+/**
+ * A document a data question may consult. A plain-text one (a data dictionary, notes) is read from
+ * the file itself, so it does not wait for its search index.
+ */
+export function isReferenceSelectable(
+  paper: Pick<PaperIndexItem, "status" | "progress" | "profile_error" | "filename"> | null | undefined,
+): boolean {
+  if (!paper || paper.status === "deleting") return false;
+  return isPaperSelectable(paper) || /\.(txt|md|markdown)$/i.test(paper.filename ?? "");
+}
+
+/** The references a reopened analysis had: those of its last data question. A follow-up needs the same ones. */
+export function lastReferences(
+  steps: readonly { kind?: string; reference_documents?: Array<{ project_file_id: string }> }[],
+): string[] {
+  const asked = steps.findLast((step) => step.kind !== "paper_answer" && step.reference_documents);
+  return asked?.reference_documents?.map((document) => document.project_file_id) ?? [];
 }
 
 /** Filters project files to pdf/docx/text documents not yet indexed in `papers`. */
@@ -789,4 +829,15 @@ export function scalePdfBboxes(
     if (scaled) rects.push(scaled);
   }
   return rects;
+}
+
+/** A quote as a sentence: a table read out of a PDF comes as Markdown rows, whose bars and rules are not in the page. */
+export function readableQuote(quote: string): string {
+  return quote
+    .replace(/\|(?:\s*:?-{3,}:?\s*\|)+/g, " ; ")
+    .replace(/\|\s*\|/g, " ; ")
+    .replace(/\s*\|\s*/g, " · ")
+    .replace(/\s+/g, " ")
+    .replace(/(?:\s*[·;]\s*)*;(?:\s*[·;]\s*)*\s*/g, "; ")
+    .replace(/^[\s·;]+|[\s·;]+$/g, "");
 }

@@ -39,7 +39,9 @@ import type {
   VariableRow,
 } from "@/lib/api/services/fetch-design";
 
+import { tooWeak } from "../execution/plan-words";
 import { SplitBoard } from "./design-boards";
+import { openedBefore } from "./design-brief";
 import {
   AvailabilityFigure,
   EstimandFigure,
@@ -50,7 +52,7 @@ import {
   RuleFigure,
   SpecMatrix,
 } from "./design-figures";
-import { words } from "./design-labels";
+import { gapStep, plainCodes, words } from "./design-labels";
 
 /* One scene per step. Each opens on the output its step hands on, drawn the way that output is best read: a sentence
    for the estimand, a causal map or a timeline for the columns, a funnel for the rows, the matrix and its fallbacks
@@ -89,7 +91,10 @@ export function EstimandScene({
 }) {
   const e = protocol.estimand;
   if (!e) return <Pending>This plan was written under ed-1.1, which has no estimand step.</Pending>;
-  const claim = standard?.claims?.[e.claim];
+  const gloss = standard?.claims?.[e.claim];
+  const claim = design.decisions?.exposure
+    ? gloss?.replace(/whether two groups differ/i, "whether the outcome changes with the amount")
+    : gloss;
   return (
     <div className="flex flex-col gap-6">
       <Figure
@@ -98,8 +103,8 @@ export function EstimandScene({
         caption={
           <>
             In {lower(e.population)}
-            {e.contrast !== "None" ? `, comparing ${lower(e.contrast)}` : ""}, the study reports{" "}
-            {lower(readable(e.summary, e.measure))}. Claim: <b className="font-medium text-foreground">{e.claim}</b>
+            {e.contrast !== "None" ? `, comparing ${plainCodes(lower(e.contrast))}` : ""}, the study reports{" "}
+            {plainCodes(lower(e.summary))}. Claim: <b className="font-medium text-foreground">{e.claim}</b>
             {claim ? ` (${lower(claim)})` : ""}; level: {e.level}.
           </>
         }
@@ -132,11 +137,6 @@ export function EstimandScene({
   );
 }
 
-/** The summary with the metric's code read as words ("roc_auc" → "ROC AUC"). */
-function readable(text: string, measure: string | null): string {
-  return measure ? text.split(measure).join(words(measure)) : text;
-}
-
 /** What the design input lacks, by the step that reads it: the stage that owes it knows why it is asked. */
 function InputGaps({ gaps }: { gaps: InputGap[] }) {
   if (!gaps.length) return null;
@@ -146,12 +146,10 @@ function InputGaps({ gaps }: { gaps: InputGap[] }) {
       <ul className="flex flex-col divide-y rounded-xl bg-amber-500/8">
         {gaps.map((g) => (
           <li key={g.field} className="grid gap-x-4 gap-y-0.5 px-4 py-2.5 text-sm sm:grid-cols-[6rem_minmax(0,1fr)]">
-            <span className="text-amber-900 text-xs leading-5 dark:text-amber-200">Step {g.step.slice(1)}</span>
+            <span className="text-amber-900 text-xs leading-5 dark:text-amber-200">{gapStep(g.step)}</span>
             <span>
               {g.message}
-              <span className="block text-muted-foreground text-xs">
-                {g.field} · {g.method}
-              </span>
+              <span className="block text-muted-foreground text-xs">{g.method}</span>
             </span>
           </li>
         ))}
@@ -197,7 +195,7 @@ function CauseNode({ data }: NodeProps<Node<CauseData>>) {
 
 const CAUSE_NODES: NodeTypes = { cause: CauseNode };
 
-function causalGraph(rows: VariableRow[]): { nodes: Node<CauseData>[]; edges: Edge[] } {
+function causalGraph(rows: VariableRow[], side: string): { nodes: Node<CauseData>[]; edges: Edge[] } {
   const group = rows.filter((r) => r.use === "group");
   const outcome = rows.find((r) => r.use === "outcome");
   const confounders = rows.filter((r) => r.role === "confounder");
@@ -222,7 +220,7 @@ function causalGraph(rows: VariableRow[]): { nodes: Node<CauseData>[]; edges: Ed
     id: exposure,
     type: "cause",
     position: { x: 30, y: 150 },
-    data: { title: group.map((g) => g.column).join(", ") || "exposure", caption: "the two sides", kind: "group" },
+    data: { title: group.map((g) => g.column).join(", ") || "exposure", caption: side, kind: "group" },
     draggable: false,
   });
   const out = outcome?.column ?? "outcome";
@@ -276,7 +274,11 @@ type Diagram = { nodes: { name: string; measured: boolean }[]; edges: [string, s
 
 /** The hypothesis's own diagram, laid out in layers from causes to effects: each node one step right of its
     latest cause. A node's colour is the plan's use of the column; a cause not in the data is dashed. */
-function diagramGraph(diagram: Diagram, rows: VariableRow[]): { nodes: Node<CauseData>[]; edges: Edge[] } {
+function diagramGraph(
+  diagram: Diagram,
+  rows: VariableRow[],
+  side: string,
+): { nodes: Node<CauseData>[]; edges: Edge[] } {
   const byName = new Map(rows.map((r) => [r.column, r]));
   const depth = new Map<string, number>();
   const parents = (n: string) => diagram.edges.filter(([, t]) => t === n).map(([f]) => f);
@@ -298,7 +300,7 @@ function diagramGraph(diagram: Diagram, rows: VariableRow[]): { nodes: Node<Caus
     const r = byName.get(name);
     if (!measured) return ["unclear", "not in the data"];
     if (!r) return ["unclear", "not in the plan"];
-    if (r.use === "group") return ["group", "the two sides"];
+    if (r.use === "group") return ["group", side];
     if (r.use === "outcome") return ["outcome", "outcome"];
     if (r.use === "adjust") return ["confounder", "adjusted for"];
     if (r.role === "mediator") return ["mediator", "on the path: left out"];
@@ -341,8 +343,11 @@ function diagramGraph(diagram: Diagram, rows: VariableRow[]): { nodes: Node<Caus
   return { nodes, edges };
 }
 
-function CausalMap({ rows, diagram }: { rows: VariableRow[]; diagram?: Diagram | null }) {
-  const { nodes, edges } = useMemo(() => (diagram ? diagramGraph(diagram, rows) : causalGraph(rows)), [rows, diagram]);
+function CausalMap({ rows, diagram, side }: { rows: VariableRow[]; diagram?: Diagram | null; side: string }) {
+  const { nodes, edges } = useMemo(
+    () => (diagram ? diagramGraph(diagram, rows, side) : causalGraph(rows, side)),
+    [rows, diagram, side],
+  );
   let tall = rows.some((r) => r.role === "unclear") ? 480 : 400;
   if (diagram) tall = 380;
   return (
@@ -394,6 +399,8 @@ export function ColumnsScene({ design, protocol }: { design: Design; protocol: P
   const rows = protocol.variables;
   if (!rows?.length) return <Pending>This plan was written under ed-1.1, which has no column step.</Pending>;
   const groups = protocol.question_type === "compare_groups";
+  // more against less of one number, not two groups
+  const amount = Boolean(design.decisions?.exposure);
   const diagram = design.question.hypothesis?.diagram as Diagram | null | undefined;
   const check = protocol.dag_check;
   const decided = rows.filter((r) => ["group", "adjust", "excluded", "split_key"].includes(r.use));
@@ -414,20 +421,20 @@ export function ColumnsScene({ design, protocol }: { design: Design; protocol: P
               : "Arrows run from cause to effect. Confounders are adjusted for; columns on the path or caused by both are left out."
           }
           legend={[
-            { label: "The two sides", swatch: "bg-sky-500/60" },
+            { label: amount ? "The amount compared" : "The two sides", swatch: "bg-sky-500/60" },
             { label: "Outcome", swatch: "bg-amber-500/70" },
             { label: "Adjusted for", swatch: "bg-emerald-500/60" },
             { label: "Left out", swatch: "bg-muted-foreground/40" },
             { label: "Not in the data", swatch: "bg-transparent ring-1 ring-dashed ring-foreground/40" },
           ]}
         >
-          <CausalMap rows={rows} diagram={diagram} />
+          <CausalMap rows={rows} diagram={diagram} side={amount ? "the amount" : "the two sides"} />
         </Figure>
       ) : (
         <Figure
           n={2}
           title="When each variable is known, against the moment of prediction."
-          caption={`${features} inputs are known before the prediction is made; struck-through columns are known only after it, or have no known time, and are left out so that the outcome cannot leak in.`}
+          caption={`${features} inputs are known before the prediction is made; struck-through columns are left out so that the outcome cannot leak in: they are known only after it, have no known time, or only name the case.`}
           legend={[
             { label: "Used as an input", swatch: "bg-emerald-500/40" },
             { label: "Left out", swatch: "bg-rose-500/40" },
@@ -457,11 +464,17 @@ export function ColumnsScene({ design, protocol }: { design: Design; protocol: P
                       r.use === "excluded" ? "bg-rose-500/12 text-rose-800 dark:text-rose-200" : "bg-background",
                     )}
                   >
-                    {USE_LABEL[r.use]}
+                    {r.use === "group" && amount ? "The amount compared" : USE_LABEL[r.use]}
                     {r.role && r.use !== "adjust" ? ` · ${r.role}` : ""}
                   </span>
                 </span>
-                <span className="text-muted-foreground text-xs leading-snug">{r.ground}</span>
+                <span className="text-muted-foreground text-xs leading-snug">
+                  {protocol.validation.group_by.includes(r.column) && r.use === "excluded"
+                    ? "It names whose row this is. It keeps the rows of one case together when they are split, and is never an input."
+                    : r.use === "group" && amount
+                      ? "The outcome is compared between more and less of it."
+                      : r.ground}
+                </span>
               </li>
             ))}
           </ul>
@@ -471,8 +484,10 @@ export function ColumnsScene({ design, protocol }: { design: Design; protocol: P
   );
 }
 
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 const PART: Record<string, string> = {
-  sealed_part: "Sealed rows, read once after the lock",
+  sealed_part: "Rows kept aside, read once after the lock",
   blind_all_rows: "Every row, blind until the lock",
   exploration_rows: "Exploration rows only",
   all_rows: "Every row",
@@ -487,7 +502,11 @@ export function RowsScene({ design, protocol }: { design: Design; protocol: Prot
       <Figure
         n="3a"
         title="The flow of rows, from the data version to the analysis."
-        caption={`Answered on ${PART[s.part]}. The sealed rows stay unread until the plan is locked.`}
+        caption={`Answered on ${PART[s.part]}. ${
+          openedBefore(design)
+            ? "The rows kept aside were opened before, so they give no new confirmation."
+            : "The rows kept aside are not read before the plan is locked."
+        }`}
       >
         <RowFlowFigure design={design} protocol={protocol} />
       </Figure>
@@ -512,7 +531,9 @@ export function RowsScene({ design, protocol }: { design: Design; protocol: Prot
           {s.declared ? s.known_before : "Not declared yet: a confirmation needs it"}
         </Fact2>
         <Fact2 label="Limits the data carries" tone={s.limitations.length ? "amber" : "muted"}>
-          {s.limitations.length ? s.limitations.map((l) => l.text).join("; ") : "None on the columns used"}
+          {s.limitations.length
+            ? s.limitations.map((l) => capital(plainCodes(l.text))).join("; ")
+            : "None on the columns used"}
         </Fact2>
       </Rise>
     </div>
@@ -666,21 +687,44 @@ function countsText(inputs: Record<string, unknown>): string {
   return ` Computed from ${a} and ${b} rows in the two groups${spread}.`;
 }
 
-export function DiagnosisScene({ protocol, onDryRun }: { protocol: Protocol; onDryRun?: () => void }) {
+export function DiagnosisScene({
+  protocol,
+  running = false,
+  onDryRun,
+}: {
+  protocol: Protocol;
+  /** The dry run that tells it is under way. */
+  running?: boolean;
+  onDryRun?: () => void;
+}) {
   const g = protocol.diagnosis;
   if (!g) return <Pending>This plan was written under ed-1.1, which has no diagnosis step.</Pending>;
   if (g.method === "not_applicable") return <Pending>{g.note}</Pending>;
   if (g.method === "pending")
     return (
       <div className="flex flex-col items-start gap-3 rounded-xl bg-muted/40 p-5 text-sm">
-        <span className="font-medium">Waiting for the twin</span>
-        <p className="max-w-[64ch] text-muted-foreground">{g.note}</p>
+        <span className="font-medium">Can the test see the difference?</span>
+        <p className="max-w-[64ch] text-muted-foreground">
+          {running
+            ? "The dry run is under way. What it tells about the chance to see the difference shows here."
+            : "Not known yet. The dry run works it out where it can, from how much the folds differ."}
+        </p>
         {onDryRun && (
           <Button size="sm" variant="outline" onClick={onDryRun}>
             Go to the dry run
             <ArrowRight data-icon="inline-end" />
           </Button>
         )}
+      </div>
+    );
+  // nothing was estimated: three dashes and an empty chart would say less than the reason
+  if (!g.curve.length && g.detectable == null && g.power_at_sesoi == null)
+    return (
+      <div className="flex flex-col gap-1.5 rounded-xl bg-muted/40 p-5 text-sm">
+        <span className="font-medium">The chance to find the effect is not known before the run</span>
+        <p className="max-w-[72ch] text-muted-foreground">
+          {g.note.replace(/^Power is not estimated: (\w)/, (_, first: string) => first.toUpperCase())}
+        </p>
       </div>
     );
   const sesoi = protocol.analysis.rule.sesoi;
@@ -692,8 +736,9 @@ export function DiagnosisScene({ protocol, onDryRun }: { protocol: Protocol; onD
     equivalent: p.equivalent,
     ...(band[i] ? { low: band[i].power, range: [band[i].power, p.power] as [number, number] } : {}),
   }));
-  let verdict = "No smallest difference to judge by";
-  if (g.adequate != null) verdict = g.adequate ? "Enough power" : "Low power";
+  let verdict = sesoi == null ? "No smallest difference to judge by. " : "";
+  if (g.adequate != null || (sesoi != null && g.power_at_sesoi != null))
+    verdict = tooWeak(g) ? "Low power. " : "Enough power. ";
   const lowAt = g.power_at_sesoi_low;
   const counts = countsText(g.inputs);
   const powerText =
@@ -707,7 +752,7 @@ export function DiagnosisScene({ protocol, onDryRun }: { protocol: Protocol; onD
             <Stat
               label={`Power at your margin (${sesoi})${band.length ? ", as a band" : ""}`}
               value={powerText}
-              tone={g.adequate === false ? "text-amber-700 dark:text-amber-300" : undefined}
+              tone={tooWeak(g) ? "text-amber-700 dark:text-amber-300" : undefined}
             />
             <Stat label="Chance of 'equivalent' if there is no difference" value={pct(g.equivalence_at_zero)} />
           </>
@@ -721,7 +766,7 @@ export function DiagnosisScene({ protocol, onDryRun }: { protocol: Protocol; onD
       <Figure
         n={6}
         title="Operating characteristics: the chance of each conclusion, by the true difference."
-        caption={`${verdict}. ${g.note}${counts} Alpha ${g.alpha}; standard error ${g.se?.toPrecision(3)}.${band.length ? " The shaded band runs from the twin's spread (solid) to a spread 1.5 times larger (dashed)." : ""}`}
+        caption={`${verdict}${g.note}${counts} Alpha ${g.alpha}${g.se == null ? "" : `; standard error ${g.se.toPrecision(3)}`}.${band.length ? " The shaded band runs from the twin's spread (solid) to a spread 1.5 times larger (dashed)." : ""}`}
         legend={Object.entries(POWER_CHART)
           .filter(([k]) => k === "power" || sesoi != null)
           .map(([k, v]) => ({ label: v.label, swatch: POWER_SWATCH[k] }))}

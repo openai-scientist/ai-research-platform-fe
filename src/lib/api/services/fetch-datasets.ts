@@ -123,6 +123,8 @@ interface DatasetVersionFields {
   id: string;
   dataset_id: string;
   version_number: number;
+  kind?: "original" | "intake" | "published";
+  parent_version_id?: string | null;
   original_filename: string;
   name_suggestion?: { status: string; name?: string | null } | null;
   size_bytes: number;
@@ -130,6 +132,12 @@ interface DatasetVersionFields {
   row_count: number;
   storage?: "platform" | "local";
   column_names: string[];
+  /** What the file holds that a plain table would not: renamed columns, short rows, an unusual encoding. */
+  exceptions?: Record<string, unknown>;
+  /** A file's size, or a package's resource files summed (`size_bytes` of a package is its descriptor's). */
+  data_bytes?: number;
+  /** A file's columns, or a package's combined table when it combines. */
+  table_columns?: number;
   created_by_user_id: string;
   created_at: string;
   /** `"file"` (default) for single-file versions, `"package"` for Frictionless Data Package versions. */
@@ -279,22 +287,73 @@ export type PersonalColumnsResponse = ApiResult<PersonalColumns>;
 export type DatasetVersionListResponse = ApiResult<DatasetVersionItem[]>;
 
 /** A research run that used a dataset version as its analysis or validation data. */
-export interface DatasetVersionRun {
-  id: string;
-  status: string;
-  label: string | null;
-  role: "analysis" | "validation";
-  created_at: string;
+export type DatasetVersionDetailResponse = ApiResult<DatasetVersionItem>;
+
+export type ProfileCheckStatus = "queued" | "running" | "done" | "failed";
+
+export interface ProfileBin {
+  from: number | string;
+  to: number | string;
+  count: number;
 }
 
-/** How many runs used one version, and the most recent of them. */
-export interface DatasetVersionUsage {
-  version_id: string;
-  run_count: number;
-  runs: DatasetVersionRun[];
+/** One column of the upload profile. A personal column the project masks keeps counts only. */
+export interface ProfileColumn {
+  name: string;
+  type: string;
+  valid: number;
+  mismatched: number;
+  missing: number;
+  coded: number;
+  codes?: string[];
+  unique: number;
+  top?: { value: string; count: number }[];
+  other?: number;
+  numeric?: {
+    min: number;
+    max: number;
+    mean: number;
+    std: number;
+    q25: number;
+    q50: number;
+    q75: number;
+    zeros: number;
+  };
+  datetime?: { min: string; max: string };
+  histogram?: ProfileBin[];
+  personal: boolean;
+  masked?: boolean;
 }
-export type DatasetVersionUsageResponse = ApiResult<DatasetVersionUsage[]>;
-export type DatasetVersionDetailResponse = ApiResult<DatasetVersionItem>;
+
+export interface ProfileFinding {
+  check: string;
+  kind: string;
+  columns?: string[];
+  counts?: Record<string, unknown>;
+  statistics?: Record<string, unknown>;
+  status?: string;
+  reason?: string | null;
+}
+
+export interface ProfileTable {
+  version_id: string;
+  sheet: string | null;
+  rows: number;
+  column_count: number;
+  table_sha256: string;
+  status: "queued" | "profiling" | "ready" | "partial";
+  progress: { done: number; failed: number; total: number };
+  checks: { check: string; status: ProfileCheckStatus; error_kind: string | null; computed_at: string | null }[];
+  stats: { rows: number; columns: ProfileColumn[]; exact_duplicate_rows: number } | null;
+  personal_columns: string[];
+  findings: ProfileFinding[] | null;
+}
+
+export interface DatasetProfile {
+  status: "unavailable" | "profiling" | "ready" | "partial";
+  masking: boolean;
+  tables: ProfileTable[];
+}
 
 const PACKAGE_LONG_REQUEST_TIMEOUT_MS = 240_000;
 
@@ -368,8 +427,11 @@ export const fetchDatasets = {
     if (data.name_edited) form.append("name_edited", "true");
     if (data.description !== undefined) form.append("description", data.description);
     form.append("file", data.file);
+    // Reading and checking a large file takes longer than the default 30 s; a timeout here would
+    // report a failure for an upload the server finishes, and a retry would add a second version.
     const response = await apiService.upload<DatasetUploadResponse>(datasetsPath(projectId), form, onProgress, {
       signal,
+      timeout: 300_000,
     });
     return response.data;
   },
@@ -404,7 +466,7 @@ export const fetchDatasets = {
   getVersions: async (
     projectId: string,
     datasetId: string,
-    params?: ListParams,
+    params?: ListParams & { kind?: "original" | "intake" | "published" | "all" },
     signal?: AbortSignal,
   ): Promise<DatasetVersionListResponse> => {
     const response = await apiService.get<DatasetVersionListResponse>(
@@ -438,18 +500,6 @@ export const fetchDatasets = {
       decision,
       ...(note ? { note } : {}),
     });
-    return response.data;
-  },
-  getVersionUsage: async (
-    projectId: string,
-    datasetId: string,
-    signal?: AbortSignal,
-  ): Promise<DatasetVersionUsageResponse> => {
-    const response = await apiService.get<DatasetVersionUsageResponse>(
-      `${datasetPath(projectId, datasetId)}/versions/usage`,
-      undefined,
-      { signal },
-    );
     return response.data;
   },
   createVersion: async (
@@ -491,12 +541,47 @@ export const fetchDatasets = {
   },
   getVersionDownloadUrl: (projectId: string, datasetId: string, versionId: string): string =>
     downloadUrl(versionDownloadPath(projectId, datasetId, versionId)),
-  /** `reveal` shows the original values where the project would mask them; the server records it. */
-  preview: async (projectId: string, datasetId: string, versionId: string, signal?: AbortSignal, reveal = false) => {
+  /**
+   * `reveal` shows the original values where the project would mask them; the server records it.
+   * `combined` asks a package for the one table its files make rather than for its main file.
+   */
+  preview: async (
+    projectId: string,
+    datasetId: string,
+    versionId: string,
+    signal?: AbortSignal,
+    reveal = false,
+    combined = false,
+  ) => {
     const response = await apiService.get<ApiResult<DatasetPreviewData>>(
       `${datasetPath(projectId, datasetId)}/versions/${encodeURIComponent(versionId)}/preview`,
-      { limit: 100, ...(reveal ? { reveal: true } : {}) },
+      { limit: 100, ...(reveal ? { reveal: true } : {}), ...(combined ? { combined: true } : {}) },
       { signal },
+    );
+    return response.data;
+  },
+  /** The upload profile of a version's tables; checks run in the background after upload. */
+  profile: async (projectId: string, datasetId: string, versionId: string, signal?: AbortSignal) => {
+    const response = await apiService.get<ApiResult<DatasetProfile>>(
+      `${datasetPath(projectId, datasetId)}/versions/${encodeURIComponent(versionId)}/profile`,
+      undefined,
+      { signal },
+    );
+    return response.data;
+  },
+  /** Records the columns whose distribution the reader saw, so a later seal on one says so. */
+  recordProfileViews: async (projectId: string, datasetId: string, versionId: string, columns: string[]) => {
+    const response = await apiService.post<ApiResult<{ recorded: number }>>(
+      `${datasetPath(projectId, datasetId)}/versions/${encodeURIComponent(versionId)}/profile/views`,
+      { columns },
+    );
+    return response.data;
+  },
+  /** Runs the failed profile checks of a version again. */
+  retryProfile: async (projectId: string, datasetId: string, versionId: string) => {
+    const response = await apiService.post<ApiResult<{ queued: number }>>(
+      `${datasetPath(projectId, datasetId)}/versions/${encodeURIComponent(versionId)}/profile/retry`,
+      {},
     );
     return response.data;
   },

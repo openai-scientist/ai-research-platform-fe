@@ -8,7 +8,7 @@ export const WORKSPACE_SECTIONS: Record<
   { title: string; description: string; readOnlyDescription?: string; managerOnly?: boolean }
 > = {
   connections: {
-    title: "Data Connections",
+    title: "Data connections",
     description: "Connect the places your research data lives, then import the tables and sheets you need.",
     readOnlyDescription: "The data connections this project reads from.",
   },
@@ -21,7 +21,9 @@ export const WORKSPACE_SECTIONS: Record<
   },
   files: {
     title: "Documents",
-    description: "Share PDF, CSV, and Excel reference documents with this project.",
+    description:
+      "Share reference documents with this project: PDF, Word, text, Markdown, CSV or Excel. " +
+      "Explore answers questions from them, and the Hypothesis agent can read the PDF, Word and text files.",
     readOnlyDescription: "Preview and download the reference documents shared with this project.",
   },
   activity: {
@@ -35,14 +37,9 @@ export const WORKSPACE_SECTIONS: Record<
       "The Project Manager approves each plan before Execution runs it.",
     readOnlyDescription: "Read the project's experiment plans, their history and what each one commits to.",
   },
-  experiments: {
-    title: "Research flow",
-    description: "Start a research run and follow the evidence, decisions, and results at each stage.",
-    readOnlyDescription: "Follow the project's research runs and read their results.",
-  },
   members: {
     title: "Members",
-    description: "See who has access to this workspace and what role they play.",
+    description: "See who has access to this project and what role they play.",
   },
   settings: {
     title: "Settings",

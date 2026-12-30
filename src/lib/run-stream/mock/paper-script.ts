@@ -288,7 +288,7 @@ export function buildPaper({
     title: f.H5
       ? "Sleep, study time and exam scores in undergraduates: an exploratory analysis"
       : "Sleep and exam scores in undergraduates: an exploratory analysis",
-    authors: `Popper research agents · reviewed by you · ${runId}, data v2`,
+    authors: `AI research agents · reviewed by you · ${runId}, data v2`,
     sections: sections.map(({ content: _content, ...plan }) => plan),
     sources,
     blocks: Object.fromEntries(sections.map((s) => [s.id, s.content])),

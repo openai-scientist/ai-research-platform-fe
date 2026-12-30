@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import type { SettingValues } from "@/lib/api/services/fetch-project-settings";
+import { typedDigits } from "@/lib/number-text";
 
 import { settingsFormValues, useProjectSettings, wireField } from "./settings-api";
 import { fieldSupported } from "./settings-capabilities";
@@ -24,6 +25,13 @@ export function useDraft<T extends Record<string, unknown>>(id: string, initial:
   const [version, setVersion] = useState(settings.snapshot.version);
   const dirty = JSON.stringify(values) !== JSON.stringify(saved);
   useUnsavedWarning(dirty);
+  // changed elsewhere (a raised token limit, another manager): shown at once, unless something is being typed
+  if (!dirty && settings.snapshot.version > version) {
+    const latest = { ...initial, ...settingsFormValues(id, section ?? {}) } as T;
+    setSaved(latest);
+    setValues(latest);
+    setVersion(settings.snapshot.version);
+  }
   const set =
     <K extends keyof T>(key: K) =>
     (value: T[K]) =>
@@ -217,7 +225,7 @@ export function TextRow({
   );
 }
 
-/** A number with a unit after it, such as "3 runs" or "60 minutes". */
+/** A whole number with a unit after it, such as "3 runs" or "60 minutes". */
 export function NumberRow({
   id,
   field,
@@ -255,12 +263,12 @@ export function NumberRow({
           )}
           <Input
             id={id}
-            inputMode="decimal"
+            inputMode="numeric"
             value={value}
             disabled={disabled}
             aria-invalid={invalid ? true : undefined}
             onBlur={onBlur}
-            onChange={(event) => onChange(event.target.value.replace(/[^\d.]/g, ""))}
+            onChange={(event) => onChange(typedDigits(event.target.value))}
             className={prefix ? "pl-6 tabular-nums" : "tabular-nums"}
           />
         </div>

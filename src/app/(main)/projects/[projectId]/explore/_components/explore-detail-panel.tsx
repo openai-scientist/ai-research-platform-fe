@@ -11,6 +11,7 @@ import {
   BarChart3,
   BookOpen,
   Database,
+  EyeOff,
   FileText,
   Lock,
   Maximize2,
@@ -82,6 +83,17 @@ function getDtypeBadgeTone(dtype: string): string {
   if (BOOL_DTYPE_RE.test(dtype)) return "text-emerald-700 dark:text-emerald-300";
   return "text-muted-foreground";
 }
+
+/** A column's type in a reader's words: "Int64" says nothing to someone who does not write code. */
+function dtypeWords(dtype: string): string {
+  if (BOOL_DTYPE_RE.test(dtype)) return "yes / no";
+  if (/int/i.test(dtype)) return "whole number";
+  if (NUMERIC_DTYPE_RE.test(dtype)) return "number";
+  if (DATE_DTYPE_RE.test(dtype)) return "date";
+  if (/(string|object|str|categor|utf8)/i.test(dtype)) return "text";
+  return dtype;
+}
+
 const KNOWN_PACKAGE_ROLES = new Set<string>(PACKAGE_RESOURCE_ROLES);
 
 function isKnownPackageRole(role: string | null | undefined): role is PackageResourceRole {
@@ -170,6 +182,7 @@ function SessionDataTableView({
     : (nonEmpty(table.dataset_name, source?.dataset_name, table.table) ?? "Table");
   const showAlias = Boolean(table.table && table.table !== displayName);
   const hiddenColumns = useMemo(() => table.columns.filter((col) => col.hidden), [table.columns]);
+  const personalColumns = table.columns.filter((col) => col.personal && !col.hidden);
   const visibleColumns = useMemo<ExploreSessionDataColumn[]>(() => {
     const nonHidden = table.columns.filter((col) => !col.hidden);
     if (nonHidden.length > 0) return nonHidden;
@@ -287,7 +300,7 @@ function SessionDataTableView({
                       <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-muted-foreground text-xs ring-1 ring-border">
                         <Lock className="size-3 shrink-0" aria-hidden="true" />
                         <span className="font-mono">{col.name}</span>
-                        {col.dtype && <span className="font-mono text-[10px] opacity-80">{col.dtype}</span>}
+                        {col.dtype && <span className="text-[10px] opacity-80">{dtypeWords(col.dtype)}</span>}
                         <span className="sr-only">(locked outcome column)</span>
                       </span>
                     </TooltipTrigger>
@@ -300,15 +313,25 @@ function SessionDataTableView({
                     key={col.name}
                     className="inline-flex items-center gap-1.5 rounded-md bg-card px-2 py-1 text-foreground text-xs ring-1 ring-border"
                   >
+                    {col.personal && <EyeOff className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />}
                     <span className="font-mono">{col.name}</span>
-                    {col.dtype && (
-                      <span className={cn("font-mono text-[10px]", getDtypeBadgeTone(col.dtype))}>{col.dtype}</span>
+                    {col.personal ? (
+                      <span className="text-[10px] text-muted-foreground">personal</span>
+                    ) : (
+                      col.dtype && (
+                        <span className={cn("text-[10px]", getDtypeBadgeTone(col.dtype))}>{dtypeWords(col.dtype)}</span>
+                      )
                     )}
                   </span>
                 ),
               )}
             </div>
           </TooltipProvider>
+          {personalColumns.length > 0 && (
+            <p className="text-pretty text-muted-foreground text-xs">
+              Personal values are hidden. Here and in the answers, a code such as hidden-1 stands for each one.
+            </p>
+          )}
         </section>
       )}
 
@@ -332,9 +355,6 @@ function SessionDataTableView({
                       >
                         <span className={cn("inline-flex items-baseline gap-1.5", right && "flex-row-reverse")}>
                           <span>{col.name}</span>
-                          {col.dtype && (
-                            <span className="font-mono font-normal text-[10px] text-muted-foreground">{col.dtype}</span>
-                          )}
                         </span>
                       </th>
                     );
@@ -437,7 +457,6 @@ export function ExploreDetailPanel({
   sourcesByVersion,
   sourcesLoading,
   sourcesError,
-  sourceActionError = null,
   loadedVersionIds,
   datasetResources,
   papersEnabled = false,
@@ -527,7 +546,6 @@ export function ExploreDetailPanel({
   sourcesByVersion: ReadonlyMap<string, ExploreSource>;
   sourcesLoading: boolean;
   sourcesError: StudioInlineError | null;
-  sourceActionError?: StudioInlineError | null;
   loadedVersionIds: readonly string[];
   datasetResources?: Record<string, string[]>;
   columnsByVersion: ReadonlyMap<string, readonly string[]>;
@@ -953,6 +971,7 @@ export function ExploreDetailPanel({
             step={step}
             stepNumber={chainItem.number}
             parentNumber={chainItem.parentNumber}
+            projectId={projectId}
             schemaColumns={schemaColumns}
             canWrite={canAsk}
             askDisabled={askDisabled}
@@ -1047,7 +1066,7 @@ export function ExploreDetailPanel({
           className={cn("min-h-0 min-w-0 flex-1 flex-col overflow-hidden", activeTab === "paper" ? "flex" : "hidden")}
         >
           {paperTarget && isNonPdf ? (
-            <ExploreDocumentPreview target={paperTarget} />
+            <ExploreDocumentPreview projectId={projectId} target={paperTarget} />
           ) : keepPdfMounted || !paperTarget ? (
             <ExplorePdfViewer
               projectId={projectId}
@@ -1085,7 +1104,6 @@ export function ExploreDetailPanel({
           </div>
 
           {sourcesError && <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />}
-          {sourceActionError && <StudioErrorAlert error={sourceActionError} onAction={onErrorAction} />}
 
           <ExploreSourcePicker
             projectId={projectId}

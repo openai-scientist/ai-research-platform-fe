@@ -42,26 +42,44 @@ export function useWorkspaceRuns({
   return useRunItems(projectId, runRecords(workspace, runs), hideId);
 }
 
+const SILENT_RUN_QUERY_CODES = [
+  "DATA_REFUSED",
+  "NOT_SEALED",
+  "DATASET_FILE_MISSING",
+  "PARENT_UNREADABLE",
+  "NOT_FOUND",
+  "WORKSPACE_NOT_OPENED",
+  "RUN_ID_REQUIRED",
+  "RUN_MISMATCH",
+] as const;
+
 /** Progress and source version for a flat list of run records. */
-export function useRunItems(projectId: string, history: readonly RunRecord[], hideId: string | null) {
+export function useRunItems(
+  projectId: string,
+  history: readonly RunRecord[],
+  hideId: string | null,
+  runId?: string | null,
+) {
   const progress = useQueries({
     queries: history.map(({ run }) => ({
-      queryKey: dswProgressKey(projectId, run.id),
+      queryKey: [...dswProgressKey(projectId, run.id), runId ?? "default"],
       queryFn: async ({ signal }: { signal: AbortSignal }) =>
-        (await dswProgressPhase.getProgress(projectId, run.id, signal)).data,
+        (await dswProgressPhase.getProgress(projectId, run.id, signal, runId)).data,
       retry: shouldRetryProgressQuery,
       staleTime: 15000,
+      meta: { silentErrorCodes: SILENT_RUN_QUERY_CODES },
     })),
   });
   const sources = useQueries({
     queries: history.map(({ run }, index) => ({
-      queryKey: dataHandoffKey(projectId, run.id),
+      queryKey: [...dataHandoffKey(projectId, run.id), runId ?? "default"],
       queryFn: async ({ signal }: { signal: AbortSignal }) =>
-        parseHandoffSummary((await fetchDataAsk.getHandoff(projectId, run.id, signal)).data),
+        parseHandoffSummary((await fetchDataAsk.getHandoff(projectId, run.id, signal, runId)).data),
       // The handoff names the source dataset version as soon as checks have run, long before a clean version exists.
       enabled: Boolean(progress[index]?.data?.phases?.some((p) => p.key === "choose" && p.state === "done")),
       retry: false,
       staleTime: 60000,
+      meta: { silentErrorCodes: SILENT_RUN_QUERY_CODES },
     })),
   });
   const items: RunItem[] = history
@@ -94,7 +112,7 @@ export function useRunItems(projectId: string, history: readonly RunRecord[], hi
         phaseText: !result.data ? "" : done ? "Completed" : number || "Choose",
         action: done ? "View" : result.data?.clean_version ? "Resume" : "Open",
         progress: result.data,
-        handedOff: phases.some((p) => p.key === "handoff" && p.state === "done"),
+        handedOff: phases.some((p) => p.key === "handoff" && (p.published === true || p.state === "done")),
         verified:
           phases.some((p) => p.key === "verify" && p.state === "done") || result.data?.verification?.clean === true,
         sealed: phases.some((p) => p.key === "intake" && p.sealed === true),

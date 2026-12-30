@@ -1,8 +1,9 @@
 import type { AskRow, FormulatorChart, SchemaColumn } from "@/lib/api/services/fetch-data-ask";
 
+import { fitTrend, readTrends, type TrendFit, type TrendMethod, trendFromConfig } from "./chart-trend";
 import { type ColumnMark, columnMark } from "./thread-tree";
 
-export type ChartKind = "bar" | "line" | "area" | "scatter" | "dot";
+export type ChartKind = "bar" | "line" | "area" | "scatter" | "dot" | "hist" | "box";
 
 export type ChartAggregate = "none" | "sum" | "mean" | "count" | "min" | "max";
 
@@ -16,6 +17,8 @@ export interface ChartEncoding {
   aggregate: ChartAggregate;
   sort: ChartSort;
   stacked?: boolean;
+  /** The line drawn through a scatter's points, when the answer asked for one. */
+  trend?: { method: TrendMethod; order: number } | null;
 }
 
 export interface ChartColumnInfo {
@@ -47,17 +50,31 @@ export interface ChartPlan {
   /** Bars of one x stacked on each other rather than side by side. */
   stacked: boolean;
   data: Record<string, string | number | null>[];
+  /** Scatter only: one fitted line per series that has enough points. */
+  trends?: { key: string; label: string; fit: TrendFit }[];
+  /** Scatter only: each point is the average of neighbouring rows. */
+  averaged?: boolean;
 }
 
 /** Past this many groups the colors stop being tellable apart, so the chart is left out. */
 export const MAX_CHART_SERIES = 8;
 
-export const ALL_CHART_KINDS: readonly ChartKind[] = ["bar", "dot", "line", "area", "scatter"];
+/** Past this many categories the boxes are too thin to read. */
+export const MAX_CHART_BOXES = 24;
+
+export const ALL_CHART_KINDS: readonly ChartKind[] = ["bar", "dot", "line", "area", "scatter", "hist", "box"];
 export const CHART_AGGREGATES: readonly ChartAggregate[] = ["none", "sum", "mean", "count", "min", "max"];
 export const CHART_SORTS: readonly ChartSort[] = ["none", "x", "y_asc", "y_desc"];
 
+/** Every chart Data Formulator may name, by the drawing here that says the same thing. First match wins. */
 const KIND_BY_TYPE: [RegExp, ChartKind][] = [
-  [/bar|column/i, "bar"],
+  [/regress|trend/i, "scatter"],
+  [/histogram|density/i, "hist"],
+  [/box ?plot|strip/i, "box"],
+  [/lollipop|ranged dot/i, "dot"],
+  [/bar|column|pie|donut|rose|radar|pyramid|waterfall|heatmap/i, "bar"],
+  [/stream/i, "area"],
+  [/bump/i, "line"],
   [/line/i, "line"],
   [/area/i, "area"],
   [/scatter|point|dot/i, "scatter"],
@@ -70,6 +87,8 @@ export const CHART_KIND_LABEL: Record<ChartKind, string> = {
   line: "Line",
   area: "Area",
   scatter: "Scatter",
+  hist: "Histogram",
+  box: "Box",
 };
 
 export const CHART_AGGREGATE_LABEL: Record<ChartAggregate, string> = {
@@ -89,6 +108,22 @@ export const CHART_SORT_LABEL: Record<ChartSort, string> = {
 };
 
 /** The column an encoding points at: Data Formulator writes it as a name, or as `{ field }`. */
+/**
+ * What a chart shows, in the order it is said: "exam score by student id" even when the bars lie flat and the names
+ * stand on the y axis.
+ */
+export function axesInWords(x: string, y: string, rows: readonly AskRow[] = [], names = { x, y }): string {
+  const values = (key: string) => rows.map((row) => row[key]).filter((value) => value !== null && value !== undefined);
+  const xs = values(x);
+  const ys = values(y);
+  const flat =
+    ys.length > 0 &&
+    xs.length > 0 &&
+    ys.every((value) => typeof value === "string" && !Number.isFinite(Number(value))) &&
+    xs.every((value) => typeof value === "number");
+  return flat ? `${names.x} by ${names.y}` : `${names.y} by ${names.x}`;
+}
+
 export function encodedField(value: unknown): string | null {
   if (typeof value === "string") return value || null;
   if (value && typeof value === "object" && "field" in value) {
@@ -215,15 +250,46 @@ export function encodingFromChart(
 ): ChartEncoding | null {
   const { effectiveColumns, effectiveRows } = resolveChartRows(chart, columns, rows);
   if (!chart?.chart_type || !chart.encodings || effectiveRows.length === 0) return null;
-  const kind = KIND_BY_TYPE.find(([pattern]) => pattern.test(chart.chart_type ?? ""))?.[1];
+  const type = chart.chart_type;
+  const kind = KIND_BY_TYPE.find(([pattern]) => pattern.test(type))?.[1];
   if (!kind) return null;
+  // Already summed up into boxes: there are no single values left to draw another way.
+  if (kind === "box" && BOX_COLUMNS.every((column) => effectiveColumns.includes(column))) return null;
 
-  const x = encodedField(chart.encodings.x);
-  const y = encodedField(chart.encodings.y);
-  const color = encodedField(chart.encodings.color);
+  const infos = analyzeChartColumns(effectiveColumns, effectiveRows);
+  const isNumber = (name: string | null) => infos.some((info) => info.name === name && info.isNumeric);
+  const channel = (name: string) => encodedField(chart.encodings?.[name]);
+  let x = channel("x");
+  let y = channel("y");
+  let color = channel("color") ?? channel("group") ?? channel("strokeDash") ?? channel("facet");
+
+  // A pie names its slices by color and their size by size.
+  if (/pie|donut|rose/i.test(type) && channel("size")) {
+    x = x ?? color;
+    y = channel("size");
+    color = null;
+  }
+  // A heatmap's cell value sits on color: its rows become the groups.
+  if (/heatmap/i.test(type) && y && isNumber(color)) [y, color] = [color, y];
+  if (kind === "hist") {
+    x = isNumber(x) ? x : y;
+    y = x;
+    color = null;
+  }
   if (!x || !y) return null;
+  // Bars lying on their side carry the names on y; they are drawn standing here.
+  if (kind !== "scatter" && kind !== "hist" && isNumber(x) && !isNumber(y)) [x, y] = [y, x];
+  // Coloring each bar by its own name adds no group.
+  if (color === x || kind === "box") color = null;
+  // A color with too many values would leave a scatter out altogether; its points still say something.
+  const colorName = color;
+  if (kind === "scatter" && colorName) {
+    const groups = infos.find((info) => info.name === colorName)?.distinctCount ?? 0;
+    if (groups > MAX_CHART_SERIES) color = null;
+  }
 
-  const xInfo = analyzeChartColumns(effectiveColumns, effectiveRows).find((info) => info.name === x);
+  const xName = x;
+  const xInfo = infos.find((info) => info.name === xName);
   const fittedKind =
     (kind === "line" || kind === "area") && xInfo && !xInfo.isNumeric && xInfo.mark !== "date" ? "bar" : kind;
 
@@ -234,7 +300,8 @@ export function encodingFromChart(
     color,
     aggregate: "none",
     sort: "none",
-    stacked: /stack/i.test(chart.chart_type) || fittedKind === "area",
+    stacked: /stack/i.test(type) || fittedKind === "area",
+    ...(/regress|trend/i.test(type) && { trend: trendFromConfig(chart.config) }),
   };
 
   return buildChartSpec(effectiveColumns, effectiveRows, encoding) ? encoding : null;
@@ -284,6 +351,10 @@ export function getChartKindDisabledReason(
   const byName = new Map(columnInfos.map((info) => [info.name, info]));
   const xInfo = byName.get(encoding.x);
   const yInfo = byName.get(encoding.y);
+  if (kind === "hist") return xInfo?.isNumeric ? null : "A histogram requires a numeric X column.";
+  if (kind === "box" && (xInfo?.distinctCount ?? 0) > MAX_CHART_BOXES) {
+    return `Too many X values for boxes (${xInfo?.distinctCount}; max ${MAX_CHART_BOXES}).`;
+  }
   if (!yInfo?.isNumeric) return "Requires a numeric Y column.";
   if (kind === "scatter" && !xInfo?.isNumeric) return "Scatter requires a numeric X column.";
   if (kind === "line" || kind === "area") {
@@ -295,6 +366,8 @@ export function getChartKindDisabledReason(
 
 export function getXColumnDisabledReason(column: ChartColumnInfo, kind: ChartKind): string | null {
   if (kind === "scatter" && !column.isNumeric) return "Scatter requires a numeric X column.";
+  if (kind === "hist" && !column.isNumeric) return "A histogram requires a numeric X column.";
+  if (kind === "box" && column.distinctCount > MAX_CHART_BOXES) return "Too many values for boxes.";
   return null;
 }
 
@@ -313,6 +386,8 @@ export function getColorColumnDisabledReason(column: ChartColumnInfo): string | 
 
 export function getAggregateDisabledReason(encoding: ChartEncoding, rows: readonly AskRow[]): string | null {
   if (encoding.kind === "scatter") return "Scatter plots individual points.";
+  if (encoding.kind === "hist") return "A histogram counts the rows itself.";
+  if (encoding.kind === "box") return "A box shows the spread of all values.";
   if (!hasRepeatedXValues(rows, encoding.x, encoding.color)) {
     return encoding.color ? "Each X and color pair is already unique." : "Each X value is already unique.";
   }
@@ -321,6 +396,7 @@ export function getAggregateDisabledReason(encoding: ChartEncoding, rows: readon
 
 export function getSortDisabledReason(encoding: ChartEncoding): string | null {
   if (encoding.kind === "scatter") return "Scatter positions points by their X and Y values.";
+  if (encoding.kind === "hist") return "A histogram keeps its X values in order.";
   return null;
 }
 
@@ -381,6 +457,117 @@ function sortChartRows(
   return copy;
 }
 
+const STEP_SIZES = [1, 2, 2.5, 5, 10];
+
+/** A round step that cuts `span` in about `parts` pieces. */
+function niceStep(span: number, parts: number, whole: boolean): number {
+  const raw = span / parts;
+  const unit = 10 ** Math.floor(Math.log10(raw));
+  const step = (STEP_SIZES.find((size) => size * unit >= raw) ?? 10) * unit;
+  return whole ? Math.max(1, Math.round(step)) : step;
+}
+
+/** Counts the rows in equal steps of one numeric column. */
+function histogramPlan(rows: readonly AskRow[], xKey: string): ChartPlan | null {
+  if (!isColumnNumeric(xKey, rows)) return null;
+  const values = rows.map((row) => toNumber(row[xKey])).filter((value): value is number => value !== null);
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const base = { kind: "hist" as const, xKey, yKey: "rows", yLabel: "rows", stacked: false };
+  const series = [{ key: "rows", label: "rows" }];
+  if (low === high) return { ...base, series, data: [{ [xKey]: String(low), rows: values.length }] };
+
+  const step = niceStep(
+    high - low,
+    Math.min(20, Math.max(5, Math.ceil(Math.sqrt(values.length)))),
+    values.every(Number.isInteger),
+  );
+  const first = Math.floor(low / step);
+  const counts = Array.from({ length: Math.floor(high / step) - first + 1 }, () => 0);
+  for (const value of values) counts[Math.min(counts.length - 1, Math.floor(value / step + 1e-9) - first)] += 1;
+  const from = (index: number) => cleanNumber((first + index) * step);
+  const single = step === 1 && values.every(Number.isInteger);
+  return {
+    ...base,
+    series,
+    data: counts.map((rowsIn, index) => ({
+      [xKey]: single ? String(from(index)) : `${from(index)}–${from(index + 1)}`,
+      rows: rowsIn,
+    })),
+  };
+}
+
+/** The columns a box plot answer comes with when the server summed it up over every row. */
+const BOX_COLUMNS = ["lowest", "lower_quarter", "median", "upper_quarter", "highest", "rows"] as const;
+
+/** The boxes of an answer that is summed up already, or null when its rows are plain values. */
+function summedBoxPlan(chart: FormulatorChart, columns: readonly string[], rows: readonly AskRow[]): ChartPlan | null {
+  const xKey = encodedField(chart.encodings?.x);
+  if (!xKey || BOX_COLUMNS.some((column) => !columns.includes(column))) return null;
+  const data = rows.map((row) => {
+    const [low, q1, middle, q3, high, count] = BOX_COLUMNS.map((column) => toNumber(row[column]) ?? 0);
+    const unusual = toNumber(row.unusual_rows);
+    return { [xKey]: toLabel(row[xKey]), low, q1, middle, q3, high, rows: count, ...(unusual !== null && { unusual }) };
+  });
+  const measure = typeof chart.config?.measure === "string" ? chart.config.measure : "value";
+  return {
+    kind: "box",
+    xKey,
+    yKey: measure,
+    yLabel: measure,
+    stacked: false,
+    series: [{ key: "middle", label: `middle ${measure}` }],
+    data,
+  };
+}
+
+function quantile(sorted: readonly number[], share: number): number {
+  const at = (sorted.length - 1) * share;
+  const below = Math.floor(at);
+  const next = sorted[Math.min(sorted.length - 1, below + 1)];
+  return cleanNumber(sorted[below] + (next - sorted[below]) * (at - below));
+}
+
+/** One box per x: lowest, quarter, middle, three quarters and highest of its values. */
+function boxPlan(
+  rows: readonly AskRow[],
+  encoding: ChartEncoding,
+  xInfo: ChartColumnInfo | undefined,
+): ChartPlan | null {
+  const { x: xKey, y: yKey } = encoding;
+  const byX = new Map<string, number[]>();
+  for (const row of rows) {
+    const value = toNumber(row[yKey]);
+    if (value === null) continue;
+    const name = toLabel(row[xKey]);
+    byX.set(name, [...(byX.get(name) ?? []), value]);
+  }
+  if (byX.size === 0 || byX.size > MAX_CHART_BOXES) return null;
+  const data = [...byX.entries()].map(([name, values]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return {
+      [xKey]: name,
+      low: sorted[0],
+      q1: quantile(sorted, 0.25),
+      middle: quantile(sorted, 0.5),
+      q3: quantile(sorted, 0.75),
+      high: sorted[sorted.length - 1],
+      rows: sorted.length,
+    };
+  });
+  const series = [{ key: "middle", label: `middle ${yKey}` }];
+  const sort = encoding.sort === "none" && xInfo?.isNumeric ? "x" : encoding.sort;
+  return {
+    kind: "box",
+    xKey,
+    yKey,
+    yLabel: yKey,
+    stacked: false,
+    series,
+    data: sortChartRows(data, { ...encoding, sort }, series, xInfo),
+  };
+}
+
 /**
  * Pure spec builder turning returned columns, rows, and a user or Data Formulator encoding into a Recharts `ChartPlan`.
  * Handles scatter validation, color grouping, Y aggregation, and X/Y sorting. Returns `null` when invalid.
@@ -395,7 +582,9 @@ export function buildChartSpec(
   const { kind, x: xKey, y: yKey, color: colorKey } = encoding;
   if (!xKey || !yKey || !columns.includes(xKey) || !columns.includes(yKey)) return null;
   if (colorKey && !columns.includes(colorKey)) return null;
+  if (kind === "hist") return histogramPlan(rows, xKey);
   if (!isColumnNumeric(yKey, rows)) return null;
+  if (kind === "box") return boxPlan(rows, encoding, analyzeChartColumns([xKey], rows, schemaColumns)[0]);
 
   const groups = colorKey ? [...new Set(rows.map((row) => toLabel(row[colorKey])))] : [];
   if (groups.length > MAX_CHART_SERIES) return null;
@@ -412,14 +601,26 @@ export function buildChartSpec(
       return [{ [xKey]: x, [yKey]: y, group: keyOf(index) }];
     });
     if (data.length === 0) return null;
+    const series = names.map((label, index) => ({ key: keyOf(index), label }));
+    const { trend } = encoding;
+    const trends = trend
+      ? series.flatMap(({ key, label }) => {
+          const points = data
+            .filter((point) => point.group === key)
+            .map((point) => ({ x: Number(point[xKey]), y: Number(point[yKey]) }));
+          const fit = fitTrend(points, trend.method, trend.order);
+          return fit ? [{ key, label, fit }] : [];
+        })
+      : [];
     return {
       kind,
       xKey,
       yKey,
       yLabel: yKey,
       stacked: false,
-      series: names.map((label, index) => ({ key: keyOf(index), label })),
+      series,
       data,
+      ...(trends.length > 0 && { trends }),
     };
   }
 
@@ -516,7 +717,7 @@ export function buildChartSpec(
 
 /**
  * Turns a Data Formulator chart spec and the rows it describes into what recharts draws.
- * Returns `null` for a chart this page cannot draw (histograms, maps, a missing column, a non-numeric
+ * Returns `null` for a chart this page cannot draw (maps, big-number tiles, a missing column, a non-numeric
  * measure, too many groups), so the caller shows the table alone.
  */
 export function planChart(
@@ -525,9 +726,40 @@ export function planChart(
   rows: readonly AskRow[],
 ): ChartPlan | null {
   const { effectiveColumns, effectiveRows } = resolveChartRows(chart, columns, rows);
+  if (chart && /box ?plot|strip/i.test(chart.chart_type ?? "")) {
+    const boxes = summedBoxPlan(chart, effectiveColumns, effectiveRows);
+    if (boxes) return boxes;
+  }
   const encoding = encodingFromChart(chart, effectiveColumns, effectiveRows);
   if (!encoding) return null;
-  return buildChartSpec(effectiveColumns, effectiveRows, encoding);
+  return withServerFacts(buildChartSpec(effectiveColumns, effectiveRows, encoding), encoding, chart);
+}
+
+/**
+ * What the server worked out over every row, put on a scatter of the same two columns: the rows on this page are only
+ * the first of them, so a line fitted here would describe a part.
+ */
+export function withServerFacts(
+  plan: ChartPlan | null,
+  encoding: Pick<ChartEncoding, "x" | "y">,
+  chart: FormulatorChart | null | undefined,
+): ChartPlan | null {
+  if (
+    plan?.kind !== "scatter" ||
+    encodedField(chart?.encodings?.x) !== encoding.x ||
+    encodedField(chart?.encodings?.y) !== encoding.y
+  ) {
+    return plan;
+  }
+  const trends = readTrends(chart?.config).flatMap(({ label, fit }) => {
+    const series = plan.series.find((item) => label === null || item.label === label);
+    return series ? [{ key: series.key, label: series.label, fit }] : [];
+  });
+  return {
+    ...plan,
+    ...(trends.length > 0 && { trends }),
+    ...(chart?.config?.averaged === true && { averaged: true }),
+  };
 }
 
 export function areEncodingsEqual(a: ChartEncoding | null, b: ChartEncoding | null): boolean {
@@ -595,7 +827,9 @@ export function readChartEncoding(
     const aggregate = isChartAggregate(record.aggregate) ? record.aggregate : "none";
     const sort = isChartSort(record.sort) ? record.sort : "none";
     const stacked = typeof record.stacked === "boolean" ? record.stacked : undefined;
-    return { kind: record.kind, x: record.x, y: record.y, color, aggregate, sort, stacked };
+    const given = record.trend as { method?: unknown; order?: unknown } | null | undefined;
+    const trend = given ? trendFromConfig({ regressionMethod: given.method, polyOrder: given.order }) : undefined;
+    return { kind: record.kind, x: record.x, y: record.y, color, aggregate, sort, stacked, ...(trend && { trend }) };
   } catch {
     return null;
   }

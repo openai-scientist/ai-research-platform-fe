@@ -1,0 +1,1253 @@
+{
+  "01": {
+    "state": {
+      "family": null,
+      "runs": [],
+      "seal": null,
+      "seal_warnings": [],
+      "deviations": [],
+      "reading": null,
+      "conclusions": {},
+      "drafts": {},
+      "analyses": [],
+      "requests": [],
+      "reviews": [],
+      "asked": [],
+      "package": null,
+      "note": "Accept an approved link from Experimental Design."
+    },
+    "phases": {
+      "current": "receive",
+      "phases": [
+        {
+          "phase": 0,
+          "key": "receive",
+          "name": "Receive",
+          "state": "in_progress",
+          "current": true,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 1,
+          "key": "run",
+          "name": "Run",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 2,
+          "key": "confirm",
+          "name": "Confirm",
+          "state": "not_applicable",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 3,
+          "key": "read",
+          "name": "Read",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 4,
+          "key": "package",
+          "name": "Package",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        }
+      ]
+    }
+  },
+  "02": {
+    "state": {
+      "family": null,
+      "runs": [],
+      "seal": null,
+      "seal_warnings": [],
+      "deviations": [],
+      "reading": null,
+      "conclusions": {},
+      "drafts": {},
+      "analyses": [],
+      "requests": [],
+      "reviews": [],
+      "asked": [],
+      "package": null,
+      "note": "Accept an approved link from Experimental Design."
+    },
+    "phases": {
+      "current": "receive",
+      "phases": [
+        {
+          "phase": 0,
+          "key": "receive",
+          "name": "Receive",
+          "state": "in_progress",
+          "current": true,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 1,
+          "key": "run",
+          "name": "Run",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 2,
+          "key": "confirm",
+          "name": "Confirm",
+          "state": "not_applicable",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 3,
+          "key": "read",
+          "name": "Read",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 4,
+          "key": "package",
+          "name": "Package",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        }
+      ]
+    }
+  },
+  "03": {
+    "state": {
+      "family": {
+        "object_id": "f5c6ccd8-c18c-4b15-a924-ef6b4d7beebe",
+        "version": 1,
+        "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+        "combine": null,
+        "data": {
+          "workspace_id": "652d9a22-89ad-4c4a-b9ca-a715bcf32a62",
+          "clean_version_id": "96c0d617-8209-418d-a03e-c7997da3638a",
+          "clean_sha256": "066d06aedc74337ae06bed9865c414e5a24dd562096b9dadeda7eb2e43c03c23",
+          "publication_id": "96c0d617-8209-418d-a03e-c7997da3638a",
+          "sealed": { "method": "random", "rows": 64, "spent": false, "id": "seal-6924eb9a3a464530" }
+        },
+        "members": [
+          {
+            "design_id": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "version": 10,
+            "title": "In this simulation, adding weekly study hours to attendance and pretest predicts final scores with a held-out RMSE impro",
+            "member": "hypothesis-e450b807c830bf48",
+            "kind": "hypothesis",
+            "primary": true,
+            "level": "confirmation",
+            "lock_hash": "42b2a268b8bdefcdf4a0ed0af3a005194eaec27b449f676e654a8929fbf04115",
+            "run_sha256": "42000f557fa42a24f5231126ba9a08a6fb10ec5ab63f82d751f494e9e02bdba5"
+          }
+        ],
+        "confirms": ["82fc0a0d-293c-4942-8d64-aa91c1ffd118"],
+        "parts": { "82fc0a0d-293c-4942-8d64-aa91c1ffd118": ["development", "sealed"] }
+      },
+      "runs": [
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "development",
+          "status": "running",
+          "job_id": "e5df99cd-3f32-4cc4-b613-85dc39a54aaa",
+          "fork": null,
+          "failure": null,
+          "check": null
+        }
+      ],
+      "seal": null,
+      "seal_warnings": [],
+      "deviations": [],
+      "reading": null,
+      "conclusions": {},
+      "drafts": {},
+      "analyses": [],
+      "requests": [],
+      "reviews": [],
+      "asked": [],
+      "package": null
+    },
+    "phases": {
+      "current": "run",
+      "phases": [
+        {
+          "phase": 0,
+          "key": "receive",
+          "name": "Receive",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 1,
+          "key": "run",
+          "name": "Run",
+          "state": "in_progress",
+          "current": true,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 2,
+          "key": "confirm",
+          "name": "Confirm",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 3,
+          "key": "read",
+          "name": "Read",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 4,
+          "key": "package",
+          "name": "Package",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        }
+      ]
+    }
+  },
+  "04": {
+    "state": {
+      "family": {
+        "object_id": "f5c6ccd8-c18c-4b15-a924-ef6b4d7beebe",
+        "version": 1,
+        "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+        "combine": null,
+        "data": {
+          "workspace_id": "652d9a22-89ad-4c4a-b9ca-a715bcf32a62",
+          "clean_version_id": "96c0d617-8209-418d-a03e-c7997da3638a",
+          "clean_sha256": "066d06aedc74337ae06bed9865c414e5a24dd562096b9dadeda7eb2e43c03c23",
+          "publication_id": "96c0d617-8209-418d-a03e-c7997da3638a",
+          "sealed": { "method": "random", "rows": 64, "spent": false, "id": "seal-6924eb9a3a464530" }
+        },
+        "members": [
+          {
+            "design_id": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "version": 10,
+            "title": "In this simulation, adding weekly study hours to attendance and pretest predicts final scores with a held-out RMSE impro",
+            "member": "hypothesis-e450b807c830bf48",
+            "kind": "hypothesis",
+            "primary": true,
+            "level": "confirmation",
+            "lock_hash": "42b2a268b8bdefcdf4a0ed0af3a005194eaec27b449f676e654a8929fbf04115",
+            "run_sha256": "42000f557fa42a24f5231126ba9a08a6fb10ec5ab63f82d751f494e9e02bdba5"
+          }
+        ],
+        "confirms": ["82fc0a0d-293c-4942-8d64-aa91c1ffd118"],
+        "parts": { "82fc0a0d-293c-4942-8d64-aa91c1ffd118": ["development", "sealed"] }
+      },
+      "runs": [
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "development",
+          "status": "done",
+          "job_id": "e5df99cd-3f32-4cc4-b613-85dc39a54aaa",
+          "fork": null,
+          "failure": null,
+          "check": { "status": "passed", "problems": [] }
+        }
+      ],
+      "seal": null,
+      "seal_warnings": [],
+      "deviations": [],
+      "reading": null,
+      "conclusions": {},
+      "drafts": {},
+      "analyses": [],
+      "requests": [],
+      "reviews": [],
+      "asked": [
+        {
+          "moment": "developed",
+          "turn_id": "4aa987ce-8a1a-4cfb-a200-fb9b20e0c9d4",
+          "session_id": "d6201328-6995-4b53-90f3-e4877ae5d70e"
+        }
+      ],
+      "package": null
+    },
+    "phases": {
+      "current": "confirm",
+      "phases": [
+        {
+          "phase": 0,
+          "key": "receive",
+          "name": "Receive",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 1,
+          "key": "run",
+          "name": "Run",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 2,
+          "key": "confirm",
+          "name": "Confirm",
+          "state": "in_progress",
+          "current": true,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 3,
+          "key": "read",
+          "name": "Read",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 4,
+          "key": "package",
+          "name": "Package",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        }
+      ]
+    }
+  },
+  "05": {
+    "state": {
+      "family": {
+        "object_id": "f5c6ccd8-c18c-4b15-a924-ef6b4d7beebe",
+        "version": 1,
+        "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+        "combine": null,
+        "data": {
+          "workspace_id": "652d9a22-89ad-4c4a-b9ca-a715bcf32a62",
+          "clean_version_id": "96c0d617-8209-418d-a03e-c7997da3638a",
+          "clean_sha256": "066d06aedc74337ae06bed9865c414e5a24dd562096b9dadeda7eb2e43c03c23",
+          "publication_id": "96c0d617-8209-418d-a03e-c7997da3638a",
+          "sealed": { "method": "random", "rows": 64, "spent": false, "id": "seal-6924eb9a3a464530" }
+        },
+        "members": [
+          {
+            "design_id": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "version": 10,
+            "title": "In this simulation, adding weekly study hours to attendance and pretest predicts final scores with a held-out RMSE impro",
+            "member": "hypothesis-e450b807c830bf48",
+            "kind": "hypothesis",
+            "primary": true,
+            "level": "confirmation",
+            "lock_hash": "42b2a268b8bdefcdf4a0ed0af3a005194eaec27b449f676e654a8929fbf04115",
+            "run_sha256": "42000f557fa42a24f5231126ba9a08a6fb10ec5ab63f82d751f494e9e02bdba5"
+          }
+        ],
+        "confirms": ["82fc0a0d-293c-4942-8d64-aa91c1ffd118"],
+        "parts": { "82fc0a0d-293c-4942-8d64-aa91c1ffd118": ["development", "sealed"] }
+      },
+      "runs": [
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "development",
+          "status": "done",
+          "job_id": "e5df99cd-3f32-4cc4-b613-85dc39a54aaa",
+          "fork": null,
+          "failure": null,
+          "check": { "status": "passed", "problems": [] }
+        },
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "sealed",
+          "status": "running",
+          "job_id": "c4b3f43d-ce2e-4b1f-93c9-29a032218946",
+          "fork": null,
+          "failure": null,
+          "check": null
+        },
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "sealed",
+          "status": "running",
+          "job_id": "548e056b-c5c8-4e57-a8f0-8be2a7c0b837",
+          "fork": "unseen_seeds_recheck",
+          "failure": null,
+          "check": null
+        }
+      ],
+      "seal": {
+        "family": { "object_id": "f5c6ccd8-c18c-4b15-a924-ef6b4d7beebe", "version": 1 },
+        "seal_id": "seal-6924eb9a3a464530",
+        "designs": ["82fc0a0d-293c-4942-8d64-aa91c1ffd118"],
+        "reason": "Both locked arms ran on the development rows with the code check passed; confirm once as planned.",
+        "opened_before": false,
+        "summary": "The sealed rows were opened for the family's confirmation.",
+        "seq": 45,
+        "at": "2026-12-24T06:45:56.644707+00:00"
+      },
+      "seal_warnings": [],
+      "deviations": [],
+      "reading": null,
+      "conclusions": {},
+      "drafts": {},
+      "analyses": [],
+      "requests": [],
+      "reviews": [],
+      "asked": [
+        {
+          "moment": "developed",
+          "turn_id": "4aa987ce-8a1a-4cfb-a200-fb9b20e0c9d4",
+          "session_id": "d6201328-6995-4b53-90f3-e4877ae5d70e"
+        }
+      ],
+      "package": null
+    },
+    "phases": {
+      "current": "confirm",
+      "phases": [
+        {
+          "phase": 0,
+          "key": "receive",
+          "name": "Receive",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 1,
+          "key": "run",
+          "name": "Run",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 2,
+          "key": "confirm",
+          "name": "Confirm",
+          "state": "in_progress",
+          "current": true,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 3,
+          "key": "read",
+          "name": "Read",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 4,
+          "key": "package",
+          "name": "Package",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        }
+      ]
+    }
+  },
+  "06": {
+    "state": {
+      "family": {
+        "object_id": "f5c6ccd8-c18c-4b15-a924-ef6b4d7beebe",
+        "version": 1,
+        "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+        "combine": null,
+        "data": {
+          "workspace_id": "652d9a22-89ad-4c4a-b9ca-a715bcf32a62",
+          "clean_version_id": "96c0d617-8209-418d-a03e-c7997da3638a",
+          "clean_sha256": "066d06aedc74337ae06bed9865c414e5a24dd562096b9dadeda7eb2e43c03c23",
+          "publication_id": "96c0d617-8209-418d-a03e-c7997da3638a",
+          "sealed": { "method": "random", "rows": 64, "spent": false, "id": "seal-6924eb9a3a464530" }
+        },
+        "members": [
+          {
+            "design_id": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "version": 10,
+            "title": "In this simulation, adding weekly study hours to attendance and pretest predicts final scores with a held-out RMSE impro",
+            "member": "hypothesis-e450b807c830bf48",
+            "kind": "hypothesis",
+            "primary": true,
+            "level": "confirmation",
+            "lock_hash": "42b2a268b8bdefcdf4a0ed0af3a005194eaec27b449f676e654a8929fbf04115",
+            "run_sha256": "42000f557fa42a24f5231126ba9a08a6fb10ec5ab63f82d751f494e9e02bdba5"
+          }
+        ],
+        "confirms": ["82fc0a0d-293c-4942-8d64-aa91c1ffd118"],
+        "parts": { "82fc0a0d-293c-4942-8d64-aa91c1ffd118": ["development", "sealed"] }
+      },
+      "runs": [
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "development",
+          "status": "done",
+          "job_id": "e5df99cd-3f32-4cc4-b613-85dc39a54aaa",
+          "fork": null,
+          "failure": null,
+          "check": { "status": "passed", "problems": [] }
+        },
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "sealed",
+          "status": "done",
+          "job_id": "c4b3f43d-ce2e-4b1f-93c9-29a032218946",
+          "fork": null,
+          "failure": null,
+          "check": { "status": "passed", "problems": [] }
+        },
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "sealed",
+          "status": "done",
+          "job_id": "548e056b-c5c8-4e57-a8f0-8be2a7c0b837",
+          "fork": "unseen_seeds_recheck",
+          "failure": null,
+          "check": { "status": "passed", "problems": [] }
+        }
+      ],
+      "seal": {
+        "family": { "object_id": "f5c6ccd8-c18c-4b15-a924-ef6b4d7beebe", "version": 1 },
+        "seal_id": "seal-6924eb9a3a464530",
+        "designs": ["82fc0a0d-293c-4942-8d64-aa91c1ffd118"],
+        "reason": "Both locked arms ran on the development rows with the code check passed; confirm once as planned.",
+        "opened_before": false,
+        "summary": "The sealed rows were opened for the family's confirmation.",
+        "seq": 45,
+        "at": "2026-12-24T06:45:56.644707+00:00"
+      },
+      "seal_warnings": [],
+      "deviations": [],
+      "reading": {
+        "readings": [
+          {
+            "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "member": "hypothesis-e450b807c830bf48",
+            "part": "development",
+            "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/development/C2-C1",
+            "item": "random_forest minus linear_regression in rmse, over 5 folds",
+            "level": "exploration",
+            "reasons": [],
+            "decision": {
+              "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/development/C2-C1",
+              "conclusion": "worse",
+              "text": "Worse",
+              "interval": [0.3505399048351148, 1.239246249856216],
+              "estimate": 0.7948930773456654
+            },
+            "why_no_conclusion": null
+          },
+          {
+            "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "member": "hypothesis-e450b807c830bf48",
+            "part": "development",
+            "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/development/C3-C1",
+            "item": "gradient_boosting minus linear_regression in rmse, over 5 folds",
+            "level": "exploration",
+            "reasons": [],
+            "decision": {
+              "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/development/C3-C1",
+              "conclusion": "worse",
+              "text": "Worse",
+              "interval": [0.28337592069593753, 1.589108799996494],
+              "estimate": 0.9362423603462158
+            },
+            "why_no_conclusion": null
+          },
+          {
+            "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "member": "hypothesis-e450b807c830bf48",
+            "part": "sealed",
+            "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/sealed/C2-C1",
+            "item": "random_forest minus linear_regression in rmse, on the sealed rows",
+            "level": "confirmation",
+            "reasons": [],
+            "decision": {
+              "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/sealed/C2-C1",
+              "conclusion": "worse",
+              "text": "Worse",
+              "interval": [0.40332488329797656, 1.6832254359835401],
+              "estimate": 1.0240439629517395
+            },
+            "why_no_conclusion": null
+          },
+          {
+            "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "member": "hypothesis-e450b807c830bf48",
+            "part": "sealed",
+            "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/sealed/C3-C1",
+            "item": "gradient_boosting minus linear_regression in rmse, on the sealed rows",
+            "level": "confirmation",
+            "reasons": [],
+            "decision": {
+              "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/sealed/C3-C1",
+              "conclusion": "worse",
+              "text": "Worse",
+              "interval": [0.23305641708047364, 1.2759685692963618],
+              "estimate": 0.7552986728732245
+            },
+            "why_no_conclusion": null
+          }
+        ],
+        "forks": [],
+        "not_computed": []
+      },
+      "conclusions": {},
+      "drafts": {},
+      "analyses": [],
+      "requests": [],
+      "reviews": [],
+      "asked": [
+        {
+          "moment": "developed",
+          "turn_id": "4aa987ce-8a1a-4cfb-a200-fb9b20e0c9d4",
+          "session_id": "d6201328-6995-4b53-90f3-e4877ae5d70e"
+        },
+        {
+          "moment": "read",
+          "turn_id": "e62ecedf-ade1-460c-beb2-7f27aaddd02e",
+          "session_id": "d6201328-6995-4b53-90f3-e4877ae5d70e"
+        },
+        {
+          "moment": "reviewed",
+          "turn_id": "65bf90b4-87ab-4413-8058-cda0b3dab6c3",
+          "session_id": "d6201328-6995-4b53-90f3-e4877ae5d70e"
+        }
+      ],
+      "package": null
+    },
+    "phases": {
+      "current": "read",
+      "phases": [
+        {
+          "phase": 0,
+          "key": "receive",
+          "name": "Receive",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 1,
+          "key": "run",
+          "name": "Run",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 2,
+          "key": "confirm",
+          "name": "Confirm",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 3,
+          "key": "read",
+          "name": "Read",
+          "state": "in_progress",
+          "current": true,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 4,
+          "key": "package",
+          "name": "Package",
+          "state": "not_started",
+          "current": false,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        }
+      ]
+    }
+  },
+  "07": {
+    "state": {
+      "family": {
+        "object_id": "f5c6ccd8-c18c-4b15-a924-ef6b4d7beebe",
+        "version": 1,
+        "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+        "combine": null,
+        "data": {
+          "workspace_id": "652d9a22-89ad-4c4a-b9ca-a715bcf32a62",
+          "clean_version_id": "96c0d617-8209-418d-a03e-c7997da3638a",
+          "clean_sha256": "066d06aedc74337ae06bed9865c414e5a24dd562096b9dadeda7eb2e43c03c23",
+          "publication_id": "96c0d617-8209-418d-a03e-c7997da3638a",
+          "sealed": { "method": "random", "rows": 64, "spent": false, "id": "seal-6924eb9a3a464530" }
+        },
+        "members": [
+          {
+            "design_id": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "version": 10,
+            "title": "In this simulation, adding weekly study hours to attendance and pretest predicts final scores with a held-out RMSE impro",
+            "member": "hypothesis-e450b807c830bf48",
+            "kind": "hypothesis",
+            "primary": true,
+            "level": "confirmation",
+            "lock_hash": "42b2a268b8bdefcdf4a0ed0af3a005194eaec27b449f676e654a8929fbf04115",
+            "run_sha256": "42000f557fa42a24f5231126ba9a08a6fb10ec5ab63f82d751f494e9e02bdba5"
+          }
+        ],
+        "confirms": ["82fc0a0d-293c-4942-8d64-aa91c1ffd118"],
+        "parts": { "82fc0a0d-293c-4942-8d64-aa91c1ffd118": ["development", "sealed"] }
+      },
+      "runs": [
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "development",
+          "status": "done",
+          "job_id": "e5df99cd-3f32-4cc4-b613-85dc39a54aaa",
+          "fork": null,
+          "failure": null,
+          "check": { "status": "passed", "problems": [] }
+        },
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "sealed",
+          "status": "done",
+          "job_id": "c4b3f43d-ce2e-4b1f-93c9-29a032218946",
+          "fork": null,
+          "failure": null,
+          "check": { "status": "passed", "problems": [] }
+        },
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "sealed",
+          "status": "done",
+          "job_id": "548e056b-c5c8-4e57-a8f0-8be2a7c0b837",
+          "fork": "unseen_seeds_recheck",
+          "failure": null,
+          "check": { "status": "passed", "problems": [] }
+        }
+      ],
+      "seal": {
+        "family": { "object_id": "f5c6ccd8-c18c-4b15-a924-ef6b4d7beebe", "version": 1 },
+        "seal_id": "seal-6924eb9a3a464530",
+        "designs": ["82fc0a0d-293c-4942-8d64-aa91c1ffd118"],
+        "reason": "Both locked arms ran on the development rows with the code check passed; confirm once as planned.",
+        "opened_before": false,
+        "summary": "The sealed rows were opened for the family's confirmation.",
+        "seq": 45,
+        "at": "2026-12-24T06:45:56.644707+00:00"
+      },
+      "seal_warnings": [],
+      "deviations": [],
+      "reading": {
+        "readings": [
+          {
+            "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "member": "hypothesis-e450b807c830bf48",
+            "part": "development",
+            "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/development/C2-C1",
+            "item": "random_forest minus linear_regression in rmse, over 5 folds",
+            "level": "exploration",
+            "reasons": [],
+            "decision": {
+              "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/development/C2-C1",
+              "conclusion": "worse",
+              "text": "Worse",
+              "interval": [0.3505399048351148, 1.239246249856216],
+              "estimate": 0.7948930773456654
+            },
+            "why_no_conclusion": null
+          },
+          {
+            "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "member": "hypothesis-e450b807c830bf48",
+            "part": "development",
+            "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/development/C3-C1",
+            "item": "gradient_boosting minus linear_regression in rmse, over 5 folds",
+            "level": "exploration",
+            "reasons": [],
+            "decision": {
+              "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/development/C3-C1",
+              "conclusion": "worse",
+              "text": "Worse",
+              "interval": [0.28337592069593753, 1.589108799996494],
+              "estimate": 0.9362423603462158
+            },
+            "why_no_conclusion": null
+          },
+          {
+            "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "member": "hypothesis-e450b807c830bf48",
+            "part": "sealed",
+            "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/sealed/C2-C1",
+            "item": "random_forest minus linear_regression in rmse, on the sealed rows",
+            "level": "confirmation",
+            "reasons": [],
+            "decision": {
+              "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/sealed/C2-C1",
+              "conclusion": "worse",
+              "text": "Worse",
+              "interval": [0.40332488329797656, 1.6832254359835401],
+              "estimate": 1.0240439629517395
+            },
+            "why_no_conclusion": null
+          },
+          {
+            "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "member": "hypothesis-e450b807c830bf48",
+            "part": "sealed",
+            "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/sealed/C3-C1",
+            "item": "gradient_boosting minus linear_regression in rmse, on the sealed rows",
+            "level": "confirmation",
+            "reasons": [],
+            "decision": {
+              "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/sealed/C3-C1",
+              "conclusion": "worse",
+              "text": "Worse",
+              "interval": [0.23305641708047364, 1.2759685692963618],
+              "estimate": 0.7552986728732245
+            },
+            "why_no_conclusion": null
+          }
+        ],
+        "forks": [],
+        "not_computed": []
+      },
+      "conclusions": {
+        "hypothesis-e450b807c830bf48": {
+          "family": { "object_id": "f5c6ccd8-c18c-4b15-a924-ef6b4d7beebe", "version": 1 },
+          "member": "hypothesis-e450b807c830bf48",
+          "text": "The locked comparison found random forest worse than linear regression on the sealed rows; it does not test whether adding study hours helps, so the hypothesis stays unconfirmed. (Backend path test.)",
+          "by": "9d3680b8-2f84-4a14-a351-f3a8f54ce323",
+          "summary": "The researcher's conclusion for hypothesis-e450b807c830bf48.",
+          "seq": 128
+        }
+      },
+      "drafts": {},
+      "analyses": [],
+      "requests": [],
+      "reviews": [],
+      "asked": [
+        {
+          "moment": "developed",
+          "turn_id": "4aa987ce-8a1a-4cfb-a200-fb9b20e0c9d4",
+          "session_id": "d6201328-6995-4b53-90f3-e4877ae5d70e"
+        },
+        {
+          "moment": "read",
+          "turn_id": "e62ecedf-ade1-460c-beb2-7f27aaddd02e",
+          "session_id": "d6201328-6995-4b53-90f3-e4877ae5d70e"
+        },
+        {
+          "moment": "reviewed",
+          "turn_id": "65bf90b4-87ab-4413-8058-cda0b3dab6c3",
+          "session_id": "d6201328-6995-4b53-90f3-e4877ae5d70e"
+        }
+      ],
+      "package": null
+    },
+    "phases": {
+      "current": "package",
+      "phases": [
+        {
+          "phase": 0,
+          "key": "receive",
+          "name": "Receive",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 1,
+          "key": "run",
+          "name": "Run",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 2,
+          "key": "confirm",
+          "name": "Confirm",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 3,
+          "key": "read",
+          "name": "Read",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 4,
+          "key": "package",
+          "name": "Package",
+          "state": "in_progress",
+          "current": true,
+          "ready": false,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        }
+      ]
+    }
+  },
+  "08": {
+    "state": {
+      "family": {
+        "object_id": "f5c6ccd8-c18c-4b15-a924-ef6b4d7beebe",
+        "version": 1,
+        "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+        "combine": null,
+        "data": {
+          "workspace_id": "652d9a22-89ad-4c4a-b9ca-a715bcf32a62",
+          "clean_version_id": "96c0d617-8209-418d-a03e-c7997da3638a",
+          "clean_sha256": "066d06aedc74337ae06bed9865c414e5a24dd562096b9dadeda7eb2e43c03c23",
+          "publication_id": "96c0d617-8209-418d-a03e-c7997da3638a",
+          "sealed": { "method": "random", "rows": 64, "spent": false, "id": "seal-6924eb9a3a464530" }
+        },
+        "members": [
+          {
+            "design_id": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "version": 10,
+            "title": "In this simulation, adding weekly study hours to attendance and pretest predicts final scores with a held-out RMSE impro",
+            "member": "hypothesis-e450b807c830bf48",
+            "kind": "hypothesis",
+            "primary": true,
+            "level": "confirmation",
+            "lock_hash": "42b2a268b8bdefcdf4a0ed0af3a005194eaec27b449f676e654a8929fbf04115",
+            "run_sha256": "42000f557fa42a24f5231126ba9a08a6fb10ec5ab63f82d751f494e9e02bdba5"
+          }
+        ],
+        "confirms": ["82fc0a0d-293c-4942-8d64-aa91c1ffd118"],
+        "parts": { "82fc0a0d-293c-4942-8d64-aa91c1ffd118": ["development", "sealed"] }
+      },
+      "runs": [
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "development",
+          "status": "done",
+          "job_id": "e5df99cd-3f32-4cc4-b613-85dc39a54aaa",
+          "fork": null,
+          "failure": null,
+          "check": { "status": "passed", "problems": [] }
+        },
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "sealed",
+          "status": "done",
+          "job_id": "c4b3f43d-ce2e-4b1f-93c9-29a032218946",
+          "fork": null,
+          "failure": null,
+          "check": { "status": "passed", "problems": [] }
+        },
+        {
+          "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+          "part": "sealed",
+          "status": "done",
+          "job_id": "548e056b-c5c8-4e57-a8f0-8be2a7c0b837",
+          "fork": "unseen_seeds_recheck",
+          "failure": null,
+          "check": { "status": "passed", "problems": [] }
+        }
+      ],
+      "seal": {
+        "family": { "object_id": "f5c6ccd8-c18c-4b15-a924-ef6b4d7beebe", "version": 1 },
+        "seal_id": "seal-6924eb9a3a464530",
+        "designs": ["82fc0a0d-293c-4942-8d64-aa91c1ffd118"],
+        "reason": "Both locked arms ran on the development rows with the code check passed; confirm once as planned.",
+        "opened_before": false,
+        "summary": "The sealed rows were opened for the family's confirmation.",
+        "seq": 45,
+        "at": "2026-12-24T06:45:56.644707+00:00"
+      },
+      "seal_warnings": [],
+      "deviations": [],
+      "reading": {
+        "readings": [
+          {
+            "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "member": "hypothesis-e450b807c830bf48",
+            "part": "development",
+            "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/development/C2-C1",
+            "item": "random_forest minus linear_regression in rmse, over 5 folds",
+            "level": "exploration",
+            "reasons": [],
+            "decision": {
+              "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/development/C2-C1",
+              "conclusion": "worse",
+              "text": "Worse",
+              "interval": [0.3505399048351148, 1.239246249856216],
+              "estimate": 0.7948930773456654
+            },
+            "why_no_conclusion": null
+          },
+          {
+            "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "member": "hypothesis-e450b807c830bf48",
+            "part": "development",
+            "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/development/C3-C1",
+            "item": "gradient_boosting minus linear_regression in rmse, over 5 folds",
+            "level": "exploration",
+            "reasons": [],
+            "decision": {
+              "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/development/C3-C1",
+              "conclusion": "worse",
+              "text": "Worse",
+              "interval": [0.28337592069593753, 1.589108799996494],
+              "estimate": 0.9362423603462158
+            },
+            "why_no_conclusion": null
+          },
+          {
+            "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "member": "hypothesis-e450b807c830bf48",
+            "part": "sealed",
+            "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/sealed/C2-C1",
+            "item": "random_forest minus linear_regression in rmse, on the sealed rows",
+            "level": "confirmation",
+            "reasons": [],
+            "decision": {
+              "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/sealed/C2-C1",
+              "conclusion": "worse",
+              "text": "Worse",
+              "interval": [0.40332488329797656, 1.6832254359835401],
+              "estimate": 1.0240439629517395
+            },
+            "why_no_conclusion": null
+          },
+          {
+            "design": "82fc0a0d-293c-4942-8d64-aa91c1ffd118",
+            "member": "hypothesis-e450b807c830bf48",
+            "part": "sealed",
+            "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/sealed/C3-C1",
+            "item": "gradient_boosting minus linear_regression in rmse, on the sealed rows",
+            "level": "confirmation",
+            "reasons": [],
+            "decision": {
+              "key": "82fc0a0d-293c-4942-8d64-aa91c1ffd118/sealed/C3-C1",
+              "conclusion": "worse",
+              "text": "Worse",
+              "interval": [0.23305641708047364, 1.2759685692963618],
+              "estimate": 0.7552986728732245
+            },
+            "why_no_conclusion": null
+          }
+        ],
+        "forks": [],
+        "not_computed": []
+      },
+      "conclusions": {
+        "hypothesis-e450b807c830bf48": {
+          "family": { "object_id": "f5c6ccd8-c18c-4b15-a924-ef6b4d7beebe", "version": 1 },
+          "member": "hypothesis-e450b807c830bf48",
+          "text": "The locked comparison found random forest worse than linear regression on the sealed rows; it does not test whether adding study hours helps, so the hypothesis stays unconfirmed. (Backend path test.)",
+          "by": "9d3680b8-2f84-4a14-a351-f3a8f54ce323",
+          "summary": "The researcher's conclusion for hypothesis-e450b807c830bf48.",
+          "seq": 128
+        }
+      },
+      "drafts": {},
+      "analyses": [],
+      "requests": [],
+      "reviews": [],
+      "asked": [
+        {
+          "moment": "developed",
+          "turn_id": "4aa987ce-8a1a-4cfb-a200-fb9b20e0c9d4",
+          "session_id": "d6201328-6995-4b53-90f3-e4877ae5d70e"
+        },
+        {
+          "moment": "read",
+          "turn_id": "e62ecedf-ade1-460c-beb2-7f27aaddd02e",
+          "session_id": "d6201328-6995-4b53-90f3-e4877ae5d70e"
+        },
+        {
+          "moment": "reviewed",
+          "turn_id": "65bf90b4-87ab-4413-8058-cda0b3dab6c3",
+          "session_id": "d6201328-6995-4b53-90f3-e4877ae5d70e"
+        }
+      ],
+      "package": {
+        "object_id": "0c51ed43-2517-4e0d-9000-d40da0ea9fc9",
+        "version": 1,
+        "title": "Study hours confirmation: research package",
+        "stale": [],
+        "sha256": "85f17ef303e5b7cc7170ae717187f151b294f6715d9dfc9c1b62251d6adc2499"
+      }
+    },
+    "phases": {
+      "current": "package",
+      "phases": [
+        {
+          "phase": 0,
+          "key": "receive",
+          "name": "Receive",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 1,
+          "key": "run",
+          "name": "Run",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 2,
+          "key": "confirm",
+          "name": "Confirm",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 3,
+          "key": "read",
+          "name": "Read",
+          "state": "done",
+          "current": false,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        },
+        {
+          "phase": 4,
+          "key": "package",
+          "name": "Package",
+          "state": "done",
+          "current": true,
+          "ready": true,
+          "why_not": "",
+          "value": "",
+          "exit": []
+        }
+      ]
+    }
+  }
+}

@@ -65,6 +65,7 @@ describe("parseHandoffSummary", () => {
         positive_class: "yes",
       }),
     ).toEqual({
+      source: "platform:ver-42",
       platformVersionId: "ver-42",
       rows: 1180,
       columns: 7,
@@ -74,12 +75,14 @@ describe("parseHandoffSummary", () => {
 
   it("handles non-platform or missing shapes cleanly", () => {
     expect(parseHandoffSummary({ dataset_version: { source: "local:foo", rows: 10, columns: 2 } })).toEqual({
+      source: "local:foo",
       platformVersionId: null,
       rows: 10,
       columns: 2,
       positiveClass: null,
     });
     expect(parseHandoffSummary(null)).toEqual({
+      source: null,
       platformVersionId: null,
       rows: null,
       columns: null,

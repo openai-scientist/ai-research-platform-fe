@@ -5,6 +5,7 @@ import { ArrowRight, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
+import { WorkspaceAskButton } from "../../workspace-ask";
 import { dswTone } from "../studio-tone";
 import { deriveSealHoverPreview } from "./sheet-model";
 import type { DataSheetWorkspaceController } from "./use-data-sheet-workspace";
@@ -29,7 +30,15 @@ export function IntakeSplit({ controller }: { controller: DataSheetWorkspaceCont
   } = controller;
   if (sealed) {
     return (
-      <div className="flex justify-end border-t p-3">
+      <div className="flex items-center justify-end gap-2 border-t p-3">
+        <WorkspaceAskButton
+          label="Ask about the seal"
+          focus={{
+            kind: "split",
+            label: "Sealed test set",
+            detail: declaredOutcome ? `outcome ${declaredOutcome}` : undefined,
+          }}
+        />
         <Button size="sm" onClick={() => onSelectPhase("understand")}>
           Review column roles <ArrowRight data-icon="inline-end" />
         </Button>
@@ -65,6 +74,14 @@ export function IntakeSplit({ controller }: { controller: DataSheetWorkspaceCont
             </SelectContent>
           </Select>
         )}
+        <WorkspaceAskButton
+          label="Ask how to choose"
+          focus={{
+            kind: "split",
+            label: "Outcome and test set",
+            prompt: `Help me choose the outcome column and the test set size for this dataset${outcome ? ` (outcome ${outcome})` : ""}: what does sealing protect, and what do I lose with each option?`,
+          }}
+        />
         <Select value={choice} onValueChange={setChoice} disabled={busy}>
           <SelectTrigger size="sm" aria-label="Test set size" className="ml-auto">
             <SelectValue />

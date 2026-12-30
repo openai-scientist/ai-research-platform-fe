@@ -11,6 +11,13 @@ export const connectionKeys = {
   lists: (id: string) => ["projects", "detail", id, "connections", "list"] as const,
   list: (id: string, q?: string) => ["projects", "detail", id, "connections", "list", q] as const,
 };
+export const studyKeys = {
+  list: (projectId: string) => ["project-studies", projectId] as const,
+  report: (projectId: string, study: string, line: string) => ["project-research", projectId, study, line] as const,
+  comments: (projectId: string, study: string) => ["report-comments", projectId, study] as const,
+  approvals: (projectId: string) => ["report-approvals", projectId] as const,
+};
+export const inboxKeys = { all: ["inbox"] as const };
 export const invitationKeys = {
   all: ["invitations"] as const,
   list: (params?: ListParams) => ["invitations", params] as const,
@@ -19,7 +26,8 @@ export const workspaceKeys = {
   preferenceLists: (id: string) => ["projects", "detail", id, "notification-preferences"] as const,
   activity: (id: string) => ["projects", "detail", id, "activity"] as const,
   spending: (id: string) => ["projects", "detail", id, "spending"] as const,
-  platformLimits: (id: string) => ["projects", "detail", id, "platform-limits"] as const,
+  allowance: (id: string) => ["projects", "detail", id, "spending", "allowance"] as const,
+  tokenRequests: (id: string) => ["projects", "detail", id, "spending", "requests"] as const,
   usage: (id: string, month?: string) => ["projects", "detail", id, "spending", "usage", month] as const,
   preferences: (id: string, userId: string) => ["projects", "detail", id, "notification-preferences", userId] as const,
 };
@@ -27,9 +35,10 @@ export const projectKeys = {
   all: ["projects"] as const,
   lists: () => ["projects", "list"] as const,
   list: (params?: ProjectListParams) => ["projects", "list", params] as const,
+  /** Under the lists, so that whatever renews them renews it. */
+  progress: () => ["projects", "list", "progress"] as const,
   details: () => ["projects", "detail"] as const,
   detail: (id: string) => ["projects", "detail", id] as const,
-  managerResearch: (id: string) => ["projects", "detail", id, "manager-research"] as const,
   memberLists: (id: string) => ["projects", "detail", id, "members"] as const,
   members: (id: string, params?: ListParams) => ["projects", "detail", id, "members", params] as const,
   fileLists: (id: string) => ["projects", "detail", id, "files"] as const,
@@ -58,8 +67,10 @@ export const adminKeys = {
   usageLists: () => ["admin", "usage"] as const,
   users: (params?: UserListParams) => ["admin", "users", params] as const,
   audit: (params?: AuditListParams) => ["admin", "audit", params] as const,
+  project: (id: string) => ["admin", "project", id] as const,
   usage: (params?: TimeRangeParams & { q?: string }) => ["admin", "usage", params] as const,
   models: () => ["admin", "models"] as const,
+  modelCredentials: (role: string) => ["admin", "models", role, "credentials"] as const,
   providerMetrics: () => ["admin", "provider-metrics"] as const,
   settings: () => ["admin", "settings"] as const,
   integrations: () => ["admin", "integrations"] as const,
@@ -92,6 +103,9 @@ export const designKeys = {
     ["projects", "detail", projectId, "design", workspaceId, "standard"] as const,
   list: (projectId: string, workspaceId: string) =>
     ["projects", "detail", projectId, "design", workspaceId, "list"] as const,
+  /** Under the list, so whatever changes a design reads both again. */
+  reviews: (projectId: string, workspaceId: string) =>
+    ["projects", "detail", projectId, "design", workspaceId, "list", "reviews"] as const,
   detail: (projectId: string, workspaceId: string, designId: string) =>
     ["projects", "detail", projectId, "design", workspaceId, "detail", designId] as const,
   family: (projectId: string, workspaceId: string, key: string) =>

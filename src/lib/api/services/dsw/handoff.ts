@@ -6,6 +6,7 @@ import { projectPath } from "../../request";
 import type { DatasetVersionItem } from "../fetch-datasets";
 import { dataWorkspacePath } from "../fetch-workspaces";
 import type { DocumentExtractItem } from "./dictionary-context-documents";
+import { withRunScope } from "./run-scope";
 
 export type ConstraintKind =
   | "outcome"
@@ -166,7 +167,23 @@ export interface PurposeViewCreateRequest {
   reason: string;
 }
 
+export interface PublicationReview {
+  code: "REVIEW_RUNNING" | "REVIEW_REQUIRED" | "REVIEW_RECHECK_REQUIRED" | "REVIEW_BLOCKED" | "REPAIRS_REQUIRED" | null;
+  pending_rechecks: number;
+  open_blockers: number;
+  requires_restatement: boolean;
+}
+
+export function canPublishRevision(preview: PublishPreviewResponse | undefined, note: string) {
+  return Boolean(
+    preview?.publication_review?.code === null &&
+      !preview.integrity_errors.length &&
+      (!preview.publication_review.requires_restatement || note.trim()),
+  );
+}
+
 export interface PublishPreviewResponse {
+  publication_review?: PublicationReview;
   revision: number;
   output_sha256: string | null;
   integrity_errors: Array<{ code: string; message: string; [field: string]: unknown }>;
@@ -223,9 +240,10 @@ export const dswHandoff = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<DataHandoffDocument>> => {
     const response = await apiService.get<ApiResult<DataHandoffDocument>>(
-      `${base(projectId, workspaceId)}/handoff`,
+      withRunScope(`${base(projectId, workspaceId)}/handoff`, runId),
       undefined,
       { signal },
     );
@@ -249,9 +267,10 @@ export const dswHandoff = {
     projectId: string,
     workspaceId: string,
     body: TimingAnswerRequest,
+    runId?: string | null,
   ): Promise<ApiResult<TimingAnswerResponse>> => {
     const response = await apiService.post<ApiResult<TimingAnswerResponse>>(
-      `${base(projectId, workspaceId)}/handoff/answers`,
+      withRunScope(`${base(projectId, workspaceId)}/handoff/answers`, runId),
       body,
     );
     return response.data;
@@ -261,9 +280,10 @@ export const dswHandoff = {
     projectId: string,
     workspaceId: string,
     body: PurposeViewCreateRequest,
+    runId?: string | null,
   ): Promise<ApiResult<Record<string, unknown>>> => {
     const response = await apiService.post<ApiResult<Record<string, unknown>>>(
-      `${base(projectId, workspaceId)}/handoff/views`,
+      withRunScope(`${base(projectId, workspaceId)}/handoff/views`, runId),
       body,
     );
     return response.data;
@@ -287,9 +307,10 @@ export const dswHandoff = {
     workspaceId: string,
     revisionNumber: number,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<PublishPreviewResponse>> => {
     const response = await apiService.get<ApiResult<PublishPreviewResponse>>(
-      `${base(projectId, workspaceId)}/revisions/${revisionNumber}/publish-preview`,
+      withRunScope(`${base(projectId, workspaceId)}/revisions/${revisionNumber}/publish-preview`, runId),
       undefined,
       { signal },
     );
@@ -301,9 +322,10 @@ export const dswHandoff = {
     workspaceId: string,
     revisionNumber: number,
     body: PublishRevisionRequest = {},
+    runId?: string | null,
   ): Promise<ApiResult<DatasetVersionItem>> => {
     const response = await apiService.post<ApiResult<DatasetVersionItem>>(
-      `${base(projectId, workspaceId)}/revisions/${revisionNumber}/publish`,
+      withRunScope(`${base(projectId, workspaceId)}/revisions/${revisionNumber}/publish`, runId),
       body,
     );
     return response.data;
@@ -314,20 +336,31 @@ export const dswHandoff = {
     workspaceId: string,
     revisionNumber: number,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<ExplainedHandoffResponse>> => {
     const response = await apiService.get<ApiResult<ExplainedHandoffResponse>>(
-      `${base(projectId, workspaceId)}/revisions/${revisionNumber}/explained-handoff`,
+      withRunScope(`${base(projectId, workspaceId)}/revisions/${revisionNumber}/explained-handoff`, runId),
       undefined,
       { signal },
     );
     return response.data;
   },
 
-  notebookDownloadUrl: (projectId: string, workspaceId: string, revisionNumber: number): string =>
-    `${getApiBaseUrl()}${base(projectId, workspaceId)}/revisions/${revisionNumber}/notebook`,
+  notebookDownloadUrl: (
+    projectId: string,
+    workspaceId: string,
+    revisionNumber: number,
+    runId?: string | null,
+  ): string =>
+    withRunScope(`${getApiBaseUrl()}${base(projectId, workspaceId)}/revisions/${revisionNumber}/notebook`, runId),
 
-  reviewPackDownloadUrl: (projectId: string, workspaceId: string, revisionNumber: number): string =>
-    `${getApiBaseUrl()}${base(projectId, workspaceId)}/revisions/${revisionNumber}/review-pack`,
+  reviewPackDownloadUrl: (
+    projectId: string,
+    workspaceId: string,
+    revisionNumber: number,
+    runId?: string | null,
+  ): string =>
+    withRunScope(`${getApiBaseUrl()}${base(projectId, workspaceId)}/revisions/${revisionNumber}/review-pack`, runId),
 
   withdrawDatasetVersion: async (
     projectId: string,

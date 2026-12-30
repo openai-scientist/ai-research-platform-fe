@@ -13,16 +13,16 @@ import { workspaceKeys } from "@/lib/api/query-keys";
 import { fetchWorkspaceSettings } from "@/lib/api/services/fetch-workspace-settings";
 
 import { SettingsSpending } from "./settings-system";
-import { BudgetMeter, RunTokens } from "./spending-charts";
+import { BudgetMeter, UsageByMember } from "./spending-charts";
+import { OpenTokenRequests } from "./token-request-dialog";
 import { WorkspaceMonthPicker } from "./workspace-month-picker";
-import { workspaceMonth } from "./workspace-settings-format";
+import { timeZoneLabel, workspaceMonth } from "./workspace-settings-format";
 import { WorkspaceSettingsLoading, WorkspaceSettingsReload } from "./workspace-settings-state";
 
 const BUDGET_LABELS = {
   within_budget: "Within budget",
   warning: "Near limit",
   exceeded: "Limit reached",
-  uncapped: "No monthly limit",
   unknown: "Budget usage incomplete",
 };
 const tokens = (value: number | null | undefined) =>
@@ -53,7 +53,9 @@ export function WorkspaceSpending({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-col gap-1">
             <h2 className="font-semibold text-lg">Usage overview</h2>
-            <p className="text-muted-foreground text-sm">Model usage in tokens · {usage?.timezone ?? timezone}</p>
+            <p className="text-muted-foreground text-sm">
+              AI tokens used by this project · times in {timeZoneLabel(usage?.timezone ?? timezone)}
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <WorkspaceMonthPicker
@@ -85,25 +87,20 @@ export function WorkspaceSpending({
                   : "No usage records are available for this month."}
               </p>
             )}
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2">
               {[
                 {
                   label: usage.coverage.status === "partial" ? "Recorded tokens (minimum)" : "Tokens used this month",
                   value: tokens(usage.totals.tokens),
                   hint:
-                    usage.totals.run_count === null
-                      ? "Run count unavailable"
-                      : `Across ${usage.totals.run_count} research runs`,
+                    usage.totals.input_tokens === null || usage.totals.output_tokens === null
+                      ? ""
+                      : `${tokens(usage.totals.input_tokens)} input · ${tokens(usage.totals.output_tokens)} output`,
                 },
                 {
                   label: "Budget remaining",
                   value: tokens(budget?.remaining ?? null),
-                  hint: budget?.capped ? "" : "No monthly limit set",
-                },
-                {
-                  label: "Average tokens per run",
-                  value: tokens(usage.totals.average_tokens_per_run),
-                  hint: "",
+                  hint: budget ? `of ${tokens(budget.token_limit)} this month` : "Only the current month has a budget",
                 },
               ].map((metric) => (
                 <Card key={metric.label}>
@@ -125,13 +122,11 @@ export function WorkspaceSpending({
                 statusLabel={budget.status === "unknown" ? null : BUDGET_LABELS[budget.status]}
               />
             )}
-            <RunTokens projectId={projectId} usage={usage} />
+            {usage.coverage.status !== "unavailable" && <UsageByMember members={usage.by_member} />}
             <Card>
               <CardHeader>
                 <CardTitle>Usage by model</CardTitle>
-                <CardDescription>
-                  Tokens recorded for {usage.month}. Missing counts are shown as unavailable.
-                </CardDescription>
+                <CardDescription>Which AI models used the tokens in this month.</CardDescription>
               </CardHeader>
               <CardContent>
                 {usage.by_model.length === 0 ? (
@@ -150,7 +145,6 @@ export function WorkspaceSpending({
                     <TableHeader>
                       <TableRow>
                         <TableHead>Model</TableHead>
-                        <TableHead className="text-right">Runs</TableHead>
                         <TableHead className="hidden text-right md:table-cell">Input tokens</TableHead>
                         <TableHead className="hidden text-right md:table-cell">Output tokens</TableHead>
                         <TableHead className="text-right">Tokens</TableHead>
@@ -163,7 +157,6 @@ export function WorkspaceSpending({
                             <p className="font-medium">{model.display_name}</p>
                             {model.provider && <p className="text-muted-foreground text-xs">{model.provider}</p>}
                           </TableCell>
-                          <TableCell className="text-right tabular-nums">{model.run_count}</TableCell>
                           <TableCell className="hidden text-right tabular-nums md:table-cell">
                             {tokens(model.input_tokens)}
                           </TableCell>
@@ -185,7 +178,7 @@ export function WorkspaceSpending({
                 dateStyle: "medium",
                 timeStyle: "short",
               }).format(new Date(usage.as_of))}
-              . Model totals may include the same run under multiple models.
+              .
             </p>
             {query.isError && (
               <WorkspaceSettingsReload pending={query.isFetching} onReload={() => void query.refetch()} />
@@ -193,6 +186,7 @@ export function WorkspaceSpending({
           </>
         )}
       </section>
+      {!readOnly && <OpenTokenRequests projectId={projectId} />}
       <SettingsSpending readOnly={readOnly} />
     </div>
   );

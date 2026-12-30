@@ -8,7 +8,8 @@ import { cn } from "cn";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { canCreateProject } from "@/lib/auth/auth-config";
-import { getAuthenticatedUser } from "@/server/auth";
+import { RememberProjectRefs } from "@/lib/projects/remember-project-refs";
+import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 import { getWorkspaceProject, getWorkspaceProjects } from "@/server/projects";
 import { getPreference } from "@/server/server-actions";
 
@@ -18,7 +19,7 @@ import { LayoutControls } from "../../dashboard/_components/header/layout-contro
 import { ThemeSwitcher } from "../../dashboard/_components/header/theme-switcher";
 import { ProjectSidebar } from "./_components/project-sidebar";
 import { RememberLastProject } from "./_components/remember-last-project";
-import { RunWorkspaceHost } from "./_components/run-studio/run-workspace";
+import { TokenLimitDialog } from "./_components/token-limit-dialog";
 
 export default async function Layout({
   children,
@@ -28,13 +29,13 @@ export default async function Layout({
   const defaultOpen = cookieStore.get("sidebar_state")?.value !== "false";
   const { projectId } = await params;
   const [user, variant, collapsible] = await Promise.all([
-    getAuthenticatedUser(projectId),
+    getAuthenticatedUser(),
     getPreference("sidebar_variant"),
     getPreference("sidebar_collapsible"),
   ]);
 
   if (!user) {
-    redirect("/auth/login");
+    redirect(await loginAddress());
   }
 
   const [project, projects] = await Promise.all([getWorkspaceProject(projectId), getWorkspaceProjects()]);
@@ -48,8 +49,9 @@ export default async function Layout({
         } as React.CSSProperties
       }
     >
+      <RememberProjectRefs projects={[project, ...projects].map(({ id, slug }) => ({ id, slug }))} />
       <RememberLastProject projectId={project.id} userId={user.id} />
-      <RunWorkspaceHost projectId={project.id} />
+      <TokenLimitDialog project={project} />
       <ProjectSidebar
         activeProject={project}
         canCreate={canCreateProject(user.platform_role)}
@@ -58,15 +60,14 @@ export default async function Layout({
         variant={variant}
         collapsible={collapsible}
       />
-      <SidebarInset
-        className={cn(
-          "min-w-0 overflow-x-clip [--dashboard-header-height:--spacing(12)] peer-data-[variant=inset]:border",
-          "[html[data-content-layout=centered]_&>*]:mx-auto [html[data-content-layout=centered]_&>*]:w-full",
-          "[html[data-content-layout=centered]_&>*]:max-w-screen-2xl",
-        )}
-      >
-        <header className="sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b bg-background transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12">
-          <div className="flex w-full items-center justify-between gap-2 px-4 lg:px-6">
+      <SidebarInset className="min-w-0 overflow-x-clip [--dashboard-header-height:--spacing(12)] md:peer-data-[variant=inset]:border">
+        <header
+          className={cn(
+            "flex h-12 w-full shrink-0 items-center gap-2 overflow-hidden rounded-t-[inherit] border-b transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",
+            "[html[data-navbar-style=sticky]_&]:sticky [html[data-navbar-style=sticky]_&]:top-0 [html[data-navbar-style=sticky]_&]:z-20 [html[data-navbar-style=sticky]_&]:bg-canvas/95 [html[data-navbar-style=sticky]_&]:backdrop-blur-md [html[data-navbar-style=sticky]_&]:supports-backdrop-filter:bg-canvas/80",
+          )}
+        >
+          <div className="flex w-full items-center justify-between gap-2 px-4 lg:px-6 [html[data-content-layout=centered]_&]:mx-auto [html[data-content-layout=centered]_&]:max-w-screen-2xl">
             <div className="flex min-w-0 items-center gap-1 lg:gap-2">
               <SidebarTrigger className="-ml-1" />
               <Separator
@@ -75,7 +76,7 @@ export default async function Layout({
               />
               <span className="truncate font-medium text-sm">{project.name}</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <NotificationBell />
               <LayoutControls />
               <ThemeSwitcher />
@@ -85,7 +86,9 @@ export default async function Layout({
             </div>
           </div>
         </header>
-        <div className="min-h-0 min-w-0 flex-1 overflow-x-clip p-4 md:p-6">{children}</div>
+        <div className="min-h-0 w-full min-w-0 flex-1 overflow-x-clip p-4 md:p-6 [html[data-content-layout=centered]_&]:mx-auto [html[data-content-layout=centered]_&]:max-w-screen-2xl">
+          {children}
+        </div>
       </SidebarInset>
     </SidebarProvider>
   );

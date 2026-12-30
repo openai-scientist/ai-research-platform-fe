@@ -48,6 +48,8 @@ import {
   isTableLimitReached,
   isUncombinedCollectionSource,
   MAX_EXPLORE_TABLES,
+  openingSession,
+  readableTitle,
   resolveAutoSelectedCollectionResource,
   resolveExploreLayoutState,
   resolveInitialGroupVersionId,
@@ -61,6 +63,7 @@ import {
   stepTitle,
   summarizeStepTables,
   toggleSourceSelection,
+  usedSessions,
 } from "./explore-model";
 import { ExploreSessionControls } from "./explore-session-controls";
 import { ExploreSourcePicker, ExploreTablePickerList } from "./explore-source-picker";
@@ -108,6 +111,23 @@ const makeStep = (id: string, parentId: string | null = null, overrides: Partial
   created_at: "2026-01-01T00:00:00Z",
   created_by: "u1",
   ...overrides,
+});
+
+describe("which analysis Explore opens on", () => {
+  const list = [
+    { id: "empty", step_count: 0 },
+    { id: "used", step_count: 2 },
+  ];
+  it("goes on with the one open last, else the latest that was used", () => {
+    expect(openingSession(list, "empty")).toBe("empty");
+    expect(openingSession(list, "gone")).toBe("used");
+    expect(openingSession(list.slice(0, 1), null)).toBe("empty");
+    expect(openingSession([], null)).toBeNull();
+  });
+  it("leaves the never used ones out of the history, except the open one", () => {
+    expect(usedSessions(list, null).map((s) => s.id)).toEqual(["used"]);
+    expect(usedSessions(list, "empty").map((s) => s.id)).toEqual(["empty", "used"]);
+  });
 });
 
 describe("source picker state, sealed, and unreadable rules", () => {
@@ -371,8 +391,8 @@ describe("thread source labels and composer context chip", () => {
   });
 
   it("builds Explore URLs with optional pre-selected dataset version", () => {
-    expect(exploreUrl("proj-1")).toBe("/projects/proj-1/explore");
-    expect(exploreUrl("proj-1", "ver-42")).toBe("/projects/proj-1/explore?load=ver-42");
+    expect(exploreUrl({ id: "proj-1" })).toBe("/projects/proj-1/explore");
+    expect(exploreUrl({ id: "proj-1" }, "ver-42")).toBe("/projects/proj-1/explore?load=ver-42");
   });
 });
 
@@ -410,7 +430,7 @@ describe("starter questions built from chosen datasets' column names", () => {
 
     const noCols = buildExploreStarterQuestions([{ datasetName: "Mystery", columns: [] }]);
     expect(noCols).toHaveLength(3);
-    expect(noCols[0]).toContain("Mystery");
+    expect(noCols[0]).toContain("row counts");
 
     const none = buildExploreStarterQuestions([]);
     expect(none).toHaveLength(3);
@@ -437,6 +457,26 @@ describe("step helpers, thread chain, and composer reasons", () => {
     expect(chain[1].narration).toBeNull();
     expect(stepExplanation(steps[1])).toBe("Class 1 averages 13.7% alcohol.");
     expect(stepTitle(makeStep("c", null))).toBe("avg by cls");
+    // bars that lie flat have the names on y: the title still says the measure first
+    const flat = makeStep("f", null, {
+      columns: ["exam_score", "student_id"],
+      rows: [
+        { student_id: "S001", exam_score: 71 },
+        { student_id: "S002", exam_score: 64 },
+      ],
+      chart: { chart_type: "Bar Chart", encodings: { x: "exam_score", y: "student_id" }, config: {} },
+    });
+    expect(stepTitle(flat)).toBe("Exam score by student id");
+    expect(readableTitle("reaction_ms by office")).toBe("Reaction (ms) by office");
+    expect(readableTitle("sleep_hours, age")).toBe("Sleep hours, age");
+    expect(readableTitle("Mean reaction_ms by office", { field_display_names: { reaction_ms: "Reaction time" } })).toBe(
+      "Mean reaction time by office",
+    );
+    const noted = { field_display_names: { reaction_ms: "Reaction time (ms; lower is faster)" } };
+    expect(readableTitle("How does reaction_ms differ by office?", noted)).toBe(
+      "How does reaction time differ by office?",
+    );
+    expect(readableTitle("reaction_ms by office", noted)).toBe("Reaction time (ms) by office");
     expect(stepTitle(makeStep("d", null, { chart: null, columns: ["cls", "avg"] }))).toBe("Table · cls, avg");
 
     const multi = summarizeStepTables({
@@ -649,7 +689,6 @@ describe("Explore UI rendering", () => {
           reason: null,
           error: null,
           onClearContext: () => undefined,
-          onErrorAction: () => undefined,
           onSubmit: () => undefined,
           onStop: () => undefined,
         }),
@@ -680,7 +719,6 @@ describe("Explore UI rendering", () => {
         reason: { text: "You have read-only access and cannot ask questions.", tone: "muted" },
         error: null,
         onClearContext: () => undefined,
-        onErrorAction: () => undefined,
         onSubmit: () => undefined,
         onStop: () => undefined,
       }),
@@ -703,13 +741,12 @@ describe("Explore UI rendering", () => {
         reason: null,
         error: err,
         onClearContext: () => undefined,
-        onErrorAction: () => undefined,
         onSubmit: () => undefined,
         onStop: () => undefined,
       }),
     );
-    expect(activeHtml).toContain("FORMULATOR_OFF");
-    expect(activeHtml).toContain("Data Formulator has no model configured.");
+    // what went wrong is said in a toast, not in the composer
+    expect(activeHtml).not.toContain("FORMULATOR_OFF");
 
     const workingFloatingHtml = renderToStaticMarkup(
       createElement(ExploreComposer, {
@@ -725,7 +762,6 @@ describe("Explore UI rendering", () => {
         reason: null,
         error: null,
         onClearContext: () => undefined,
-        onErrorAction: () => undefined,
         onSubmit: () => undefined,
         onStop: () => undefined,
       }),
@@ -1016,10 +1052,10 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     expect(pickerHtml).toContain("Clinical Bundle");
     expect(pickerHtml).toContain("Package · 2 files");
     expect(pickerHtml).toContain("patients");
-    expect(pickerHtml).toContain("Primary");
+    expect(pickerHtml).toContain("Main table");
     expect(pickerHtml).toContain("420 rows");
     expect(pickerHtml).toContain("clinics");
-    expect(pickerHtml).toContain("Lookup");
+    expect(pickerHtml).toContain("Extra details");
     expect(pickerHtml).toContain("15 rows");
     expect(pickerHtml).toContain("Load package");
     // Unreadable package shows reason and Upload again link, never a Load button for it
@@ -1121,7 +1157,7 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     expect(dataTabHtml).toContain("Package · 2 files");
     expect(dataTabHtml).toContain("patients");
     expect(dataTabHtml).toContain("clinics");
-    expect(dataTabHtml).toContain("Lookup");
+    expect(dataTabHtml).toContain("Extra details");
     expect(dataTabHtml).toContain("clinic_id");
     // Sources tab badge counts tables (2 + 1 = 3), not versions (2)
     expect(dataTabHtml).toContain(">3<");
@@ -1204,7 +1240,6 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
           reason: null,
           error: null,
           onClearContext: () => undefined,
-          onErrorAction: () => undefined,
           onLoadVersion: () => undefined,
           onRemoveVersion: () => undefined,
           onTabPrompt: () => undefined,
@@ -1375,7 +1410,7 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
     );
     expect(dataPanelHtml).toContain("UCI Wine");
     expect(dataPanelHtml).toContain("Exploration part");
-    expect(dataPanelHtml).toContain("float64");
+    expect(dataPanelHtml).toContain(">number<");
     expect(dataPanelHtml).toContain("target");
     expect(dataPanelHtml).toContain("1 hidden outcome");
     expect(dataPanelHtml).toContain("13.74");
@@ -1634,7 +1669,6 @@ describe("session label/time formatting, entry vs loaded layout state, and chat 
           },
         ],
         sourcesError: null,
-        askError: null,
         ingestJobs: [],
         canAsk: true,
         busyVersionId: null,

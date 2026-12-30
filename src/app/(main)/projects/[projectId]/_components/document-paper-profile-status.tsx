@@ -9,6 +9,7 @@ import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import type { DocumentClassificationType } from "@/lib/api/services/fetch-project-files";
 
 import { formatPaperProgress } from "../explore/_components/explore-papers";
+import { documentReadError } from "./project-document-library";
 
 export type DocumentPaperStatusState =
   | "offline"
@@ -37,10 +38,47 @@ export interface DocumentPaperStatusMeta {
   detailMessage: string | null;
 }
 
+function otherDocumentStatus(
+  document: Pick<PaperIndexItem, "status" | "progress" | "error"> | null | undefined,
+): DocumentPaperStatusMeta | null {
+  if (!document || document.status === "deleting") return null;
+  const base = { inProgress: false, canRetry: false, canEditProfile: false };
+  if (document.status === "failed") {
+    return {
+      ...base,
+      state: "failed",
+      tone: "error",
+      badgeLabel: "Could not be read",
+      canRetry: true,
+      detailHeading: "This document could not be read",
+      detailMessage: document.error?.trim() || "The file could not be read. Try again, or upload it once more.",
+    };
+  }
+  if (document.status === "queued" || document.status === "parsing" || document.status === "embedding") {
+    return {
+      ...base,
+      state: document.status as "queued" | "parsing" | "embedding",
+      tone: document.status === "queued" ? "muted" : "working",
+      badgeLabel: document.status === "queued" ? "Queued" : "Reading…",
+      inProgress: true,
+      detailHeading: "Reading the document",
+      detailMessage: "The document is being made searchable.",
+    };
+  }
+  return {
+    ...base,
+    state: "searchable",
+    tone: "ready",
+    badgeLabel: "Searchable",
+    detailHeading: "Ready",
+    detailMessage: "You can ask about this document in Explore.",
+  };
+}
+
 /**
  * Derives truthful Document-side paper indexing and Research Profile status for a confirmed paper.
- * Always returns `null` when the document is unconfirmed or confirmed as `"other"` so classification
- * stays strictly separate from paper indexing/profile state.
+ * Returns `null` when the document is unconfirmed. A document confirmed as `"other"` has no research profile, so
+ * only its search index is reported: a failed one with its reason, or that it can be searched.
  */
 export function getDocumentPaperStatusMeta(input: {
   confirmedType: DocumentClassificationType | null | undefined;
@@ -48,19 +86,20 @@ export function getDocumentPaperStatusMeta(input: {
   papersEnabled: boolean;
   papersLoading?: boolean;
 }): DocumentPaperStatusMeta | null {
+  if (input.confirmedType === "other") return otherDocumentStatus(input.paper);
   if (input.confirmedType !== "paper") return null;
 
   if (!input.papersEnabled) {
     return {
       state: "offline",
       tone: "muted",
-      badgeLabel: "Indexing offline",
+      badgeLabel: "Reading paused",
       inProgress: false,
       canRetry: false,
       canEditProfile: false,
-      detailHeading: "Paper indexing is offline",
+      detailHeading: "Papers cannot be read right now",
       detailMessage:
-        "This document is confirmed as a research paper. Indexing and research profile generation will start automatically when the Papers service is back online.",
+        "This is a research paper. It will be read and summed up by itself as soon as the paper service is back.",
     };
   }
 
@@ -70,29 +109,29 @@ export function getDocumentPaperStatusMeta(input: {
       return {
         state: "loading",
         tone: "muted",
-        badgeLabel: "Checking index…",
+        badgeLabel: "Checking…",
         inProgress: true,
         canRetry: false,
         canEditProfile: false,
-        detailHeading: "Checking indexing status",
-        detailMessage: "Loading paper indexing and research profile status for this document.",
+        detailHeading: "Checking this paper",
+        detailMessage: "Looking up how far the reading of this paper is.",
       };
     }
     return {
       state: "awaiting",
       tone: "muted",
-      badgeLabel: "Queued for index",
+      badgeLabel: "Not read yet",
       inProgress: false,
       canRetry: true,
       canEditProfile: false,
-      detailHeading: "Waiting for indexing job",
+      detailHeading: "Not read yet",
       detailMessage:
-        "This document is confirmed as a research paper, but no indexing status has been reported yet. You can read the document or queue indexing now.",
+        "This paper has not been read for search yet. You can open the document, or start the reading now.",
     };
   }
 
   const profileError = paper.profile_error?.trim() || null;
-  const indexError = paper.error?.trim() || null;
+  const indexError = paper.error?.trim() ? documentReadError(paper.error) : null;
 
   switch (paper.status) {
     case "ready":
@@ -110,37 +149,37 @@ export function getDocumentPaperStatusMeta(input: {
       return {
         state: "profiling",
         tone: "working",
-        badgeLabel: "Profiling…",
+        badgeLabel: "Writing summary…",
         inProgress: true,
         canRetry: false,
         canEditProfile: true,
-        detailHeading: "Generating research profile",
+        detailHeading: "Writing the summary",
         detailMessage:
-          "This paper is indexed and already searchable in Explore. Its structured research profile is being generated.",
+          "You can already ask about this paper in Explore. Its summary (question, method, findings) is being written.",
       };
     case "searchable":
       if (profileError) {
         return {
           state: "profile-failed",
           tone: "warn",
-          badgeLabel: "Profile failed",
+          badgeLabel: "Summary failed",
           inProgress: false,
           canRetry: true,
           canEditProfile: true,
-          detailHeading: "Profile generation failed",
-          detailMessage: `Profile generation failed: ${profileError}. The paper remains searchable in Explore.`,
+          detailHeading: "The summary could not be written",
+          detailMessage: `${profileError} You can still ask about this paper in Explore.`,
         };
       }
       return {
         state: "searchable",
         tone: "pending",
-        badgeLabel: "Profile pending",
+        badgeLabel: "Summary pending",
         inProgress: true,
         canRetry: false,
         canEditProfile: true,
-        detailHeading: "Profile pending",
+        detailHeading: "Summary pending",
         detailMessage:
-          "This paper is indexed and already searchable in Explore. Its structured research profile is queued.",
+          "You can already ask about this paper in Explore. Its summary (question, method, findings) comes next.",
       };
     case "queued":
       return {
@@ -150,22 +189,22 @@ export function getDocumentPaperStatusMeta(input: {
         inProgress: true,
         canRetry: false,
         canEditProfile: false,
-        detailHeading: "Queued for indexing",
-        detailMessage: "Waiting for the indexing worker to parse this paper and build its research profile.",
+        detailHeading: "Waiting to be read",
+        detailMessage: "The paper is read first, then summed up. This starts by itself.",
       };
     case "parsing": {
       const pct = formatPaperProgress(paper.progress);
       return {
         state: "parsing",
         tone: "working",
-        badgeLabel: indexError ? "Parsing · retrying" : pct !== null ? `Parsing ${pct}%` : "Parsing…",
+        badgeLabel: indexError ? "Reading · retrying" : pct !== null ? `Reading ${pct}%` : "Reading…",
         inProgress: true,
         canRetry: false,
         canEditProfile: false,
-        detailHeading: pct !== null ? `Parsing paper (${pct}%)` : "Parsing paper",
+        detailHeading: pct !== null ? `Reading the paper (${pct}%)` : "Reading the paper",
         detailMessage: indexError
-          ? "The indexing service reported an issue and will retry. Check back for an updated status."
-          : "Extracting document structure and text before generating embeddings and the research profile.",
+          ? "Something went wrong; it will be tried again by itself. Check back in a moment."
+          : "Taking the text, tables and headings out of the file. The summary follows.",
       };
     }
     case "embedding": {
@@ -173,39 +212,37 @@ export function getDocumentPaperStatusMeta(input: {
       return {
         state: "embedding",
         tone: "working",
-        badgeLabel: indexError ? "Embedding · retrying" : pct !== null ? `Embedding ${pct}%` : "Embedding…",
+        badgeLabel: indexError ? "Preparing · retrying" : pct !== null ? `Preparing ${pct}%` : "Preparing…",
         inProgress: true,
         canRetry: false,
         canEditProfile: false,
-        detailHeading: pct !== null ? `Embedding paper (${pct}%)` : "Embedding paper",
+        detailHeading: pct !== null ? `Preparing the paper (${pct}%)` : "Preparing the paper",
         detailMessage: indexError
-          ? "The indexing service reported an issue and will retry. Check back for an updated status."
-          : "Building search vectors for this paper. Research profile generation starts after indexing.",
+          ? "Something went wrong; it will be tried again by itself. Check back in a moment."
+          : "Making the text searchable. The summary follows.",
       };
     }
     case "failed":
       return {
         state: "failed",
         tone: "error",
-        badgeLabel: "Index failed",
+        badgeLabel: "Could not be read",
         inProgress: false,
         canRetry: true,
         canEditProfile: false,
-        detailHeading: "Paper indexing failed",
-        detailMessage:
-          indexError ??
-          "Indexing could not finish for this research paper. Retry indexing to parse the document and build its profile.",
+        detailHeading: "This paper could not be read",
+        detailMessage: indexError ?? "The file could not be read. Try again, or upload it once more.",
       };
     case "deleting":
       return {
         state: "deleting",
         tone: "muted",
-        badgeLabel: "Removing index",
+        badgeLabel: "Removing",
         inProgress: false,
         canRetry: false,
         canEditProfile: false,
-        detailHeading: "Removing paper index",
-        detailMessage: "The search index is being removed while keeping the underlying document in Documents.",
+        detailHeading: "Removing from search",
+        detailMessage: "It is taken out of search; the document itself stays in Documents.",
       };
     default:
       return {
@@ -270,51 +307,51 @@ export function getPaperPipelineStages(
   switch (paper.status) {
     case "queued":
       return [
-        { id: "parse", label: "Parse", state: "pending" },
-        { id: "embed", label: "Embed", state: "pending" },
-        { id: "profile", label: "Profile", state: "pending" },
+        { id: "parse", label: "Read", state: "pending" },
+        { id: "embed", label: "Make searchable", state: "pending" },
+        { id: "profile", label: "Sum up", state: "pending" },
         { id: "ready", label: "Ready", state: "pending" },
       ];
     case "parsing":
       return [
-        { id: "parse", label: "Parse", state: "active" },
-        { id: "embed", label: "Embed", state: "pending" },
-        { id: "profile", label: "Profile", state: "pending" },
+        { id: "parse", label: "Read", state: "active" },
+        { id: "embed", label: "Make searchable", state: "pending" },
+        { id: "profile", label: "Sum up", state: "pending" },
         { id: "ready", label: "Ready", state: "pending" },
       ];
     case "embedding":
       return [
-        { id: "parse", label: "Parse", state: "done" },
-        { id: "embed", label: "Embed", state: "active" },
-        { id: "profile", label: "Profile", state: "pending" },
+        { id: "parse", label: "Read", state: "done" },
+        { id: "embed", label: "Make searchable", state: "active" },
+        { id: "profile", label: "Sum up", state: "pending" },
         { id: "ready", label: "Ready", state: "pending" },
       ];
     case "searchable":
       return [
-        { id: "parse", label: "Parse", state: "done" },
-        { id: "embed", label: "Embed", state: "done" },
-        { id: "profile", label: "Profile", state: hasProfileError ? "failed" : "active" },
+        { id: "parse", label: "Read", state: "done" },
+        { id: "embed", label: "Make searchable", state: "done" },
+        { id: "profile", label: "Sum up", state: hasProfileError ? "failed" : "active" },
         { id: "ready", label: "Ready", state: "pending" },
       ];
     case "profiling":
       return [
-        { id: "parse", label: "Parse", state: "done" },
-        { id: "embed", label: "Embed", state: "done" },
-        { id: "profile", label: "Profile", state: "active" },
+        { id: "parse", label: "Read", state: "done" },
+        { id: "embed", label: "Make searchable", state: "done" },
+        { id: "profile", label: "Sum up", state: "active" },
         { id: "ready", label: "Ready", state: "pending" },
       ];
     case "ready":
       return [
-        { id: "parse", label: "Parse", state: "done" },
-        { id: "embed", label: "Embed", state: "done" },
-        { id: "profile", label: "Profile", state: hasProfileError ? "failed" : "done" },
+        { id: "parse", label: "Read", state: "done" },
+        { id: "embed", label: "Make searchable", state: "done" },
+        { id: "profile", label: "Sum up", state: hasProfileError ? "failed" : "done" },
         { id: "ready", label: "Ready", state: "done" },
       ];
     case "failed":
       return [
-        { id: "parse", label: "Parse", state: "failed" },
-        { id: "embed", label: "Embed", state: "pending" },
-        { id: "profile", label: "Profile", state: "pending" },
+        { id: "parse", label: "Read", state: "failed" },
+        { id: "embed", label: "Make searchable", state: "pending" },
+        { id: "profile", label: "Sum up", state: "pending" },
         { id: "ready", label: "Ready", state: "pending" },
       ];
     default:
@@ -338,7 +375,7 @@ export function DocumentPaperPipelineStrip({
 
   return (
     <div data-slot="paper-pipeline-strip" className={cn("flex flex-col gap-2", className)}>
-      <ol className="flex flex-wrap items-center gap-1.5" aria-label="Paper indexing stages">
+      <ol className="flex flex-wrap items-center gap-1.5" aria-label="Steps to read this paper">
         {stages.map((stage) => (
           <li
             key={stage.id}
@@ -411,8 +448,12 @@ export function DocumentPaperStatusButton({
         event.stopPropagation();
         onOpenProfile(event.currentTarget);
       }}
-      aria-label={`Open research profile for ${filename}: ${meta.badgeLabel}`}
-      title={meta.detailHeading ?? "Open research profile"}
+      aria-label={`Open ${confirmedType === "paper" ? "research profile for " : ""}${filename}: ${meta.badgeLabel}`}
+      title={
+        confirmedType === "paper"
+          ? (meta.detailHeading ?? "Open research profile")
+          : [meta.detailHeading, meta.detailMessage].filter(Boolean).join(": ")
+      }
       className={cn(
         "inline-flex shrink-0 cursor-pointer items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
         className,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   type DataJob,
@@ -48,12 +48,16 @@ export function useDswJob<TResult = unknown>(
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
+      abortRef.current = null;
     };
   }, []);
 
   const cancel = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
+    setState((prev) =>
+      prev.phase === "submitting" || prev.phase === "queued" ? initialJobPollerState<TResult>() : prev,
+    );
   }, []);
 
   const reset = useCallback(() => {
@@ -110,6 +114,11 @@ export function useDswJob<TResult = unknown>(
         return (settled.result ?? null) as TResult;
       } catch (error) {
         if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+          if (abortRef.current === null || abortRef.current === controller) {
+            setState((prev) =>
+              prev.phase === "submitting" || prev.phase === "queued" ? initialJobPollerState<TResult>() : prev,
+            );
+          }
           throw error;
         }
         const errorCode = error instanceof ApiError ? error.code : null;
@@ -127,11 +136,16 @@ export function useDswJob<TResult = unknown>(
     [label, pollMs, projectId, workspaceId],
   );
 
-  return {
-    state,
-    isRunning: state.phase === "submitting" || state.phase === "queued",
-    start,
-    cancel,
-    reset,
-  };
+  const isRunning = state.phase === "submitting" || state.phase === "queued";
+
+  return useMemo(
+    () => ({
+      state,
+      isRunning,
+      start,
+      cancel,
+      reset,
+    }),
+    [cancel, isRunning, reset, start, state],
+  );
 }

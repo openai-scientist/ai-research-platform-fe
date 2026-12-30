@@ -7,7 +7,7 @@
 
 import { useState } from "react";
 
-import { CardSheet, type OpenCard } from "@/app/(main)/admin/writing-bank/_components/card-sheet";
+import { CardDialog, type OpenCard } from "@/app/(main)/admin/writing-bank/_components/card-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -123,7 +123,7 @@ export function BankTraceLine({ sentenceId }: { readonly sentenceId: string }) {
           </p>
         </PopoverContent>
       </Popover>
-      <CardSheet
+      <CardDialog
         card={card}
         onClose={() => setCard(null)}
         onOpen={(c, id, title) => setCard({ collection: c, id, title, usedIn: [] })}

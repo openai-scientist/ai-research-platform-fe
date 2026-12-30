@@ -1,3 +1,5 @@
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 export type StudioErrorPhase = "schema" | "checks" | "seal" | "ask" | "agent";
@@ -24,7 +26,7 @@ export interface StudioErrorContext {
   sealed?: boolean;
 }
 
-export const datasetsListHref = (projectId: string) => `/projects/${projectId}/datasets`;
+export const datasetsListHref = (projectId: string) => projectUrl(projectRefOf(projectId), "/datasets");
 export const datasetDetailHref = (projectId: string, datasetId: string) =>
   `${datasetsListHref(projectId)}/${encodeURIComponent(datasetId)}`;
 

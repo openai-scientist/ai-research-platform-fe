@@ -7,7 +7,7 @@ import { ArrowDown, ArrowUp } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useWritingBankLibraryQuery } from "@/hooks/use-writing-bank-query";
@@ -77,7 +77,7 @@ function StrengthChip({
 }
 
 /** One cell of the matrix opened in full: what the convention allows, what must hold for it, and what this context lowers. */
-function CellSheet({
+function CellDialog({
   cell,
   cap,
   names,
@@ -90,19 +90,19 @@ function CellSheet({
 }) {
   const here = cell?.max && cap ? weaker(cell.max, cap.max) : (cell?.max ?? null);
   return (
-    <Sheet open={Boolean(cell)} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="w-full gap-0 data-[side=right]:sm:max-w-xl">
+    <Dialog open={Boolean(cell)} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
         {cell && (
           <>
-            <SheetHeader className="gap-2 border-b pr-12">
+            <DialogHeader className="gap-2 border-b p-4 pr-12">
               <p className="text-muted-foreground text-sm">Claim strength</p>
-              <SheetTitle className="text-lg">
+              <DialogTitle className="text-lg">
                 {names.get(cell.claimType) ?? humanizeId(cell.claimType)} on {code(cell.evidence)} evidence
-              </SheetTitle>
-              <SheetDescription className="text-foreground text-sm leading-relaxed">
+              </DialogTitle>
+              <DialogDescription className="text-foreground text-sm leading-relaxed">
                 {code(cell.evidence)}: {names.get(cell.evidence) ?? ""}
-              </SheetDescription>
-            </SheetHeader>
+              </DialogDescription>
+            </DialogHeader>
             <div className="flex flex-col gap-5 overflow-y-auto px-4 pt-4 pb-6 text-sm">
               <section className="flex flex-col gap-2">
                 <h3 className="font-semibold">In this context, at most</h3>
@@ -145,8 +145,8 @@ function CellSheet({
             </div>
           </>
         )}
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -459,7 +459,7 @@ export function ClaimStrength({ blueprint, enabled }: { readonly blueprint: Blue
           </>
         )}
       </div>
-      <CellSheet
+      <CellDialog
         cell={opened}
         cap={opened ? caps.get(opened.claimType) : undefined}
         names={names}

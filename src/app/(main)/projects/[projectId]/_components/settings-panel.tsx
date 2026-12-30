@@ -7,6 +7,7 @@ import { X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 import { useFieldShown } from "./settings-support";
 
@@ -145,11 +146,13 @@ export function TagInput({
   value,
   onChange,
   disabled,
+  placeholder = "Add a tag",
 }: {
   id: string;
   value: string[];
   onChange: (tags: string[]) => void;
   disabled?: boolean;
+  placeholder?: string;
 }) {
   const [draft, setDraft] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -207,13 +210,13 @@ export function TagInput({
           </button>
         </span>
       ))}
-      <input
+      <Input
         ref={input}
         id={id}
         value={draft}
         disabled={disabled}
         aria-describedby={hintId}
-        placeholder={value.length ? "" : "Add a tag"}
+        placeholder={value.length ? "" : placeholder}
         onChange={(event) => {
           const next = event.target.value;
           if (next.includes(",")) add(next);
@@ -236,7 +239,7 @@ export function TagInput({
           event.preventDefault();
           add(`${draft},${pasted.replace(/\n/g, ",")}`);
         }}
-        className="h-6 min-w-24 flex-1 bg-transparent px-1.5 text-base outline-none placeholder:text-muted-foreground md:text-sm"
+        className="h-6 w-auto min-w-24 flex-1 rounded-none border-0 bg-transparent! px-1.5 py-0 focus-visible:ring-0"
       />
       <span id={hintId} className="sr-only">
         Press Enter or type a comma to add a tag. Press Backspace to edit the last one.

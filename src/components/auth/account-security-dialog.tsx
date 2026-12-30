@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/hooks/use-auth";
 import { notifyAuthError } from "@/lib/auth/form-errors";
 
+import { DeleteAccount } from "./delete-account";
 import { ProfileEditor } from "./profile-editor";
 
 export function AccountSecurityDialog({
@@ -21,7 +22,8 @@ export function AccountSecurityDialog({
   const { user, logout } = useAuth();
   const [loggingOut, setLoggingOut] = useState(false);
   const [profileBusy, setProfileBusy] = useState(false);
-  const busy = loggingOut || profileBusy;
+  const [deleting, setDeleting] = useState(false);
+  const busy = loggingOut || profileBusy || deleting;
   const handleOpenChange = (value: boolean) => {
     if (busy) return;
     onOpenChange(value);
@@ -76,6 +78,7 @@ export function AccountSecurityDialog({
             <Button variant="outline" onClick={() => void logoutAll()} disabled={busy}>
               {loggingOut ? "Signing out..." : "Log out of all devices"}
             </Button>
+            {user && <DeleteAccount email={user.email} disabled={busy} onBusyChange={setDeleting} />}
           </TabsContent>
         </Tabs>
       </DialogContent>

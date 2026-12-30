@@ -1,20 +1,19 @@
 "use client";
 
 import { cn } from "cn";
-import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
 
+import { getAvatarTone } from "@/app/(main)/dashboard/users/_components/users-columns";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
-import { useManagerResearchQuery } from "@/hooks/use-manager-query";
-import { runTitle } from "@/lib/api/services/fetch-runs";
-import type { SpendingUsage } from "@/lib/api/services/fetch-workspace-settings";
-import { RunStatus } from "@/types/enums";
+import type { MemberUsage, SpendingUsage } from "@/lib/api/services/fetch-workspace-settings";
+import { resolveAvatarUrl } from "@/lib/auth/avatar";
+import { getInitials } from "@/lib/utils";
 
 import { usageBarClass } from "./usage-tone";
 
-const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const full = new Intl.NumberFormat("en-US");
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
 /** How much of the monthly limit is used, with a notch where the warning starts. */
 export function BudgetMeter({
@@ -40,14 +39,13 @@ export function BudgetMeter({
             <Badge variant={budget?.status === "exceeded" ? "destructive" : "secondary"}>{statusLabel}</Badge>
           )}
         </div>
-        {!budget?.capped && <CardDescription>Research runs have no project monthly spending limit.</CardDescription>}
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
-        {budget?.capped && percent !== null ? (
+        {budget && percent !== null ? (
           <>
             <p className="text-3xl tabular-nums tracking-tight">
               {partial && <span className="text-base text-muted-foreground">at least </span>}
-              {percent.toFixed(1)}%
+              {percent >= 1000 ? "Over 1,000%" : `${percent.toFixed(1)}%`}
             </p>
             <div
               className="relative h-3 overflow-hidden rounded-full bg-muted"
@@ -80,106 +78,60 @@ export function BudgetMeter({
   );
 }
 
-const STATUS_FILL: Partial<Record<RunStatus, string>> = {
-  [RunStatus.Completed]: "var(--color-emerald-500)",
-  [RunStatus.Running]: "var(--color-sky-500)",
-  [RunStatus.Queued]: "var(--color-sky-500)",
-  [RunStatus.Failed]: "var(--color-red-500)",
-  [RunStatus.BudgetExceeded]: "var(--color-red-500)",
-  [RunStatus.AwaitingReview]: "var(--color-amber-500)",
-  [RunStatus.Paused]: "var(--color-violet-500)",
+const shareOf = (part: number, whole: number) => {
+  const percent = whole > 0 ? (part / whole) * 100 : 0;
+  return percent > 0 && percent < 1 ? "<1%" : `${Math.round(percent)}%`;
 };
 
-function monthOf(timestamp: string, timeZone: string) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit" }).format(new Date(timestamp));
-}
-
-/** Legend entries as [label, swatch class, the chart fill they stand for]. */
-const LEGEND = [
-  ["Completed", "bg-emerald-500", "var(--color-emerald-500)"],
-  ["Running", "bg-sky-500", "var(--color-sky-500)"],
-  ["Needs review", "bg-amber-500", "var(--color-amber-500)"],
-  ["Paused", "bg-violet-500", "var(--color-violet-500)"],
-  ["Failed", "bg-red-500", "var(--color-red-500)"],
-  ["Other", "bg-slate-400", "var(--color-slate-400)"],
-] as const;
-
-const runConfig = { tokens: { color: "var(--color-emerald-500)", label: "Tokens" } } satisfies ChartConfig;
-
-/** Tokens of each run started in the month, so the costly runs stand out. */
-export function RunTokens({ projectId, usage }: { projectId: string; usage: SpendingUsage }) {
-  const research = useManagerResearchQuery(projectId);
-  const rows = (research.data?.runs ?? [])
-    .filter((run) => (run.tokens_used ?? 0) > 0 && monthOf(run.created_at, usage.timezone) === usage.month)
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-    .slice(-20)
-    .map((run, index) => ({
-      key: `${index + 1}`,
-      day: new Intl.DateTimeFormat("en-US", { timeZone: usage.timezone, month: "short", day: "numeric" }).format(
-        new Date(run.created_at),
-      ),
-      title: runTitle(run) ?? `Run ${run.id.slice(0, 8)}`,
-      status: run.status.replaceAll("_", " "),
-      tokens: run.tokens_used ?? 0,
-      fill: STATUS_FILL[run.status] ?? "var(--color-slate-400)",
-    }));
-
+/** Who used the month's tokens, the most first: a bar and the numbers of each member. */
+export function UsageByMember({ members }: { members: readonly MemberUsage[] }) {
+  const total = members.reduce((sum, member) => sum + member.tokens, 0);
+  const most = Math.max(1, ...members.map((member) => member.tokens));
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Tokens per run</CardTitle>
+        <CardTitle>Usage by member</CardTitle>
+        <CardDescription>Whose work used the tokens in this month.</CardDescription>
       </CardHeader>
       <CardContent>
-        {research.isPending ? (
-          <p className="text-muted-foreground text-sm">Loading runs…</p>
-        ) : rows.length === 0 ? (
-          <p className="text-muted-foreground text-sm">No run with recorded tokens started in this month.</p>
+        {members.length === 0 ? (
+          <p className="py-6 text-center text-muted-foreground text-sm">Nobody has used tokens in this month.</p>
         ) : (
-          <ChartContainer config={runConfig} className="aspect-auto h-56 w-full">
-            <BarChart accessibilityLayer data={rows} margin={{ left: -8, right: 0, top: 4, bottom: 0 }}>
-              <CartesianGrid vertical={false} />
-              <XAxis
-                dataKey="day"
-                axisLine={false}
-                tickLine={false}
-                tickMargin={8}
-                tick={{ fontSize: 11 }}
-                interval="preserveStartEnd"
-              />
-              <YAxis
-                axisLine={false}
-                tickLine={false}
-                tickMargin={6}
-                tick={{ fontSize: 11 }}
-                tickFormatter={(value: number) => compact.format(value)}
-              />
-              <ChartTooltip
-                cursor={false}
-                content={
-                  <ChartTooltipContent
-                    labelFormatter={(_, payload) => {
-                      const row = payload[0]?.payload as (typeof rows)[number] | undefined;
-                      return row ? `${row.title} · ${row.status}` : "";
-                    }}
-                  />
-                }
-              />
-              <Bar dataKey="tokens" radius={[4, 4, 0, 0]} maxBarSize={36}>
-                {rows.map((row) => (
-                  <Cell key={row.key} fill={row.fill} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ChartContainer>
+          <ul className="flex flex-col gap-4">
+            {members.map((member) => (
+              <li
+                key={member.user_id ?? "unknown"}
+                className="flex min-w-0 items-center gap-3"
+                title={`${full.format(member.input_tokens)} input · ${full.format(member.output_tokens)} output`}
+              >
+                <Avatar className={member.user_id ? getAvatarTone(member.display_name) : undefined}>
+                  <AvatarImage src={resolveAvatarUrl(member.avatar_url)} alt="" crossOrigin="use-credentials" />
+                  <AvatarFallback>{member.user_id ? getInitials(member.display_name) : "?"}</AvatarFallback>
+                </Avatar>
+                <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                  <div className="flex items-baseline justify-between gap-3 text-sm">
+                    <span className="min-w-0 truncate font-medium">{member.display_name}</span>
+                    <span className="shrink-0 tabular-nums">
+                      {compact.format(member.tokens)}
+                      <span className="ml-2 inline-block w-9 text-right text-muted-foreground text-xs">
+                        {shareOf(member.tokens, total)}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                    <div
+                      className={cn("h-full rounded-full", member.user_id ? "bg-sky-500" : "bg-muted-foreground/40")}
+                      style={{ width: `${(member.tokens / most) * 100}%` }}
+                    />
+                  </div>
+                  {!member.user_id && (
+                    <p className="text-muted-foreground text-xs">Used before the app kept who used the tokens.</p>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
-        <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground text-xs">
-          {LEGEND.filter(([, , fill]) => rows.some((row) => row.fill === fill)).map(([label, swatch]) => (
-            <li key={label} className="flex items-center gap-1.5">
-              <span aria-hidden="true" className={cn("size-2 rounded-sm", swatch)} />
-              {label}
-            </li>
-          ))}
-        </ul>
       </CardContent>
     </Card>
   );

@@ -76,22 +76,43 @@ function prefersReducedMotion(): boolean {
  * instead of in the bursts the network delivers it in. `done` shows the last word too.
  */
 export function useSmoothText(text: string, done = false, settled = 0): string {
-  const [shown, setShown] = useState(() => (prefersReducedMotion() ? text.length : Math.min(settled, text.length)));
+  const [shown, setShown] = useState(() =>
+    prefersReducedMotion() || (done && settled >= text.length) ? text.length : Math.min(settled, text.length),
+  );
   const targetRef = useRef(text);
+  const shownRef = useRef(shown);
   targetRef.current = text;
+  shownRef.current = shown;
 
   useEffect(() => {
     if (prefersReducedMotion()) {
+      if (shownRef.current !== text.length) {
+        shownRef.current = text.length;
+        setShown(text.length);
+      }
+      return;
+    }
+    if (shownRef.current > text.length) {
+      shownRef.current = text.length;
       setShown(text.length);
+      return;
+    }
+    if (shownRef.current >= text.length) {
       return;
     }
     let frame = 0;
     let last = performance.now();
     const tick = (now: number) => {
       const target = targetRef.current.length;
-      setShown((current) => nextShown(Math.min(current, target), target, now - last));
+      const next = nextShown(Math.min(shownRef.current, target), target, now - last);
       last = now;
-      frame = requestAnimationFrame(tick);
+      if (next !== shownRef.current) {
+        shownRef.current = next;
+        setShown(next);
+      }
+      if (next < target) {
+        frame = requestAnimationFrame(tick);
+      }
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);

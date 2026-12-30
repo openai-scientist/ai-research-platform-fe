@@ -19,11 +19,12 @@ import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { getInitials } from "@/lib/utils";
 
 import { formatPaperProgress } from "../explore/_components/explore-papers";
+import { formatSize } from "./dataset-format";
 import { DocumentCardThumbnail } from "./document-card-thumbnail";
 import { DocumentClassificationPopover } from "./document-classification-control";
 import { DocumentPaperStatusButton, getDocumentPaperStatusMeta } from "./document-paper-profile-status";
 import { RoleBadge } from "./member-badges";
-import { documentDisplayName, duplicateFileIds } from "./project-document-library";
+import { documentDisplayName, duplicateFileIds, uploadedName } from "./project-document-library";
 import { ProjectFileActions } from "./project-file-actions";
 
 const FILE_TYPES = {
@@ -61,13 +62,6 @@ const FILE_TYPES = {
   ProjectFileKind,
   { label: string; icon: typeof FileText; iconClassName: string; chipClassName: string }
 >;
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const megabytes = bytes >= 1024 * 1024;
-  const value = bytes / (megabytes ? 1024 * 1024 : 1024);
-  return `${value.toLocaleString("en-US", { maximumFractionDigits: 1 })} ${megabytes ? "MiB" : "KiB"}`;
-}
 
 /** The project's documents as a table, the same shape as the dataset library. */
 export function ProjectFilesView({
@@ -117,6 +111,7 @@ export function ProjectFilesView({
           const name = member ? (member.display_name ?? member.email) : null;
           const classifiable = isClassifiableDocumentKind(file.kind);
           const paper = papersByFileId?.get(file.id) ?? null;
+          const displayName = documentDisplayName(file, paper);
           const paperStatusMeta = getDocumentPaperStatusMeta({
             confirmedType: file.classification?.confirmed_type,
             paper,
@@ -159,11 +154,13 @@ export function ProjectFilesView({
                       title={file.filename}
                       onClick={(event) => onPreview(file, event.currentTarget)}
                     >
-                      {documentDisplayName(file, paper)}
+                      {displayName}
                     </button>
-                    <span className="truncate text-muted-foreground text-xs" title={file.filename}>
-                      {file.filename}
-                    </span>
+                    {displayName !== uploadedName(file) && (
+                      <span className="truncate text-muted-foreground text-xs" title={uploadedName(file)}>
+                        {uploadedName(file)}
+                      </span>
+                    )}
                     {duplicates.has(file.id) && (
                       <span className="text-muted-foreground text-xs">Matching file detected</span>
                     )}
@@ -192,7 +189,10 @@ export function ProjectFilesView({
                   </div>
                 </div>
                 <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                  <p className="min-w-0 flex-1 truncate text-muted-foreground text-xs" title={uploaderTitle}>
+                  <p
+                    className="min-w-0 max-w-full flex-auto truncate text-muted-foreground text-xs"
+                    title={uploaderTitle}
+                  >
                     <span>{name ?? "Unknown member"}</span>
                     <span aria-hidden="true"> · </span>
                     <time dateTime={file.created_at}>{formattedDate}</time>
@@ -261,6 +261,7 @@ export function ProjectFilesView({
             const name = member ? (member.display_name ?? member.email) : null;
             const classifiable = isClassifiableDocumentKind(file.kind);
             const paper = papersByFileId?.get(file.id) ?? null;
+            const displayName = documentDisplayName(file, paper);
             return (
               <TableRow key={file.id}>
                 <TableCell className="max-w-0 pl-4">
@@ -268,24 +269,26 @@ export function ProjectFilesView({
                     <span className={cn("grid size-8 shrink-0 place-items-center rounded-md", fileType.chipClassName)}>
                       <FileIcon className={cn("size-4", fileType.iconClassName)} aria-hidden="true" />
                     </span>
-                    <div className="flex min-w-0 flex-col gap-0.5">
+                    <div className="flex min-w-0 flex-col items-start gap-0.5">
                       <button
                         type="button"
-                        className="line-clamp-2 cursor-pointer text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                        title={file.filename}
+                        className="line-clamp-2 max-w-full cursor-pointer whitespace-normal text-left font-medium underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                        title={displayName}
                         aria-label={`Preview ${file.filename}`}
                         onClick={(event) => onPreview(file, event.currentTarget)}
                       >
-                        {documentDisplayName(file, paper)}
+                        {displayName}
                       </button>
-                      <span className="truncate text-muted-foreground text-xs" title={file.filename}>
-                        {file.filename}
-                      </span>
+                      {displayName !== uploadedName(file) && (
+                        <span className="truncate text-muted-foreground text-xs" title={uploadedName(file)}>
+                          {uploadedName(file)}
+                        </span>
+                      )}
                       {duplicates.has(file.id) && (
                         <span className="text-muted-foreground text-xs">Matching file detected</span>
                       )}
                       <span className="truncate text-muted-foreground text-xs md:hidden">
-                        {fileType.label} · {formatFileSize(file.size_bytes)}
+                        {fileType.label} · {formatSize(file.size_bytes)}
                         {name ? ` · by ${name}` : ""}
                       </span>
                       {classifiable && (
@@ -364,7 +367,7 @@ export function ProjectFilesView({
                 </TableCell>
                 <TableCell className={cn("hidden sm:table-cell", fileType.iconClassName)}>{fileType.label}</TableCell>
                 <TableCell className="hidden text-muted-foreground tabular-nums md:table-cell">
-                  {formatFileSize(file.size_bytes)}
+                  {formatSize(file.size_bytes)}
                 </TableCell>
                 <TableCell
                   className="hidden text-muted-foreground md:table-cell"

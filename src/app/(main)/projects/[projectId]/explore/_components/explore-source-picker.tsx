@@ -49,6 +49,9 @@ import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import type { DocumentClassificationType, ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 import { displayFilename } from "@/lib/display-filename";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
+import { workspaceLabel } from "@/lib/projects/stage-name";
 
 import { PackageBadge, ResourceRoleBadge } from "../../_components/dataset-package-badge";
 import { useDatasetVersionPreview } from "../../_components/dataset-sheet-utils";
@@ -58,6 +61,7 @@ import {
 } from "../../_components/document-classification-control";
 import {
   documentIndexingAvailability,
+  documentReadError,
   isTableReference,
   TABLE_INDEX_FAILURE_GUIDANCE,
 } from "../../_components/project-document-library";
@@ -90,6 +94,8 @@ import {
   getPaperStatusMeta,
   isPaperSelectable,
   PAPER_AI_NOTICE,
+  paperFileName,
+  paperFileNames,
 } from "./explore-papers";
 import { ExploreSourceThumbnail } from "./explore-source-thumbnail";
 import type { ColumnMark } from "./thread-tree";
@@ -218,8 +224,8 @@ function TablePreviewSample({
         <p className="text-[11px] text-muted-foreground leading-snug">
           Columns only
           {sealInfo.kind === "sealed_one"
-            ? ` · sealed in ${sealInfo.workspace.workspace_name} (only exploration rows are read when asking).`
-            : sealInfo.kind === "unsealed" && " · open this version in a data workspace to view rows."}
+            ? ` · sealed in ${workspaceLabel("data", sealInfo.workspace.workspace_name)} (only exploration rows are read when asking).`
+            : sealInfo.kind === "unsealed" && " · open it in Data preparation to see its rows."}
         </p>
       </div>
     );
@@ -647,7 +653,7 @@ export function InlineTablePreviewItem({
           <TablePreviewSample
             projectId={projectId}
             source={activeVersion}
-            cachedColumns={columnsByVersion?.get(activeVersion.version_id)}
+            cachedColumns={activeVersion.column_names ?? columnsByVersion?.get(activeVersion.version_id)}
           />
         </div>
       )}
@@ -736,7 +742,7 @@ export function ExploreTablePickerList({
           <Empty className="border-0 bg-transparent p-4">
             <EmptyHeader>
               <Database className="size-5 text-muted-foreground" aria-hidden="true" />
-              <EmptyTitle className="text-sm">No platform datasets available</EmptyTitle>
+              <EmptyTitle className="text-sm">This project has no dataset yet</EmptyTitle>
               <EmptyDescription className="text-xs">
                 {canAsk && (onUploadFile || onImportFromConnection)
                   ? "Upload a file or import from a data connection to add a dataset and load it here."
@@ -1290,7 +1296,7 @@ function PaperCheckboxRow({
 }) {
   // The content-based name (display_name) when the paper has one; the original file name stays below it.
   const title = getPaperDisplayTitle(paper);
-  const filename = paper.filename?.trim();
+  const filename = paperFileName(paper);
   const meta = getPaperStatusMeta(paper);
   const checkboxDisabled = !canAsk || busy || (!isChecked && !meta.checkable);
   const canRemoveIndex =
@@ -1417,9 +1423,7 @@ function PaperCheckboxRow({
 
       {paper.status === "failed" && (
         <div className="mt-0.5 flex flex-wrap items-center gap-2 pl-9.5">
-          <p className="min-w-0 flex-1 text-[11px] text-destructive leading-snug">
-            {paper.error?.trim() || "Indexing failed."}
-          </p>
+          <p className="min-w-0 flex-1 text-[11px] text-destructive leading-snug">{documentReadError(paper.error)}</p>
           {isTableReference(filename) && (
             <p className="basis-full text-[11px] text-muted-foreground">{TABLE_INDEX_FAILURE_GUIDANCE}</p>
           )}
@@ -1430,7 +1434,7 @@ function PaperCheckboxRow({
               size="xs"
               disabled={busy || isItemBusy}
               onClick={() => void onReindexPaper(paper)}
-              aria-label={`Retry indexing ${title}`}
+              aria-label={`Read ${title} again`}
               className="h-6 shrink-0 whitespace-nowrap px-2 text-[11px]"
             >
               {isItemBusy ? <Spinner data-icon="inline-start" /> : <RotateCcw data-icon="inline-start" />}
@@ -1600,7 +1604,7 @@ export function ExploreSourcePicker({
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
-      const filename = paper.filename?.toLowerCase() ?? "";
+      const filename = paperFileNames(paper);
       const preview = formatPaperProfilePreviewLine(paper)?.toLowerCase() ?? "";
       return title.includes(needle) || filename.includes(needle) || preview.includes(needle);
     });
@@ -1670,7 +1674,7 @@ export function ExploreSourcePicker({
   const hasOfflineDocuments = !papersEnabled && (reviewDocuments.length > 0 || otherDocuments.length > 0);
   const hasAnyDocuments = visiblePapers.length > 0 || reviewDocuments.length > 0 || otherDocuments.length > 0;
   const hasAnySources = sources.length > 0 || (papersEnabled && hasAnyDocuments) || hasOfflineDocuments;
-  const documentsHref = `/projects/${encodeURIComponent(projectId)}/files`;
+  const documentsHref = projectUrl(projectRefOf(projectId), "/files");
 
   return (
     <TooltipProvider>
@@ -1866,7 +1870,7 @@ export function ExploreSourcePicker({
                       variant="ghost"
                       disabled={busy}
                       aria-pressed={selectAllState === true}
-                      aria-label="Select all indexed documents"
+                      aria-label="Select all searchable documents"
                       onClick={() => handleSelectAllChange(selectAllState !== true)}
                       className="h-6 whitespace-nowrap rounded-md px-1.5 font-medium text-[11px] text-foreground/75 hover:bg-muted hover:text-foreground dark:text-muted-foreground dark:hover:text-foreground"
                     >
@@ -2101,7 +2105,7 @@ export function ExploreSourcePicker({
                 <FileText className="size-3.5 shrink-0" aria-hidden="true" />
                 <span>Documents</span>
                 <Badge variant="outline" className="h-4 px-1 font-normal text-[10px] text-muted-foreground">
-                  Indexing offline
+                  Reading paused
                 </Badge>
               </FieldLegend>
               <Link

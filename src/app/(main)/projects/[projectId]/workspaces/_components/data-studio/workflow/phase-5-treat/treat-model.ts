@@ -47,6 +47,11 @@ export function stepKindLabel(kind: string): string {
   return STEP_KIND_LABELS[kind] ?? kind.replaceAll("_", " ");
 }
 
+/** Who proposed a step, in words: the record holds "agent:assistant" or a member's id. */
+export function stepProposer(raw: string | null | undefined): string {
+  return !raw || /^(agent|assistant)\b/i.test(raw) ? "the data agent" : "a researcher";
+}
+
 export function stepStateMeta(state: string): { label: string; tone: Tone } {
   return STEP_STATE_META[state as StepState] ?? { label: state, tone: "muted" };
 }
@@ -253,7 +258,7 @@ export function parseImpact(raw: Record<string, unknown>): ImpactSummary {
     cellsToMissing: asNumber(raw.cells_to_missing) ?? 0,
     cellsByColumn: byColumn,
     columnsAdded: strings(raw.columns_added),
-    columnsRemoved: strings(raw.columns_removed),
+    columnsRemoved: strings(raw.columns_removed ?? raw.columns_dropped),
     outcomeTouched: raw.outcome_touched === true,
     distributions,
     findingsGone: parseFindingRefs(findings.gone),

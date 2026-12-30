@@ -20,7 +20,6 @@ import { GripVertical } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 import { S } from "../engine";
@@ -812,14 +811,14 @@ export function DocumentScene({ live }: { live: boolean }) {
       ) : (
         <Analysis live={live} tab={tab ?? liveSection()} onTab={setTab} />
       )}
-      <Sheet open={outline} onOpenChange={setOutline}>
-        <SheetContent side="left" className="w-72 overflow-y-auto p-3">
-          <SheetHeader className="px-1">
-            <SheetTitle>Outline</SheetTitle>
-          </SheetHeader>
+      <Dialog open={outline} onOpenChange={setOutline}>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto p-3 sm:max-w-md">
+          <DialogHeader className="px-1">
+            <DialogTitle>Outline</DialogTitle>
+          </DialogHeader>
           <Outline onSection={goSection} onParagraph={goParagraph} />
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
       <ParagraphDialog
         pid={open}
         onClose={() => setOpen(null)}

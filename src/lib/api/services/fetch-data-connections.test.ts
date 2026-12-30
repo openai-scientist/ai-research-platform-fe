@@ -5,13 +5,41 @@ import { success } from "../test-utils";
 import {
   type ConnectionLiveData,
   fetchDataConnections,
+  fromApiConnection,
   sameConnectionSource,
   type TimeSeriesSource,
+  toApiConnection,
 } from "./fetch-data-connections";
 
 vi.mock("../core", () => ({ default: { post: vi.fn() } }));
 
 beforeEach(() => vi.clearAllMocks());
+
+describe("database connections", () => {
+  it("sends the engine as the kind and reads it back into the config", () => {
+    const config = { host: "db.example.com", port: 3306, database: "study", username: "reader" };
+    const sent = toApiConnection({
+      name: "Study",
+      kind: "database",
+      config: { engine: "mysql", ...config },
+      secret: {},
+    });
+    expect(sent).toEqual({ name: "Study", kind: "mysql", config, secret: {} });
+    const saved = { id: "c1", name: "Study", kind: "mysql", config } as unknown as Parameters<
+      typeof fromApiConnection
+    >[0];
+    expect(fromApiConnection(saved)).toMatchObject({ kind: "database", config: { ...config, engine: "mysql" } });
+  });
+
+  it("leaves the other kinds and an already merged database kind as they are", () => {
+    const merged = { id: "c2", kind: "database", config: { engine: "postgres" } } as unknown as Parameters<
+      typeof fromApiConnection
+    >[0];
+    expect(fromApiConnection(merged)).toEqual(merged);
+    const google = { kind: "google", grant_id: "g1" } as const;
+    expect(toApiConnection(google)).toBe(google);
+  });
+});
 
 describe("time series API contracts", () => {
   it("posts a cancellable flat live request through the project connection endpoint", async () => {

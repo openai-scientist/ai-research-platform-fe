@@ -3,6 +3,7 @@ import type { ApiResult } from "@/types/api";
 import apiService from "../../core";
 import { dataWorkspacePath } from "../fetch-workspaces";
 import type { DataJob } from "./jobs";
+import { withRunScope } from "./run-scope";
 import type { StepState } from "./steps-params-versions";
 
 export interface EdaExplanation {
@@ -75,6 +76,36 @@ export interface OutcomeViewResponse {
   questions: OutcomeQuestionItem[];
 }
 
+/** A group of rows along a column: a band of a number column, open at an end that is null, or one level. */
+export interface OutcomeShapeGroup {
+  from?: number | null;
+  to?: number | null;
+  /** The middle value of the column in the band. */
+  at?: number;
+  label?: string;
+  n: number;
+  /** The outcome's middle value, or the share of `level` from 0 to 1. */
+  middle: number;
+  low?: number;
+  high?: number;
+}
+
+export interface OutcomeShapeColumn {
+  column: string;
+  kind: "number" | "level";
+  groups: OutcomeShapeGroup[];
+  /** Rows of groups too small to be shown. */
+  left_out: number;
+}
+
+export interface OutcomeShapes {
+  outcome: string;
+  /** The level whose share is given when the outcome is a class; null when it is a number. */
+  level: string | null;
+  rows: number;
+  columns: OutcomeShapeColumn[];
+}
+
 export type ClaimStatus = "exploratory_uncorrected" | "corrected";
 export type FeatureLearning = "local" | "data" | "outcome";
 
@@ -111,6 +142,8 @@ export interface FeatureItem {
 
 export interface PatternItem {
   type: "Pattern";
+  status?: string;
+  duplicate_of?: string | null;
   id: string;
   version: number;
   based_on: string[];
@@ -134,8 +167,28 @@ export interface PatternItem {
 const base = (projectId: string, workspaceId: string) => dataWorkspacePath(projectId, workspaceId);
 
 export const dswEdaFeaturesPatternsOutcome = {
-  runEda: async (projectId: string, workspaceId: string): Promise<ApiResult<DataJob<EdaStoryResult>>> => {
-    const response = await apiService.post<ApiResult<DataJob<EdaStoryResult>>>(`${base(projectId, workspaceId)}/eda`);
+  getLatestEda: async (
+    projectId: string,
+    workspaceId: string,
+    signal?: AbortSignal,
+    runId?: string | null,
+  ): Promise<ApiResult<DataJob<EdaStoryResult> | null>> => {
+    const response = await apiService.get<ApiResult<DataJob<EdaStoryResult> | null>>(
+      withRunScope(`${base(projectId, workspaceId)}/eda`, runId),
+      undefined,
+      { signal },
+    );
+    return response.data;
+  },
+
+  runEda: async (
+    projectId: string,
+    workspaceId: string,
+    runId?: string | null,
+  ): Promise<ApiResult<DataJob<EdaStoryResult>>> => {
+    const response = await apiService.post<ApiResult<DataJob<EdaStoryResult>>>(
+      withRunScope(`${base(projectId, workspaceId)}/eda`, runId),
+    );
     return response.data;
   },
 
@@ -143,10 +196,26 @@ export const dswEdaFeaturesPatternsOutcome = {
     projectId: string,
     workspaceId: string,
     body: OutcomeAskRequest,
+    runId?: string | null,
   ): Promise<ApiResult<OutcomeViewResponse>> => {
     const response = await apiService.post<ApiResult<OutcomeViewResponse>>(
-      `${base(projectId, workspaceId)}/eda/outcome`,
+      withRunScope(`${base(projectId, workspaceId)}/eda/outcome`, runId),
       body,
+    );
+    return response.data;
+  },
+
+  /** Null until a prediction opened the chart of the outcome. */
+  getOutcomeShapes: async (
+    projectId: string,
+    workspaceId: string,
+    signal?: AbortSignal,
+    runId?: string | null,
+  ): Promise<ApiResult<OutcomeShapes | null>> => {
+    const response = await apiService.get<ApiResult<OutcomeShapes | null>>(
+      withRunScope(`${base(projectId, workspaceId)}/eda/outcome/shapes`, runId),
+      undefined,
+      { signal },
     );
     return response.data;
   },
@@ -155,9 +224,10 @@ export const dswEdaFeaturesPatternsOutcome = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<FeatureItem[]>> => {
     const response = await apiService.get<ApiResult<FeatureItem[]>>(
-      `${base(projectId, workspaceId)}/features`,
+      withRunScope(`${base(projectId, workspaceId)}/features`, runId),
       undefined,
       { signal },
     );
@@ -168,9 +238,10 @@ export const dswEdaFeaturesPatternsOutcome = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<PatternItem[]>> => {
     const response = await apiService.get<ApiResult<PatternItem[]>>(
-      `${base(projectId, workspaceId)}/patterns`,
+      withRunScope(`${base(projectId, workspaceId)}/patterns`, runId),
       undefined,
       { signal },
     );

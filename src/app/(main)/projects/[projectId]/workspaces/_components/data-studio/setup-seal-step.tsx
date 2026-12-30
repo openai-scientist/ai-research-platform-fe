@@ -4,13 +4,13 @@ import { useMemo, useState } from "react";
 
 import { Lock } from "lucide-react";
 
+import { Disclosure } from "@/components/disclosure";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 import { planSplit, type StrategyOption } from "./setup-adapter";
@@ -34,12 +34,12 @@ function ExplorationPreview({
   const [search, setSearch] = useState("");
   const columns = flow.columns.filter((column) => column.name.toLowerCase().includes(search.trim().toLowerCase()));
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent className="w-full gap-0 sm:max-w-lg">
-        <SheetHeader>
-          <SheetTitle>Explore column profiles</SheetTitle>
-          <SheetDescription>Review checked column details without sealing or starting a run.</SheetDescription>
-        </SheetHeader>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+        <DialogHeader className="border-b p-4 pr-12">
+          <DialogTitle>Explore column profiles</DialogTitle>
+          <DialogDescription>Review checked column details without sealing or starting a run.</DialogDescription>
+        </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
           <Input
             aria-label="Search preview columns"
@@ -56,8 +56,8 @@ function ExplorationPreview({
             ))}
           </ul>
         </div>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -168,13 +168,12 @@ export function SetupSealStep({
                 </dd>
               </div>
             </dl>
-            <details className="border-b pb-3 text-sm">
-              <summary className="cursor-pointer font-medium">Advanced settings</summary>
+            <Disclosure title="Advanced settings" className="border-b pb-3 text-sm" triggerClassName="font-medium">
               <p className="mt-2 text-muted-foreground text-xs">Column exclusions are optional and stored locally.</p>
               <Button variant="outline" size="sm" className="mt-2" onClick={() => setExclusionsOpen(true)}>
                 Review exclusions
               </Button>
-            </details>
+            </Disclosure>
             <div className="flex flex-col gap-2">
               <Label htmlFor="seal-outcome">Outcome for prediction</Label>
               <Select

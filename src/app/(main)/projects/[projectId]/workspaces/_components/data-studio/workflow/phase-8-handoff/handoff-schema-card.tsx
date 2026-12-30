@@ -67,7 +67,7 @@ export function HandoffSchemaAndQuestions({
   return (
     <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
       {/* Candidate Questions with Provenance */}
-      <Card>
+      <Card className="min-w-0 overflow-hidden">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-sm">
             <HelpCircle className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -77,8 +77,8 @@ export function HandoffSchemaAndQuestions({
             </Badge>
           </CardTitle>
           <CardDescription>
-            Open research questions raised by exploration patterns, carrying full provenance (source pattern, run ID,
-            multiplicity counts, and post-look label) to the Question & Hypothesis stage.
+            Open research questions raised by exploration patterns, carrying full provenance (multiplicity counts and
+            post-look label) to the Question & Hypothesis stage.
           </CardDescription>
         </CardHeader>
 
@@ -98,25 +98,23 @@ export function HandoffSchemaAndQuestions({
               {candidateQuestions.map((q) => (
                 <li
                   key={`${q.source}:${q.text}`}
-                  className="flex flex-col gap-2 rounded-lg border bg-muted/15 p-3 text-xs"
+                  className="flex min-w-0 flex-col gap-2 rounded-lg border bg-muted/15 p-3 text-xs"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <p className="font-medium text-foreground leading-relaxed">{q.text}</p>
+                  <p className="min-w-0 break-words font-medium text-foreground leading-relaxed">{q.text}</p>
+                  {q.claim && (
+                    <p className="min-w-0 break-words rounded-md bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground leading-relaxed">
+                      {q.claim}
+                    </p>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
                     <Badge
                       variant="outline"
-                      className="border-amber-600/35 bg-amber-500/15 text-[10px] text-amber-900 dark:text-amber-200"
+                      className="shrink-0 border-amber-600/35 bg-amber-500/15 text-[10px] text-amber-900 dark:text-amber-200"
                     >
                       {q.label}
                     </Badge>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                    <Badge variant="secondary" className="text-[10px]">
-                      {q.claim}
-                    </Badge>
-                    <span className="font-mono">Source: {q.source}</span>
-                    <span className="font-mono">· Run: {q.run}</span>
-                    <span>
-                      · {q.runs} run{q.runs === 1 ? "" : "s"}, {q.looks} look{q.looks === 1 ? "" : "s"}
+                    <span className="font-mono tabular-nums">
+                      {q.runs} run{q.runs === 1 ? "" : "s"} · {q.looks} look{q.looks === 1 ? "" : "s"}
                     </span>
                   </div>
                 </li>
@@ -127,7 +125,7 @@ export function HandoffSchemaAndQuestions({
       </Card>
 
       {/* Versioned Handoff Schema (GET /handoff/schema) */}
-      <Card>
+      <Card className="min-w-0 overflow-hidden">
         <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-2">
           <div className="flex min-w-0 flex-col gap-1">
             <CardTitle className="flex items-center gap-2 text-sm">
@@ -177,18 +175,13 @@ export function HandoffSchemaAndQuestions({
 
           {schemaQuery.data && (
             <>
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                {schemaSummary.title && (
+              {schemaSummary.title && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
                   <Badge variant="secondary" className={dswTone.data}>
                     {schemaSummary.title}
                   </Badge>
-                )}
-                {schemaSummary.id && (
-                  <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-                    {schemaSummary.id}
-                  </code>
-                )}
-              </div>
+                </div>
+              )}
 
               {schemaSummary.properties.length > 0 && (
                 <div className="max-h-64 overflow-auto rounded-lg border">

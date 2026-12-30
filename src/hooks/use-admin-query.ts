@@ -1,6 +1,7 @@
 "use client";
 
 import { adminKeys, authKeys, projectKeys } from "@/lib/api/query-keys";
+import { setAdminAccess } from "@/lib/api/services/admin-access";
 import {
   type AuditItem,
   type AuditListParams,
@@ -68,6 +69,23 @@ export function useAuditQuery(params?: AuditListParams, options?: ApiQueryOption
 export function useProjectUsageQuery(params?: ProjectUsageParams, options?: ApiQueryOptions<ProjectUsageListResponse>) {
   return useApiQuery(adminKeys.usage(params), (signal) => fetchAdmin.getProjectUsage(params, signal), options);
 }
+export function useProjectAdminDetails(projectId: string, enabled: boolean) {
+  return useApiQuery(adminKeys.project(projectId), (signal) => fetchAdmin.getProjectDetails(projectId, signal), {
+    enabled,
+  });
+}
+export function useGiveProjectOwnerMutation() {
+  return useApiMutation(
+    (data: { projectId: string; userId: string }) => fetchAdmin.giveProjectOwner(data.projectId, data.userId),
+    [adminKeys.all, projectKeys.all],
+  );
+}
+export function useSetTokenCeilingMutation() {
+  return useApiMutation(
+    (data: { projectId: string; ceiling: number | null }) => fetchAdmin.setTokenCeiling(data.projectId, data.ceiling),
+    [adminKeys.all],
+  );
+}
 export function useUpdateUserStatusMutation() {
   return useApiMutation(
     (data: { userId: string; status: UserStatus }) => fetchAdmin.updateUserStatus(data.userId, { status: data.status }),
@@ -79,7 +97,7 @@ export function useRevokeUserSessionsMutation() {
 }
 export function useUpdatePlatformRoleMutation() {
   return useApiMutation(
-    (data: { userId: string; role: PlatformRole }) => fetchAdmin.updatePlatformRole(data.userId, { role: data.role }),
+    (data: { userId: string; role: PlatformRole }) => setAdminAccess(data.userId, data.role),
     [adminKeys.all, authKeys.me, projectKeys.all],
   );
 }

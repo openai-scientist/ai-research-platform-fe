@@ -149,6 +149,22 @@ export interface ConnectionListParams extends ListParams {
   q?: string;
 }
 
+/**
+ * The API names a database connection by its engine: `kind` is "postgres" or "mysql" and the config has no engine.
+ * The app keeps them as one kind, so both directions are translated here and nowhere else.
+ */
+export function toApiConnection(input: CreateConnectionRequest) {
+  if (input.kind !== "database") return input;
+  const { engine, ...config } = input.config;
+  return { ...input, kind: engine, config };
+}
+export function fromApiConnection(
+  item: Omit<ConnectionItem, "kind"> & { kind: ConnectionKind | DatabaseEngine },
+): ConnectionItem {
+  if (item.kind !== "postgres" && item.kind !== "mysql") return { ...item, kind: item.kind };
+  return { ...item, kind: "database", config: { ...item.config, engine: item.kind } };
+}
+
 const connectionsPath = (projectId: string) => `${projectPath(projectId)}/connections`;
 const connectionPath = (projectId: string, id: string) => `${connectionsPath(projectId)}/${encodeURIComponent(id)}`;
 const remoteTimeout = 75_000;
@@ -170,25 +186,37 @@ export const fetchDataConnections = {
   getList: (projectId: string, params?: ConnectionListParams, signal?: AbortSignal) =>
     connectionRequest(
       projectId,
-      async () =>
-        (await apiService.get<ApiResult<ConnectionItem[]>>(connectionsPath(projectId), params, { signal })).data,
+      async () => {
+        const result = (
+          await apiService.get<ApiResult<ConnectionItem[]>>(connectionsPath(projectId), params, { signal })
+        ).data;
+        return { ...result, data: result.data.map(fromApiConnection) };
+      },
       signal,
     ),
   getById: (projectId: string, id: string, signal?: AbortSignal) =>
     connectionRequest(
       projectId,
-      async () =>
-        (await apiService.get<ApiResult<ConnectionItem>>(connectionPath(projectId, id), undefined, { signal })).data,
+      async () => {
+        const result = (
+          await apiService.get<ApiResult<ConnectionItem>>(connectionPath(projectId, id), undefined, { signal })
+        ).data;
+        return { ...result, data: fromApiConnection(result.data) };
+      },
       signal,
       id,
     ),
   /** `reused`: the project already had this source (or this Google account), and that one answers. */
   create: (projectId: string, input: CreateConnectionRequest) =>
     connectionRequest(projectId, async () => {
-      const response = await apiService.post<ApiResult<ConnectionItem>>(connectionsPath(projectId), input, {
-        timeout: remoteTimeout,
-      });
-      return { ...response.data, reused: response.status === 200 };
+      const response = await apiService.post<ApiResult<ConnectionItem>>(
+        connectionsPath(projectId),
+        toApiConnection(input),
+        {
+          timeout: remoteTimeout,
+        },
+      );
+      return { ...response.data, data: fromApiConnection(response.data.data), reused: response.status === 200 };
     }),
   /** Google Picker with the member's own saved Google account. */
   getAccountPicker: (projectId: string, accountId: string, signal?: AbortSignal) =>

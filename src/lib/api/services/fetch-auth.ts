@@ -80,6 +80,11 @@ export const fetchAuth = {
     apiService.setCsrfToken(result.csrf_token);
     return result;
   },
+  /** Erases the signed-in person's account. Refused while they own a project or are the last admin. */
+  deleteAccount: async (): Promise<void> => {
+    await apiService.delete<AuthMutationResponse>("/auth/me");
+    apiService.setCsrfToken(null);
+  },
   logout: async (allDevices = false): Promise<void> => {
     await apiService.post<AuthMutationResponse>(allDevices ? "/auth/logout-all" : "/auth/logout");
     apiService.setCsrfToken(null);

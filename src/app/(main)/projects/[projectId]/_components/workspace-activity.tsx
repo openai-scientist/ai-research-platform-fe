@@ -24,12 +24,14 @@ import {
   type ProjectActivity,
 } from "@/lib/api/services/fetch-workspace-settings";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
-import { researchRunUrl } from "@/lib/research-workspace";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { designUrl, projectUrl, stageUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
 import { getInitials } from "@/lib/utils";
 
 import { ActivityDateFilters, type ActivityDates } from "./activity-date-filters";
 import { projectDayBoundary } from "./activity-date-range";
 import { saveProjectFile } from "./project-file-download";
+import { timeZoneLabel } from "./workspace-settings-format";
 import { WorkspaceSettingsLoading, WorkspaceSettingsReload } from "./workspace-settings-state";
 
 const CATEGORIES: Record<ActivityCategory, string> = {
@@ -56,6 +58,22 @@ export const ACTIONS: Record<string, string> = {
   "run.decision.send_back": "sent research results back",
   "run.decision.rerun": "requested a rerun",
   "run.decision.stop": "requested a run to stop",
+  "stage_run.started": "started a run",
+  "stage_run.completed": "completed a run",
+  "stage_run.failed": "ended a run as failed",
+  "stage_run.stopped": "stopped a run",
+  "stage_run.abandoned": "abandoned a run",
+  "handoff.requested": "requested a handoff",
+  "handoff.changes_requested": "asked for changes to a handoff",
+  "handoff.approved": "approved a handoff",
+  "handoff.rejected": "rejected a handoff",
+  "handoff.accepted": "accepted a handoff",
+  "handoff.declined": "declined a handoff",
+  "handoff.withdrawn": "withdrew a handoff",
+  "design.created": "created a design",
+  "design.submitted": "submitted a design",
+  "design.returned": "returned a design",
+  "design.locked": "approved and locked a design",
   "comment.created": "added a comment",
   "comment.deleted": "deleted a comment",
   "dataset.created": "added a dataset",
@@ -78,7 +96,25 @@ export const ACTIONS: Record<string, string> = {
   "member.removed": "removed a member",
   "member.left": "left the project",
   "project.ownership_transferred": "transferred project ownership",
+  "project.owner_assigned": "gave the project a new owner as a Platform Admin",
+  "report.commented": "commented on a report",
+  "report.comment_deleted": "deleted a comment on a report",
+  "report.approved": "approved a report as final",
+  "report.approval_withdrawn": "withdrew the approval of a report",
   "settings.updated": "changed project settings",
+  "project.settings_updated": "changed project settings",
+  "project.tokens_requested": "asked for more tokens",
+  "project.tokens_decided": "answered a request for tokens",
+  "project.token_ceiling_set": "changed the token ceiling as a Platform Admin",
+  "project.member_invited": "invited a member",
+  "project.member_added": "joined a project",
+  "project.created": "created a project",
+  "project.deleted": "deleted a project",
+  "session.reauthenticated": "confirmed their identity",
+  "dataset.version_published": "published a dataset version",
+  "project_file.uploaded": "uploaded a document",
+  "project_file.deleted": "deleted a document",
+  "access.denied": "was refused access",
   "project.updated": "updated the project",
   "project.archived": "archived the project",
   "project.restored": "restored the project",
@@ -93,12 +129,18 @@ export const ACTIONS: Record<string, string> = {
 export function resourceHref(event: ProjectActivity) {
   const { resource, project_id } = event;
   if (!resource.available || !resource.id) return null;
-  const base = `/projects/${encodeURIComponent(project_id)}`;
+  const base = projectUrl(projectRefOf(project_id));
   switch (resource.type) {
-    case "research_run":
-      return researchRunUrl(project_id, resource.id);
     case "dataset":
       return `${base}/datasets/${encodeURIComponent(resource.id)}`;
+    case "stage_run":
+      return resource.workspace_id
+        ? `${workspaceUrl(projectRefOf(project_id), resource.workspace_id)}?runId=${encodeURIComponent(resource.id)}`
+        : stageUrl(projectRefOf(project_id), resource.stage);
+    case "handoff":
+      return withStageQuery(stageUrl(projectRefOf(project_id), resource.stage), { tab: "handoffs" });
+    case "design":
+      return designUrl(projectRefOf(project_id), resource.id, resource.run_id);
     case "project":
       return base;
     default:
@@ -150,7 +192,7 @@ export function WorkspaceActivity({
   const exportCsv = useApiMutation(() => fetchWorkspaceSettings.exportActivity(projectId, filters));
   const filtered = Object.keys(filters).length > 0;
   // An event is about two lines of text; the heading, the filters and the page bar come on top of the rows.
-  const fit = useFitPageSize({ rowHeight: 110, chrome: 320 });
+  const fit = useFitPageSize({ rowHeight: 110, chrome: 320, min: 8 });
   const { paged, query } = useServerPages<ProjectActivity>({
     queryKey: [...workspaceKeys.activity(projectId), filters],
     fetchPage: (page, signal) => fetchWorkspaceSettings.activity(projectId, { ...filters, ...page }, signal),
@@ -177,11 +219,13 @@ export function WorkspaceActivity({
     <section ref={fit.ref} className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         {hideTitle ? (
-          <p className="text-muted-foreground text-sm">Recorded activity in this project · {timezone}</p>
+          <p className="text-muted-foreground text-sm">Times are in {timeZoneLabel(timezone)}</p>
         ) : (
           <div className="flex flex-col gap-2">
             <h2 className="font-semibold text-lg">Activity</h2>
-            <p className="text-muted-foreground text-sm">Recorded activity in this project · {timezone}</p>
+            <p className="text-muted-foreground text-sm">
+              Everything recorded in this project, newest first. Times are in {timeZoneLabel(timezone)}.
+            </p>
           </div>
         )}
         <div className="flex flex-wrap items-center gap-2">
@@ -317,7 +361,9 @@ export function WorkspaceActivity({
                             {event.resource.display_name}
                           </Link>
                         ) : (
-                          <p className="break-words text-sm">{event.resource.display_name}</p>
+                          event.resource.display_name !== event.actor.display_name && (
+                            <p className="break-words text-sm">{event.resource.display_name}</p>
+                          )
                         )}
                         {event.changes.length > 0 && (
                           <ul className="flex flex-col gap-1 pt-1 text-muted-foreground text-xs">

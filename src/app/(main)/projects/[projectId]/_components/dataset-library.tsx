@@ -6,7 +6,17 @@ import Link from "next/link";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "cn";
-import { ChartColumnBig, CircleSlash, CloudDownload, Eye, RefreshCw, Search, SearchX, Trash2 } from "lucide-react";
+import {
+  ChartColumnBig,
+  CircleSlash,
+  CloudDownload,
+  Eye,
+  MoreHorizontal,
+  RefreshCw,
+  Search,
+  SearchX,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
@@ -14,6 +24,12 @@ import { type PagedList, PageNav } from "@/components/page-nav";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
@@ -35,7 +51,10 @@ import {
 } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { resolveAvatarUrl } from "@/lib/auth/avatar";
+import { hasSeparateTables, tablesText, versionDataBytes } from "@/lib/dataset-version-size";
 import { displayDatasetName } from "@/lib/display-filename";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
 import { getInitials } from "@/lib/utils";
 import { ApiError } from "@/types/api";
 
@@ -170,6 +189,8 @@ export function DatasetLibrary({
   const allShownPicked = rows.length > 0 && rows.every((dataset) => selected.has(dataset.id));
   const somePicked = rows.some((dataset) => selected.has(dataset.id));
   const busy = deleting || downloading.size > 0;
+  // Nothing to search, sort or pick yet: only the way to the first dataset is shown.
+  const empty = !pending && !rows.length && !term && !onlyPending && waitingCount === 0;
 
   const toggle = (id: string, on: boolean) =>
     setSelected((current) => {
@@ -328,7 +349,7 @@ export function DatasetLibrary({
 
   return (
     <section ref={fitRef} aria-label="Dataset library" className="flex min-w-0 flex-col rounded-xl border bg-card">
-      <div className="flex flex-wrap items-center gap-2 p-4">
+      <div className={cn("flex flex-wrap items-center gap-2 p-4", empty && "hidden")}>
         <InputGroup className="min-w-48 flex-1">
           <InputGroupAddon align="inline-start">
             <Search aria-hidden="true" />
@@ -350,14 +371,16 @@ export function DatasetLibrary({
             Needs approval ({waitingCount})
           </Button>
         )}
-        <Button variant="outline" disabled={!picked.length || busy} onClick={() => void download(picked)}>
-          {downloading.size > 0 ? <Spinner data-icon="inline-start" /> : <CloudDownload data-icon="inline-start" />}
-          Download ({picked.length})
-        </Button>
-        {canWrite && datasets.some(canDelete) && (
+        {picked.length > 0 && (
+          <Button variant="outline" disabled={busy} onClick={() => void download(picked)}>
+            {downloading.size > 0 ? <Spinner data-icon="inline-start" /> : <CloudDownload data-icon="inline-start" />}
+            Download ({picked.length})
+          </Button>
+        )}
+        {picked.length > 0 && canWrite && datasets.some(canDelete) && (
           <Button
             variant="outline"
-            disabled={!picked.length || busy || picked.some((dataset) => !canDelete(dataset))}
+            disabled={busy || picked.some((dataset) => !canDelete(dataset))}
             title={
               picked.some((dataset) => !canDelete(dataset))
                 ? "You can delete only the datasets you uploaded."
@@ -371,7 +394,7 @@ export function DatasetLibrary({
         )}
       </div>
       <Table className="[&_td]:px-3 [&_th]:px-3">
-        <TableHeader>
+        <TableHeader className={cn(empty && "hidden")}>
           <TableRow className="hover:bg-transparent">
             <TableHead className="w-12">
               <Checkbox
@@ -389,7 +412,7 @@ export function DatasetLibrary({
             <TableHead className="hidden w-20 md:table-cell">Size</TableHead>
             <TableHead className="hidden w-16 sm:table-cell">Version</TableHead>
             <TableHead className="hidden w-28 sm:table-cell">Updated</TableHead>
-            <TableHead className={cn("text-right", canWrite ? "w-36" : "w-32")}>
+            <TableHead className={cn("w-12 text-right", canWrite ? "sm:w-36" : "sm:w-32")}>
               <span className="sr-only">Actions</span>
             </TableHead>
           </TableRow>
@@ -423,7 +446,7 @@ export function DatasetLibrary({
                   ) : (
                     <p className="max-w-sm text-pretty">
                       No datasets yet.
-                      {canWrite && " Drop a CSV file above or import one from a data connection to get started."}
+                      {canWrite && " Drop a file above or import one from a data connection to get started."}
                     </p>
                   )}
                 </div>
@@ -433,13 +456,35 @@ export function DatasetLibrary({
           {rows.map((dataset) => {
             const version = dataset.latest_version;
             const on = selected.has(dataset.id);
-            const details = `/projects/${projectId}/datasets/${dataset.id}`;
+            const details = projectUrl(projectRefOf(projectId), `/datasets/${dataset.id}`);
             const exploreAction = resolveDatasetExploreAction({
               projectId,
               dataset,
               sources: exploreSources,
               canReadDatasets,
             });
+            const suggestName =
+              canWrite && canDelete(dataset) && version && !isPackageVersion(version)
+                ? () => {
+                    setNaming(dataset.id);
+                    void requestContentName(projectId, "dataset", version.id, dataset.id, { refresh: true }).then(
+                      (ok) => {
+                        setNaming(null);
+                        if (!ok) {
+                          toast.error("Could not request a name suggestion.");
+                          return;
+                        }
+                        toast.success("Name suggestion requested");
+                        void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+                        setTimeout(
+                          () => void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) }),
+                          10000,
+                        );
+                      },
+                    );
+                  }
+                : null;
+            const downloadLabel = version && isPackageVersion(version) ? "Export Data Package (.zip)" : "Download CSV";
             return (
               <TableRow key={dataset.id} data-state={on ? "selected" : undefined}>
                 <TableCell>
@@ -460,14 +505,14 @@ export function DatasetLibrary({
                         <Link
                           prefetch={false}
                           href={details}
-                          className="truncate font-medium underline-offset-4 hover:underline"
+                          className="line-clamp-2 whitespace-normal break-words font-medium underline-offset-4 hover:underline"
                           title={dataset.name}
                         >
                           {dataset.display_name?.trim() ||
                             displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
                         </Link>
                         {!dataset.name_edited && dataset.display_name && dataset.display_name !== dataset.name && (
-                          <span className="text-muted-foreground text-xs">Suggested</span>
+                          <span className="text-muted-foreground text-xs">{dataset.name} in runs</span>
                         )}
                         {version && isPackageVersion(version) && <PackageBadge count={getPackageFileCount(version)} />}
                       </div>
@@ -514,10 +559,12 @@ export function DatasetLibrary({
                   })()}
                 </TableCell>
                 <TableCell className="hidden text-muted-foreground tabular-nums md:table-cell">
-                  {version ? version.row_count.toLocaleString("en-US") : "—"}
+                  {version && hasSeparateTables(version) && tablesText(version)}
+                  {version && !hasSeparateTables(version) && version.row_count.toLocaleString("en-US")}
+                  {!version && "—"}
                 </TableCell>
                 <TableCell className="hidden text-muted-foreground tabular-nums md:table-cell">
-                  {version ? formatSize(version.size_bytes) : "—"}
+                  {version ? formatSize(versionDataBytes(version)) : "—"}
                 </TableCell>
                 <TableCell className="hidden text-muted-foreground tabular-nums sm:table-cell">
                   {version ? `v${version.version_number}` : "—"}
@@ -529,30 +576,55 @@ export function DatasetLibrary({
                   {timeAgo(dataset.updated_at)}
                 </TableCell>
                 <TableCell>
-                  <div className="flex items-center justify-end gap-0.5">
-                    {canWrite && canDelete(dataset) && version && !isPackageVersion(version) && (
-                      <RowAction
-                        label="Retry name suggestion"
-                        disabled={naming !== null}
-                        onClick={() => {
-                          setNaming(dataset.id);
-                          void requestContentName(projectId, "dataset", version.id, dataset.id, { refresh: true }).then(
-                            (ok) => {
-                              setNaming(null);
-                              if (!ok) {
-                                toast.error("Could not request a name suggestion.");
-                                return;
-                              }
-                              toast.success("Name suggestion requested");
-                              void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
-                              setTimeout(
-                                () => void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) }),
-                                10000,
-                              );
-                            },
-                          );
-                        }}
-                      >
+                  {/* on a phone one menu leaves the room to the name */}
+                  <div className="flex justify-end sm:hidden">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${dataset.name}`}>
+                          <MoreHorizontal />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-60">
+                        <DropdownMenuItem asChild>
+                          <Link prefetch={false} href={details}>
+                            <Eye />
+                            View details and versions
+                          </Link>
+                        </DropdownMenuItem>
+                        {exploreAction.href && (
+                          <DropdownMenuItem asChild>
+                            <Link prefetch={false} href={exploreAction.href}>
+                              <ChartColumnBig />
+                              Open in Explore
+                            </Link>
+                          </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem disabled={!version || busy} onSelect={() => void download([dataset])}>
+                          <CloudDownload />
+                          {downloadLabel}
+                        </DropdownMenuItem>
+                        {suggestName && (
+                          <DropdownMenuItem disabled={naming !== null} onSelect={suggestName}>
+                            <RefreshCw />
+                            Retry name suggestion
+                          </DropdownMenuItem>
+                        )}
+                        {canWrite && canDelete(dataset) && (
+                          <DropdownMenuItem
+                            variant="destructive"
+                            disabled={busy}
+                            onSelect={() => setConfirm([dataset])}
+                          >
+                            <Trash2 />
+                            Delete
+                          </DropdownMenuItem>
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                  <div className="flex items-center justify-end gap-0.5 max-sm:hidden">
+                    {suggestName && (
+                      <RowAction label="Retry name suggestion" disabled={naming !== null} onClick={suggestName}>
                         {naming === dataset.id ? <Spinner /> : <RefreshCw />}
                       </RowAction>
                     )}
@@ -565,7 +637,7 @@ export function DatasetLibrary({
                       <ChartColumnBig />
                     </RowAction>
                     <RowAction
-                      label={version && isPackageVersion(version) ? "Export Data Package (.zip)" : "Download CSV"}
+                      label={downloadLabel}
                       disabled={!version || busy}
                       onClick={() => void download([dataset])}
                     >

@@ -18,7 +18,7 @@ import type {
 } from "@/lib/api/services/fetch-writing-bank";
 
 import { CARD_KINDS, type CardKind, LevelBadge } from "./bank-colors";
-import { type CardOpener, StepSheet } from "./step-sheet";
+import { type CardOpener, StepDialog } from "./step-dialog";
 import { ExpectationBadge } from "./writing-bank-badges";
 import { breadthLabel, KIND_LABELS, plural, venueSectionName } from "./writing-bank-format";
 
@@ -342,7 +342,7 @@ export function ContextOutline({
           })}
         </ol>
       </CardContent>
-      <StepSheet
+      <StepDialog
         section={opened?.section ?? null}
         step={opened?.step ?? null}
         techniques={techniques}

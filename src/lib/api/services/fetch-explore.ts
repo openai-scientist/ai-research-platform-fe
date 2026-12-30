@@ -48,6 +48,7 @@ export const exploreSourceSchema = z.object({
   version_label: z.string(),
   rows: z.number().nullable(),
   columns: z.number(),
+  column_names: z.array(z.string()).optional(),
   source_kind: z.string(),
   readable: z.boolean(),
   reason: z.string().nullable(),
@@ -69,8 +70,9 @@ export interface ExploreSource {
   version_id: string;
   version_label: string;
   rows: number | null;
-  /** Column count (the backend returns `len(column_names)` rather than column names). */
   columns: number;
+  /** Absent on an older API, which sends the count alone. */
+  column_names?: string[];
   source_kind: ExploreSourceKind;
   readable: boolean;
   reason: string | null;
@@ -272,6 +274,7 @@ export interface ExploreReportMarkdownBlock {
 export const exploreReportChartBlockSchema = z.object({
   type: z.literal("chart"),
   verification: exploreVerificationSchema.nullable().optional(),
+  evidence: z.record(z.string(), z.unknown()).nullable().optional(),
   chart_id: z.string(),
   title: z.string().optional().default(""),
   chart: z.record(z.string(), z.unknown()).nullable().optional().default(null),
@@ -287,6 +290,7 @@ export const exploreReportChartBlockSchema = z.object({
 export interface ExploreReportChartBlock {
   type: "chart";
   verification?: ExploreVerification | null;
+  evidence?: Record<string, unknown> | null;
   chart_id: string;
   title: string;
   chart: ExploreChartSpec | null;
@@ -407,6 +411,12 @@ export const exploreStepSchema = z.object({
     .nullable()
     .optional()
     .transform((v) => v ?? undefined),
+  /** The documents the question consulted for what the columns mean. */
+  reference_documents: z
+    .array(z.object({ project_file_id: z.string() }))
+    .nullable()
+    .optional()
+    .transform((v) => v ?? undefined),
   part: z
     .enum(["all", "exploration"])
     .nullable()
@@ -467,6 +477,8 @@ export const exploreStepSchema = z.object({
 
 /** One exploratory question and its answer (or multi-chart report); `parent_step_id` is the step it follows up on. */
 export interface ExploreStep {
+  /** The documents the question consulted for what the columns mean. */
+  reference_documents?: Array<{ project_file_id: string }>;
   id: string;
   session_id: string;
   parent_step_id: string | null;
@@ -554,12 +566,15 @@ export const exploreSessionDataColumnSchema = z.object({
   name: z.string(),
   dtype: z.string().optional().default(""),
   hidden: z.boolean().optional().default(false),
+  personal: z.boolean().optional(),
 });
 
 export interface ExploreSessionDataColumn {
   name: string;
   dtype: string;
   hidden: boolean;
+  /** Its personal values are replaced by codes. */
+  personal?: boolean;
 }
 
 export const exploreSessionDataTableSchema = z.object({

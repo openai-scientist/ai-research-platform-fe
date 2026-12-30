@@ -5,6 +5,7 @@ import type { DataProgressResponse, ProgressPhaseItem, StudyRecordItem } from "@
 import {
   type ApprovalRequestItem,
   type AskQuestionItem,
+  askLeftForLater,
   computeFollowState,
   deriveHeaderPhaseSummary,
   deriveUnifiedComposerReason,
@@ -159,6 +160,33 @@ const makeNinePhaseProgress = (
 };
 
 describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
+  it("keeps the Data agent working when a concurrent answer check finishes", () => {
+    const agent = { role: "assistant", turn_id: "main" };
+    const critic = { role: "critic", turn_id: "check" };
+    const records = [
+      makeRecord(1, "turn.started", agent),
+      makeRecord(2, "turn.finished", { ...agent, status: "waiting_approval" }),
+      makeRecord(3, "approval.decided", { ...agent, call_id: "answer", decision: "approved" }),
+      makeRecord(4, "turn.started", critic),
+    ];
+    const parallel = records.reduce(reduceStudyRecord, INITIAL_TIMELINE_STATE);
+    const live = reduceAgentDelta(parallel, { ...agent, type: "message.delta", text: "Describing columns" });
+    const checked = reduceAgentDelta(live, { ...critic, type: "message.delta", text: "Checking" });
+    const final = [
+      makeRecord(5, "message.done", { ...critic, text: "No documentation attached." }),
+      makeRecord(6, "turn.finished", { ...critic, status: "done" }),
+    ];
+    for (const state of [checked, parallel]) {
+      const result = final.reduce(reduceStudyRecord, state);
+      expect(result).toMatchObject({ activeActor: "agent", activeTurnId: "main", turnStatus: "working" });
+      expect(result.streaming).toEqual(state.streaming);
+      expect(result.items.some((item) => item.kind === "agent_message" && item.actor === "critic")).toBe(true);
+      const end = makeRecord(7, "turn.finished", { ...agent, status: "waiting_approval" });
+      expect(reduceStudyRecord(result, end).turnStatus).toBe("waiting_approval");
+    }
+    expect(checked.streaming?.text).toBe("Describing columns");
+  });
+
   it("replays the real harness ask_researcher -> choose -> tool -> streaming delta -> done flow", () => {
     let state = INITIAL_TIMELINE_STATE;
 
@@ -171,12 +199,10 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
         turn_id: "turn-1",
         role: "assistant",
         model: "stage-model",
-        mode: "together",
         text: "Work through the data stage",
       }),
     );
     expect(state.turnStatus).toBe("working");
-    expect(state.mode).toBe("together");
     expect(state.items).toHaveLength(1);
     expect(state.items[0]).toMatchObject({ kind: "user_message", text: "Work through the data stage" });
 
@@ -537,14 +563,13 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
     expect(state.chooseArtifacts.choices[0].chosen).toBe("openml:31");
   });
 
-  it("handles data-change approvals with impact previews, guided predictions, critic objects, and phase transitions", () => {
+  it("handles data-change approvals with impact previews, critic objects, and phase transitions", () => {
     let state = INITIAL_TIMELINE_STATE;
     state = reduceStudyRecord(
       state,
       makeRecord(1, "session.mode_changed", { session_id: "sess-9", from: "together", to: "guided" }),
     );
     expect(state.sessionId).toBe("sess-9");
-    expect(state.mode).toBe("guided");
 
     // Data-change approval with preview metrics
     state = reduceStudyRecord(
@@ -554,7 +579,6 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
         tool: "data_approve_step",
         why: "Convert two cc values to cu in",
         reason: "approval",
-        question: "What do you expect to happen?",
         arguments: { step_id: "s-42" },
         preview: {
           rows_changed: { n: 2 },
@@ -566,7 +590,6 @@ describe("reduceStudyRecord + reduceAgentDelta (backend chat contract)", () => {
       }),
     );
     const approval = state.items.find((i) => i.kind === "approval_request") as ApprovalRequestItem;
-    expect(approval.needsPrediction).toBe(true);
     expect(approval.artifactPhase).toBe("treat");
     expect(approval.preview?.metrics).toContainEqual({ label: "Cells changed", value: "2" });
     expect(approval.preview?.metrics).toContainEqual({ label: "Learns from data", value: "No (row-local)" });
@@ -713,6 +736,19 @@ describe("header phase summary, follow / selection logic, and unified status/com
     expect(reAligned.showFollowButton).toBe(false);
   });
 
+  it("keeps a finished turn distinct from a completed run", () => {
+    const input = {
+      phase: "ready",
+      broken: false,
+      turnStatus: "done",
+      hasPendingApproval: false,
+      allPhasesDone: false,
+    } as const;
+    expect(deriveUnifiedStudioStatus(input).kind).toBe("ready");
+    expect(deriveUnifiedStudioStatus({ ...input, hasPendingApproval: true }).kind).toBe("needs_you");
+    expect(deriveUnifiedStudioStatus({ ...input, allPhasesDone: true }).kind).toBe("done");
+  });
+
   it("derives unified status and agent composer guards", () => {
     expect(
       deriveUnifiedStudioStatus({
@@ -754,5 +790,140 @@ describe("header phase summary, follow / selection logic, and unified status/com
         agentModelUnavailable: true,
       }),
     ).toEqual({ text: "The data agent is waiting for your answer above.", tone: "muted" });
+  });
+});
+
+describe("data.pre_seal_view", () => {
+  it("shows the outcome seen in the upload profile as a warning note at intake", () => {
+    const state = reduceStudyRecord(
+      INITIAL_TIMELINE_STATE,
+      makeRecord(
+        1,
+        "data.pre_seal_view",
+        {
+          summary: "The distribution of churn was shown to 2 people in the dataset's upload profile.",
+          column: "churn",
+          people: 2,
+          first_viewed_at: "2026-12-19T08:00:00+00:00",
+        },
+        { actor: { kind: "platform", user_id: "u-1", label: "upload profile" } },
+      ),
+    );
+    const note = state.items.at(-1);
+    expect(note).toMatchObject({ kind: "decision_note", tone: "warning", title: "Outcome seen before the seal" });
+    expect(note && "detail" in note ? note.detail : "").toContain("churn was shown to 2 people");
+  });
+});
+
+describe("the platform's own turns", () => {
+  it("do not show their text as something the person wrote", () => {
+    const text = "[platform] The turn before was cut off, not finished. Go on from where it stopped.";
+    const records = [
+      makeRecord(1, "turn.started", { turn_id: "t1", role: "assistant", text }),
+      makeRecord(2, "user.message.queued", { text }),
+      makeRecord(3, "user.message.delivered", { text }),
+      makeRecord(4, "turn.started", {
+        turn_id: "t3",
+        role: "assistant",
+        text: `The turn before ended interrupted. Your request then: Run #002 starts.\n\n${text}`,
+      }),
+      makeRecord(5, "turn.started", { turn_id: "t2", role: "assistant", text: "Check the age column" }),
+    ];
+    const state = records.reduce(reduceStudyRecord, INITIAL_TIMELINE_STATE);
+    expect(state.turnStatus).toBe("working");
+    expect(state.items.filter((item) => item.kind === "user_message")).toMatchObject([
+      { text: "Check the age column" },
+    ]);
+  });
+});
+
+describe("a run ended while a question was open", () => {
+  it("closes the question and says so instead of still asking", () => {
+    const state = [
+      makeRecord(1, "turn.started", { turn_id: "t1", role: "assistant", text: "Start" }),
+      makeRecord(2, "approval.requested", {
+        turn_id: "t1",
+        call_id: "c1",
+        tool: "ask_researcher",
+        question: "What is one row?",
+        responses: ["answer"],
+      }),
+      makeRecord(3, "turn.finished", { turn_id: "t1", role: "assistant", status: "waiting_approval" }),
+      makeRecord(4, "turn.finished", { turn_id: "t1", role: "assistant", status: "cancelled" }),
+      makeRecord(5, "run.finished", {
+        summary: "Run #002 stopped.",
+        data: { status: "stopped", reason: "Wrong file" },
+      }),
+    ].reduce(reduceStudyRecord, INITIAL_TIMELINE_STATE);
+    expect(state.pendingCallIds).toEqual([]);
+    expect(state.items.some((item) => "state" in item && item.state === "open")).toBe(false);
+    expect(state.items.slice(-2)).toMatchObject([
+      { title: "Closed without an answer when the run ended", detail: "What is one row?" },
+      { title: "Run #002 stopped.", detail: "Wrong file" },
+    ]);
+  });
+});
+
+describe("a question left for later", () => {
+  const question = "Does the file order follow time?";
+  const asked = (seq: number, callId: string) =>
+    makeRecord(seq, "approval.requested", {
+      type: "approval.requested",
+      turn_id: "turn-1",
+      call_id: callId,
+      tool: "ask_researcher",
+      question,
+      kind: "fact",
+      context: { seen: "The rows are numbered.", refs: [] },
+      options: [
+        { label: "Yes", consequence: "The split follows it.", recommended: true },
+        { label: "No", consequence: "The split stays random.", recommended: false },
+      ],
+      explanation: "Only the source knows.",
+    });
+
+  it("waits whatever it blocks, and no longer once it is answered", () => {
+    let state = reduceStudyRecord(INITIAL_TIMELINE_STATE, asked(1, "q1"));
+    expect(askLeftForLater(state.items, state.deferredMoves)).toBeNull();
+
+    state = reduceStudyRecord(state, makeRecord(2, "ask.deferred", { question, blocks: ["data_settle_timing"] }));
+    expect(askLeftForLater(state.items, state.deferredMoves)?.options.map((o) => o.label)).toEqual(["Yes", "No"]);
+
+    state = reduceStudyRecord(state, makeRecord(3, "ask.resolved", { question, answer: "Yes", was_deferred: true }));
+    expect(askLeftForLater(state.items, state.deferredMoves)).toBeNull();
+  });
+
+  it("does not wait when it blocks nothing", () => {
+    const state = reduceStudyRecord(
+      reduceStudyRecord(INITIAL_TIMELINE_STATE, asked(1, "q1")),
+      makeRecord(2, "ask.deferred", { question, blocks: [] }),
+    );
+    expect(state.deferredMoves).toEqual([]);
+  });
+});
+
+describe("a turn that asked for more tokens", () => {
+  it("is no longer open once the same agent started a new one", () => {
+    const paused = [
+      makeRecord(1, "turn.started", { turn_id: "t-1", role: "critic", text: "{}" }),
+      makeRecord(2, "approval.requested", {
+        call_id: "c-1",
+        role: "critic",
+        tool: "data_read",
+        reason: "budget",
+        arguments: {},
+      }),
+    ].reduce(reduceStudyRecord, INITIAL_TIMELINE_STATE);
+    expect(paused.pendingCallIds).toEqual(["c-1"]);
+    const open = (state: typeof paused) =>
+      state.items.filter((item) => item.kind === "approval_request" && item.state === "open").length;
+    expect(open(paused)).toBe(1);
+
+    const other = reduceStudyRecord(paused, makeRecord(3, "turn.started", { turn_id: "t-2", role: "assistant" }));
+    expect(open(other)).toBe(1);
+
+    const again = reduceStudyRecord(paused, makeRecord(3, "turn.started", { turn_id: "t-3", role: "critic" }));
+    expect(open(again)).toBe(0);
+    expect(again.pendingCallIds).toEqual([]);
   });
 });

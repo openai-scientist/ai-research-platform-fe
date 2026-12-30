@@ -2,6 +2,7 @@ import type { ApiResult } from "@/types/api";
 
 import apiService from "../../core";
 import { dataWorkspacePath } from "../fetch-workspaces";
+import { withRunScope } from "./run-scope";
 
 export const COLUMN_ROLES = [
   "outcome",
@@ -121,9 +122,10 @@ export const dswDictionaryContextDocuments = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<DictionaryResponse>> => {
     const response = await apiService.get<ApiResult<DictionaryResponse>>(
-      `${base(projectId, workspaceId)}/dictionary`,
+      withRunScope(`${base(projectId, workspaceId)}/dictionary`, runId),
       undefined,
       { signal },
     );
@@ -135,9 +137,10 @@ export const dswDictionaryContextDocuments = {
     workspaceId: string,
     column: string,
     role: ColumnRole,
+    runId?: string | null,
   ): Promise<ApiResult<RoleConfirmationResponse>> => {
     const response = await apiService.post<ApiResult<RoleConfirmationResponse>>(
-      `${base(projectId, workspaceId)}/dictionary/${encodeURIComponent(column)}/confirm`,
+      withRunScope(`${base(projectId, workspaceId)}/dictionary/${encodeURIComponent(column)}/confirm`, runId),
       { role },
     );
     return response.data;
@@ -148,11 +151,12 @@ export const dswDictionaryContextDocuments = {
     workspaceId: string,
     file: File,
     onProgress?: (progress: number) => void,
+    runId?: string | null,
   ): Promise<ApiResult<SourceDocumentItem>> => {
     const formData = new FormData();
     formData.append("file", file);
     const response = await apiService.upload<ApiResult<SourceDocumentItem>>(
-      `${base(projectId, workspaceId)}/documents`,
+      withRunScope(`${base(projectId, workspaceId)}/documents`, runId),
       formData,
       onProgress,
     );
@@ -163,9 +167,10 @@ export const dswDictionaryContextDocuments = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<ApiResult<DataContextItem | null>> => {
     const response = await apiService.get<ApiResult<DataContextItem | null>>(
-      `${base(projectId, workspaceId)}/context`,
+      withRunScope(`${base(projectId, workspaceId)}/context`, runId),
       undefined,
       { signal },
     );
@@ -176,8 +181,12 @@ export const dswDictionaryContextDocuments = {
     projectId: string,
     workspaceId: string,
     body: ContextCorrectionRequest,
+    runId?: string | null,
   ): Promise<ApiResult<DataContextItem>> => {
-    const response = await apiService.post<ApiResult<DataContextItem>>(`${base(projectId, workspaceId)}/context`, body);
+    const response = await apiService.post<ApiResult<DataContextItem>>(
+      withRunScope(`${base(projectId, workspaceId)}/context`, runId),
+      body,
+    );
     return response.data;
   },
 };

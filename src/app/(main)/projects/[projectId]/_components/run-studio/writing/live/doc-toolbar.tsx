@@ -29,9 +29,9 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Toggle } from "@/components/ui/toggle";
 import { type DocVersionItem, fetchDocument } from "@/lib/api/services/fetch-document";
 
@@ -173,15 +173,15 @@ function Versions({
   }
   const list = items?.list ?? [];
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="right" className="w-[22rem] overflow-y-auto">
-        <SheetHeader>
-          <SheetTitle>Versions of the paper</SheetTitle>
-          <SheetDescription>
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg">
+        <DialogHeader className="border-b p-4 pr-12">
+          <DialogTitle>Versions of the paper</DialogTitle>
+          <DialogDescription>
             Each save is a version. Putting one back saves it as a new version; none is deleted.
-          </SheetDescription>
-        </SheetHeader>
-        <ol className="flex flex-col gap-2 px-4 pb-4">
+          </DialogDescription>
+        </DialogHeader>
+        <ol className="flex flex-col gap-2 overflow-y-auto p-4">
           {list.map((v) => {
             const kinds = [...new Set(v.changes.map((c) => CHANGE[c.kind] ?? c.kind))];
             return (
@@ -219,8 +219,8 @@ function Versions({
             <p className="mt-1 text-xs">The paper as the run wrote it.</p>
           </li>
         </ol>
-      </SheetContent>
-    </Sheet>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -303,7 +303,7 @@ export function PaperToolbar({ editor, onRestored }: { editor: Editor | null; on
       <Toggle size="sm" pressed={Boolean(state?.code)} onPressedChange={mark("code")} disabled={off} aria-label="Code">
         <Code />
       </Toggle>
-      <Separator orientation="vertical" className="mx-1 h-5" />
+      <Separator orientation="vertical" className="mx-1 h-5 data-vertical:self-center" />
       <Picker
         disabled={off}
         label="Value"
@@ -336,7 +336,7 @@ export function PaperToolbar({ editor, onRestored }: { editor: Editor | null; on
         items={SLOTS}
         onPick={(k) => editor && insertChip(editor, "authorSlot", { text: k })}
       />
-      <Separator orientation="vertical" className="mx-1 h-5" />
+      <Separator orientation="vertical" className="mx-1 h-5 data-vertical:self-center" />
       <Button
         type="button"
         variant="ghost"

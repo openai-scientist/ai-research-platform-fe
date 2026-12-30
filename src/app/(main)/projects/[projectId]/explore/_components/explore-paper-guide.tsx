@@ -159,8 +159,8 @@ function getPreIndexCardToneClass(tone: DocumentPaperStatusMeta["tone"]): string
 
 function getRetryIndexingLabel(reindexing: boolean, state: DocumentPaperStatusMeta["state"]): string {
   if (reindexing) return "Queueing…";
-  if (state === "awaiting") return "Queue indexing";
-  return "Retry indexing";
+  if (state === "awaiting") return "Read it now";
+  return "Read again";
 }
 
 /**
@@ -388,7 +388,9 @@ export function ExplorePaperGuide({
                   {getRetryIndexingLabel(reindexing, docStatusMeta.state)}
                 </Button>
               ) : (
-                <span className="text-[11px] text-muted-foreground">You need edit access to retry paper indexing.</span>
+                <span className="text-[11px] text-muted-foreground">
+                  You need edit access to have this paper read again.
+                </span>
               )}
             </div>
           )}
@@ -404,7 +406,7 @@ export function ExplorePaperGuide({
         >
           <div className="flex items-center gap-2">
             <Spinner className="size-3.5 shrink-0" />
-            <span>Profile pending — you can already search this paper in Explore or read the document.</span>
+            <span>Summary pending — you can already search this paper in Explore or read the document.</span>
           </div>
           {paper && <DocumentPaperPipelineStrip paper={paper} />}
         </div>
@@ -419,8 +421,8 @@ export function ExplorePaperGuide({
           <div className="flex items-start gap-2">
             <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
             <span>
-              Profile generation failed{paper?.profile_error ? `: ${paper.profile_error}` : ""}. The paper remains
-              searchable.
+              The summary could not be written{paper?.profile_error ? `: ${paper.profile_error}` : ""}. You can still
+              ask about this paper.
             </span>
           </div>
           {papersEnabled && (

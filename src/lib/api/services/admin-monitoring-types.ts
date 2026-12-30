@@ -30,16 +30,6 @@ export interface OverviewBreakdown {
   total: number | null;
   available: boolean;
 }
-export interface RecentAdminRun {
-  id: string;
-  project_id: string;
-  project_name: string;
-  status: string;
-  topic: string | null;
-  created_at: string;
-  finished_at: string | null;
-  duration_ms: number | null;
-}
 export interface AdminOverviewData {
   section: OverviewSection;
   generated_at: string;
@@ -59,7 +49,6 @@ export interface AdminOverviewData {
   >;
   series: OverviewSeries[];
   breakdowns: OverviewBreakdown[];
-  recent_runs: RecentAdminRun[];
   recent_events: MonitoringEvent[];
   governance_events: Record<string, unknown>[];
   decision_gates: Record<string, unknown>[];

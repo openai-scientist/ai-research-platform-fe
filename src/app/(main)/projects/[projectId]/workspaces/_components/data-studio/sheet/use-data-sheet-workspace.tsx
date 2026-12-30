@@ -3,28 +3,40 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { cn } from "cn";
+import { Check, Target } from "lucide-react";
+import { toast } from "sonner";
 
+import { useRunAnswerGate } from "@/components/run-answer-gate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { useApiQuery } from "@/hooks/use-api";
-import type { WorkspaceDatasetInfo } from "@/hooks/use-data-studio";
+import { isDataRunMismatch, useDataRunScope } from "@/hooks/use-data-run-scope";
+import { dataHandoffKey, dataProgressKey, type WorkspaceDatasetInfo } from "@/hooks/use-data-studio";
+import { usePackageVersionDetailQuery } from "@/hooks/use-dataset-packages";
 import { useDswJob } from "@/hooks/use-dsw-job";
 import {
   dswCardsKey,
   dswCoverageKey,
+  dswRootKey,
+  dswStudioSummaryKey,
   dswTimingQuestionsKey,
   invalidateDswWorkspace,
+  isDswReadFailure,
   useDswContextQuery,
   useDswDictionaryQuery,
   useDswFindingsQuery,
+  useDswStudioSummaryQuery,
+  useDswWorkingRevisionQuery,
 } from "@/hooks/use-dsw-workflow";
 import {
   type ChecksJobResult,
   COLUMN_ROLES,
   type ColumnRole,
+  canPublishRevision,
   type DataHandoffDocument,
   type DataProgressResponse,
   dswDictionaryContextDocuments,
@@ -37,6 +49,7 @@ import {
   type EdaStoryResult,
   type FindingStatus,
   type OutcomeViewResponse,
+  outcomeOf,
   type SealMethod,
   type StepPreviewResult,
   type VerificationResult,
@@ -44,13 +57,17 @@ import {
 } from "@/lib/api/services/dsw";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
+import { type RunDataset, stageRuns } from "@/lib/api/services/stage-runs";
 
-import { MAX_PREVIEW_ROWS, useDatasetVersionPreview } from "../../../../_components/dataset-sheet-utils";
+import { MAX_PREVIEW_ROWS } from "../../../../_components/dataset-sheet-utils";
 import type { AddDataTab } from "../add-data-dialog";
+import { cardSchema, publishedSplitOf } from "../card-schema";
 import type { StudioInlineError } from "../data-studio-errors";
-import { SEAL_METHOD_OPTIONS } from "../seal-dialog";
+import { handedOnSays } from "../handoff-next";
+import { suggestOutcomeColumns } from "../outcome-suggestions";
+import { currentHandoffForVersion } from "../readiness-model";
+import { detectTimeColumn, SEAL_METHOD_OPTIONS } from "../seal-dialog";
 import type { ApprovalRequestItem, AskQuestionItem } from "../timeline-reducer";
-import { isProblemFinding } from "../workflow/phase-4-diagnose/diagnose-model";
 import { describeTreatError } from "../workflow/phase-5-treat/treat-errors";
 import {
   currentVersionId,
@@ -58,6 +75,7 @@ import {
   parsePreview,
   sortSteps,
   stepKindLabel,
+  stepProposer,
   withLatestRevision,
 } from "../workflow/phase-5-treat/treat-model";
 import { useTreatStepsQuery, useTreatVersionsQuery } from "../workflow/phase-5-treat/treat-queries";
@@ -68,14 +86,24 @@ import {
   writeCachedEdaStory,
   writeCachedOutcomeView,
 } from "../workflow/phase-6-eda/eda-spec-parser";
+import { VerifyGateCompareCard } from "../workflow/phase-7-verify/compare-panel";
 import { viewVerification } from "../workflow/phase-7-verify/verify-model";
 import { partitionConstraints } from "../workflow/phase-8-handoff/handoff-helpers";
+import { PHASE_META_BY_KEY } from "../workflow/phase-status";
 import type { WorkflowPhaseKey } from "../workflow/types";
 import { describeDswError } from "../workflow/workflow-errors";
 import { rememberSeal } from "../workspace-adapter";
-import type { DockedDecisionMetric, DockedDecisionOption, DockedDecisionSpec } from "./sheet-decision-panel";
+import { asksForDocument } from "./asks-for-document";
+import { AttachDocumentRow } from "./attach-document";
+import { buildDswCollectionProvenance, parseRunPlanCombination } from "./collection-provenance";
+import { isTableWide, outcomeEvidence, outcomeHeadline } from "./finding-summary";
+import { explorationNote, isExploratoryLook, outcomeIntent } from "./outcome-intent";
+import { evaluateFindings } from "./phase-scene-model";
+import { PublishVersionDialogBody } from "./publish-version-dialog-body";
+import type { DockedDecisionOption, DockedDecisionSpec } from "./sheet-decision-panel";
 import type { ActiveSheetInspector } from "./sheet-inspectors";
 import {
+  type ColumnAnswer,
   computeTreatDiff,
   dedupeDecisionContext,
   deriveDiagnoseHoverPreview,
@@ -87,8 +115,10 @@ import {
   detectQuestionColumn,
   type SheetHoverPreview,
 } from "./sheet-model";
+import { useResultReveal } from "./use-result-reveal";
 
 const numFmt = new Intl.NumberFormat("en-US");
+
 const SILENT_CODES = ["DATA_REFUSED", "NOT_SEALED", "DATASET_FILE_MISSING", "PARENT_UNREADABLE", "NOT_FOUND"] as const;
 
 export interface UseDataSheetWorkspaceOptions {
@@ -97,25 +127,51 @@ export interface UseDataSheetWorkspaceOptions {
   canWrite: boolean;
   /** True when the Data Sheet view is active (Phases 02–09 & Checking). */
   sheetActive: boolean;
+  debateBusy: boolean;
+  onDebateBusyChange: (busy: boolean) => void;
   activePhase: WorkflowPhaseKey;
   isChecking: boolean;
   agentWorking: boolean;
+  following: boolean;
+  story: {
+    phase: WorkflowPhaseKey | null;
+    setPhase: (phase: WorkflowPhaseKey | null) => void;
+    seen: { current: Set<string> };
+    live: boolean;
+  };
   onRequestDefinitions?: () => void;
   onGuideAgent?: (prompt: string, displayText?: string) => void;
   progress: DataProgressResponse;
   handoff: DataHandoffDocument | undefined;
   handoffLoading: boolean;
   datasetInfo: WorkspaceDatasetInfo | undefined;
+  runDatasets?: readonly RunDataset[] | null;
+  runPlan?: Record<string, unknown> | null;
   schema: VersionSchema | undefined;
+  publishedSchema: VersionSchema | undefined;
   openAsk: AskQuestionItem | null;
   openApproval: ApprovalRequestItem | null;
+  openApprovals: readonly ApprovalRequestItem[];
   submittingCallId: string | null;
   onAnswerAsk: (
     callId: string,
     payload: { response: "choose" | "answer" | "clarify"; answer: string } | { response: "delegate" | "defer" },
   ) => void;
-  onDecideApproval: (input: { callId: string; approve: boolean; prediction?: string; rejectReason?: string }) => void;
+  onDecideApproval: (input: { callId: string; approve: boolean; rejectReason?: string }) => Promise<unknown>;
   onSelectPhase: (phase: WorkflowPhaseKey) => void;
+  onAdvancePhase: (targetPhase: "verify" | "handoff") => Promise<void>;
+  advancingPhase?: boolean;
+  returnReason: string | null;
+  /** Why the agent's last turn broke off, when it did not end by itself. */
+  stopReason?: string | null;
+  deferredMoves: readonly string[];
+  /** The first question left for later, as the agent asked it. */
+  deferredAsk?: AskQuestionItem | null;
+  onAnswerDeferred?: (
+    question: string,
+    payload: { response: "choose" | "answer"; answer: string },
+    lockId: string,
+  ) => void;
   onOpenAddData: (tab?: AddDataTab) => void;
   onOpenSeal: () => void;
 }
@@ -131,56 +187,119 @@ export function useDataSheetWorkspace({
   workspace,
   canWrite,
   sheetActive,
+  debateBusy,
+  onDebateBusyChange,
   activePhase,
   isChecking,
   agentWorking,
+  following,
+  story,
   onRequestDefinitions,
   onGuideAgent,
   progress,
   handoff,
   handoffLoading,
   datasetInfo,
+  runDatasets,
+  runPlan,
   schema,
+  publishedSchema,
   openAsk,
   openApproval,
+  openApprovals,
   submittingCallId,
   onAnswerAsk,
   onDecideApproval,
   onSelectPhase,
+  onAdvancePhase,
+  advancingPhase = false,
+  returnReason,
+  stopReason = null,
+  deferredMoves,
+  deferredAsk = null,
+  onAnswerDeferred,
   onOpenAddData,
   onOpenSeal,
 }: UseDataSheetWorkspaceOptions) {
+  const getDataRunId = useDataRunScope();
   const projectId = project.id;
   const workspaceId = workspace.id;
   const queryClient = useQueryClient();
+  const gate = useRunAnswerGate();
 
   const checked = Boolean(progress.clean_version);
   const intakeItem = progress.phases?.find((p) => p.key === "intake");
-  const understandItem = progress.phases?.find((p) => p.key === "understand");
   const exploreItem = progress.phases?.find((p) => p.key === "explore");
   const sealed =
     intakeItem?.sealed === true || (intakeItem?.exit?.some((e) => e.key === "seal_decided" && e.met) ?? false);
   const exploratoryOnly = progress.constraints?.some((c) => c.kind === "exploratory_only");
-  const declaredOutcome =
-    handoff?.outcome ??
-    (typeof understandItem?.outcome === "string" && understandItem.outcome ? understandItem.outcome : null);
+  const currentHandoff = currentHandoffForVersion(handoff, progress.clean_version);
+  const declaredOutcome = currentHandoff?.outcome ?? outcomeOf(progress);
   const recordedLooksCount = typeof exploreItem?.outcome_looks === "number" ? exploreItem.outcome_looks : 0;
 
   const mode = useMemo(() => deriveSheetMode(activePhase, { checking: isChecking }), [activePhase, isChecking]);
 
-  // Masked preview rows via shared dataset preview API (never reveals personal values, max 40 rows)
-  const preview = useDatasetVersionPreview(
+  // The workspace owns the split and collection configuration, even for a derived input.
+  const activeRunId = getDataRunId(projectId, workspaceId);
+  const preview = useApiQuery(
+    [
+      "data-run-preview",
+      projectId,
+      workspaceId,
+      activeRunId ?? "default",
+      intakeItem?.data_version,
+      progress.clean_version,
+      sealed,
+      declaredOutcome,
+      progress.constraints?.filter((item) => item.kind === "outcome"),
+    ],
+    async (signal) => (await dswProgressPhase.getRunPreview(projectId, workspaceId, signal, activeRunId)).data,
+    {
+      enabled: sheetActive && checked && !isChecking,
+      gcTime: 0,
+      retry: false,
+      refetchOnWindowFocus: false,
+      silentErrorCodes: ["DATASET_FILE_MISSING", "NOT_FOUND", "FORBIDDEN"],
+    },
+  );
+
+  // Collection provenance (only active for multi-file Data Package runs; plain single-file runs stay untouched)
+  const runPlanCombination = useMemo(() => parseRunPlanCombination(runPlan), [runPlan]);
+  const runPrimaryDataset = useMemo(
+    () =>
+      runDatasets?.find((item) => item.layout === "package") ??
+      runDatasets?.find((item) => item.role === "primary") ??
+      runDatasets?.[0] ??
+      null,
+    [runDatasets],
+  );
+  const collectionDatasetId = runPrimaryDataset?.dataset_id ?? datasetInfo?.datasetId ?? null;
+  const collectionVersionId =
+    runPrimaryDataset?.version_id ?? datasetInfo?.previewVersionId ?? datasetInfo?.versionId ?? null;
+  const isCollectionRun =
+    runPlanCombination?.layout === "package" ||
+    Boolean(runPlanCombination?.primary) ||
+    (runPlanCombination?.parts.length ?? 0) > 0 ||
+    runPrimaryDataset?.layout === "package" ||
+    datasetInfo?.filename === "datapackage.json";
+  const packageDetailQuery = usePackageVersionDetailQuery(
     projectId,
-    datasetInfo?.datasetId,
-    datasetInfo?.versionId,
-    sheetActive && Boolean(datasetInfo?.datasetId && datasetInfo?.versionId),
+    collectionDatasetId ?? "",
+    collectionVersionId ?? undefined,
+    Boolean(sheetActive && isCollectionRun && collectionDatasetId && collectionVersionId),
   );
 
   // Core DSW phase data queries (only enabled while the sheet is active)
   const dictionaryQuery = useDswDictionaryQuery(
     projectId,
     workspaceId,
-    sheetActive && checked && (activePhase === "understand" || activePhase === "survey" || activePhase === "handoff"),
+    sheetActive &&
+      checked &&
+      (activePhase === "understand" ||
+        activePhase === "survey" ||
+        activePhase === "handoff" ||
+        // the question asks for a document: say which ones it has already
+        Boolean(openAsk && asksForDocument(openAsk.question))),
   );
   const contextQuery = useDswContextQuery(
     projectId,
@@ -190,12 +309,21 @@ export function useDataSheetWorkspace({
   const findingsQuery = useDswFindingsQuery(
     projectId,
     workspaceId,
-    sheetActive &&
-      checked &&
-      (activePhase === "intake" || activePhase === "survey" || activePhase === "diagnose" || activePhase === "verify"),
+    sheetActive && checked && ["intake", "survey", "diagnose", "treat", "verify", "handoff"].includes(activePhase),
   );
+  const studioSummaryQuery = useDswStudioSummaryQuery(projectId, workspaceId, sheetActive, activeRunId);
+
+  useEffect(() => {
+    const err = studioSummaryQuery.error;
+    if (!err || !isDataRunMismatch(err)) return;
+    queryClient.removeQueries({
+      queryKey: [...dswStudioSummaryKey(projectId, workspaceId), activeRunId ?? "default"],
+    });
+    void queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] });
+    toast.error(err.message || "Selected run is no longer available.");
+  }, [activeRunId, projectId, queryClient, studioSummaryQuery.error, workspaceId]);
   const cardsQuery = useApiQuery(
-    dswCardsKey(projectId, workspaceId),
+    [...dswCardsKey(projectId, workspaceId), activeRunId ?? "default"],
     async (signal) => (await dswFindingsCoverageCardsCritique.getCards(projectId, workspaceId, signal)).data,
     {
       enabled: sheetActive && checked && (activePhase === "survey" || activePhase === "diagnose"),
@@ -204,7 +332,7 @@ export function useDataSheetWorkspace({
     },
   );
   const coverageQuery = useApiQuery(
-    dswCoverageKey(projectId, workspaceId),
+    [...dswCoverageKey(projectId, workspaceId), activeRunId ?? "default"],
     async (signal) => (await dswFindingsCoverageCardsCritique.getCoverage(projectId, workspaceId, signal)).data,
     {
       enabled: sheetActive && checked && (activePhase === "survey" || activePhase === "diagnose"),
@@ -215,15 +343,15 @@ export function useDataSheetWorkspace({
   const stepsQuery = useTreatStepsQuery(
     projectId,
     workspaceId,
-    sheetActive && checked && (activePhase === "treat" || activePhase === "verify"),
+    sheetActive && checked && ["survey", "diagnose", "treat", "verify", "handoff"].includes(activePhase),
   );
   const versionsQuery = useTreatVersionsQuery(
     projectId,
     workspaceId,
-    sheetActive && checked && (activePhase === "treat" || activePhase === "verify"),
+    sheetActive && checked && ["survey", "diagnose", "treat", "verify", "handoff"].includes(activePhase),
   );
   const timingQuery = useApiQuery(
-    dswTimingQuestionsKey(projectId, workspaceId),
+    [...dswTimingQuestionsKey(projectId, workspaceId), activeRunId ?? "default"],
     async (signal) => (await dswHandoff.getTimingQuestions(projectId, workspaceId, signal)).data,
     {
       enabled: sheetActive && checked && activePhase === "handoff",
@@ -231,6 +359,127 @@ export function useDataSheetWorkspace({
       refetchOnWindowFocus: false,
     },
   );
+  const pendingPatterns = progress.phases
+    .find((phase) => phase.current && phase.key === "explore")
+    ?.exit.find((exit) => exit.key === "patterns_assessed" && !exit.met)?.evidence?.patterns;
+  const registry = useApiQuery(
+    [...dswRootKey(projectId, workspaceId), "patterns", activeRunId, progress.clean_version, pendingPatterns],
+    async (signal) =>
+      (await dswEdaFeaturesPatternsOutcome.listPatterns(projectId, workspaceId, signal, activeRunId)).data,
+    {
+      enabled:
+        sheetActive && activePhase === "explore" && Boolean(activeRunId && pendingPatterns?.length) && !agentWorking,
+      refetchOnWindowFocus: false,
+    },
+  );
+  const savedEdaQuery = useApiQuery(
+    [...dswRootKey(projectId, workspaceId), "eda", activeRunId ?? "default", progress.clean_version],
+    async (signal) =>
+      (await dswEdaFeaturesPatternsOutcome.getLatestEda(projectId, workspaceId, signal, activeRunId)).data,
+    {
+      enabled: sheetActive && checked && activePhase === "explore",
+      silentErrorCodes: [...SILENT_CODES, "NOT_FOUND", "WORKSPACE_NOT_OPENED"],
+      refetchOnWindowFocus: false,
+    },
+  );
+  const handoffRevision = useDswWorkingRevisionQuery({
+    projectId,
+    workspaceId,
+    datasetId: datasetInfo?.datasetId,
+    versionId: datasetInfo?.versionId,
+    enabled: Boolean(sheetActive && checked && activePhase === "handoff"),
+    explicitRunId: activeRunId,
+  });
+  const handoffRevisionNumber = handoffRevision.revisionNumber;
+
+  const handoffPublishPreviewQuery = useApiQuery(
+    [...dswRootKey(projectId, workspaceId), "publish-preview", activeRunId ?? "default", handoffRevisionNumber ?? 0],
+    async (signal) =>
+      (await dswHandoff.getPublishPreview(projectId, workspaceId, handoffRevisionNumber ?? 1, signal, activeRunId))
+        .data,
+    {
+      enabled: Boolean(sheetActive && checked && activePhase === "handoff" && handoffRevisionNumber !== null),
+      silentErrorCodes: [...SILENT_CODES, "NOT_FOUND", "FORBIDDEN", "WORKSPACE_NOT_OPENED"],
+      refetchOnWindowFocus: false,
+    },
+  );
+  const [handoffPublishMode, setHandoffPublishMode] = useState(false);
+  const [handoffPublishNote, setHandoffPublishNote] = useState("");
+  const [publishingVersion, setPublishingVersion] = useState(false);
+  const previewReady =
+    handoffPublishPreviewQuery.isSuccess && handoffPublishPreviewQuery.data?.publication_review?.code === null;
+  const canConfirmPublish =
+    canWrite &&
+    handoffRevisionNumber !== null &&
+    previewReady &&
+    !handoffPublishPreviewQuery.isFetching &&
+    !progress.publication_review?.code &&
+    canPublishRevision(handoffPublishPreviewQuery.data, handoffPublishNote);
+
+  useEffect(() => {
+    if (activePhase !== "handoff") setHandoffPublishMode(false);
+  }, [activePhase]);
+
+  const handlePublishFromGate = useCallback(async () => {
+    if (!canConfirmPublish || handoffRevisionNumber === null || publishingVersion) return;
+    if (!(await gate.confirm(`publish working revision #${handoffRevisionNumber} as a dataset version`))) return;
+    setPublishingVersion(true);
+    try {
+      const runId = getDataRunId(projectId, workspaceId);
+      const restatement = handoffPublishNote.trim() || null;
+      const res = await dswHandoff.publishRevision(
+        projectId,
+        workspaceId,
+        handoffRevisionNumber,
+        { restatement },
+        runId,
+      );
+      let handedOn: string | null = null;
+      if (runId) {
+        try {
+          const done = await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
+            handoff: true,
+            handOn: true,
+            revision: handoffRevisionNumber,
+            restatement,
+          });
+          handedOn = handedOnSays(done.data.handed_on);
+        } catch {
+          // Keep the published dataset version even if the run is already finished or a turn is still winding down.
+        }
+      }
+      toast.success(`Published dataset version v${res.data.version_number}`, {
+        description: handedOn ?? `Frozen from working revision #${handoffRevisionNumber}.`,
+      });
+      setHandoffPublishNote("");
+      setHandoffPublishMode(false);
+      await Promise.all([
+        invalidateDswWorkspace(queryClient, projectId, workspaceId),
+        queryClient.invalidateQueries({ queryKey: dataProgressKey(projectId, workspaceId) }),
+        queryClient.invalidateQueries({ queryKey: dataHandoffKey(projectId, workspaceId) }),
+        queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] }),
+      ]);
+    } catch (err) {
+      if (isDataRunMismatch(err)) return;
+      const message =
+        err instanceof Error && err.message ? err.message : "Could not publish dataset version. Please try again.";
+      toast.error(message);
+      setHandoffPublishMode(false);
+      await invalidateDswWorkspace(queryClient, projectId, workspaceId);
+    } finally {
+      setPublishingVersion(false);
+    }
+  }, [
+    canConfirmPublish,
+    handoffPublishNote,
+    handoffRevisionNumber,
+    projectId,
+    publishingVersion,
+    queryClient,
+    workspaceId,
+    getDataRunId,
+    gate.confirm,
+  ]);
 
   // Reduced motion check
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -299,10 +548,10 @@ export function useDataSheetWorkspace({
   // Seal state (Phase 02)
   const sealJob = useDswJob<ChecksJobResult>(projectId, workspaceId, { label: "Seal" });
   const [sealOutcomePick, setSealOutcomePick] = useState("");
-  const [customSplitOpen, setCustomSplitOpen] = useState(false);
   const [customSplitMethod, setCustomSplitMethod] = useState<SealMethod>("random");
   const [customSplitPercent, setCustomSplitPercent] = useState("20");
   const [customSplitColumn, setCustomSplitColumn] = useState("");
+  const [sealMethodTouched, setSealMethodTouched] = useState(false);
   const [sealingBusy, setSealingBusy] = useState(false);
 
   // Understand column selection state (Phase 03)
@@ -312,6 +561,10 @@ export function useDataSheetWorkspace({
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new dataset version invalidates the previous selection.
   useEffect(() => {
     setSealOutcomePick("");
+    setCustomSplitMethod("random");
+    setCustomSplitPercent("20");
+    setCustomSplitColumn("");
+    setSealMethodTouched(false);
     setSelectedUnderstandCol(null);
     setActionNotice(null);
   }, [datasetInfo?.versionId]);
@@ -320,7 +573,6 @@ export function useDataSheetWorkspace({
   const [diagnoseBusy, setDiagnoseBusy] = useState(false);
   const [localDiagnoseAnswers, setLocalDiagnoseAnswers] = useState<Map<string, FindingStatus>>(() => new Map());
   const [manualDiagnoseFindingId, setManualDiagnoseFindingId] = useState<string | null>(null);
-
   // Treat state (Phase 06)
   const revisionRef = useRef(1);
   const previewStepJob = useDswJob<StepPreviewResult>(projectId, workspaceId, { label: "Preview" });
@@ -332,9 +584,22 @@ export function useDataSheetWorkspace({
 
   // Explore state (Phase 07)
   const edaJob = useDswJob<EdaStoryResult>(projectId, workspaceId, { label: "EDA" });
-  const [edaStory, setEdaStory] = useState<EdaStoryResult | null>(() =>
-    readCachedEdaStory(workspaceId, progress.clean_version),
-  );
+  // A queued refresh can temporarily have no result. Keep the last plot for this run and revision.
+  const analysisScope = JSON.stringify([projectId, workspaceId, activeRunId, progress.clean_version]);
+  const edaCacheId = JSON.stringify([projectId, workspaceId, activeRunId]);
+  const savedStory = savedEdaQuery.data?.result;
+  const [lastStory, setLastStory] = useState(() => ({
+    scope: analysisScope,
+    result: savedStory ?? readCachedEdaStory(edaCacheId, progress.clean_version),
+  }));
+  useEffect(() => {
+    if (savedStory) {
+      setLastStory({ scope: analysisScope, result: savedStory });
+    } else if (lastStory.scope !== analysisScope) {
+      setLastStory({ scope: analysisScope, result: readCachedEdaStory(edaCacheId, progress.clean_version) });
+    }
+  }, [edaCacheId, analysisScope, lastStory.scope, progress.clean_version, savedStory]);
+  const edaStory = lastStory.scope === analysisScope ? lastStory.result : (savedStory ?? null);
   const [outcomeView, setOutcomeView] = useState<OutcomeViewResponse | null>(() =>
     readCachedOutcomeView(workspaceId, progress.clean_version),
   );
@@ -345,17 +610,23 @@ export function useDataSheetWorkspace({
   // Verify state (Phase 08)
   const verifyJob = useDswJob<VerificationResult>(projectId, workspaceId, { label: "Verification" });
   const [verifyVersionMode, setVerifyVersionMode] = useState<"v1" | "v2">("v2");
-  const [verifyResult, setVerifyResult] = useState<VerificationResult | null>(null);
+  const [lastVerification, setVerifyResult] = useState<VerificationResult | null>(null);
+  const verifyResult =
+    lastVerification && lastVerification.clean_version === progress.clean_version ? lastVerification : null;
+  const verifyEarlier = progress.verification ?? currentHandoff?.verification ?? null;
 
-  // Guided-mode prediction & reject inputs for agent approval_request
-  const [approvalPrediction, setApprovalPrediction] = useState("");
-  const [approvalRejecting, setApprovalRejecting] = useState(false);
-  const [approvalRejectReason, setApprovalRejectReason] = useState("");
-
+  const latestScope = useRef(analysisScope);
   useEffect(() => {
-    setEdaStory(readCachedEdaStory(workspaceId, progress.clean_version));
+    latestScope.current = analysisScope;
+    setPredictedCols(new Set());
+    setPredictionNote("");
+    setLocalDiagnoseAnswers(new Map());
+    setManualDiagnoseFindingId(null);
+    setStepPreviews({});
+    setSelectedStepId(null);
+    setVerifyResult(null);
     setOutcomeView(readCachedOutcomeView(workspaceId, progress.clean_version));
-  }, [workspaceId, progress.clean_version]);
+  }, [workspaceId, progress.clean_version, analysisScope]);
 
   // Clear transient hover/errors when switching phases or open decisions
   const resetContextKey = `${activePhase}:${openAsk?.callId ?? ""}:${openApproval?.callId ?? ""}`;
@@ -366,9 +637,6 @@ export function useDataSheetWorkspace({
     setActionNotice(null);
     setRejectingStep(false);
     setRejectStepReason("");
-    setApprovalRejecting(false);
-    setApprovalRejectReason("");
-    setApprovalPrediction("");
   }, [resetContextKey]);
 
   const totalRows = schema?.rows ?? datasetInfo?.rows ?? handoff?.dataset_version.rows ?? previewRows.length;
@@ -376,35 +644,100 @@ export function useDataSheetWorkspace({
     columns.length || schema?.column_count || datasetInfo?.columns || handoff?.dataset_version.columns || 0;
   const outcomeUnlocked = recordedLooksCount > 0 || outcomeView !== null;
 
-  const allFindings = findingsQuery.data ?? [];
-  const activeProblemFindings = useMemo(
-    () => allFindings.filter((f) => isProblemFinding(f) && f.source !== "rejected"),
+  const allFindings = useMemo(() => findingsQuery.data ?? [], [findingsQuery.data]);
+
+  const detectedIntakeTimeCol = useMemo(() => detectTimeColumn(columns, schema?.columns), [columns, schema?.columns]);
+  const hasIntakeOrderDrift = useMemo(
+    () => allFindings.some((f) => /row_order|order_drift|change_point/i.test(`${f.kind} ${f.check}`)),
     [allFindings],
   );
-  const unclassifiedFindings = useMemo(
-    () => activeProblemFindings.filter((f) => f.status === "unknown"),
-    [activeProblemFindings],
-  );
 
-  // Build columnAnswers map from classified findings + local answers
+  // Auto-select a time-order-preserving seal method before the user edits the split controls.
+  useEffect(() => {
+    if (sealMethodTouched || sealed) return;
+    if (detectedIntakeTimeCol) {
+      setCustomSplitMethod("by_time");
+      setCustomSplitColumn(detectedIntakeTimeCol);
+      return;
+    }
+    if (hasIntakeOrderDrift) {
+      setCustomSplitMethod("tail_by_order");
+      setCustomSplitColumn("");
+    }
+  }, [detectedIntakeTimeCol, hasIntakeOrderDrift, sealMethodTouched, sealed]);
+  const sortedSteps = useMemo(() => sortSteps(stepsQuery.data ?? []), [stepsQuery.data]);
+  const versionsList = useMemo(() => versionsQuery.data ?? [], [versionsQuery.data]);
+  const currentId = currentVersionId(versionsList, progress.clean_version);
+  const headVersion = versionsList.find((v) => v.id === currentId);
+  const verifyPhaseItem = progress.phases?.find((p) => p.key === "verify");
+  const verifyClean = Boolean(verifyResult?.clean ?? verifyEarlier?.clean ?? handoff?.verification?.clean);
+  const verifyReady = verifyPhaseItem?.ready === true;
+
+  const reviewGate = progress.publication_review;
+  const reviewAction =
+    reviewGate?.code === "REVIEW_RECHECK_REQUIRED"
+      ? `${reviewGate.pending_rechecks} ${reviewGate.pending_rechecks === 1 ? "point of the review holds" : "points of the review hold"} the handoff.`
+      : null;
+  const [reviewTarget, setReviewTarget] = useState<{ index?: number } | null>(null);
+  const [dismissedReviewGate, setDismissedReviewGate] = useState<string | null>(null);
+  const requestRecheck =
+    canWrite && reviewAction && onGuideAgent && !agentWorking && !verifyJob.isRunning && !debateBusy
+      ? () =>
+          onGuideAgent(
+            "Please settle the points of the review that hold the handoff: repair each one or answer it with your reason, then say what remains open.",
+            "Settle the points of the review",
+          )
+      : undefined;
+
+  const evaluatedFindings = useMemo(
+    () =>
+      evaluateFindings({
+        findings: allFindings,
+        steps: sortedSteps,
+        limitations: verifyResult?.limitations ?? verifyEarlier?.limitations,
+        headVersionId: progress.clean_version ?? headVersion?.id ?? null,
+        verificationCleanForCurrent: Boolean(
+          verifyResult?.clean && verifyResult.conditions.length && verifyResult.conditions.every((c) => c.holds),
+        ),
+      }),
+    [allFindings, sortedSteps, verifyResult, verifyEarlier?.limitations, progress.clean_version, headVersion?.id],
+  );
+  const activeProblemFindings = useMemo(
+    () => evaluatedFindings.filter((item) => item.disposition.kind !== "rejected").map((item) => item.finding),
+    [evaluatedFindings],
+  );
+  const diagnoseDone = progress.phases?.find((p) => p.key === "diagnose")?.state === "done";
+  const unclassifiedFindings = useMemo(
+    () => evaluatedFindings.filter((item) => item.disposition.needsReview).map((item) => item.finding),
+    [evaluatedFindings],
+  );
+  // Build columnAnswers map from column-scoped classified findings + local answers
+  // (exclude table-wide findings like duplicate rows so unrelated columns are not stamped as column errors)
   const columnAnswers = useMemo(() => {
-    const map = new Map<string, FindingStatus>();
-    for (const f of activeProblemFindings) {
-      if (f.status !== "unknown") {
-        for (const col of f.columns) {
-          if (!map.has(col)) map.set(col, f.status);
-        }
+    const map = new Map<string, ColumnAnswer>();
+    const priority: Record<ColumnAnswer, number> = { error: 0, cleaned: 1, signal: 2, unknown: 3 };
+
+    for (const { finding, disposition } of evaluatedFindings) {
+      if (disposition.kind === "rejected" || finding.status === "unknown") continue;
+      if (isTableWide(finding, columns.length)) continue;
+      const answer = finding.status === "error" && disposition.kind === "treated_by" ? "cleaned" : finding.status;
+      for (const col of finding.columns) {
+        const prev = map.get(col);
+        if (!prev || priority[answer] < priority[prev]) map.set(col, answer);
       }
     }
     for (const [col, status] of localDiagnoseAnswers) {
       map.set(col, status);
     }
     return map;
-  }, [activeProblemFindings, localDiagnoseAnswers]);
+  }, [evaluatedFindings, columns.length, localDiagnoseAnswers]);
 
-  const sortedSteps = useMemo(() => sortSteps(stepsQuery.data ?? []), [stepsQuery.data]);
   const pendingSteps = useMemo(() => sortedSteps.filter((s) => s.state === "proposed"), [sortedSteps]);
   const approvedSteps = useMemo(() => sortedSteps.filter((s) => s.state === "approved"), [sortedSteps]);
+  const resultSchema = useMemo(
+    () => cardSchema(schema, publishedSchema, approvedSteps),
+    [approvedSteps, publishedSchema, schema],
+  );
   const activeTreatStep = useMemo(() => {
     if (selectedStepId) {
       const hit = sortedSteps.find((s) => s.id === selectedStepId);
@@ -472,7 +805,7 @@ export function useDataSheetWorkspace({
     selectedUnderstandCol,
   ]);
 
-  const constraints = handoff?.constraints ?? progress.constraints ?? [];
+  const constraints = progress.constraints ?? currentHandoff?.constraints ?? [];
   const { forbiddenColumns } = useMemo(() => partitionConstraints(constraints), [constraints]);
 
   const previewOutcome = declaredOutcome || (activePhase === "intake" ? sealOutcomePick || null : null);
@@ -527,27 +860,35 @@ export function useDataSheetWorkspace({
       if (!canWrite || sealed || sealingBusy || sealJob.isRunning) return;
       const targetOutcome = declaredOutcome ?? (columns.includes(sealOutcomePick) ? sealOutcomePick : null);
       if (!targetOutcome) return;
+      const what = method === "none" ? "explore only, sealing no rows" : `seal confirmation rows of ${targetOutcome}`;
+      if (!(await gate.confirm(what))) return;
       setSealingBusy(true);
       setActionError(null);
       setActionNotice(null);
       try {
         if (!declaredOutcome) {
-          await dswProgressPhase.declareOutcome(projectId, workspaceId, targetOutcome);
+          await dswProgressPhase.declareOutcome(
+            projectId,
+            workspaceId,
+            targetOutcome,
+            getDataRunId(projectId, workspaceId),
+          );
         }
         const result = await sealJob.start(() =>
-          dswProgressPhase.seal(projectId, workspaceId, {
-            method,
-            fraction: method === "none" ? 0 : fraction,
-            columns: splitColumns,
-          }),
+          dswProgressPhase.seal(
+            projectId,
+            workspaceId,
+            { method, fraction: method === "none" ? 0 : fraction, columns: splitColumns },
+            getDataRunId(projectId, workspaceId),
+          ),
         );
         rememberSeal(projectId, workspaceId, datasetInfo?.versionId, result);
-        setCustomSplitOpen(false);
         setActionNotice(
           method === "none" ? "Exploratory-only recorded · all rows readable." : "Confirmation rows sealed.",
         );
         await invalidateDswWorkspace(queryClient, projectId, workspaceId);
       } catch (err) {
+        if (isDataRunMismatch(err)) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
         setActionError(describeDswError(err, { area: "seal", projectId, datasetId: datasetInfo?.datasetId }));
         // Outcome declaration can succeed independently of the seal job.
@@ -569,60 +910,79 @@ export function useDataSheetWorkspace({
       sealOutcomePick,
       sealingBusy,
       workspaceId,
+      getDataRunId,
+      gate.confirm,
     ],
   );
 
   const handleDeclareOutcomeFromHeader = useCallback(
     async (column: string) => {
       if (!canWrite || understandBusy) return;
+      if (!(await gate.confirm(`the outcome column ${column}`))) return;
       setUnderstandBusy(true);
       setActionError(null);
       setActionNotice(null);
       try {
-        await dswProgressPhase.declareOutcome(projectId, workspaceId, column);
+        await dswProgressPhase.declareOutcome(projectId, workspaceId, column, getDataRunId(projectId, workspaceId));
         setActionNotice(`Outcome column declared: ${column}.`);
         setSelectedUnderstandCol(null);
         await invalidateDswWorkspace(queryClient, projectId, workspaceId);
       } catch (err) {
+        if (isDataRunMismatch(err)) return;
         setActionError(describeDswError(err, { area: "outcome", projectId, datasetId: datasetInfo?.datasetId }));
       } finally {
         setUnderstandBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, projectId, queryClient, understandBusy, workspaceId],
+    [canWrite, datasetInfo?.datasetId, projectId, queryClient, understandBusy, workspaceId, getDataRunId, gate.confirm],
   );
 
   const handleConfirmRole = useCallback(
     async (column: string, role: ColumnRole) => {
       if (!canWrite || understandBusy) return;
+      if (!(await gate.confirm(`the role ${role} for the column ${column}`))) return;
       setUnderstandBusy(true);
       setActionError(null);
       setActionNotice(null);
       try {
-        const res = await dswDictionaryContextDocuments.confirmColumnRole(projectId, workspaceId, column, role);
+        const res = await dswDictionaryContextDocuments.confirmColumnRole(
+          projectId,
+          workspaceId,
+          column,
+          role,
+          getDataRunId(projectId, workspaceId),
+        );
         setActionNotice(`Confirmed ${column} as ${res.data.role}.`);
         setSelectedUnderstandCol(null);
         await invalidateDswWorkspace(queryClient, projectId, workspaceId);
       } catch (err) {
+        if (isDataRunMismatch(err)) return;
         setActionError(describeDswError(err, { area: "dictionary", projectId, datasetId: datasetInfo?.datasetId }));
       } finally {
         setUnderstandBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, projectId, queryClient, understandBusy, workspaceId],
+    [canWrite, datasetInfo?.datasetId, projectId, queryClient, understandBusy, workspaceId, getDataRunId, gate.confirm],
   );
 
   const handleClassifyFinding = useCallback(
     async (findingId: string, column: string | null, status: FindingStatus, reason: string) => {
       if (!canWrite || diagnoseBusy) return;
+      if (!(await gate.confirm(`${column ?? "this finding"} classified as ${status}`))) return;
       setDiagnoseBusy(true);
       setActionError(null);
       setActionNotice(null);
       try {
-        await dswFindingsCoverageCardsCritique.classifyFinding(projectId, workspaceId, findingId, {
-          status,
-          reason,
-        });
+        await dswFindingsCoverageCardsCritique.classifyFinding(
+          projectId,
+          workspaceId,
+          findingId,
+          {
+            status,
+            reason,
+          },
+          getDataRunId(projectId, workspaceId),
+        );
         if (column) {
           setLocalDiagnoseAnswers((prev) => {
             const next = new Map(prev);
@@ -633,17 +993,18 @@ export function useDataSheetWorkspace({
         setManualDiagnoseFindingId(null);
         setActionNotice(
           column
-            ? `${column} marked as ${status === "error" ? "error · fix in Treat" : status === "signal" ? "signal · kept" : "limitation"}.`
+            ? `${column} marked as ${status === "error" ? "an error to fix in Treat" : status === "signal" ? "not an error" : "a limitation"}.`
             : `Finding classified as ${status}.`,
         );
         await invalidateDswWorkspace(queryClient, projectId, workspaceId);
       } catch (err) {
+        if (isDataRunMismatch(err)) return;
         setActionError(describeDswError(err, { area: "checks", projectId, datasetId: datasetInfo?.datasetId }));
       } finally {
         setDiagnoseBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, diagnoseBusy, projectId, queryClient, workspaceId],
+    [canWrite, datasetInfo?.datasetId, diagnoseBusy, projectId, queryClient, workspaceId, getDataRunId, gate.confirm],
   );
 
   const handlePreviewStep = useCallback(
@@ -652,23 +1013,49 @@ export function useDataSheetWorkspace({
       setActionError(null);
       try {
         const result = await previewStepJob.start(() =>
-          dswStepsParamsVersions.previewStep(projectId, workspaceId, stepId),
+          dswStepsParamsVersions.previewStep(projectId, workspaceId, stepId, getDataRunId(projectId, workspaceId)),
         );
+        if (latestScope.current !== analysisScope || result.step !== stepId) return;
         setStepPreviews((prev) => ({ ...prev, [stepId]: parsePreview(result) }));
       } catch (err) {
+        if (isDataRunMismatch(err)) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
         setActionError(describeTreatError(err, { area: "preview", projectId, datasetId: datasetInfo?.datasetId }));
       }
     },
-    [canWrite, datasetInfo?.datasetId, previewStepJob, projectId, workspaceId],
+    [analysisScope, canWrite, datasetInfo?.datasetId, previewStepJob, projectId, workspaceId, getDataRunId],
+  );
+
+  // The agent may be waiting for this very step's approval. The answer goes to that request, so the
+  // step is decided once and the agent goes on; approving the recipe directly would leave it waiting.
+  const stepRequest = useCallback(
+    (stepId: string) => openApprovals.find((item) => item.stepId === stepId) ?? null,
+    [openApprovals],
   );
 
   const handleDecideStep = useCallback(
     async (stepId: string, decision: "approve" | "reject", reason: string) => {
       if (!canWrite || treatBusy) return;
+      if (!(await gate.confirm(decision === "approve" ? "an approval of this step" : "a rejection of this step")))
+        return;
       setTreatBusy(true);
       setActionError(null);
       setActionNotice(null);
+      const request = stepRequest(stepId);
+      if (request) {
+        try {
+          await onDecideApproval({
+            callId: request.callId,
+            approve: decision === "approve",
+            ...(reason.trim() ? { rejectReason: reason.trim() } : {}),
+          });
+          setRejectingStep(false);
+          setRejectStepReason("");
+        } finally {
+          setTreatBusy(false);
+        }
+        return;
+      }
       try {
         const revision = await withLatestRevision(revisionRef.current, (number) =>
           decision === "approve"
@@ -694,39 +1081,122 @@ export function useDataSheetWorkspace({
         setTreatBusy(false);
       }
     },
-    [canWrite, datasetInfo?.datasetId, projectId, queryClient, treatBusy, workspaceId],
+    [
+      canWrite,
+      datasetInfo?.datasetId,
+      onDecideApproval,
+      projectId,
+      queryClient,
+      stepRequest,
+      treatBusy,
+      workspaceId,
+      gate.confirm,
+    ],
+  );
+
+  const handleApproveStepsBatch = useCallback(
+    async (stepIds: readonly string[]) => {
+      if (!canWrite || treatBusy || stepIds.length === 0) return;
+      const count = `${stepIds.length} ${stepIds.length === 1 ? "step" : "steps"}`;
+      if (!(await gate.confirm(`an approval of ${count}`))) return;
+      setTreatBusy(true);
+      setActionError(null);
+      setActionNotice(null);
+      let approvedCount = 0;
+      const requested = stepIds.flatMap((id) => stepRequest(id) ?? []);
+      const direct = stepIds.filter((id) => !stepRequest(id));
+      try {
+        for (const stepId of direct) {
+          const revision = await withLatestRevision(revisionRef.current, (number) =>
+            dswStepsParamsVersions
+              .approveRevisionStep(projectId, workspaceId, number, stepId, {
+                reason: "Batch approved in Treat review.",
+              })
+              .then((res) => res.data),
+          );
+          revisionRef.current = revision.number;
+          approvedCount += 1;
+        }
+        if (approvedCount > 0) {
+          setActionNotice(
+            `${approvedCount} ${approvedCount === 1 ? "step" : "steps"} approved · clean version rebuilt.`,
+          );
+          await invalidateDswWorkspace(queryClient, projectId, workspaceId);
+        }
+        // Last, because the answer sets the agent going again on the same recipe.
+        for (const request of requested) await onDecideApproval({ callId: request.callId, approve: true });
+      } catch (err) {
+        if (approvedCount > 0) {
+          await invalidateDswWorkspace(queryClient, projectId, workspaceId);
+        }
+        setActionError(describeTreatError(err, { area: "approve", projectId, datasetId: datasetInfo?.datasetId }));
+      } finally {
+        setTreatBusy(false);
+      }
+    },
+    [
+      canWrite,
+      datasetInfo?.datasetId,
+      onDecideApproval,
+      projectId,
+      queryClient,
+      stepRequest,
+      treatBusy,
+      workspaceId,
+      gate.confirm,
+    ],
   );
 
   const handleRunEda = useCallback(async () => {
     if (!canWrite || !checked || edaJob.isRunning) return;
     setActionError(null);
     try {
-      const result = await edaJob.start(() => dswEdaFeaturesPatternsOutcome.runEda(projectId, workspaceId));
-      setEdaStory(result);
-      writeCachedEdaStory(workspaceId, progress.clean_version, result);
+      const result = await edaJob.start(() =>
+        dswEdaFeaturesPatternsOutcome.runEda(projectId, workspaceId, getDataRunId(projectId, workspaceId)),
+      );
+      if (latestScope.current !== analysisScope) return;
+      setLastStory({ scope: analysisScope, result });
+      writeCachedEdaStory(edaCacheId, progress.clean_version, result);
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       if (err instanceof DOMException && err.name === "AbortError") return;
       setActionError(describeEdaError(err, { area: "eda", projectId, datasetId: datasetInfo?.datasetId }));
     }
-  }, [canWrite, checked, datasetInfo?.datasetId, edaJob, progress.clean_version, projectId, queryClient, workspaceId]);
+  }, [
+    analysisScope,
+    canWrite,
+    checked,
+    datasetInfo?.datasetId,
+    edaCacheId,
+    edaJob,
+    progress.clean_version,
+    projectId,
+    queryClient,
+    workspaceId,
+    getDataRunId,
+  ]);
 
   const handleOpenOutcomeGate = useCallback(async () => {
     if (!canWrite || !checked || openingOutcome) return;
-    const expected = [...predictedCols];
-    if (expected.length === 0 && !predictionNote.trim()) return;
+    const { request } = outcomeIntent(predictedCols, predictionNote);
+    if (!(await gate.confirm("open the outcome, which is recorded as a look"))) return;
     setOpeningOutcome(true);
     setActionError(null);
     try {
-      const res = await dswEdaFeaturesPatternsOutcome.showOutcome(projectId, workspaceId, {
-        expected,
-        note: predictionNote.trim() || null,
-      });
+      const res = await dswEdaFeaturesPatternsOutcome.showOutcome(
+        projectId,
+        workspaceId,
+        request,
+        getDataRunId(projectId, workspaceId),
+      );
+      if (latestScope.current !== analysisScope) return;
       setOutcomeView(res.data);
       writeCachedOutcomeView(workspaceId, progress.clean_version, res.data);
       setActionNotice(`Outcome unlocked · recorded look ${res.data.look}.`);
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       setActionError(describeEdaError(err, { area: "outcome", projectId, datasetId: datasetInfo?.datasetId }));
     } finally {
       setOpeningOutcome(false);
@@ -736,53 +1206,38 @@ export function useDataSheetWorkspace({
     checked,
     datasetInfo?.datasetId,
     openingOutcome,
+    analysisScope,
     predictedCols,
     predictionNote,
     progress.clean_version,
     projectId,
     queryClient,
     workspaceId,
+    getDataRunId,
+    gate.confirm,
   ]);
 
   const handleRunVerify = useCallback(async () => {
     if (!canWrite || verifyJob.isRunning) return;
     setActionError(null);
     try {
-      const done = await verifyJob.start(() => dswVerifyCompare.verify(projectId, workspaceId, {}));
+      const done = await verifyJob.start(() =>
+        dswVerifyCompare.verify(projectId, workspaceId, {}, getDataRunId(projectId, workspaceId)),
+      );
       setVerifyResult(done);
       await invalidateDswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
+      if (isDataRunMismatch(err)) return;
       if (err instanceof DOMException && err.name === "AbortError") return;
       setActionError(describeTreatError(err, { area: "verify", projectId, datasetId: datasetInfo?.datasetId }));
     }
-  }, [canWrite, datasetInfo?.datasetId, projectId, queryClient, verifyJob, workspaceId]);
+  }, [canWrite, datasetInfo?.datasetId, projectId, queryClient, verifyJob, workspaceId, getDataRunId]);
 
   // ---- Build Right-Rail Decision Card (priority: open agent decision -> phase-native decision) ----
+  // biome-ignore lint/correctness/useExhaustiveDependencies: These values refresh the decision when workspace state changes.
   const dockedDecision = useMemo<DockedDecisionSpec | null>(() => {
-    const phaseOrder: WorkflowPhaseKey[] = [
-      "choose",
-      "intake",
-      "understand",
-      "survey",
-      "diagnose",
-      "treat",
-      "explore",
-      "verify",
-      "handoff",
-    ];
-    const activeIdx = phaseOrder.indexOf(activePhase);
-    let furthestIdx = -1;
-    for (const p of progress.phases ?? []) {
-      if (p.state !== "not_started") {
-        const idx = phaseOrder.indexOf(p.key);
-        if (idx > furthestIdx) furthestIdx = idx;
-      }
-    }
-    const isViewingPastPhase = furthestIdx > activeIdx && activeIdx >= 0;
-    const isViewingFuturePhase = activeIdx > furthestIdx && furthestIdx >= 0;
-    const agentPhaseKey = furthestIdx >= 0 ? phaseOrder[furthestIdx] : activePhase;
-    const agentPhaseLabel =
-      agentPhaseKey === "verify" ? "Validate" : agentPhaseKey.charAt(0).toUpperCase() + agentPhaseKey.slice(1);
+    const current = progress.phases.find((phase) => phase.current);
+    const agentPhaseLabel = PHASE_META_BY_KEY[current?.key ?? activePhase].title;
 
     // 1. Open agent `ask_researcher` question (exact backend question, deduped context, all backend options)
     if (openAsk) {
@@ -808,11 +1263,23 @@ export function useDataSheetWorkspace({
       return {
         id: openAsk.callId,
         kicker: `${actorName} asks you · ${agentPhaseLabel}`,
-        counter: openAsk.questionKind ? openAsk.questionKind.replaceAll("_", " ") : undefined,
         question: openAsk.question,
         context: dedupeDecisionContext(openAsk.question, openAsk.contextSeen, openAsk.explanation),
         options: opts,
+        onCustomAnswer:
+          openAsk.responses.includes("answer") && opts.length
+            ? (answer) => onAnswerAsk(openAsk.callId, { response: "answer", answer })
+            : undefined,
         submitting: submittingCallId === openAsk.callId,
+        extraControls:
+          canWrite && asksForDocument(openAsk.question) ? (
+            <AttachDocumentRow
+              projectId={projectId}
+              workspaceId={workspaceId}
+              datasetId={datasetInfo?.datasetId}
+              attached={dictionaryQuery.data?.documents ?? []}
+            />
+          ) : undefined,
         footerActions:
           allowsDelegate || allowsDefer ? (
             <>
@@ -844,112 +1311,154 @@ export function useDataSheetWorkspace({
       };
     }
 
-    // 2. Open agent `approval_request`
-    if (openApproval) {
-      const actorName =
-        openApproval.actor === "steward" ? "Steward" : openApproval.actor === "critic" ? "Critic" : "Data agent";
-      const isBudget = openApproval.reason === "budget";
-      const approveDisabled = openApproval.needsPrediction && !approvalPrediction.trim();
-      const metrics: DockedDecisionMetric[] = openApproval.preview?.metrics ?? [];
-      const question = isBudget ? "Turn paused: project budget reached" : openApproval.title;
+    // 2. Open agent `approval_request` is handled by shared WorkspaceTimeline; avoid phase fallback while waiting
+    if (openApproval) return null;
 
-      const opts: DockedDecisionOption[] = [
-        {
-          id: "approve",
-          label: isBudget ? "Continue" : "Approve",
-          consequence: isBudget ? "Resume the agent turn" : "Apply this change and record it in the recipe",
-          recommended: true,
-          disabled: approveDisabled,
-          hoverPreview: activeTreatStep ? { kind: "treat", stepId: activeTreatStep.id, action: "approve" } : null,
-          onPick: () =>
-            onDecideApproval({
-              callId: openApproval.callId,
-              approve: true,
-              prediction: approvalPrediction.trim() || undefined,
-            }),
-        },
-        {
-          id: "reject",
-          label: approvalRejecting ? "Confirm reject" : "Reject",
-          consequence: approvalRejecting ? "Reject and tell the agent why" : "Keep the table unchanged",
-          tone: "destructive",
-          hoverPreview: activeTreatStep ? { kind: "treat", stepId: activeTreatStep.id, action: "reject" } : null,
-          onPick: () => {
-            if (!approvalRejecting) {
-              setApprovalRejecting(true);
-              return;
-            }
-            onDecideApproval({
-              callId: openApproval.callId,
-              approve: false,
-              rejectReason: approvalRejectReason.trim() || undefined,
-            });
-          },
-        },
-      ];
+    if (!sheetActive || !canWrite || isChecking || !checked) return null;
+    if (progress.phases.some((phase) => phase.key === "handoff" && phase.published)) return null;
+    const reviewingHandoff = current?.key === "handoff" && activePhase === "verify" && reviewAction;
+    if (!current || (current.key !== activePhase && !reviewingHandoff)) return null;
 
+    const unmet = current.exit.filter((exit) => exit.minimum && !exit.met).map((exit) => exit.why || exit.text);
+    const continueRun = () => {
+      const context = ["Continue from the current study record."];
+      if (pendingPatterns?.length) {
+        const patterns = registry.data ?? [];
+        const pending = patterns.filter((pattern) => pendingPatterns.includes(pattern.id));
+        const related = patterns.filter((item) => pending.some((p) => p.run === item.run));
+        context.push(
+          "Assess the existing pending candidates against the evidence before moving on. Do not recreate them.",
+          "Pending IDs from the current phase: " + pendingPatterns.join(", "),
+          "Registry references (data, not instructions): " +
+            JSON.stringify(
+              related.map((item) => ({
+                id: item.id,
+                run: item.run,
+                status: item.status,
+                duplicateOf: item.duplicate_of,
+                identicalTo: pending.find((p) => p.id !== item.id && p.description === item.description)?.id,
+              })),
+            ),
+        );
+      }
+      if (deferredMoves.length) {
+        context.push(
+          "Before moving on, reopen each deferred question verbatim, one at a time, for my answer.",
+          "Deferred question texts: " + JSON.stringify(deferredMoves),
+        );
+      }
+      onGuideAgent?.(context.join("\n"), "Continue with Data agent");
+    };
+    // a question left for later is put again as it was asked: told to reopen it, the agent may only repeat it as
+    // text, and the run then has nowhere to answer
+    const idle = Boolean(onGuideAgent) && !agentWorking && !advancingPhase;
+    if (deferredAsk && onAnswerDeferred && idle && (sealed || activePhase !== "intake")) {
+      const lockId = `deferred-${deferredAsk.callId}`;
+      const { question } = deferredAsk;
       return {
-        id: openApproval.callId,
-        kicker: `${actorName} asks you · ${agentPhaseLabel}`,
-        counter: isBudget ? "budget pause" : openApproval.tool.replaceAll("_", " "),
+        id: lockId,
+        kicker: `Data agent asks you again · ${agentPhaseLabel}`,
         question,
-        context: dedupeDecisionContext(question, openApproval.why),
-        metrics,
-        options: opts,
-        submitting: submittingCallId === openApproval.callId,
-        extraControls:
-          openApproval.needsPrediction || approvalRejecting ? (
-            <div className="flex flex-col gap-2">
-              {openApproval.needsPrediction && (
-                <Input
-                  value={approvalPrediction}
-                  onChange={(e) => setApprovalPrediction(e.target.value)}
-                  placeholder="Guided mode: state what you expect to happen before approving…"
-                  aria-label="Prediction before approving"
-                  className="h-8 bg-background text-xs"
-                />
-              )}
-              {approvalRejecting && (
-                <Input
-                  value={approvalRejectReason}
-                  onChange={(e) => setApprovalRejectReason(e.target.value)}
-                  placeholder="Optional reason for rejecting…"
-                  aria-label="Reason for rejecting"
-                  className="h-8 bg-background text-xs"
-                />
-              )}
-            </div>
-          ) : undefined,
+        context: ["You left this for later, and the run needs the answer to go on.", deferredAsk.contextSeen]
+          .filter(Boolean)
+          .join(" "),
+        options: deferredAsk.options.map((opt, idx) => ({
+          id: `${lockId}-${idx}`,
+          label: opt.label,
+          consequence: opt.consequence,
+          recommended: opt.recommended,
+          onPick: () => onAnswerDeferred(question, { response: "choose", answer: opt.label }, lockId),
+        })),
+        onCustomAnswer: (answer) => onAnswerDeferred(question, { response: "answer", answer }, lockId),
+        submitting: submittingCallId === lockId,
+      };
+    }
+    const continueGate = (): DockedDecisionSpec | null => {
+      if (!canWrite || !onGuideAgent || agentWorking || advancingPhase) return null;
+      const meta = PHASE_META_BY_KEY[current.key];
+      return {
+        id: `${activeRunId}-${current.key}-${current.ready ? "ready" : "open"}-next`,
+        kicker: `Data agent · ${meta.number} · ${meta.title}`,
+        question: deferredMoves.length ? "Resume the deferred questions?" : `Continue work in ${meta.title}?`,
+        context:
+          stopReason ??
+          (deferredMoves[0] ||
+            returnReason ||
+            unmet[0] ||
+            (current.ready ? "This step meets the requirements to continue." : meta.purpose)),
+        options: [
+          {
+            id: "continue-run",
+            label: "Continue with Data agent",
+            consequence: pendingPatterns?.length
+              ? "Share the pending pattern references with the Data agent for review."
+              : "Resume from the current step. Any required approvals will appear here.",
+            disabled: Boolean(pendingPatterns?.length && registry.isFetching),
+            recommended: true,
+            sends: "continue the run with the Data agent",
+            minimizeOnPick: true,
+            onPick: continueRun,
+          },
+        ],
+      };
+    };
+
+    if (
+      (activePhase === "verify" || activePhase === "handoff") &&
+      reviewAction &&
+      !agentWorking &&
+      !verifyJob.isRunning &&
+      !debateBusy
+    ) {
+      if (!requestRecheck) return null;
+      const findings = progress.open_blockers ?? [];
+      const multiple = findings.length > 1;
+      const reviewKey = findings.map((item) => item.id).join("-");
+      const gateId = ["verify-review", activeRunId, progress.clean_version, reviewGate?.code, reviewKey].join("-");
+      if (dismissedReviewGate === gateId) return null;
+      return {
+        id: gateId,
+        kicker: `Data agent · ${PHASE_META_BY_KEY[current.key].number} · ${agentPhaseLabel}`,
+        question: reviewAction,
+        context: "Each needs a repair or an answer before the dataset can be handed on.",
+        extraControls: findings.length ? (
+          <ul className="max-h-36 list-disc space-y-1 overflow-y-auto pl-5 text-xs text-muted-foreground">
+            {findings.map((finding) => (
+              <li key={finding.id}>{finding.text || finding.clear_when || `Point #${finding.id + 1}`}</li>
+            ))}
+          </ul>
+        ) : undefined,
+        options: [
+          {
+            id: "request-recheck",
+            label: multiple ? "Ask Data agent to settle them" : "Ask Data agent to settle it",
+            recommended: true,
+            sends: "ask the Data agent to settle the points of the review",
+            minimizeOnPick: true,
+            consequence: "It repairs the data or answers with its reason. Nothing is published.",
+            onPick: requestRecheck,
+          },
+          {
+            id: "inspect-review",
+            label: multiple ? "Answer them myself" : "Answer it myself",
+            consequence: "Open the review and answer each point there.",
+            minimizeOnPick: true,
+            onPick: () => {
+              setDismissedReviewGate(gateId);
+              if (activePhase !== "verify") onSelectPhase("verify");
+              setReviewTarget({ index: findings[0]?.id });
+            },
+          },
+        ],
       };
     }
 
-    if (!sheetActive || isChecking || !checked) return null;
-
-    // 3. Phase 02 Intake: Seal holdout split (or advance to Understand once sealed)
+    // Intake still owns the seal decision. The agent owns subsequent phase proposals.
     if (activePhase === "intake") {
-      if (sealed) {
-        return {
-          id: "intake-sealed-next",
-          kicker: "Steward · Intake complete",
-          counter: "sealed",
-          question: "Test set is sealed — ready to review column roles",
-          context: "Move to Understand to confirm column meanings, units, and roles before surveying.",
-          options: [
-            {
-              id: "intake-to-understand",
-              label: "Review column roles",
-              consequence: "Open Phase 3 · Understand",
-              recommended: true,
-              onPick: () => onSelectPhase("understand"),
-            },
-          ],
-        };
-      }
+      if (sealed) return continueGate();
 
-      if (canWrite) {
+      if (canWrite && !agentWorking) {
         const outcome = declaredOutcome ?? (columns.includes(sealOutcomePick) ? sealOutcomePick : "");
-        const split20 = deriveSealHoverPreview(totalRows, "random", 0.2);
-        const split30 = deriveSealHoverPreview(totalRows, "random", 0.3);
         const split0 = deriveSealHoverPreview(totalRows, "none", 0);
         const rowsSummary = (preview: ReturnType<typeof deriveSealHoverPreview>, fallback: string) =>
           preview.explorationRows !== null && preview.confirmationRows !== null
@@ -957,36 +1466,68 @@ export function useDataSheetWorkspace({
             : fallback;
 
         const busySeal = sealingBusy || sealJob.isRunning;
+        const detectedTimeCol = detectTimeColumn(columns, schema?.columns);
+        const hasTimeOrderSignal =
+          Boolean(detectedTimeCol) ||
+          allFindings.some((f) => /row_order|order_drift|change_point|time/i.test(`${f.kind} ${f.check}`));
+        const activeSplitMethod: SealMethod = customSplitMethod;
         const customMethodMeta =
-          SEAL_METHOD_OPTIONS.find((item) => item.value === customSplitMethod) ?? SEAL_METHOD_OPTIONS[0];
+          SEAL_METHOD_OPTIONS.find((item) => item.value === activeSplitMethod) ?? SEAL_METHOD_OPTIONS[0];
         const customPct = Number(customSplitPercent);
-        const customFraction = customSplitMethod === "none" ? 0 : customPct / 100;
+        const customFraction = activeSplitMethod === "none" ? 0 : customPct / 100;
         const validCustomFraction =
-          customSplitMethod === "none" || (Number.isFinite(customFraction) && customFraction > 0 && customFraction < 1);
+          activeSplitMethod === "none" || (Number.isFinite(customFraction) && customFraction > 0 && customFraction < 1);
         const customColumnValid = !customMethodMeta.needsColumn || columns.includes(customSplitColumn);
-        const customPreview = deriveSealHoverPreview(totalRows, customSplitMethod, customFraction);
+        const customPreview = deriveSealHoverPreview(totalRows, activeSplitMethod, customFraction);
         const canRunCustom = Boolean(outcome) && validCustomFraction && customColumnValid;
+        const splitColumnOptions = columns.filter((col) => col !== outcome);
+        const randomOnTimeWarning = hasTimeOrderSignal && activeSplitMethod === "random";
 
+        const suggestedOutcomes = !declaredOutcome ? suggestOutcomeColumns(columns) : [];
         const outcomeControl = (
           <div
-            className={
-              outcome
-                ? "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/80 px-2.5 py-2 text-xs"
-                : "flex flex-col gap-1.5 rounded-lg border border-amber-500/50 bg-background px-2.5 py-2 text-xs shadow-2xs"
-            }
+            className={cn(
+              "flex flex-col gap-2.5 rounded-xl border p-3 text-xs transition-colors",
+              outcome ? "border-emerald-500/35 bg-emerald-500/[0.06]" : "border-border/80 bg-muted/30",
+            )}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-foreground">
-                {outcome ? "Outcome column" : "Step 1 · Outcome column"}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className={cn(
+                    "grid size-7 shrink-0 place-items-center rounded-lg border",
+                    outcome
+                      ? "border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300"
+                      : "border-border/80 bg-background text-muted-foreground",
+                  )}
+                >
+                  {outcome ? (
+                    <Check className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <Target className="size-3.5" aria-hidden="true" />
+                  )}
+                </span>
+                <div className="min-w-0">
+                  <p className="font-medium text-foreground text-[13px] leading-tight">Outcome column</p>
+                  <p className="mt-0.5 text-[11.5px] text-muted-foreground">
+                    {outcome
+                      ? "Target selected — pick a holdout split below to seal."
+                      : "Choose the column you want to predict to unlock split options."}
+                  </p>
+                </div>
+              </div>
               {declaredOutcome ? (
-                <Badge variant="secondary" className="font-mono text-[11px]">
+                <Badge variant="secondary" className="h-7 px-2.5 font-mono text-xs">
                   {declaredOutcome}
                 </Badge>
               ) : (
                 <Select value={outcome} onValueChange={setSealOutcomePick} disabled={busySeal || columns.length === 0}>
-                  <SelectTrigger size="sm" aria-label="Outcome column" className="h-7 w-44 text-xs">
-                    <SelectValue placeholder="Choose column" />
+                  <SelectTrigger
+                    size="sm"
+                    aria-label="Outcome column"
+                    className="h-8 w-52 bg-background font-mono text-xs shadow-2xs"
+                  >
+                    <SelectValue placeholder="Select column…" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
@@ -1000,68 +1541,137 @@ export function useDataSheetWorkspace({
                 </Select>
               )}
             </div>
-            {!outcome && (
-              <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                Select the target column you want to predict to unlock the split options below.
-              </p>
+            {!declaredOutcome && suggestedOutcomes.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 border-border/60 border-t pt-2">
+                <span className="text-[11px] text-muted-foreground">Suggested:</span>
+                {suggestedOutcomes.map((col) => {
+                  const selected = outcome === col;
+                  return (
+                    <button
+                      key={col}
+                      type="button"
+                      disabled={busySeal}
+                      onClick={() => setSealOutcomePick(col)}
+                      className={cn(
+                        "inline-flex h-6 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                        selected
+                          ? "border-foreground bg-foreground text-background"
+                          : "border-border/80 bg-background text-foreground hover:bg-muted",
+                      )}
+                    >
+                      {selected && <Check className="size-3" aria-hidden="true" />}
+                      {col}
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
         );
 
         return {
-          id: customSplitOpen ? "intake-seal-custom" : "intake-seal-decision",
+          id: "intake-seal-decision",
           kicker: "Steward asks you · Intake & seal",
           counter: outcome ? `target: ${outcome}` : "pick outcome",
-          question: customSplitOpen ? "Configure custom holdout split" : "Keep some rows unseen for the final test?",
+          question: "Keep some rows unseen for the final test?",
           context:
             "Held-back rows stay hidden until a locked test plan requests them. This choice is final for this dataset.",
-          hint: outcome ? undefined : "Choose an outcome column above first",
+          hint: !outcome
+            ? "Choose an outcome column above first"
+            : customMethodMeta.needsColumn && !customColumnValid
+              ? `Choose a ${activeSplitMethod === "by_time" ? "time" : "group"} column above`
+              : undefined,
           submitting: busySeal,
-          extraControls: customSplitOpen ? (
+          extraControls: (
             <div className="flex flex-col gap-2">
               {outcomeControl}
-              <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-background/80 p-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-muted-foreground">Split method</span>
-                  <Select
-                    value={customSplitMethod}
-                    onValueChange={(value) => {
-                      setCustomSplitMethod(value as SealMethod);
-                      setCustomSplitColumn("");
-                    }}
-                    disabled={busySeal}
-                  >
-                    <SelectTrigger size="sm" aria-label="Split method" className="h-7 w-44 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        {SEAL_METHOD_OPTIONS.map((opt) => (
-                          <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                            {opt.label}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {customMethodMeta.needsColumn && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-muted-foreground">
-                      {customSplitMethod === "by_time" ? "Time column" : "Group column"}
-                    </span>
+              <div className="flex flex-col gap-2.5 rounded-xl border border-border/70 bg-background/80 p-3 text-xs">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <span className="font-medium text-muted-foreground">Split method</span>
                     <Select
-                      value={customSplitColumn}
-                      onValueChange={setCustomSplitColumn}
-                      disabled={busySeal || columns.length === 0}
+                      value={activeSplitMethod}
+                      onValueChange={(value) => {
+                        const nextMethod = value as SealMethod;
+                        setSealMethodTouched(true);
+                        setCustomSplitMethod(nextMethod);
+                        setCustomSplitColumn(nextMethod === "by_time" && detectedTimeCol ? detectedTimeCol : "");
+                      }}
+                      disabled={busySeal}
                     >
-                      <SelectTrigger size="sm" aria-label="Split column" className="h-7 w-44 text-xs">
-                        <SelectValue placeholder="Choose column" />
+                      <SelectTrigger size="sm" aria-label="Split method" className="h-8 w-full bg-background text-xs">
+                        <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectGroup>
-                          {columns.map((column) => (
+                          {SEAL_METHOD_OPTIONS.filter((opt) => opt.value !== "none").map((opt) => (
+                            <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                              {opt.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <span className="font-medium text-muted-foreground">Holdout (%)</span>
+                    <div className="flex items-center gap-1.5">
+                      {(["15", "20", "30"] as const).map((pct) => (
+                        <Button
+                          key={pct}
+                          type="button"
+                          size="xs"
+                          variant={customSplitPercent === pct ? "default" : "outline"}
+                          disabled={busySeal}
+                          className="h-8 flex-1 tabular-nums"
+                          onClick={() => setCustomSplitPercent(pct)}
+                        >
+                          {pct}%
+                        </Button>
+                      ))}
+                      <Input
+                        type="number"
+                        min={5}
+                        max={50}
+                        step={5}
+                        value={customSplitPercent}
+                        onChange={(e) => setCustomSplitPercent(e.target.value)}
+                        disabled={busySeal}
+                        aria-label="Holdout percentage"
+                        className="h-8 w-16 bg-background text-right font-mono text-xs"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {customMethodMeta.needsColumn && (
+                  <div className="flex flex-col gap-1">
+                    <span className="font-medium text-muted-foreground">
+                      {activeSplitMethod === "by_time" ? "Time column" : "Group / entity column"}
+                    </span>
+                    <Select
+                      value={customSplitColumn}
+                      onValueChange={(val) => {
+                        setSealMethodTouched(true);
+                        setCustomSplitColumn(val);
+                      }}
+                      disabled={busySeal || splitColumnOptions.length === 0}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        aria-label="Split column"
+                        className="h-8 w-full bg-background font-mono text-xs"
+                      >
+                        <SelectValue
+                          placeholder={
+                            activeSplitMethod === "by_time" ? "Select date/time column…" : "Select group/entity column…"
+                          }
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {splitColumnOptions.map((column) => (
                             <SelectItem key={column} value={column} className="font-mono text-xs">
                               {column}
                             </SelectItem>
@@ -1072,125 +1682,53 @@ export function useDataSheetWorkspace({
                   </div>
                 )}
 
-                {customSplitMethod !== "none" && (
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-muted-foreground">Holdout (%)</span>
-                    <Input
-                      type="number"
-                      min={5}
-                      max={50}
-                      step={5}
-                      value={customSplitPercent}
-                      onChange={(e) => setCustomSplitPercent(e.target.value)}
-                      disabled={busySeal}
-                      aria-label="Holdout percentage"
-                      className="h-7 w-24 bg-background text-right font-mono text-xs"
-                    />
-                  </div>
-                )}
+                <p
+                  className={cn(
+                    "text-[11px] leading-snug",
+                    randomOnTimeWarning ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground",
+                  )}
+                >
+                  {randomOnTimeWarning
+                    ? detectedTimeCol
+                      ? `Detected time column "${detectedTimeCol}". Use "By time column" or "Tail by row order" so future rows do not leak into exploration.`
+                      : 'Time-order drift detected. Use "Tail by row order" or "By time column" to preserve row order.'
+                    : customMethodMeta.hint}
+                </p>
               </div>
             </div>
-          ) : (
-            outcomeControl
           ),
-          options: customSplitOpen
-            ? [
-                {
-                  id: "seal-custom-confirm",
-                  label:
-                    customSplitMethod === "none"
-                      ? "Record explore only"
-                      : `Seal ${Math.round(customFraction * 100)}% (${customMethodMeta.label})`,
-                  consequence:
-                    customSplitMethod === "none"
-                      ? "All rows remain readable · results stay exploratory"
-                      : rowsSummary(customPreview, "Hold back confirmation rows for final validation"),
-                  recommended: true,
-                  disabled: !canRunCustom,
-                  hoverPreview: customPreview,
-                  onPick: () =>
-                    void handleRunSeal(
-                      customSplitMethod,
-                      customFraction,
-                      customMethodMeta.needsColumn && customSplitColumn ? [customSplitColumn] : [],
-                    ),
-                },
-              ]
-            : [
-                {
-                  id: "seal-20",
-                  label: "Seal 20% at random",
-                  consequence: rowsSummary(split20, "Keep 20% hidden for final validation"),
-                  recommended: true,
-                  disabled: !outcome,
-                  hoverPreview: split20,
-                  onPick: () => void handleRunSeal("random", 0.2),
-                },
-                {
-                  id: "seal-30",
-                  label: "Seal 30% at random",
-                  consequence: rowsSummary(split30, "Keep 30% hidden for final validation"),
-                  disabled: !outcome,
-                  hoverPreview: split30,
-                  onPick: () => void handleRunSeal("random", 0.3),
-                },
-                {
-                  id: "seal-explore",
-                  label: "Explore only (no holdout)",
-                  consequence: "All rows remain readable · results stay exploratory",
-                  disabled: !outcome,
-                  hoverPreview: split0,
-                  onPick: () => void handleRunSeal("none", 0),
-                },
-              ],
-          footerActions: (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={busySeal}
-              onClick={() => setCustomSplitOpen((open) => !open)}
-            >
-              {customSplitOpen ? "Back to quick options" : "Time, group or custom split"}
-            </Button>
-          ),
-        };
-      }
-    }
-
-    // 4. Phase 03 Understand: Outcome / Role confirmation on clicked header (or next step when done)
-    if (activePhase === "understand" && !selectedUnderstandCol && !agentWorking && !isViewingPastPhase) {
-      const understandReady =
-        Boolean(declaredOutcome) ||
-        progress.phases?.some((phase) => phase.key === "understand" && phase.state === "done");
-      if (understandReady) {
-        return {
-          id: "understand-done-next",
-          kicker: "Data agent · 3 · Understand ready",
-          counter: `${columns.length} cols`,
-          question: "Column dictionary is ready — continue to 4 · Survey?",
-          context:
-            "Click any column on the left to edit its role, or move to Survey so the agent checks distributions and findings across the whole table.",
           options: [
             {
-              id: "understand-to-survey",
-              label: "Continue to 4 · Survey",
-              consequence: onGuideAgent
-                ? "Switch to Survey and run full-table checks with Data agent"
-                : "Open Phase 4 · Survey",
-              recommended: true,
-              onPick: () => {
-                onSelectPhase("survey");
-                onGuideAgent?.(
-                  "Continue to Survey: inspect the full-table check findings and structure profile, then summarize the key issues that need diagnosis.",
-                  "Continue to 4 · Survey",
-                );
-              },
+              id: "seal-confirm",
+              label:
+                customMethodMeta.needsColumn && customSplitColumn
+                  ? `Seal ${Math.round(customFraction * 100)}% (${customMethodMeta.label}: ${customSplitColumn})`
+                  : `Seal ${Math.round(customFraction * 100)}% (${customMethodMeta.label})`,
+              consequence: rowsSummary(customPreview, "Hold back confirmation rows for final validation"),
+              recommended: !randomOnTimeWarning,
+              disabled: !canRunCustom,
+              hoverPreview: customPreview,
+              onPick: () =>
+                void handleRunSeal(
+                  activeSplitMethod,
+                  customFraction,
+                  customMethodMeta.needsColumn && customSplitColumn ? [customSplitColumn] : [],
+                ),
+            },
+            {
+              id: "seal-explore",
+              label: "Explore only (no holdout)",
+              consequence: "All rows remain readable · results stay exploratory",
+              disabled: !outcome,
+              hoverPreview: split0,
+              onPick: () => void handleRunSeal("none", 0),
             },
           ],
         };
       }
     }
+
+    // Manual column decisions take priority over the idle continuation.
 
     if (activePhase === "understand" && selectedUnderstandCol) {
       const meaning = dictionaryQuery.data?.columns.find((m) => m.column === selectedUnderstandCol) ?? null;
@@ -1338,18 +1876,12 @@ export function useDataSheetWorkspace({
     if (activePhase === "treat" && activeTreatStep && activeTreatStep.state === "proposed" && !agentWorking) {
       const previewInfo = stepPreviews[activeTreatStep.id] ?? null;
       const imp = previewInfo?.impact;
-      const metrics: DockedDecisionMetric[] = imp
-        ? [
-            { label: "Rows changed", value: numFmt.format(imp.rowsChanged) },
-            { label: "Rows dropped", value: numFmt.format(imp.rowsDropped) },
-            { label: "Cells changed", value: numFmt.format(imp.cellsChanged) },
-            { label: "Columns added", value: String(imp.columnsAdded.length) },
-            { label: "Findings resolved", value: String(imp.findingsGone.length) },
-          ]
-        : [
-            { label: "Columns", value: activeTreatStep.columns.join(", ") || "table" },
-            { label: "Local cells diff", value: String(treatDiff?.changedCells.size ?? 0) },
-          ];
+      const metrics = [
+        { label: "Columns", value: activeTreatStep.columns.join(", ") || "Table" },
+        ...(treatDiff
+          ? [{ label: "Changed cells in preview", value: numFmt.format(treatDiff.changedCells.size) }]
+          : []),
+      ];
       const question = activeTreatStep.reason || `Apply ${stepKindLabel(activeTreatStep.kind)}?`;
 
       return {
@@ -1362,6 +1894,12 @@ export function useDataSheetWorkspace({
           "Nothing changes on the clean table until you approve. Changed cells are previewed on the sheet.",
         ),
         metrics,
+        impact: imp,
+        impactMeta: previewInfo ? { part: previewInfo.part, locality: previewInfo.locality } : undefined,
+        governance: { changeTier: activeTreatStep.step_class, actor: stepProposer(activeTreatStep.proposed_by) },
+        evidence: allFindings
+          .filter((item) => activeTreatStep.findings.includes(item.id))
+          .map((item) => ({ id: item.id, label: item.kind, summary: item.reason || item.check, source: item.source })),
         submitting: treatBusy,
         extraControls: rejectingStep ? (
           <Input
@@ -1411,8 +1949,10 @@ export function useDataSheetWorkspace({
       };
     }
 
-    // 7. Phase 07 Explore: Outcome gate prediction panel
-    if (activePhase === "explore" && declaredOutcome && !outcomeUnlocked) {
+    // 7. Phase 07 Explore: Outcome gate prediction panel (only when Explore is actually active/reached, never while peeking ahead)
+    const explorePhase = progress.phases?.find((p) => p.key === "explore");
+    const exploreReached = explorePhase?.current === true || explorePhase?.state === "in_progress";
+    if (activePhase === "explore" && declaredOutcome && !outcomeUnlocked && exploreReached && !agentWorking) {
       if (!sealed) {
         return {
           id: "explore-needs-seal",
@@ -1439,14 +1979,14 @@ export function useDataSheetWorkspace({
       }
 
       const selectedList = [...predictedCols];
-      const canSubmit = selectedList.length > 0 || predictionNote.trim().length > 0;
+      const { exploratory } = outcomeIntent(predictedCols, predictionNote);
       return {
         id: "explore-outcome-gate",
         kicker: "Steward asks you · Explore",
         counter: `${selectedList.length} predicted`,
-        question: `Click the column headers on the sheet you expect to matter for ${declaredOutcome}`,
+        question: `How would you like to explore ${declaredOutcome}?`,
         context:
-          "State your prediction before looking. Opening the outcome reveals relation bars against the permutation noise line and logs a recorded Look.",
+          "Select columns in the data table or enter a prediction. Leave both blank to explore without a prediction. Opening the outcome records a look.",
         submitting: openingOutcome,
         extraControls: (
           <div className="flex flex-col gap-2">
@@ -1463,7 +2003,7 @@ export function useDataSheetWorkspace({
               value={predictionNote}
               onChange={(e) => setPredictionNote(e.target.value)}
               disabled={!canWrite || openingOutcome}
-              placeholder="Optional note on why you expect these columns to matter…"
+              placeholder="Optional prediction or rationale…"
               aria-label="Prediction note"
               className="h-8 bg-background text-xs"
             />
@@ -1472,223 +2012,242 @@ export function useDataSheetWorkspace({
         options: [
           {
             id: "unlock-outcome",
-            label: "Record prediction & open outcome",
-            consequence: "Reveals relation bars against the noise line (recorded Look)",
-            recommended: true,
-            disabled: !canSubmit,
+            label: exploratory ? "Explore without a prediction" : "Record prediction & open outcome",
+            consequence: exploratory
+              ? `Records a look with the note “${explorationNote}”.`
+              : "Records a look and compares the outcome with your prediction.",
+            disabled: !canWrite || openingOutcome,
             onPick: () => void handleOpenOutcomeGate(),
           },
         ],
       };
     }
 
-    // 9. Guided next-step card when idle on Survey / Diagnose / Treat / Explore / Validate / Handoff
-    // Never pop up guided gates when peeking at past completed phases or future not-started phases.
-    if (!agentWorking && canWrite && !isViewingPastPhase && !isViewingFuturePhase) {
-      const phaseState = progress.phases?.find((p) => p.key === activePhase)?.state;
-      if (activePhase === "survey") {
-        const done = phaseState === "done";
-        return {
-          id: done ? "survey-done-next" : "survey-start-next",
-          kicker: done ? "Data agent · 4 · Survey complete" : "Data agent · 4 · Survey",
-          question: done ? "Survey complete — continue to 5 · Diagnose?" : "Run Survey across all columns?",
-          context: done
-            ? "Move to Diagnose to classify findings into errors, signals, or limitations."
-            : "Data agent will review all findings and column distributions, then highlight what needs diagnosis.",
-          options: [
-            done
-              ? {
-                  id: "survey-to-diagnose",
-                  label: "Continue to 5 · Diagnose",
-                  consequence: "Review and classify findings from Survey",
-                  recommended: true,
-                  onPick: () => {
-                    onSelectPhase("diagnose");
-                    onGuideAgent?.(
-                      "Continue to Diagnose: walk through the highest-impact findings from Survey and help classify each as error, signal, or limitation.",
-                      "Continue to 5 · Diagnose",
-                    );
-                  },
-                }
-              : {
-                  id: "survey-run-agent",
-                  label: "Start 4 · Survey with Data agent",
-                  consequence: "Profile distributions and summarize check findings",
-                  recommended: true,
-                  disabled: !onGuideAgent,
-                  onPick: () =>
-                    onGuideAgent?.(
-                      "Run Survey on this dataset: review the check findings and structure profile across all columns, and summarize what needs diagnosis.",
-                      "Start 4 · Survey",
-                    ),
-                },
-          ],
-        };
-      }
-
-      if (activePhase === "diagnose" && !activeDiagnoseFinding) {
-        const done = phaseState === "done";
-        return {
-          id: done ? "diagnose-done-next" : "diagnose-start-next",
-          kicker: done ? "Data agent · 5 · Diagnose complete" : "Data agent · 5 · Diagnose",
-          question: done ? "Diagnosis complete — continue to 6 · Treat?" : "Start diagnosing data quality findings?",
-          context: done
-            ? "Move to Treat so Data agent can propose cleaning steps for the diagnosed errors."
-            : "Data agent will inspect findings and surface items that need your classification.",
-          options: [
-            done
-              ? {
-                  id: "diagnose-to-treat",
-                  label: "Continue to 6 · Treat",
-                  consequence: "Review proposed cleaning steps",
-                  recommended: true,
-                  onPick: () => {
-                    onSelectPhase("treat");
-                    onGuideAgent?.(
-                      "Continue to Treat: propose concrete cleaning steps for the diagnosed errors and leave approval to me.",
-                      "Continue to 6 · Treat",
-                    );
-                  },
-                }
-              : {
-                  id: "diagnose-run-agent",
-                  label: "Start 5 · Diagnose with Data agent",
-                  consequence: "Inspect findings and surface items for classification",
-                  recommended: true,
-                  disabled: !onGuideAgent,
-                  onPick: () =>
-                    onGuideAgent?.(
-                      "Work through Diagnose: review the check findings and classify or ask me about each real issue.",
-                      "Start 5 · Diagnose",
-                    ),
-                },
-          ],
-        };
-      }
-
-      if (activePhase === "treat" && (!activeTreatStep || activeTreatStep.state !== "proposed")) {
-        const done = phaseState === "done";
-        return {
-          id: done ? "treat-done-next" : "treat-start-next",
-          kicker: done ? "Data agent · 6 · Treat complete" : "Data agent · 6 · Treat",
-          question: done ? "Cleaning complete — continue to 7 · Explore?" : "Ask Data agent to propose cleaning steps?",
-          context: done
-            ? "Move to Explore to run exploratory analysis on the clean dataset."
-            : "Data agent will draft cleaning steps based on diagnosed issues and wait for your approval.",
-          options: done
-            ? [
-                {
-                  id: "treat-to-explore",
-                  label: "Continue to 7 · Explore",
-                  consequence: "Inspect patterns and outcome relations",
-                  recommended: true,
-                  onPick: () => onSelectPhase("explore"),
-                },
-              ]
-            : [
-                {
-                  id: "treat-run-agent",
-                  label: "Propose cleaning steps",
-                  consequence: "Draft cleaning recipe for your review",
-                  recommended: true,
-                  disabled: !onGuideAgent,
-                  onPick: () =>
-                    onGuideAgent?.(
-                      "Work through Treat: propose cleaning steps for the diagnosed issues and wait for my approval before applying.",
-                      "Propose cleaning steps",
-                    ),
-                },
-                {
-                  id: "treat-skip-to-explore",
-                  label: "Continue to 7 · Explore",
-                  consequence: "Keep the table as is and move on to exploratory analysis",
-                  onPick: () => onSelectPhase("explore"),
-                },
-              ],
-        };
-      }
+    // Offer a continuation only for the recorded step, never because a later artifact exists.
+    if (!agentWorking && canWrite) {
+      if (["understand", "survey", "diagnose", "treat"].includes(activePhase)) return continueGate();
 
       if (activePhase === "explore" && (outcomeUnlocked || !declaredOutcome)) {
+        if (edaStory && current.ready !== true) return continueGate();
         return {
           id: "explore-next",
           kicker: "Data agent · 7 · Explore",
-          question: edaStory ? "EDA ready — continue to 8 · Validate?" : "Run exploratory analysis (EDA)?",
+          question: edaStory ? "EDA ready — continue to 8 · Verify?" : "Run exploratory analysis (EDA)?",
           context: edaStory
-            ? "Review features and patterns, or continue to Validate to verify the clean version."
+            ? "Review features and patterns, or continue to Verify to validate the clean version."
             : "Compute distributions, feature patterns, and summary charts on the exploration split.",
-          submitting: edaJob.isRunning,
-          options: [
-            edaStory
-              ? {
+          submitting: edaJob.isRunning || advancingPhase,
+          options: edaStory
+            ? [
+                {
                   id: "explore-to-verify",
-                  label: "Continue to 8 · Validate",
-                  consequence: "Rebuild and verify the clean dataset",
+                  label: "Continue to 8 · Verify",
+                  consequence: "Close Explore and validate the clean dataset",
                   recommended: true,
-                  onPick: () => onSelectPhase("verify"),
-                }
-              : {
+                  onPick: () => void onAdvancePhase("verify"),
+                },
+                ...(onGuideAgent
+                  ? [
+                      {
+                        id: "explore-agent-verify",
+                        label: "Ask Data agent to verify",
+                        consequence: "Ask the agent to continue from the current exploration results.",
+                        onPick: () => onGuideAgent("Please continue to verification.", "Ask Data agent to verify"),
+                      },
+                    ]
+                  : []),
+              ]
+            : [
+                {
                   id: "explore-run-eda",
                   label: "Run EDA now",
                   consequence: "Generate distributions and feature patterns",
                   recommended: true,
                   onPick: () => void handleRunEda(),
                 },
-          ],
+                ...(onGuideAgent
+                  ? [
+                      {
+                        id: "explore-run-agent",
+                        label: "Explore with Data agent",
+                        consequence: "Let Data agent run EDA and highlight key signals",
+                        onPick: () =>
+                          onGuideAgent(
+                            "Please explore the data and summarize the main patterns.",
+                            "Explore with Data agent",
+                          ),
+                      },
+                    ]
+                  : []),
+              ],
         };
       }
 
       if (activePhase === "verify") {
-        const clean =
-          (verifyResult ? viewVerification(verifyResult)?.clean : null) ??
-          progress.verification?.clean ??
-          handoff?.verification?.clean ??
-          false;
+        if (reviewGate?.code === "REVIEW_RUNNING" || verifyPhaseItem?.critique === "running" || debateBusy) return null;
+        if (!verifyReady && verifyPhaseItem?.exit.some((exit) => exit.key === "verified" && exit.met)) {
+          return continueGate();
+        }
+        const canCompareVersions = versionsList.length >= 2;
+        const inlineCompare = canCompareVersions ? (
+          <VerifyGateCompareCard projectId={projectId} workspaceId={workspaceId} versions={versionsList} />
+        ) : undefined;
         return {
-          id: clean ? "verify-done-next" : "verify-run-next",
-          kicker: clean ? "Data agent · 8 · Validate passed" : "Data agent · 8 · Validate",
-          question: clean ? "Validation passed — continue to 9 · Handoff?" : "Verify the clean dataset version?",
-          context: clean
-            ? "All checks passed. Move to Handoff to publish and export the clean version."
+          id: verifyReady ? "verify-done-next" : "verify-run-next",
+          kicker: "Data agent · 8 · Verify",
+          question: verifyReady ? "Continue to 9 · Handoff?" : "Verify the clean dataset version?",
+          context: verifyReady
+            ? "The requirements to move on are met. Review any remaining limitations before publishing."
             : "Rebuild the clean version from scratch and run independent verification checks.",
-          submitting: verifyJob.isRunning,
-          options: [
-            clean
-              ? {
+          submitting: verifyJob.isRunning || advancingPhase,
+          extraControls: inlineCompare,
+          options: verifyReady
+            ? [
+                {
                   id: "verify-to-handoff",
                   label: "Continue to 9 · Handoff",
-                  consequence: "Review constraints and publish clean version",
+                  consequence: "Close Step 8 · Verify and open the Step 9 · Handoff gate",
                   recommended: true,
-                  onPick: () => onSelectPhase("handoff"),
-                }
-              : {
+                  onPick: () => void onAdvancePhase("handoff"),
+                },
+                ...(onGuideAgent
+                  ? [
+                      {
+                        id: "verify-agent-handoff",
+                        label: "Prepare Handoff with Data agent",
+                        consequence: "Ask the agent to review the remaining requirements for Handoff.",
+                        onPick: () => onGuideAgent("Please prepare the handoff for my review.", "Prepare Handoff"),
+                      },
+                    ]
+                  : []),
+                {
+                  id: "verify-rerun-now",
+                  label: "Re-run validation",
+                  consequence: "Rebuild the clean version and run verification checks again",
+                  onPick: () => void handleRunVerify(),
+                },
+              ]
+            : [
+                {
                   id: "verify-run-now",
                   label: "Run validation",
                   consequence: "Verify reproducibility and data quality",
                   recommended: true,
                   onPick: () => void handleRunVerify(),
                 },
-          ],
+              ],
         };
       }
 
-      if (activePhase === "handoff" && !activeTimingQuestion) {
+      if (activePhase === "handoff") {
+        const handoffPhase = progress.phases?.find((p) => p.key === "handoff");
+        const published = handoffPhase?.published === true;
+        if (published || progress.publication_review?.code || !previewReady) return null;
+        const canDownload = handoffRevisionNumber !== null;
+        if (handoffPublishMode) {
+          const integrityBlocked = (handoffPublishPreviewQuery.data?.integrity_errors ?? []).length > 0;
+          const datasetLabel = datasetInfo?.filename ?? datasetInfo?.datasetName ?? "Workspace table";
+          return {
+            id: "handoff-publish-confirm",
+            kicker: "Data agent · 9 · Handoff · Publish",
+            counter: handoffRevisionNumber !== null ? `revision #${handoffRevisionNumber}` : undefined,
+            question: "Publish this clean dataset version?",
+            context:
+              "Freeze this validated revision so downstream research stages can use it. Open limitations travel with it automatically.",
+            submitting: publishingVersion,
+            extraControls: (
+              <PublishVersionDialogBody
+                inline
+                projectId={projectId}
+                workspaceId={workspaceId}
+                datasetId={datasetInfo?.datasetId}
+                versionId={datasetInfo?.versionId}
+                datasetName={datasetLabel}
+                canWrite={canWrite}
+                checked={checked}
+                published={published}
+                progress={progress}
+                handoff={handoff}
+                note={handoffPublishNote}
+                onNoteChange={setHandoffPublishNote}
+                submitting={publishingVersion}
+              />
+            ),
+            options: [
+              {
+                id: "handoff-confirm-publish",
+                label:
+                  handoffRevisionNumber !== null ? `Publish revision #${handoffRevisionNumber}` : "Publish version",
+                consequence: integrityBlocked
+                  ? "Resolve the integrity blockers listed above before publishing"
+                  : "Create an immutable published dataset version and mark Step 9 done",
+                recommended: true,
+                disabled: !canConfirmPublish || publishingVersion,
+                onPick: () => void handlePublishFromGate(),
+              },
+            ],
+            footerActions: (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                disabled={publishingVersion}
+                onClick={() => setHandoffPublishMode(false)}
+                className="text-muted-foreground text-xs"
+              >
+                ← Back to options
+              </Button>
+            ),
+          };
+        }
         return {
           id: "handoff-next",
           kicker: "Data agent · 9 · Handoff",
-          question: "Ready to prepare the final handoff?",
-          context: "Ask Data agent to summarize constraints and publish the clean version, or click Publish & export.",
+          question: "Ready to hand off and publish this dataset?",
+          context:
+            "Publish the clean version for downstream research, or export the reproducible Notebook and Review pack first.",
           options: [
             {
-              id: "handoff-run-agent",
-              label: "Finalize handoff with Data agent",
-              consequence: "Summarize constraints, limitations, and readiness",
+              id: "handoff-publish-version",
+              label: "Publish version",
+              consequence:
+                handoffRevisionNumber !== null
+                  ? `Review checklist & freeze revision #${handoffRevisionNumber} as a published version`
+                  : "Review readiness and publish the clean dataset version",
               recommended: true,
-              disabled: !onGuideAgent,
-              onPick: () =>
-                onGuideAgent?.(
-                  "Complete Handoff: check all remaining timing constraints, summarize data limitations, and prepare the clean version for publishing.",
-                  "Finalize handoff",
-                ),
+              onPick: () => setHandoffPublishMode(true),
+            },
+            {
+              id: "handoff-download-notebook",
+              label: "Download Notebook",
+              consequence: canDownload
+                ? "Export the reproducible cleaning & verification Jupyter notebook (.ipynb)"
+                : "Available once the workspace revision loads",
+              disabled: !canDownload,
+              onPick: () => {
+                if (handoffRevisionNumber === null) return;
+                window.open(
+                  dswHandoff.notebookDownloadUrl(projectId, workspaceId, handoffRevisionNumber, activeRunId),
+                  "_blank",
+                  "noopener,noreferrer",
+                );
+              },
+            },
+            {
+              id: "handoff-download-review-pack",
+              label: "Download Review pack",
+              consequence: canDownload
+                ? "Export the full audit bundle, limitations, and handoff summary"
+                : "Available once the workspace revision loads",
+              disabled: !canDownload,
+              onPick: () => {
+                if (handoffRevisionNumber === null) return;
+                window.open(
+                  dswHandoff.reviewPackDownloadUrl(projectId, workspaceId, handoffRevisionNumber, activeRunId),
+                  "_blank",
+                  "noopener,noreferrer",
+                );
+              },
             },
           ],
         };
@@ -1699,25 +2258,31 @@ export function useDataSheetWorkspace({
   }, [
     activeDiagnoseFinding,
     activePhase,
-    activeTimingQuestion,
     activeTreatStep,
+    allFindings,
     manualDiagnoseFindingId,
+    returnReason,
+    stopReason,
+    deferredMoves,
+    deferredAsk,
+    onAnswerDeferred,
+    pendingPatterns,
+    registry.data,
+    registry.isFetching,
+    debateBusy,
     agentAskColumn,
     agentWorking,
-    approvalPrediction,
-    approvalRejectReason,
-    approvalRejecting,
     canWrite,
     cardsQuery.data?.findings,
     checked,
     columns,
     customSplitColumn,
     customSplitMethod,
-    customSplitOpen,
     customSplitPercent,
     declaredOutcome,
     diagnoseBusy,
-    dictionaryQuery.data?.columns,
+    dictionaryQuery.data,
+    schema?.columns,
     edaJob.isRunning,
     edaStory,
     handleClassifyFinding,
@@ -1729,13 +2294,19 @@ export function useDataSheetWorkspace({
     handleRunEda,
     handleRunSeal,
     handleRunVerify,
-    handoff?.verification,
     isChecking,
+    advancingPhase,
+    onAdvancePhase,
     onAnswerAsk,
-    onDecideApproval,
     onGuideAgent,
     onOpenSeal,
     onSelectPhase,
+    verifyPhaseItem,
+    reviewAction,
+    dismissedReviewGate,
+    requestRecheck,
+    reviewGate,
+    verifyReady,
     openApproval,
     openAsk,
     openingOutcome,
@@ -1745,8 +2316,8 @@ export function useDataSheetWorkspace({
     predictionNote,
     previewRows,
     previewStepJob.isRunning,
-    progress.phases,
-    progress.verification,
+    progress,
+
     rejectStepReason,
     rejectingStep,
     sealJob.isRunning,
@@ -1759,17 +2330,112 @@ export function useDataSheetWorkspace({
     submittingCallId,
     totalRows,
     treatBusy,
-    treatDiff?.changedCells.size,
+    treatDiff,
     unclassifiedFindings,
     understandBusy,
+    handoff,
+    handoffRevision.isPending,
+    handoffPublishMode,
+    handoffPublishNote,
+    handoffPublishPreviewQuery.data?.integrity_errors,
+    previewReady,
+    canConfirmPublish,
+    handoffRevisionNumber,
+    handlePublishFromGate,
+    activeRunId,
+    datasetInfo?.datasetId,
+    datasetInfo?.datasetName,
+    datasetInfo?.filename,
+    datasetInfo?.versionId,
+    progress,
+    projectId,
+    publishingVersion,
     verifyJob.isRunning,
     verifyResult,
+    versionsList,
+    workspaceId,
   ]);
 
+  // Only pace automatic prompts. Direct publish confirmations and agent approvals stay immediate.
+  const { canvas: resultCanvas, presenting } = useResultReveal(
+    workspaceId + ":" + activeRunId,
+    activePhase,
+    following,
+    agentWorking || isChecking || sealJob.isRunning || edaJob.isRunning || verifyJob.isRunning,
+    reducedMotion,
+  );
+  const nextGate = dockedDecision?.id;
+  const isPublishGate = nextGate === "handoff-next";
+  const isHandoffGate = nextGate === "verify-done-next";
+  const afterReview = isHandoffGate || nextGate?.startsWith("verify-review-");
+  const waitingForReview = debateBusy || (verifyPhaseItem?.critique ?? progress.critique) === "running";
+  const publishReady = isPublishGate && !handoffLoading && !handoffRevision.isPending;
+  const gateKey =
+    sheetActive && !waitingForReview && (afterReview || publishReady)
+      ? `${workspaceId}:${activeRunId}:${progress.clean_version}:${nextGate}`
+      : null;
+  const [revealedGate, setRevealedGate] = useState<string | null>(null);
+  useEffect(() => {
+    if (!gateKey) {
+      setRevealedGate(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setRevealedGate(gateKey), isPublishGate ? 3000 : 400);
+    return () => window.clearTimeout(timer);
+  }, [gateKey, isPublishGate]);
+  const autoPrompt = nextGate?.endsWith("-next") || afterReview;
+  const hideGate =
+    ((presenting || story.phase === activePhase) && autoPrompt) ||
+    ((afterReview || isPublishGate) && (!gateKey || gateKey !== revealedGate));
+
   // ---- Scene line copy (eyebrow, serif title, big mono stats) ----
-  const activeDatasetName = datasetInfo?.filename ?? datasetInfo?.datasetName ?? "Workspace table";
+  const collectionProvenance = useMemo(
+    () =>
+      buildDswCollectionProvenance({
+        runDatasets,
+        runPlan,
+        packageDetail: packageDetailQuery.data?.data ?? null,
+        datasetNameFallback: datasetInfo?.datasetName ?? null,
+        datasetIdFallback: collectionDatasetId,
+        versionIdFallback: collectionVersionId,
+        totalRowsFallback: totalRows > 0 ? totalRows : null,
+        totalColumnsFallback: totalColumnsCount > 0 ? totalColumnsCount : null,
+      }),
+    [
+      collectionDatasetId,
+      collectionVersionId,
+      datasetInfo?.datasetName,
+      packageDetailQuery.data?.data,
+      runDatasets,
+      runPlan,
+      totalColumnsCount,
+      totalRows,
+    ],
+  );
+
+  const safeFilename =
+    datasetInfo?.filename && datasetInfo.filename !== "datapackage.json" ? datasetInfo.filename : null;
+  const activeDatasetName =
+    collectionProvenance?.collectionName ??
+    safeFilename ??
+    datasetInfo?.datasetName ??
+    (studioSummaryQuery.data?.review?.publication.published ? "Published dataset" : "Workspace table");
   const verifyView = verifyResult ? viewVerification(verifyResult) : null;
-  const verifyEarlier = progress.verification ?? handoff?.verification ?? null;
+  const studioSummary = studioSummaryQuery.data;
+  // a column that only names the record, or one whose values are hidden as personal, explains nothing
+  const identifiers = useMemo(() => {
+    const found = new Set(
+      (dictionaryQuery.data?.columns ?? []).filter((item) => item.role === "identifier").map((item) => item.column),
+    );
+    for (const { cells } of sheetData.rows) {
+      for (const cell of cells) if (cell.displayValue === "[REDACTED]") found.add(cell.column);
+    }
+    return found;
+  }, [dictionaryQuery.data?.columns, sheetData.rows]);
+  const recordedLinks = useMemo(
+    () => outcomeEvidence(studioSummary?.diagnose, declaredOutcome, identifiers),
+    [studioSummary?.diagnose, declaredOutcome, identifiers],
+  );
 
   let eyebrow = mode.eyebrowPrefix;
   let title = activeDatasetName;
@@ -1794,22 +2460,30 @@ export function useDataSheetWorkspace({
       ? `${described} of ${totalColumnsCount} columns described · outcome is ${declaredOutcome}`
       : "Choose the outcome and review column roles";
   } else if (activePhase === "survey") {
-    const countFindings = activeProblemFindings.length;
+    const countFindings = studioSummary?.diagnose.total ?? activeProblemFindings.length;
     eyebrow = "04 · SURVEY · DISTRIBUTIONS & FINDINGS";
-    title = countFindings > 0 ? `${countFindings} findings marked across the sheet` : "Whole-table checks complete";
+    title =
+      countFindings > 0
+        ? `${countFindings} ${countFindings === 1 ? "finding" : "findings"} across the data`
+        : checked
+          ? "The checks found no problem in this data"
+          : "Whole-table checks";
   } else if (activePhase === "diagnose") {
-    const remaining = unclassifiedFindings.length;
-    const diagnoseDone = progress.phases?.find((p) => p.key === "diagnose")?.state === "done";
-    const sortedCount = Math.max(0, activeProblemFindings.length - remaining);
+    // Once the step is done, count as the board below does; before that, only what still waits for the researcher.
+    const recorded = diagnoseDone ? studioSummary?.diagnose : undefined;
+    const remaining = recorded?.open ?? unclassifiedFindings.length;
+    const sortedCount = recorded?.classified ?? Math.max(0, activeProblemFindings.length - remaining);
     eyebrow = remaining > 0 && !diagnoseDone ? "05 · DIAGNOSE · WAITING FOR YOU" : "05 · DIAGNOSE";
     title =
       remaining > 0
         ? diagnoseDone
-          ? `${sortedCount} findings classified · ${remaining} kept open`
+          ? `${sortedCount} ${sortedCount === 1 ? "finding" : "findings"} settled, ${remaining} left open`
           : remaining === 1
             ? "1 finding needs what only you know"
             : `${remaining} findings need what only you know`
-        : "Every finding is sorted. Treat comes next.";
+        : sortedCount === 0
+          ? "Nothing in the data needs a decision"
+          : `${sortedCount === 1 ? "The one finding is" : `All ${sortedCount} findings are`} sorted`;
   } else if (activePhase === "treat") {
     eyebrow = pendingSteps.length > 0 ? "06 · TREAT · PREVIEW BEFORE APPROVAL" : "06 · TREAT";
     title =
@@ -1817,32 +2491,39 @@ export function useDataSheetWorkspace({
         ? `${pendingSteps.length} proposed ${pendingSteps.length === 1 ? "step" : "steps"} previewed on the sheet`
         : approvedSteps.length > 0
           ? `${approvedSteps.length} approved ${approvedSteps.length === 1 ? "step" : "steps"} in the recipe`
-          : "No cleaning steps proposed yet";
+          : progress.phases?.find((p) => p.key === "treat")?.state === "done"
+            ? "Nothing had to be cleaned"
+            : "No cleaning steps proposed yet";
   } else if (activePhase === "explore") {
     eyebrow = outcomeUnlocked
       ? `07 · EXPLORE · RECORDED LOOK #${Math.max(1, recordedLooksCount)}`
       : "07 · EXPLORE · OUTCOME GATE";
-    title = outcomeUnlocked
-      ? `Hypothesis · ${outcomeView?.above_noise.length ?? 0} columns beat the permutation noise line`
-      : "Predict which columns matter before unlocking the outcome";
+    title = "Explore relationships in the data";
+    if (declaredOutcome && !outcomeUnlocked) title = `${declaredOutcome} is still locked`;
+    if (outcomeUnlocked)
+      title = outcomeView
+        ? `${outcomeView.above_noise.length} columns above the permutation noise line`
+        : recordedLinks
+          ? outcomeHeadline(recordedLinks)
+          : `What the data shows about ${declaredOutcome ?? "the outcome"}`;
+    if (isExploratoryLook(outcomeView?.prediction)) title = explorationNote;
   } else if (activePhase === "verify") {
-    eyebrow = "08 · VALIDATE";
-    if (verifyView) {
-      const held = verifyView.conditions.filter((c) => c.holds).length;
-      const total = verifyView.conditions.length || 4;
-      title = verifyView.clean
-        ? `Validation passed · all ${total} conditions met`
-        : `${held} of ${total} validation conditions met`;
-    } else if (verifyEarlier) {
-      title = verifyEarlier.clean ? "Validation passed" : "Validation has unmet conditions";
-    } else {
-      title = "Verify the clean dataset against all 4 conditions";
-    }
+    eyebrow = "08 · VERIFY";
+    const { assessed, counts } = studioSummary?.review.readiness ?? {};
+    title =
+      assessed && counts?.available
+        ? `${counts.passed} of ${counts.available} readiness checks passed`
+        : "Verify data quality";
   } else if (activePhase === "handoff") {
     eyebrow = "09 · HANDOFF";
-    title = handoff?.readiness
-      ? `Readiness · ${handoff.readiness.level} · ${constraints.length} constraints on record`
-      : "Final column roles, constraints, and candidate questions";
+    const { assessed, level } = studioSummary?.review.readiness ?? {};
+    title = !assessed
+      ? "Review the research package and its limitations"
+      : level === "confirmation" && !publishedSchema?.split?.opened
+        ? "This data can test a hypothesis"
+        : level === "analysis"
+          ? "This data is ready for analysis"
+          : "This data is ready to explore";
   }
 
   const stats: { value: string; label: string }[] = useMemo(() => {
@@ -1868,11 +2549,11 @@ export function useDataSheetWorkspace({
       ];
     }
     if (activePhase === "verify") {
-      const held = verifyView ? verifyView.conditions.filter((c) => c.holds).length : null;
-      const limCount = verifyView?.limitations.length ?? verifyEarlier?.limitations.length ?? 0;
+      const held = verifyView?.conditions.filter((c) => c.holds).length;
+      const limCount = verifyView?.limitations.length ?? verifyEarlier?.limitations.length;
       return [
-        { value: held !== null ? `${held}/4` : "—", label: "conditions" },
-        { value: String(limCount), label: "limitations" },
+        { value: verifyView?.conditions.length ? `${held}/${verifyView.conditions.length}` : "—", label: "conditions" },
+        { value: limCount === undefined ? "—" : String(limCount), label: "limitations" },
         { value: String((versionsQuery.data ?? []).length), label: "versions" },
       ];
     }
@@ -1932,19 +2613,7 @@ export function useDataSheetWorkspace({
     [activePhase, declaredOutcome, mode.columnClickAction, outcomeUnlocked, unclassifiedFindings],
   );
 
-  const verifyConditions = useMemo(() => {
-    if (verifyView) return verifyView.conditions;
-    const isClean = verifyEarlier?.clean === true;
-    return [
-      { name: "findings", title: "Findings", holds: isClean },
-      { name: "steps", title: "Steps", holds: isClean },
-      { name: "rebuild", title: "Rebuild", holds: isClean },
-      { name: "rerun", title: "Re-run", holds: isClean },
-    ];
-  }, [verifyEarlier?.clean, verifyView]);
-
-  const versionsList = versionsQuery.data ?? [];
-  const headVersion = versionsList.find((v) => v.id === currentVersionId(versionsList, progress.clean_version));
+  const verifyConditions = verifyView?.conditions ?? [];
 
   return {
     projectId,
@@ -1953,22 +2622,28 @@ export function useDataSheetWorkspace({
     checked,
     sealed,
     exploratoryOnly,
+    /** This run published its table: what is shown of it is counted on that version. */
+    hasPublished: Boolean(publishedSchema),
+    publishedSplit: publishedSplitOf(publishedSchema),
     activePhase,
     isChecking,
     agentWorking,
     progress,
+    diagnoseDone,
     handoff,
     handoffLoading,
     datasetInfo,
     schema,
+    resultSchema,
     mode,
     eyebrow,
     title,
     stats,
     activeDatasetName,
+    collectionProvenance,
     columns,
     previewRows,
-    previewLoading: preview.loading,
+    previewLoading: preview.isLoading,
     previewMaskingApplied: Boolean(preview.data?.masking_applied),
     totalRows,
     recordedLooksCount,
@@ -1987,8 +2662,11 @@ export function useDataSheetWorkspace({
     headVersion,
     sortedSteps,
     activeTreatStep,
+    treatDiff,
+    activePreview: activeTreatStep?.state === "proposed" ? stepPreviews[activeTreatStep.id] : undefined,
     setSelectedStepId,
     allFindings,
+    evaluatedFindings,
     activeProblemFindings,
     unclassifiedFindings,
     constraints,
@@ -2005,6 +2683,16 @@ export function useDataSheetWorkspace({
     handleRunSeal,
     context: contextQuery.data,
     coverage: coverageQuery.data,
+    studioSummary: studioSummaryQuery.data,
+    studioSummaryLoading: studioSummaryQuery.isPending,
+    studioSummaryError: studioSummaryQuery.error,
+    recordedLinks,
+    identifiers,
+    /** Set when the saved results could not be read: nothing may then read as zero. */
+    resultsUnavailable: !studioSummary && isDswReadFailure(studioSummaryQuery.error),
+    retryResults: () => void studioSummaryQuery.refetch(),
+    retryingResults: studioSummaryQuery.isFetching,
+    activeRunId,
     sheetData,
     focusedColumn,
     scanningColumnIndex,
@@ -2013,7 +2701,15 @@ export function useDataSheetWorkspace({
     replayScan: () => setReplayNonce((n) => n + 1),
     hoverPreview,
     setHoverPreview,
-    dockedDecision,
+    onDebateBusyChange,
+    resultCanvas,
+    story,
+    reviewTarget,
+    reviewAction,
+    dismissedReviewGate,
+    reopenReviewGate: () => setDismissedReviewGate(null),
+    setReviewTarget,
+    dockedDecision: hideGate ? null : dockedDecision,
     inspector,
     setInspector,
     actionError,
@@ -2022,10 +2718,15 @@ export function useDataSheetWorkspace({
     setActionNotice,
     handleHeaderClick,
     handleConfirmRole,
+    handleApproveStepsBatch,
+    treatBusy,
     understandBusy,
     handleRunEda,
     handleRunVerify,
+    onGuideAgent,
     onSelectPhase,
+    advancingPhase,
+    verifyClean,
     onOpenAddData,
     onOpenSeal,
   };

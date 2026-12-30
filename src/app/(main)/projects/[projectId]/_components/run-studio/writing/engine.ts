@@ -2981,12 +2981,11 @@ export const SEC_ORDER = ["ABS", "INT", "REL", "MET", "RES", "DIS", "CON"];
 
 export const PARA_BY: Record<string, Para> = Object.fromEntries(PARAS.map((p) => [p.id, p]));
 
-/** A run you are not looking at needs you: news that arrives on its own, so it shows bottom right. */
+/** A run you are not looking at needs you: news that arrives on its own. */
 export function tellAway(run: "asw" | "jfe", title: string) {
   if (QUIET || (HOST.visible && TRACK === run)) return;
   toast.warning(`${run === "jfe" ? "JFE-EDJ-v2" : "ASW-0412"} needs you`, {
     description: title,
-    position: "bottom-right",
     duration: 12_000,
     action: {
       label: "Review now",

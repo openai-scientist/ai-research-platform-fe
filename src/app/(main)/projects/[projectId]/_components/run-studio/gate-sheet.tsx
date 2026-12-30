@@ -328,7 +328,14 @@ export function GateSheet({
                       />
                       <span className="flex flex-wrap items-center gap-2 font-semibold text-sm">
                         {o.label}
-                        {o.recommended && <Badge variant="secondary">PI recommends</Badge>}
+                        {o.recommended && (
+                          <Badge
+                            variant="outline"
+                            className="border-emerald-600/30 bg-emerald-500/15 font-semibold text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-300"
+                          >
+                            PI recommends
+                          </Badge>
+                        )}
                       </span>
                       <span className="text-muted-foreground text-xs">{o.description}</span>
                       {o.leads_to && (

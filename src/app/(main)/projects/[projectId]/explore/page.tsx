@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 
 import { getProjectAccess } from "@/lib/auth/project-access";
-import { getAuthenticatedUser } from "@/server/auth";
+import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 
 import { ExploreStudio } from "./_components/explore-studio";
@@ -17,7 +17,7 @@ export default async function Page({
   const { projectId } = await params;
   const query = await searchParams;
   const user = await getAuthenticatedUser(projectId);
-  if (!user) redirect("/auth/login");
+  if (!user) redirect(await loginAddress());
   const project = await getWorkspaceProject(projectId);
   if (!project) notFound();
   if (!getProjectAccess(project.my_role, project.status).canRead) redirect("/projects");

@@ -18,7 +18,7 @@ import {
 import { useProjectAccess } from "@/hooks/use-project-access";
 import { projectKeys } from "@/lib/api/query-keys";
 import { fetchMembers, type MemberListParams, type ProjectMemberItem } from "@/lib/api/services/fetch-members";
-import { type AssignableProjectRole, canManageProjectMember, PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
+import { canChangeProjectMemberRole, canManageProjectMember, PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
 import { ProjectRole, ProjectStatus } from "@/types/enums";
 
 import { InviteMemberDialog } from "./invite-member-dialog";
@@ -26,7 +26,7 @@ import { InvitationRow, MemberRow, nameOf, RowsSkeleton } from "./member-rows";
 import { MembersTable } from "./members-table";
 import { perform, type WorkspaceProps } from "./workspace-ui";
 
-const ROLES = [ProjectRole.ProjectManager, ProjectRole.Researcher, ProjectRole.Reviewer] as const;
+const ROLES = [ProjectRole.ProjectManager, ProjectRole.Researcher] as const;
 type RoleFilter = "all" | ProjectRole;
 
 type MemberFilters = Omit<MemberListParams, "limit" | "offset">;
@@ -91,8 +91,9 @@ export function MembersSection({
   const busy = update.isPending || remove.isPending || resend.isPending;
   const filtered = Boolean(q) || role !== "all";
   const editable = (member: ProjectMemberItem) => writable && canManageProjectMember(project, member);
+  const roleEditable = (member: ProjectMemberItem) => writable && canChangeProjectMemberRole(project, member, userId);
 
-  const changeRole = (member: ProjectMemberItem, next: AssignableProjectRole) =>
+  const changeRole = (member: ProjectMemberItem, next: ProjectRole) =>
     void perform(() => update.mutateAsync({ membershipId: member.id, role: next }), {
       title: `Role changed to ${PROJECT_ROLE_LABELS[next]}`,
       description: nameOf(member),
@@ -254,6 +255,7 @@ export function MembersSection({
                   userId={userId}
                   busy={busy}
                   editable={editable}
+                  roleEditable={roleEditable}
                   onRoleChange={changeRole}
                   onRemove={removeMember}
                   onResend={resendInvitation}
@@ -272,6 +274,8 @@ export function MembersSection({
                         you={member.user_id === userId}
                         owner={member.user_id === project.owner_user_id}
                         editable={editable(member)}
+                        roleEditable={roleEditable(member)}
+                        viewerOwns={userId === project.owner_user_id}
                         disabled={busy}
                         onRoleChange={(next) => changeRole(member, next)}
                         onRemove={() => removeMember(member)}
@@ -295,8 +299,8 @@ export function MembersSection({
           ) ?? (
             <>
               <p className="text-muted-foreground text-xs">
-                People join with the role shown once they accept. Each invitation shows its expiry below. The project
-                expiry policy is capped by the platform maximum.
+                People join with the role shown once they accept. To send an invitation again, cancel it and invite the
+                person once more.
               </p>
               <div className="hidden @3xl/members:block">
                 <MembersTable

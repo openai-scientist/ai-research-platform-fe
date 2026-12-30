@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 
 import Link from "next/link";
 
@@ -12,6 +12,7 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/u
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Popover, PopoverContent, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -52,7 +53,9 @@ type Props = {
   onSelect: (id: string) => void;
   onPause: () => void;
   onRefresh: () => void;
-  onFilter: () => void;
+  filters: ReactNode;
+  filtersOpen: boolean;
+  onFiltersOpen: (open: boolean) => void;
   onEvent: (id: string) => void;
 };
 
@@ -211,15 +214,23 @@ export function MonitoringConsole(props: Props) {
               {service ? `${service.environment} · ${service.category}` : ""}
             </span>
             <div className="ml-auto flex items-center gap-1">
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label="Filter logs"
-                onClick={props.onFilter}
-                disabled={!props.enabled}
-              >
-                <Filter />
-              </Button>
+              <Popover open={props.filtersOpen} onOpenChange={props.onFiltersOpen}>
+                <PopoverTrigger asChild>
+                  <Button size="icon-sm" variant="ghost" aria-label="Filter logs" disabled={!props.enabled}>
+                    <Filter />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent
+                  align="end"
+                  collisionPadding={16}
+                  className="max-h-(--radix-popover-content-available-height) w-120 max-w-[calc(100vw-2rem)] gap-4 overflow-y-auto p-4"
+                >
+                  <PopoverHeader>
+                    <PopoverTitle>Filter logs</PopoverTitle>
+                  </PopoverHeader>
+                  {props.filters}
+                </PopoverContent>
+              </Popover>
               <Button
                 size="icon-sm"
                 variant="ghost"

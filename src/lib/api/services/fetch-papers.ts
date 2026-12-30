@@ -322,6 +322,8 @@ export interface PaperIndexItem {
   project_file_id: string;
   document_type?: "paper" | "document";
   filename: string | null;
+  /** The name it was uploaded with, when it was renamed since. */
+  uploaded_filename?: string | null;
   title: string | null;
   display_name?: string | null;
   name_suggestion?: { status: string; name?: string | null } | null;

@@ -10,6 +10,8 @@ export { ProjectStatus } from "@/types/enums";
 
 export interface ProjectItem {
   id: string;
+  /** Its name in page addresses; API paths use `id`. */
+  slug?: string;
   name: string;
   description: string | null;
   domain: string | null;
@@ -20,6 +22,28 @@ export interface ProjectItem {
   my_role: ProjectRole | null;
   created_at: string;
   updated_at: string;
+}
+
+/** The runs of one stage by how they stand. */
+export interface StageProgress {
+  kind: "data" | "question" | "design" | "execution";
+  completed: number;
+  /** An agent is at it now. */
+  working: number;
+  /** Started, and nothing works in it now. */
+  open: number;
+  /** Stopped, failed or abandoned. */
+  ended: number;
+}
+
+/** How far a project is and who works in it, in counts. */
+export interface ProjectProgress {
+  project_id: string;
+  /** The four stages in the order of the work. */
+  stages: StageProgress[];
+  /** The first few active members. */
+  people: { user_id: string; display_name: string; avatar_url: string | null }[];
+  people_count: number;
 }
 
 export interface CreateProjectRequest {
@@ -53,6 +77,11 @@ export const fetchProject = {
   remove: async (id: string): Promise<ApiResult<null>> => {
     const response = await apiService.delete<ApiResult<null>>(projectPath(id));
     return response.data;
+  },
+  /** Of every project the reader is in. */
+  progress: async (signal?: AbortSignal): Promise<ProjectProgress[]> => {
+    const response = await apiService.get<ApiResult<ProjectProgress[]>>("/projects/progress", undefined, { signal });
+    return response.data.data;
   },
   getList: async (params?: ProjectListParams, signal?: AbortSignal): Promise<ProjectListResponse> => {
     const response = await apiService.get<ProjectListResponse>("/projects", params, { signal });

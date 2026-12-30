@@ -7,11 +7,10 @@ import { Check, CircleDashed, Flag, Lock, Send, ShieldCheck } from "lucide-react
 import { motion, useReducedMotion } from "motion/react";
 
 import { Button } from "@/components/ui/button";
-import { useApiQuery } from "@/hooks/use-api";
-import type { Design, HandedExperiment, Protocol, StudyRecordItem } from "@/lib/api/services/fetch-design";
-import { fetchDesign } from "@/lib/api/services/fetch-design";
+import type { Design, Protocol, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { words } from "./design-labels";
+import { critiqueCounts } from "./design-labels";
+import type { HandOn } from "./design-steps";
 
 /* Stage 5 as the researcher watches it: the plan submitted, checked, decided by the Project Manager, locked and
    handed on; what Execution receives is shown as Execution will read it. Stage 6 opens on how the plan covers what
@@ -39,102 +38,29 @@ function Mark({ state }: { state: State }) {
   );
 }
 
+/** The time of a record with the space before it, or nothing while the record is not read yet. */
 function clock(at?: string) {
-  return at ? new Date(at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" }) : "";
-}
-
-/** How Execution will read one program, in words. */
-function programWords(x: HandedExperiment): { what: string; group: string; method: string } {
-  const t = x.transforms?.[0];
-  let group = x.exposure?.join(", ") || "–";
-  if (t?.kind === "at_least") group = `${t.variables[0]} at least ${t.cut} (1) against below it (0)`;
-  if (t?.kind === "binarize")
-    group = `${t.variables[0]} in ${t.levels?.join(", ")} (1) against ${t.against?.length ? t.against.join(", ") : "the rest"} (0)`;
-  const method =
-    x.metric === "standardized_risk_difference"
-      ? "Logistic regression, read as the standardized risk difference"
-      : words(x.family ?? x.method ?? "–");
-  const what = `${x.outcome?.join(", ") || "–"}${x.event_level ? ` = ${x.event_level}` : ""}`;
-  return { what, group, method };
-}
-
-function HandedOn({ projectId, workspaceId, design }: { projectId: string; workspaceId: string; design: Design }) {
-  const query = useApiQuery(
-    ["design-handoff", projectId, workspaceId, design.id, design.versions.at(-1)?.version ?? 0],
-    () => fetchDesign.handoff(projectId, workspaceId, design.id),
-    { enabled: design.status === "committed" },
-  );
-  const found = query.data;
-  if (!found) return <p className="text-muted-foreground text-sm">Reading what was handed on…</p>;
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[620px] text-sm">
-          <thead>
-            <tr className="border-b text-left text-muted-foreground text-xs">
-              <th className="py-1.5 pr-3 font-normal">Hypothesis</th>
-              <th className="py-1.5 pr-3 font-normal">Outcome</th>
-              <th className="py-1.5 pr-3 font-normal">The two groups</th>
-              <th className="py-1.5 pr-3 font-normal">Method</th>
-              <th className="py-1.5 font-normal">Level</th>
-            </tr>
-          </thead>
-          <tbody>
-            {found.experiment_index.experiments.map((x) => {
-              const w = programWords(x);
-              return (
-                <tr key={x.experiment_id} className="border-b align-top last:border-0">
-                  <td className="py-2 pr-3 font-medium">{x.hypothesis_ids.join(", ")}</td>
-                  <td className="py-2 pr-3">{w.what}</td>
-                  <td className="py-2 pr-3">{w.group}</td>
-                  <td className="py-2 pr-3">
-                    {w.method}
-                    {x.covariates?.length ? (
-                      <span className="block text-muted-foreground text-xs">
-                        adjusted for {x.covariates.join(", ")}
-                      </span>
-                    ) : null}
-                  </td>
-                  <td className="py-2 tabular-nums">
-                    α {x.alpha}
-                    {x.sesoi != null && <span className="block text-muted-foreground text-xs">margin {x.sesoi}</span>}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-      <p className="flex items-center gap-1.5 text-emerald-800 text-xs dark:text-emerald-200">
-        <ShieldCheck className="size-3.5" aria-hidden />
-        Checked by the shared contract's own models before it left: {found.sections.length} sections (
-        {found.sections.map((s) => s.key).join(", ")}).
-      </p>
-    </div>
-  );
+  return at ? ` ${new Date(at).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}` : "";
 }
 
 /** Stage 5: from submission to what Execution receives. */
 export function LockStream({
-  projectId,
-  workspaceId,
   design,
   records,
   canManage,
-  approving,
-  onApprove,
-  onReturn,
+  handOn,
+  onDecide,
   onReview,
+  onReadPlan,
 }: {
-  projectId: string;
-  workspaceId: string;
   design: Design;
   records: StudyRecordItem[];
   canManage: boolean;
-  approving: boolean;
-  onApprove(): void;
-  onReturn(): void;
+  handOn: HandOn;
+  /** Opens the sheet on which the Project Manager decides. */
+  onDecide(): void;
   onReview(): void;
+  onReadPlan(): void;
 }) {
   const still = useReducedMotion();
   const mine = records.filter((r) => r.object_id === design.id);
@@ -155,7 +81,35 @@ export function LockStream({
     decideLine = "The Project Manager reads the plan as pages and approves it, or returns it with a reason.";
     decideState = "now";
   } else if (returned && status === "rejected") {
-    decideLine = `Returned ${clock(returned.created_at)}: ${String(returned.payload.reason ?? "")}`;
+    decideLine = `Returned${clock(returned.created_at)}: ${String(returned.payload.reason ?? "")}`;
+  }
+  const points = critiqueCounts(design.protocol?.critique?.items ?? []);
+  const unanswered = points.optional - points.optionalAnswered;
+  const answeredLine = unanswered
+    ? `every required critique point answered and the statement signed. ${unanswered} optional ${unanswered === 1 ? "point was" : "points were"} left unanswered.`
+    : "every critique point answered and the statement signed.";
+  let handLine = "Handed off once the plan is locked.";
+  let handState: State = "waiting";
+  if (locked && handOn === "held") {
+    handLine = "Not handed off yet: it goes together with the other designs of this question, once each is locked.";
+    handState = "now";
+  } else if (locked && handOn === "asked") {
+    handLine = "Handed off. Execution can run it once the Project Manager approves the request.";
+    handState = "now";
+  } else if (locked && handOn === "stopped") {
+    handLine =
+      "Execution does not have this plan: its request was withdrawn, turned down or never sent. The Execution card above opens it.";
+    handState = "now";
+  } else if (locked && handOn === "due") {
+    handLine = "Not handed off yet: Execution cannot run this plan until it is.";
+    handState = "now";
+  } else if (locked && handOn === "missed") {
+    handLine = "The run was finished without handing this plan on, so Execution cannot run it.";
+  } else if (locked && handOn === "reading") {
+    handLine = "Reading whether this plan was handed off…";
+  } else if (locked) {
+    handLine = "Execution has this plan and runs one program for each hypothesis.";
+    handState = "done";
   }
   const steps: { key: string; icon: ReactNode; title: string; line: string; state: State; body?: ReactNode }[] = [
     {
@@ -163,8 +117,8 @@ export function LockStream({
       icon: <Send className="size-3.5" aria-hidden />,
       title: "The researcher submits the plan",
       line: submitted
-        ? `Submitted ${clock(proposed?.created_at)}, with every critique point answered and the statement signed.`
-        : "Submit from the review once every point is answered and the statement is written.",
+        ? `Submitted${clock(proposed?.created_at)}, with ${answeredLine}`
+        : "Submit from the review once every required point is answered and the statement is written.",
       state: submitted ? "done" : "now",
       body:
         !submitted && design.submit_blockers.length > 0 ? (
@@ -175,7 +129,7 @@ export function LockStream({
                 {b.message}
               </li>
             ))}
-            <li>
+            <li className="flex justify-end">
               <Button size="sm" variant="outline" className="mt-1" onClick={onReview}>
                 Go to the review
               </Button>
@@ -191,16 +145,9 @@ export function LockStream({
       state: decideState,
       body:
         status === "proposed" && canManage ? (
-          <div className="flex flex-wrap gap-2 rounded-xl bg-amber-500/[0.07] p-3 ring-1 ring-amber-500/40">
-            <span className="w-full font-medium text-amber-900 text-sm dark:text-amber-200">Your decision</span>
-            <Button disabled={approving} onClick={onApprove}>
-              <Lock data-icon="inline-start" />
-              Approve and lock
-            </Button>
-            <Button variant="outline" onClick={onReturn}>
-              Return with a reason
-            </Button>
-          </div>
+          <Button size="sm" className="self-end" onClick={onDecide}>
+            Review decision
+          </Button>
         ) : undefined,
     },
     {
@@ -208,7 +155,7 @@ export function LockStream({
       icon: <Lock className="size-3.5" aria-hidden />,
       title: "The plan is locked",
       line: locked
-        ? `Locked ${clock(committed?.created_at)}. Execution runs exactly this version; a change is a recorded deviation, approved again.`
+        ? `Locked${clock(committed?.created_at)}. Execution runs exactly this version; a change is a recorded deviation, approved again.`
         : "Locked at the approval, with nothing to change after it.",
       state: locked ? "done" : "waiting",
     },
@@ -216,9 +163,13 @@ export function LockStream({
       key: "handoff",
       icon: <ShieldCheck className="size-3.5" aria-hidden />,
       title: "Execution receives the plan",
-      line: locked ? "One program per hypothesis, as Execution will read it." : "Handed on once the plan is locked.",
-      state: locked ? "done" : "waiting",
-      body: locked ? <HandedOn projectId={projectId} workspaceId={workspaceId} design={design} /> : undefined,
+      line: handLine,
+      state: handState,
+      body: locked ? (
+        <Button size="sm" variant="outline" className="self-end" onClick={onReadPlan}>
+          Read the plan
+        </Button>
+      ) : undefined,
     },
   ];
   return (
@@ -260,7 +211,9 @@ function estimatorState(p: Protocol, needed: boolean): Cover["state"] {
 }
 
 function coverage(p: Protocol): Cover[] {
-  const groups = p.question_type === "compare_groups";
+  const compares = p.question_type === "compare_groups";
+  // an amount has no two groups to balance or to bound the confounding of
+  const groups = compares && !(p.decisions.exposure && !p.decisions.groups);
   const predictive = ["predict", "compare_methods", "ablation", "forecast"].includes(p.question_type);
   const open = (x: boolean) => (x ? "in" : "open") as Cover["state"];
   return [
@@ -273,7 +226,7 @@ function coverage(p: Protocol): Cover[] {
       state: groups && p.adjust_for.length > 0 ? open(Boolean(p.balance && p.balance.verdict !== "pending")) : "na",
       where: "Balance",
     },
-    { part: "How the estimate is computed", state: estimatorState(p, groups || predictive), where: "Estimator" },
+    { part: "How the estimate is computed", state: estimatorState(p, compares || predictive), where: "Estimator" },
     { part: "Decision rule and smallest difference", state: open(p.analysis.rule.sesoi != null), where: "Step 5" },
     { part: "How each result will be read", state: open((p.readings?.length ?? 0) > 0), where: "Readings" },
     {

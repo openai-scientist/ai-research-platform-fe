@@ -1105,7 +1105,14 @@ export function LiveStopSheet({ stop }: { stop: LiveStop }) {
                   <RadioGroupItem id={`stop-${o.id}`} value={o.id} className="mt-0.5" />
                   <span className="flex flex-wrap items-center gap-2 font-semibold text-sm">
                     {o.label.replace(/\s*\(([^)]*)\)$/, "")}
-                    {o.id === stop.recommended && <Badge variant="secondary">Recommended</Badge>}
+                    {o.id === stop.recommended && (
+                      <Badge
+                        variant="outline"
+                        className="border-emerald-600/30 bg-emerald-500/15 font-semibold text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-300"
+                      >
+                        Recommended
+                      </Badge>
+                    )}
                   </span>
                   {/\(([^)]*)\)$/.test(o.label) && (
                     <span className="col-start-2 flex items-start gap-1.5 text-muted-foreground text-xs">

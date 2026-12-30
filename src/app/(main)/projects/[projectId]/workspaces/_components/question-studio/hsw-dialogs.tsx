@@ -7,6 +7,7 @@ import { cn } from "cn";
 import { Check, FlaskConical, HelpCircle, Target } from "lucide-react";
 import { toast } from "sonner";
 
+import { RunAnswerNotice, useRunAnswerGate } from "@/components/run-answer-gate";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -22,8 +23,10 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { invalidateHswWorkspace } from "@/hooks/use-hsw-workflow";
-import { hswApi, type ResearchQuestionItem } from "@/lib/api/services/hsw";
+import { invalidateHswWorkspace, useHswMutationScope, useHswStudioSummary } from "@/hooks/use-hsw-workflow";
+import { type HypothesisItem, hswApi, type ResearchQuestionItem } from "@/lib/api/services/hsw";
+
+import { FAMILY_CARDS } from "./question-families";
 
 /* ============================================================================
  * 1. RESEARCH INTAKE & PURPOSE DIALOG
@@ -44,6 +47,8 @@ export function IntakeDialog({
   initialScope?: string;
 }) {
   const queryClient = useQueryClient();
+  const gate = useRunAnswerGate();
+  const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
   const [problem, setProblem] = useState(initialProblem);
   const [scope, setScope] = useState(initialScope);
   const [decisionUse, setDecisionUse] = useState("");
@@ -60,25 +65,36 @@ export function IntakeDialog({
 
   const handleSave = async () => {
     if (saving || !problem.trim()) return;
+    if (!(await gate.confirm("the research intake and problem framing"))) return;
     setSaving(true);
     try {
-      await hswApi.saveIntake(projectId, workspaceId, {
-        problem: problem.trim(),
-        scope: scope.trim(),
-      });
+      await hswApi.saveIntake(
+        projectId,
+        workspaceId,
+        {
+          problem: problem.trim(),
+          scope: scope.trim(),
+        },
+        runId,
+      );
       if (decisionUse.trim() && ifA.trim() && ifB.trim()) {
-        await hswApi.savePurpose(projectId, workspaceId, {
-          use: decisionUse.trim(),
-          if_a: ifA.trim(),
-          if_b: ifB.trim(),
-          same_action: false,
-        });
+        await hswApi.savePurpose(
+          projectId,
+          workspaceId,
+          {
+            use: decisionUse.trim(),
+            if_a: ifA.trim(),
+            if_b: ifB.trim(),
+            same_action: false,
+          },
+          runId,
+        );
       }
       toast.success("Research intake & problem framing saved.");
       onOpenChange(false);
       await invalidateHswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : "Could not save research intake.");
+      reportError(err, "Could not save research intake.");
     } finally {
       setSaving(false);
     }
@@ -134,7 +150,7 @@ export function IntakeDialog({
 
             <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-4">
               <div className="flex flex-col gap-0.5">
-                <span className="font-medium text-xs text-foreground">Decision stakes (optional)</span>
+                <span className="font-medium text-xs text-foreground">How the findings will be used (optional)</span>
                 <span className="text-[11.5px] text-muted-foreground">
                   Specify how two different findings (Answer A vs Answer B) lead to different actions.
                 </span>
@@ -163,6 +179,7 @@ export function IntakeDialog({
           </FieldGroup>
         </div>
 
+        <RunAnswerNotice className="border-t px-6 py-2" />
         <DialogFooter className="m-0 border-t bg-muted/40 px-6 py-3.5">
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
@@ -180,50 +197,6 @@ export function IntakeDialog({
 /* ============================================================================
  * 2. PROPOSE RESEARCH QUESTION DIALOG (with Family Selector Cards)
  * ========================================================================== */
-const FAMILY_CARDS = [
-  {
-    value: "predict",
-    label: "Predict",
-    roles: "Target + Predictors",
-    requiredRoles: ["target", "predictors"] as readonly string[],
-    desc: "Forecast an outcome on unseen records",
-  },
-  {
-    value: "effect",
-    label: "Effect (Causal)",
-    roles: "Exposure → Outcome",
-    requiredRoles: ["exposure", "outcome"] as readonly string[],
-    desc: "Estimate causal impact of an intervention",
-  },
-  {
-    value: "associate",
-    label: "Associate",
-    roles: "X ↔ Y",
-    requiredRoles: ["x", "y"] as readonly string[],
-    desc: "Quantify relationship between variables",
-  },
-  {
-    value: "compare",
-    label: "Compare",
-    roles: "Group + Measure",
-    requiredRoles: ["group", "measure"] as readonly string[],
-    desc: "Compare distributions across cohorts",
-  },
-  {
-    value: "describe",
-    label: "Describe",
-    roles: "Target",
-    requiredRoles: ["target"] as readonly string[],
-    desc: "Characterize prevalence or baseline rates",
-  },
-  {
-    value: "explore",
-    label: "Explore",
-    roles: "Features",
-    requiredRoles: ["features"] as readonly string[],
-    desc: "Discover structure without fixed claims",
-  },
-] as const;
 
 export function ProposeQuestionDialog({
   open,
@@ -237,6 +210,8 @@ export function ProposeQuestionDialog({
   workspaceId: string;
 }) {
   const queryClient = useQueryClient();
+  const gate = useRunAnswerGate();
+  const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
   const [family, setFamily] = useState<string>("explore");
   const [roleInputs, setRoleInputs] = useState<Record<string, string>>({});
   const [text, setText] = useState("");
@@ -258,18 +233,24 @@ export function ProposeQuestionDialog({
         .filter(Boolean);
       if (cols.length > 0) targets[roleKey] = cols;
     }
+    if (!(await gate.confirm("a research question of your own"))) return;
     setSubmitting(true);
     try {
-      await hswApi.proposeQuestion(projectId, workspaceId, {
-        text: text.trim(),
-        kind: family,
-        family,
-        why_it_matters: whyItMatters.trim(),
-        unit: unit.trim(),
-        population: population.trim(),
-        targets,
-        done_when: doneWhen.trim(),
-      });
+      await hswApi.proposeQuestion(
+        projectId,
+        workspaceId,
+        {
+          text: text.trim(),
+          kind: family,
+          family,
+          why_it_matters: whyItMatters.trim(),
+          unit: unit.trim(),
+          population: population.trim(),
+          targets,
+          done_when: doneWhen.trim(),
+        },
+        runId,
+      );
       toast.success("Research question recorded.");
       setText("");
       setRoleInputs({});
@@ -280,7 +261,7 @@ export function ProposeQuestionDialog({
       onOpenChange(false);
       await invalidateHswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : "Could not record research question.");
+      reportError(err, "Could not record research question.");
     } finally {
       setSubmitting(false);
     }
@@ -418,6 +399,7 @@ export function ProposeQuestionDialog({
           </FieldGroup>
         </div>
 
+        <RunAnswerNotice className="border-t px-6 py-2" />
         <DialogFooter className="m-0 border-t bg-muted/40 px-6 py-3.5">
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
@@ -448,49 +430,103 @@ export function WriteHypothesisDialog({
   projectId,
   workspaceId,
   questions,
+  revising = null,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   projectId: string;
   workspaceId: string;
   questions: ResearchQuestionItem[];
+  /** A current hypothesis to write a new version of: the form starts from it and the new one replaces it. */
+  revising?: HypothesisItem | null;
 }) {
   const queryClient = useQueryClient();
-  const primaryQuestion = questions.find((q) => q.chosen) ?? questions[0];
+  const gate = useRunAnswerGate();
+  const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
+  const primaryQuestion = questions.find((q) => Boolean(q.chosen || q.chosen_by)) ?? questions[0];
 
   const [questionId, setQuestionId] = useState(primaryQuestion?.id ?? "");
   const [form, setForm] = useState<string>("performance");
   const [statement, setStatement] = useState("");
   const [refutedIf, setRefutedIf] = useState("");
   const [rival, setRival] = useState(false);
+  const [theory, setTheory] = useState("");
+  const [grounds, setGrounds] = useState<string[]>([]);
+  const [mechanism, setMechanism] = useState("");
+  const [rivalPrediction, setRivalPrediction] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const summary = useHswStudioSummary(projectId, workspaceId, runId);
+  // A theory rests on kept sources whose quote was checked; the handoff refuses any other.
+  const sources = (summary.data?.evidence?.verified_literature ?? []).filter(
+    (card) => card.included && card.quote_checked,
+  );
+  const rounds = summary.data?.review?.critique?.rounds ?? null;
+  const reviewSpent = Boolean(rounds && rounds.used >= rounds.max);
+  const missing = [
+    ...(statement.trim() ? [] : ["the statement"]),
+    ...(mechanism.trim() ? [] : ["the mechanism"]),
+    ...(grounds.length > 0 ? [] : ["at least one source for the theory"]),
+    ...(rival && !rivalPrediction.trim() ? ["how the rival's prediction differs"] : []),
+  ];
 
+  // Start from the hypothesis being revised, each time the dialog opens on it.
   useEffect(() => {
-    if (open && !questionId && primaryQuestion?.id) {
-      setQuestionId(primaryQuestion.id);
-    }
-  }, [open, questionId, primaryQuestion?.id]);
+    if (!open || !revising) return;
+    // The progress payload names the question `question`; older payloads, `question_id`.
+    setQuestionId(revising.question_id ?? revising.question ?? "");
+    setForm(revising.form || "performance");
+    setStatement(revising.statement ?? "");
+    setRefutedIf(revising.refuted_if ?? "");
+    setRival(Boolean(revising.rival));
+    setTheory(revising.chain?.theory ?? "");
+    setGrounds(revising.chain?.theory_grounds ?? []);
+    setMechanism(revising.chain?.mechanism ?? "");
+    setRivalPrediction(revising.rival_prediction ?? "");
+  }, [open, revising]);
+
+  // A new hypothesis starts on the run's chosen question each time the form opens, not on the
+  // question a revision opened before.
+  useEffect(() => {
+    if (open && !revising && primaryQuestion?.id) setQuestionId(primaryQuestion.id);
+  }, [open, revising, primaryQuestion?.id]);
 
   const handleSubmit = async () => {
     const targetQ = questionId || primaryQuestion?.id;
-    if (submitting || !statement.trim() || !targetQ) return;
+    if (submitting || !targetQ) return;
+    if (missing.length > 0) {
+      toast.error("The hypothesis is not complete", { description: `Add ${missing.join(", ")}.` });
+      return;
+    }
+    if (!(await gate.confirm("a hypothesis"))) return;
     setSubmitting(true);
     try {
-      await hswApi.writeHypothesis(projectId, workspaceId, {
-        question_id: targetQ,
-        form,
-        statement: statement.trim(),
-        refuted_if: refutedIf.trim() || null,
-        rival,
-      });
-      toast.success("Hypothesis recorded.");
+      await hswApi.writeHypothesis(
+        projectId,
+        workspaceId,
+        {
+          question_id: targetQ,
+          form,
+          statement: statement.trim(),
+          refuted_if: refutedIf.trim() || null,
+          rival,
+          chain: { theory: theory.trim(), theory_grounds: grounds, mechanism: mechanism.trim() },
+          ...(rival ? { rival_prediction: rivalPrediction.trim() } : {}),
+          ...(revising ? { replaces: revising.id } : {}),
+        },
+        runId,
+      );
+      toast.success(revising ? "Hypothesis revised." : "Hypothesis recorded.");
       setStatement("");
       setRefutedIf("");
       setRival(false);
+      setTheory("");
+      setGrounds([]);
+      setMechanism("");
+      setRivalPrediction("");
       onOpenChange(false);
       await invalidateHswWorkspace(queryClient, projectId, workspaceId);
     } catch (err) {
-      toast.error(err instanceof Error && err.message ? err.message : "Could not record hypothesis.");
+      reportError(err, "Could not record hypothesis.");
     } finally {
       setSubmitting(false);
     }
@@ -505,19 +541,39 @@ export function WriteHypothesisDialog({
               <FlaskConical className="size-4" aria-hidden />
             </span>
             <div>
-              <DialogTitle className="font-heading text-base font-semibold">Write a formal hypothesis</DialogTitle>
+              <DialogTitle className="font-heading text-base font-semibold">
+                {revising ? "Revise this hypothesis" : "Write a formal hypothesis"}
+              </DialogTitle>
               <DialogDescription className="text-xs">
-                Anchor a testable claim to a research question and specify what empirical result would refute it.
+                {revising
+                  ? "Change what needs changing; the new version replaces the old one, which stays on the record."
+                  : "Anchor a testable claim to a research question and specify what empirical result would refute it."}
               </DialogDescription>
             </div>
           </div>
         </DialogHeader>
 
         <div className="max-h-[70vh] overflow-y-auto px-6 py-5">
+          {reviewSpent && (
+            <p className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/8 px-3 py-2 text-amber-900 text-xs dark:text-amber-200">
+              All {rounds?.max} review rounds of this run are used, so no review will read what you write now. The run
+              can hand it off only if it repairs a finding of the last review; otherwise, start a new run from the same
+              Data Card.
+            </p>
+          )}
           <FieldGroup className="gap-5">
             <Field>
               <FieldLabel>Anchored research question</FieldLabel>
-              <Select value={questionId || primaryQuestion?.id || ""} onValueChange={setQuestionId}>
+              {revising && (
+                <FieldDescription>
+                  A revision stays on the same question. To put it on another question, withdraw it and write a new one.
+                </FieldDescription>
+              )}
+              <Select
+                value={questionId || primaryQuestion?.id || ""}
+                onValueChange={setQuestionId}
+                disabled={Boolean(revising)}
+              >
                 <SelectTrigger className="w-full text-xs">
                   <SelectValue placeholder="Select research question" />
                 </SelectTrigger>
@@ -581,6 +637,64 @@ export function WriteHypothesisDialog({
               />
             </Field>
 
+            <Field>
+              <FieldLabel htmlFor="dlg-h-theory">Theory</FieldLabel>
+              <FieldDescription>
+                The general idea this hypothesis follows from, as the sources state it.
+              </FieldDescription>
+              <Textarea
+                id="dlg-h-theory"
+                rows={2}
+                value={theory}
+                onChange={(e) => setTheory(e.target.value)}
+                placeholder="e.g., Delivery delays lower customer satisfaction regardless of region."
+                className="text-sm"
+              />
+            </Field>
+
+            <Field>
+              <FieldLabel>Sources for the theory</FieldLabel>
+              <FieldDescription>
+                {sources.length > 0
+                  ? "Pick the kept sources whose checked quote supports the theory."
+                  : "No kept source with a checked quote yet: verify sources in Literature first."}
+              </FieldDescription>
+              {sources.length > 0 && (
+                <div className="flex max-h-40 flex-col gap-1 overflow-y-auto rounded-lg border p-2">
+                  {sources.map((card) => (
+                    <label
+                      key={card.id}
+                      htmlFor={`ground-${card.id}`}
+                      className="flex cursor-pointer items-start gap-2 rounded-md px-1.5 py-1 text-xs hover:bg-muted/40"
+                    >
+                      <Checkbox
+                        id={`ground-${card.id}`}
+                        checked={grounds.includes(card.id)}
+                        onCheckedChange={(v) =>
+                          setGrounds((prev) => (v ? [...prev, card.id] : prev.filter((id) => id !== card.id)))
+                        }
+                        className="mt-0.5"
+                      />
+                      <span className="min-w-0 text-foreground leading-snug">{card.title}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </Field>
+
+            <Field>
+              <FieldLabel htmlFor="dlg-h-mechanism">Mechanism</FieldLabel>
+              <FieldDescription>How the theory produces the predicted result in this data.</FieldDescription>
+              <Textarea
+                id="dlg-h-mechanism"
+                rows={2}
+                value={mechanism}
+                onChange={(e) => setMechanism(e.target.value)}
+                placeholder="e.g., Late orders arrive after the promised date, so buyers rate the order lower."
+                className="text-sm"
+              />
+            </Field>
+
             <label
               htmlFor="hypothesis-rival"
               className="inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
@@ -588,9 +702,25 @@ export function WriteHypothesisDialog({
               <Checkbox id="hypothesis-rival" checked={rival} onCheckedChange={(v) => setRival(Boolean(v))} />
               <span>Record as a competing / rival explanation</span>
             </label>
+
+            {rival && (
+              <Field>
+                <FieldLabel htmlFor="dlg-h-rival">How its prediction differs</FieldLabel>
+                <FieldDescription>What this rival predicts that the main hypothesis does not.</FieldDescription>
+                <Textarea
+                  id="dlg-h-rival"
+                  rows={2}
+                  value={rivalPrediction}
+                  onChange={(e) => setRivalPrediction(e.target.value)}
+                  placeholder="e.g., If region, not delay, drives ratings, the gap stays the same for on-time orders."
+                  className="text-sm"
+                />
+              </Field>
+            )}
           </FieldGroup>
         </div>
 
+        <RunAnswerNotice className="border-t px-6 py-2" />
         <DialogFooter className="m-0 border-t bg-muted/40 px-6 py-3.5">
           <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
             Cancel
@@ -598,11 +728,81 @@ export function WriteHypothesisDialog({
           <Button
             type="button"
             size="sm"
-            disabled={submitting || !statement.trim()}
+            disabled={submitting || missing.length > 0}
+            title={missing.length > 0 ? `Add ${missing.join(", ")}` : undefined}
             onClick={() => void handleSubmit()}
           >
             {submitting && <Spinner data-icon="inline-start" />}
-            Save hypothesis
+            {revising ? "Save new version" : "Save hypothesis"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Withdraw a hypothesis with the reason; it stays on the record, out of the current set. */
+export function WithdrawHypothesisDialog({
+  hypothesis,
+  onOpenChange,
+  projectId,
+  workspaceId,
+}: {
+  hypothesis: HypothesisItem | null;
+  onOpenChange: (open: boolean) => void;
+  projectId: string;
+  workspaceId: string;
+}) {
+  const queryClient = useQueryClient();
+  const gate = useRunAnswerGate();
+  const { runId, reportError } = useHswMutationScope(projectId, workspaceId);
+  const [reason, setReason] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const submit = async () => {
+    if (!hypothesis || submitting || !reason.trim()) return;
+    if (!(await gate.confirm("the withdrawal of a hypothesis"))) return;
+    setSubmitting(true);
+    try {
+      await hswApi.withdrawHypothesis(projectId, workspaceId, hypothesis.id, reason.trim(), runId);
+      toast.success("Hypothesis withdrawn.");
+      setReason("");
+      onOpenChange(false);
+      await invalidateHswWorkspace(queryClient, projectId, workspaceId);
+    } catch (err) {
+      reportError(err, "Could not withdraw the hypothesis.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <Dialog open={hypothesis !== null} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Withdraw this hypothesis?</DialogTitle>
+          <DialogDescription className="line-clamp-3">{hypothesis?.statement}</DialogDescription>
+        </DialogHeader>
+        <Field>
+          <FieldLabel htmlFor="withdraw-reason">Why</FieldLabel>
+          <FieldDescription>It stays on the record. To change it, withdraw it and write it again.</FieldDescription>
+          <Textarea
+            id="withdraw-reason"
+            rows={2}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="e.g., Written without its reasoning; replaced by a complete version."
+            className="text-sm"
+          />
+        </Field>
+        <RunAnswerNotice />
+        <DialogFooter>
+          <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button type="button" size="sm" disabled={submitting || !reason.trim()} onClick={() => void submit()}>
+            {submitting && <Spinner data-icon="inline-start" />}
+            Withdraw
           </Button>
         </DialogFooter>
       </DialogContent>

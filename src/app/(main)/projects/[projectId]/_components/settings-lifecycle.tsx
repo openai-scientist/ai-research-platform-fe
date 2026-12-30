@@ -29,18 +29,20 @@ import {
 import { authKeys, projectKeys } from "@/lib/api/query-keys";
 import { fetchProject, type ProjectItem } from "@/lib/api/services/fetch-project";
 import { PROJECT_ROLE_LABELS } from "@/lib/auth/project-access";
+import { projectUrl } from "@/lib/projects/project-url";
 import { ProjectStatus } from "@/types/enums";
 
 import { ProjectStatusBadge } from "../../_components/project-status-badge";
 import { LeaveProjectButton, useLeaveProject } from "./leave-project";
+import { OpenWork } from "./open-work";
 import { SettingsGroup, SettingsHeading, SettingsRow } from "./settings-panel";
 import { perform, type SuccessMessage } from "./workspace-ui";
 
 const STATUS_NOTES: Partial<Record<ProjectStatus, string>> = {
   [ProjectStatus.Draft]: "No dataset yet.",
   [ProjectStatus.DataReady]: "Data is in place for research.",
-  [ProjectStatus.Researching]: "A research run is in progress.",
-  [ProjectStatus.NeedsReview]: "Results are waiting for review.",
+  [ProjectStatus.Researching]: "Research is under way.",
+  [ProjectStatus.NeedsReview]: "A handoff or a design waits for a Project Manager.",
   [ProjectStatus.Completed]: "Research is finished.",
   [ProjectStatus.Archived]: "Read only until restored.",
 };
@@ -86,7 +88,7 @@ export function StatusRow({ project }: { project: ProjectItem }) {
           ) : (
             <ConfirmDialog
               title="Mark the project as completed?"
-              description="Do this once the research is finished. You can reopen the project at any time. Any run in progress has to finish first."
+              description="Do this once the research is finished. You can reopen the project at any time."
               confirmLabel="Mark as completed"
               onConfirm={() => void lifecycle.complete()}
               trigger={
@@ -94,7 +96,9 @@ export function StatusRow({ project }: { project: ProjectItem }) {
                   Mark as completed
                 </Button>
               }
-            />
+            >
+              <OpenWork project={project} before="complete" />
+            </ConfirmDialog>
           ))}
       </div>
     </SettingsRow>
@@ -159,7 +163,8 @@ function TransferOwnership({ project, userId, disabled }: { project: ProjectItem
         <DialogHeader>
           <DialogTitle>Transfer ownership</DialogTitle>
           <DialogDescription>
-            The new owner becomes the Project Manager of {project.name}. You stay in the project as a researcher.
+            The new owner becomes a Project Manager of {project.name}. You stay a Project Manager too, until the new
+            owner changes that.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">
@@ -196,7 +201,7 @@ function TransferOwnership({ project, userId, disabled }: { project: ProjectItem
             onClick={async () => {
               if (!(await perform(() => transfer.mutateAsync(to), "Project ownership transferred"))) return;
               setOpen(false);
-              router.replace(`/projects/${project.id}`);
+              router.replace(projectUrl(project));
               router.refresh();
             }}
           >
@@ -300,7 +305,9 @@ export function SettingsDangerZone({ project, userId }: { project: ProjectItem; 
                     Archive
                   </Button>
                 }
-              />
+              >
+                <OpenWork project={project} before="archive" />
+              </ConfirmDialog>
             }
           />
         )}
@@ -308,7 +315,7 @@ export function SettingsDangerZone({ project, userId }: { project: ProjectItem; 
           title="Transfer ownership"
           description={
             owner
-              ? "Make another member the owner and Project Manager of this project."
+              ? "Make another member the owner of this project. You stay a Project Manager."
               : "Only the project's owner can hand it over to someone else."
           }
           action={<TransferOwnership project={project} userId={userId} disabled={!owner || archived} />}

@@ -130,24 +130,24 @@ describe("buildApprovalDecision", () => {
       buildApprovalDecision({
         kind: "tool",
         callId: "c1",
-        approve: true,
-        prediction: "  Two displacement values will convert to cu in. ",
+        approve: false,
+        reason: "  These two values were already in cu in. ",
       }),
     ).toEqual({
       call_id: "c1",
-      approve: true,
-      prediction: "Two displacement values will convert to cu in.",
+      approve: false,
+      reason: "These two values were already in cu in.",
     });
     expect(
       buildApprovalDecision({
         kind: "tool",
         callId: "c1",
-        approve: false,
-        prediction: "ignored on reject",
+        approve: true,
+        reason: "ignored on approve",
       }),
     ).toEqual({
       call_id: "c1",
-      approve: false,
+      approve: true,
     });
   });
 });
@@ -157,12 +157,12 @@ describe("dswAgentChat HTTP routes", () => {
     vi.restoreAllMocks();
   });
 
-  it("calls the workspace session, turn, message, approval, mode, and cancel routes", async () => {
+  it("calls the workspace session, turn, message, approval, and cancel routes", async () => {
     const postSpy = vi.spyOn(apiService, "post").mockResolvedValue({ data: { success: true, data: {} } } as never);
     const getSpy = vi.spyOn(apiService, "get").mockResolvedValue({
       data: {
         success: true,
-        data: [{ id: "s1", workspace_id: "ws-1", mode: "together", role: "assistant", status: "idle", turn_id: null }],
+        data: [{ id: "s1", workspace_id: "ws-1", role: "assistant", status: "idle", turn_id: null }],
       },
     } as never);
 
@@ -170,9 +170,8 @@ describe("dswAgentChat HTTP routes", () => {
     expect(sessions).toHaveLength(1);
     expect(getSpy).toHaveBeenCalledWith("/projects/p1/workspaces/ws-1/sessions", undefined, { signal: undefined });
 
-    await dswAgentChat.openSession("p1", "ws-1", { mode: "guided", role: "assistant" });
+    await dswAgentChat.openSession("p1", "ws-1", { role: "assistant" });
     expect(postSpy).toHaveBeenCalledWith("/projects/p1/workspaces/ws-1/sessions", {
-      mode: "guided",
       role: "assistant",
     });
 
@@ -191,12 +190,6 @@ describe("dswAgentChat HTTP routes", () => {
     ]);
     expect(postSpy).toHaveBeenCalledWith("/projects/p1/workspaces/ws-1/sessions/s1/approvals", {
       decisions: [{ call_id: "q1", approve: true, response: "choose", answer: "one client" }],
-    });
-
-    await dswAgentChat.changeMode("p1", "ws-1", "s1", "auto", "Routine cleanup");
-    expect(postSpy).toHaveBeenCalledWith("/projects/p1/workspaces/ws-1/sessions/s1/mode", {
-      mode: "auto",
-      reason: "Routine cleanup",
     });
 
     await dswAgentChat.cancelTurn("p1", "ws-1", "s1");

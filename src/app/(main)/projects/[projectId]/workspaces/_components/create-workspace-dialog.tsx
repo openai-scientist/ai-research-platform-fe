@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverTrigger } from "@/components/ui/popover";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
@@ -32,19 +32,25 @@ import { dataHandoffKey, dataProgressKey } from "@/hooks/use-data-studio";
 import { useDatasetsQuery } from "@/hooks/use-datasets-query";
 import { invalidateDswWorkspace } from "@/hooks/use-dsw-workflow";
 import { useCreateWorkspaceMutation, workspacesKey } from "@/hooks/use-workspaces-query";
+import { dswAgentChat, ensureWorkspaceOpened } from "@/lib/api/services/dsw";
 import { fetchDataAsk, formatJobErrorMessage, jobErrorCode, type SealMethod } from "@/lib/api/services/fetch-data-ask";
 import { type ProjectWorkspace, WORKSPACE_KIND_INFO, type WorkspaceKind } from "@/lib/api/services/fetch-workspaces";
+import { versionShape } from "@/lib/dataset-version-size";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { workspaceUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
 import { useDatasetVersionPreview } from "../../_components/dataset-sheet-utils";
 import { CreateQuestionWorkspaceDialog } from "./create-question-workspace-dialog";
 import { describeStudioError } from "./data-studio/data-studio-errors";
+import { suggestOutcomeColumns } from "./data-studio/outcome-suggestions";
 import { SEAL_METHOD_OPTIONS } from "./data-studio/seal-dialog";
 import { whyUnavailable } from "./data-studio/setup-dataset-step";
 import { deriveSealHoverPreview } from "./data-studio/sheet/sheet-model";
 import { rememberSeal, saveSetupNote } from "./data-studio/workspace-adapter";
 import { formatCount } from "./data-studio/workspace-model";
-import { workspaceUrl } from "./workspace-links";
+import { DialogPopoverContent } from "./dialog-popover-content";
+import { RowSplitPreview } from "./row-split-preview";
 
 type SetupIntent = "predict" | "explore";
 type SubmitStage = "creating" | "checking" | "sealing" | null;
@@ -55,22 +61,6 @@ const DATA_SEAL_METHODS = SEAL_METHOD_OPTIONS.filter(
   (option) => option.value === "random" || option.value === "by_time" || option.value === "by_group",
 );
 const NO_DATASET = "__none__";
-
-function quickTargetSuggestions(names: readonly string[]): string[] {
-  const matched = names.filter((name) =>
-    /(^|_)(score|outcome|result|completed|rating|target|label|churn|status|quality|y)(_|$)/i.test(name),
-  );
-  if (matched.length >= 3) return matched.slice(0, 4);
-  const extras: string[] = [];
-  if (names.length > 0 && !matched.includes(names[names.length - 1])) {
-    extras.push(names[names.length - 1]);
-  }
-  for (const name of names) {
-    if (matched.length + extras.length >= 4) break;
-    if (!matched.includes(name) && !extras.includes(name)) extras.push(name);
-  }
-  return [...matched, ...extras].slice(0, 4);
-}
 
 /**
  * Creates a new workspace. For `data` workspaces, uses a 3-step wizard matching StartRunDialog
@@ -111,6 +101,7 @@ export function CreateWorkspaceDialog({
   const [stage, setStage] = useState<SubmitStage>(null);
   const [datasetOpen, setDatasetOpen] = useState(false);
   const [outcomeOpen, setOutcomeOpen] = useState(false);
+  const [dialogContainer, setDialogContainer] = useState<HTMLDivElement | null>(null);
 
   const datasetsQuery = useDatasetsQuery(projectId, { limit: 100 }, { enabled: open && isData });
   const datasets = datasetsQuery.data?.data ?? [];
@@ -131,7 +122,7 @@ export function CreateWorkspaceDialog({
     return previewQuery.data?.columns ?? [];
   }, [selectedVersion, previewQuery.data]);
 
-  const targetSuggestions = useMemo(() => quickTargetSuggestions(columnNames), [columnNames]);
+  const targetSuggestions = useMemo(() => suggestOutcomeColumns(columnNames), [columnNames]);
   const methodMeta = DATA_SEAL_METHODS.find((item) => item.value === method) ?? DATA_SEAL_METHODS[0];
   const fraction = Number(holdout) / 100;
   const split = deriveSealHoverPreview(selectedVersion?.row_count ?? null, method, fraction);
@@ -223,17 +214,28 @@ export function CreateWorkspaceDialog({
         toast.success("Workspace created", { description: createdWorkspace.name });
         resetForm();
         onOpenChange(false);
-        router.push(workspaceUrl(projectId, createdWorkspace.id));
+        router.push(workspaceUrl(projectRefOf(projectId), createdWorkspace.id));
         return;
       }
 
       setStage("checking");
       const signal = new AbortController().signal;
+      const opened = await ensureWorkspaceOpened({
+        projectId,
+        workspaceId: createdWorkspace.id,
+        datasetId: selectedDataset.id,
+        versionId: selectedVersion.id,
+        purpose: intent === "predict" ? "predict_or_test" : "explore",
+        outcome: intent === "predict" ? outcome : null,
+        signal,
+      }).catch(() => ({ opened: false, alreadyOpen: false, openedVersionId: null }));
+      const targetVersionId = opened.openedVersionId ?? selectedVersion.id;
+
       const { data: checkJob } = await fetchDataAsk.runChecks(
         projectId,
         createdWorkspace.id,
         {
-          dataset_version_id: selectedVersion.id,
+          dataset_version_id: targetVersionId,
           outcome: intent === "predict" ? outcome : null,
         },
         signal,
@@ -243,7 +245,7 @@ export function CreateWorkspaceDialog({
         throw new ApiError(409, jobErrorCode(checked) ?? "CHECKS_FAILED", formatJobErrorMessage(checked, "Checks"));
       }
 
-      rememberSeal(projectId, createdWorkspace.id, selectedVersion.id, checked.result);
+      rememberSeal(projectId, createdWorkspace.id, targetVersionId, checked.result);
       if (intent === "predict") {
         setStage("sealing");
         await fetchDataAsk.declareOutcome(projectId, createdWorkspace.id, outcome);
@@ -256,7 +258,7 @@ export function CreateWorkspaceDialog({
         if (sealed.status === "failed") {
           throw new ApiError(409, jobErrorCode(sealed) ?? "SEAL_FAILED", formatJobErrorMessage(sealed, "Seal"));
         }
-        rememberSeal(projectId, createdWorkspace.id, selectedVersion.id, sealed.result);
+        rememberSeal(projectId, createdWorkspace.id, targetVersionId, sealed.result);
         saveSetupNote(projectId, createdWorkspace.id, {
           purpose: purpose.trim(),
           outcome,
@@ -266,6 +268,17 @@ export function CreateWorkspaceDialog({
           splitColumn: splitColumn || null,
           lockedAt: new Date().toISOString(),
         });
+        const initialPrompt = purpose.trim()
+          ? `Work through the data stage. Goal: ${purpose.trim()}`
+          : "Work through the data stage";
+        try {
+          const { data: session } = await dswAgentChat.openSession(projectId, createdWorkspace.id, {
+            role: "assistant",
+          });
+          await dswAgentChat.sendTurn(projectId, createdWorkspace.id, session.id, initialPrompt);
+        } catch {
+          // Non-fatal: the user can still start the agent from the run screen.
+        }
       }
 
       await Promise.all([
@@ -280,8 +293,8 @@ export function CreateWorkspaceDialog({
       });
       const destination =
         intent === "predict"
-          ? `${workspaceUrl(projectId, createdWorkspace.id)}?view=first`
-          : workspaceUrl(projectId, createdWorkspace.id);
+          ? `${workspaceUrl(projectRefOf(projectId), createdWorkspace.id)}?view=run`
+          : workspaceUrl(projectRefOf(projectId), createdWorkspace.id);
       resetForm();
       onOpenChange(false);
       router.push(destination);
@@ -298,7 +311,7 @@ export function CreateWorkspaceDialog({
         );
         resetForm();
         onOpenChange(false);
-        router.push(workspaceUrl(projectId, createdWorkspace.id));
+        router.push(workspaceUrl(projectRefOf(projectId), createdWorkspace.id));
       }
     } finally {
       setStage(null);
@@ -378,7 +391,10 @@ export function CreateWorkspaceDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="flex max-h-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-2xl">
+      <DialogContent
+        ref={setDialogContainer}
+        className="flex max-h-[calc(100%-2rem)] flex-col gap-0 overflow-visible p-0 sm:max-w-2xl"
+      >
         <DialogHeader className="gap-1 px-5.5 pt-5">
           <DialogTitle className="text-base">
             <Database className="mr-2 inline size-4" aria-hidden />
@@ -466,7 +482,7 @@ export function CreateWorkspaceDialog({
 
                   <Field>
                     <FieldLabel htmlFor="new-workspace-dataset">Dataset</FieldLabel>
-                    <Popover modal open={datasetOpen} onOpenChange={setDatasetOpen}>
+                    <Popover open={datasetOpen} onOpenChange={setDatasetOpen}>
                       <PopoverTrigger asChild>
                         <Button
                           id="new-workspace-dataset"
@@ -487,14 +503,14 @@ export function CreateWorkspaceDialog({
                           <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" aria-hidden />
                         </Button>
                       </PopoverTrigger>
-                      <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
+                      <DialogPopoverContent container={dialogContainer}>
                         <Command>
-                          <CommandInput placeholder="Search project datasets…" />
-                          <CommandList className="max-h-60">
+                          <CommandInput autoFocus placeholder="Search project datasets…" />
+                          <CommandList className="max-h-60 overflow-y-auto overscroll-contain">
                             <CommandEmpty>No matching dataset found.</CommandEmpty>
                             <CommandGroup>
                               <CommandItem
-                                value="Create empty workspace"
+                                value="Skip for now Create empty workspace"
                                 onSelect={() => {
                                   handleDatasetChange(NO_DATASET);
                                   setDatasetOpen(false);
@@ -508,19 +524,11 @@ export function CreateWorkspaceDialog({
                               {datasets.map((item) => {
                                 const reason = whyUnavailable(item);
                                 const v = item.latest_version;
-                                const meta = v
-                                  ? [
-                                      `v${v.version_number}`,
-                                      typeof v.row_count === "number" ? `${formatCount(v.row_count)} rows` : null,
-                                      v.column_names.length > 0 ? `${v.column_names.length} cols` : null,
-                                    ]
-                                      .filter(Boolean)
-                                      .join(" · ")
-                                  : "No version";
+                                const meta = v ? [`v${v.version_number}`, versionShape(v)].join(" · ") : "No version";
                                 return (
                                   <CommandItem
                                     key={item.id}
-                                    value={item.name}
+                                    value={`${item.name} ${item.id}`}
                                     disabled={Boolean(reason)}
                                     data-checked={datasetId === item.id}
                                     onSelect={() => {
@@ -541,7 +549,7 @@ export function CreateWorkspaceDialog({
                             </CommandGroup>
                           </CommandList>
                         </Command>
-                      </PopoverContent>
+                      </DialogPopoverContent>
                     </Popover>
                     <FieldDescription>
                       Pick a dataset from this project library, or skip to upload a new file inside the workspace.
@@ -557,10 +565,7 @@ export function CreateWorkspaceDialog({
                         <p className="truncate font-medium text-foreground text-sm">{selectedDataset.name}</p>
                         <p className="text-muted-foreground">
                           v{selectedVersion.version_number}
-                          {typeof selectedVersion.row_count === "number"
-                            ? ` · ${formatCount(selectedVersion.row_count)} rows`
-                            : ""}
-                          {columnNames.length > 0 ? ` · ${columnNames.length} columns` : ""}
+                          {` · ${versionShape(selectedVersion)}`}
                         </p>
                       </div>
                       <Badge variant="secondary" className="shrink-0 font-mono text-[11px]">
@@ -623,7 +628,7 @@ export function CreateWorkspaceDialog({
                   {intent === "predict" && (
                     <Field>
                       <FieldLabel htmlFor="new-workspace-outcome">Target column (outcome)</FieldLabel>
-                      <Popover modal open={outcomeOpen} onOpenChange={setOutcomeOpen}>
+                      <Popover open={outcomeOpen} onOpenChange={setOutcomeOpen}>
                         <PopoverTrigger asChild>
                           <Button
                             id="new-workspace-outcome"
@@ -640,10 +645,10 @@ export function CreateWorkspaceDialog({
                             <ChevronsUpDown className="ml-2 size-4 shrink-0 opacity-50" aria-hidden />
                           </Button>
                         </PopoverTrigger>
-                        <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
+                        <DialogPopoverContent container={dialogContainer}>
                           <Command>
-                            <CommandInput placeholder="Search columns…" />
-                            <CommandList className="max-h-56">
+                            <CommandInput autoFocus placeholder="Search columns…" />
+                            <CommandList className="max-h-56 overflow-y-auto overscroll-contain">
                               <CommandEmpty>No matching column found.</CommandEmpty>
                               <CommandGroup>
                                 {columnNames.map((col) => (
@@ -662,7 +667,7 @@ export function CreateWorkspaceDialog({
                               </CommandGroup>
                             </CommandList>
                           </Command>
-                        </PopoverContent>
+                        </DialogPopoverContent>
                       </Popover>
                       {targetSuggestions.length > 0 && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -800,38 +805,7 @@ export function CreateWorkspaceDialog({
                         </Field>
                       )}
 
-                      <div className="flex flex-col gap-2 rounded-xl border bg-muted/35 p-4 text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-medium text-foreground text-sm">Row split preview</span>
-                          <span className="text-muted-foreground">Locked permanently for this workspace</span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2 text-muted-foreground">
-                          <span>
-                            Explore{" "}
-                            <strong className="font-mono text-foreground tabular-nums">
-                              {Math.round((1 - fraction) * 100)}%
-                            </strong>
-                            {split.explorationRows !== null ? ` (~${formatCount(split.explorationRows)} rows)` : ""}
-                          </span>
-                          <span>
-                            Sealed holdout{" "}
-                            <strong className="font-mono text-foreground tabular-nums">
-                              {Math.round(fraction * 100)}%
-                            </strong>
-                            {split.confirmationRows !== null ? ` (~${formatCount(split.confirmationRows)} rows)` : ""}
-                          </span>
-                        </div>
-                        <div className="flex h-2 w-full overflow-hidden rounded-full bg-muted">
-                          <div
-                            className="h-full bg-teal-500 transition-all"
-                            style={{ width: `${Math.round((1 - fraction) * 100)}%` }}
-                          />
-                          <div
-                            className="h-full bg-amber-500 transition-all"
-                            style={{ width: `${Math.round(fraction * 100)}%` }}
-                          />
-                        </div>
-                      </div>
+                      <RowSplitPreview split={split} note="Locked permanently for this workspace" />
                     </>
                   ) : (
                     <div className="flex flex-col gap-1.5 rounded-xl border bg-muted/35 p-4 text-xs">

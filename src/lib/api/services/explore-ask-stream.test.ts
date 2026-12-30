@@ -567,7 +567,6 @@ describe("Truthful streaming timeline, citation metadata, and Esc-to-stop UI ren
         reason: null,
         error: null,
         onClearContext: () => undefined,
-        onErrorAction: () => undefined,
         onSubmit: () => undefined,
         onStop: () => undefined,
       }),

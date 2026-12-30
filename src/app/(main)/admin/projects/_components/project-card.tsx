@@ -11,7 +11,7 @@ import { resolveAvatarUrl } from "@/lib/auth/avatar";
 import { getInitials } from "@/lib/utils";
 
 import { formatCompactTokens, formatJoinedDate, formatTokens } from "../../_components/admin-api-utils";
-import { describeRuns } from "./run-breakdown";
+import { ProjectDetailsDialog } from "./project-details-dialog";
 
 /** Who runs the project: the first manager, and "+N" with the others in a tooltip. "No manager" when there is none. */
 function Managers({ managers }: { managers?: ProjectManagerRef[] }) {
@@ -44,19 +44,9 @@ function Managers({ managers }: { managers?: ProjectManagerRef[] }) {
   );
 }
 
-/** One project as the platform sees it: usage metadata only, so the card is not a link and has no actions. */
+/** One project as the platform sees it: usage metadata only, so the card is not a link. Its details say how it is run. */
 export function ProjectCard({ project }: { project: ProjectUsageItem }) {
-  const runs = `${project.run_count} ${project.run_count === 1 ? "run" : "runs"}`;
-  const breakdown = describeRuns(project.runs_by_status);
   const used = formatCompactTokens(project.tokens_used);
-  const tokens =
-    project.token_budget > 0
-      ? `${used} tokens used of ${formatCompactTokens(project.token_budget)}`
-      : `${used} tokens used`;
-  const exact =
-    project.token_budget > 0
-      ? `${formatTokens(project.tokens_used)} tokens used of ${formatTokens(project.token_budget)} budgeted`
-      : `${formatTokens(project.tokens_used)} tokens used`;
 
   return (
     <Card size="sm">
@@ -67,21 +57,6 @@ export function ProjectCard({ project }: { project: ProjectUsageItem }) {
             <Badge variant={project.archived ? "outline" : "secondary"}>
               {project.archived ? "Archived" : "Active"}
             </Badge>
-            {breakdown ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className="rounded-sm underline decoration-dotted underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {runs}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>{breakdown}</TooltipContent>
-              </Tooltip>
-            ) : (
-              <span>{runs}</span>
-            )}
           </div>
         </div>
       </CardContent>
@@ -91,12 +66,15 @@ export function ProjectCard({ project }: { project: ProjectUsageItem }) {
         </CardTitle>
         <Managers managers={project.managers} />
         <CardDescription className="truncate">
-          {project.last_run_at ? `Last run ${formatJoinedDate(project.last_run_at)}` : "No runs yet"}
+          {project.last_used_at ? `Last used ${formatJoinedDate(project.last_used_at)}` : "Not used yet"}
         </CardDescription>
-        <CardDescription className="truncate tabular-nums" title={exact}>
-          {tokens}
+        <CardDescription className="truncate tabular-nums" title={`${formatTokens(project.tokens_used)} tokens used`}>
+          {used} tokens used
         </CardDescription>
       </CardHeader>
+      <CardContent className="mt-auto">
+        <ProjectDetailsDialog project={project} />
+      </CardContent>
     </Card>
   );
 }

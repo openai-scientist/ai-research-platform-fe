@@ -2,14 +2,16 @@
 
 import { useEffect, useMemo, useState } from "react";
 
-import { cn } from "cn";
-import { Check, Copy, Eye, EyeOff, FileText, GitBranch, KeyRound, Pencil, Sheet, ShieldCheck } from "lucide-react";
+import Link from "next/link";
+
+import { AlertTriangle, ChevronDown, Eye, EyeOff, FileText, Pencil, Sheet, Table2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { DialogScrollArea } from "@/components/dialog-scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -20,6 +22,7 @@ import { usePackageRelationSuggestionsQuery, usePackageVersionDetailQuery } from
 import { useDatasetAccessRefresh, useProjectAccess } from "@/hooks/use-project-access";
 import { projectKeys } from "@/lib/api/query-keys";
 import {
+  formatCombinedTableSummary,
   formatPackageError,
   hasExplicitPackageCombination,
   hasRelationSuggestionResources,
@@ -31,18 +34,23 @@ import {
 } from "@/lib/api/services/dataset-package-schemas";
 import { type DatasetItem, type DatasetVersionItem, fetchDatasets } from "@/lib/api/services/fetch-datasets";
 import { displayFilename } from "@/lib/display-filename";
+import { stageUrl } from "@/lib/projects/project-url";
 import { ApiError } from "@/types/api";
 
+import { DatasetCsvPreview } from "./dataset-csv-preview";
+import { DatasetFileTabs, type FileTab } from "./dataset-file-tabs";
 import { formatSize, timeAgo } from "./dataset-format";
-import { ResourceRoleBadge } from "./dataset-package-badge";
+import { RESOURCE_ROLE_META } from "./dataset-package-badge";
 import { DatasetPackageBuilderDialog } from "./dataset-package-builder";
 import { DatasetPackageCombineReport } from "./dataset-package-combine-report";
 import { DatasetPackageRelations } from "./dataset-package-relations";
 import { DatasetPreviewColumns } from "./dataset-preview-columns";
-import { shortHash, VersionHash } from "./dataset-version-integrity";
+import { useDatasetProfile } from "./dataset-profile";
 import { ListState } from "./workspace-ui";
 
 const REDACTED = "[REDACTED]";
+/** The tab of the one table the files make; no file can have this name. */
+const COMBINED = "/combined";
 const MASKED_LABEL = "Hidden to protect personal data";
 
 function MaskedCell() {
@@ -54,39 +62,6 @@ function MaskedCell() {
       <span aria-hidden="true">••••••</span>
       <span className="sr-only">{MASKED_LABEL}</span>
     </span>
-  );
-}
-
-function CopyableHash({ label, hash }: { label: string; hash: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div className="flex min-w-0 items-center gap-1 text-muted-foreground text-xs">
-      <span className="shrink-0">{label}</span>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <code className="min-w-0 cursor-default truncate font-mono">{shortHash(hash)}…</code>
-        </TooltipTrigger>
-        <TooltipContent className="max-w-[calc(100vw-2rem)] break-all font-mono">{hash}</TooltipContent>
-      </Tooltip>
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon-sm"
-        className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
-        aria-label={copied ? `${label} copied` : `Copy ${label}`}
-        onClick={() =>
-          navigator.clipboard.writeText(hash).then(
-            () => {
-              setCopied(true);
-              window.setTimeout(() => setCopied(false), 2000);
-            },
-            () => toast.error("Couldn't copy to the clipboard."),
-          )
-        }
-      >
-        {copied ? <Check className="text-emerald-600" /> : <Copy />}
-      </Button>
-    </div>
   );
 }
 
@@ -108,13 +83,16 @@ export function PackageResourcePreviewTable({
       className="max-h-[max(16rem,calc(100dvh-26rem))] rounded-lg border border-border"
       contentClassName="p-0!"
     >
-      <Table>
-        <TableHeader className="sticky top-0 bg-muted">
+      <Table className="text-xs">
+        <TableHeader className="sticky top-0 z-10 bg-muted">
           <TableRow>
-            <TableHead className="w-12">Row</TableHead>
+            <TableHead className="h-9 w-12 border-border/70 border-r text-[11px] text-muted-foreground">Row</TableHead>
             {columns.map((column, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: Column positions are fixed in this immutable preview.
-              <TableHead key={index} className="min-w-36 whitespace-normal break-words">
+              <TableHead
+                key={index}
+                className="h-9 min-w-36 max-w-72 whitespace-nowrap border-border/70 border-r text-xs"
+              >
                 <span className="inline-flex items-center gap-1.5">
                   {column || `Column ${index + 1}`}
                   {preview.rows.every((row) => row[index] === REDACTED) && (
@@ -131,10 +109,16 @@ export function PackageResourcePreviewTable({
           {preview.rows.map((row, index) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: Row coordinates are stable in this unsorted preview.
             <TableRow key={index}>
-              <TableCell className="align-top text-muted-foreground tabular-nums">{index + 1}</TableCell>
+              <TableCell className="border-border/70 border-r py-1.5 text-muted-foreground tabular-nums">
+                {index + 1}
+              </TableCell>
               {columns.map((_, column) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: Column index identifies each cell.
-                <TableCell key={column} className="max-w-80 whitespace-pre-wrap break-words align-top">
+                <TableCell
+                  // biome-ignore lint/suspicious/noArrayIndexKey: Column index identifies each cell.
+                  key={column}
+                  className="max-w-72 truncate border-border/70 border-r py-1.5 tabular-nums"
+                  title={row[column] === REDACTED ? undefined : (row[column] ?? "")}
+                >
                   {row[column] === REDACTED ? <MaskedCell /> : (row[column] ?? "")}
                 </TableCell>
               ))}
@@ -146,20 +130,104 @@ export function PackageResourcePreviewTable({
   );
 }
 
+/** Shows or hides the original values of the personal columns. */
+function PersonalDataSwitch({
+  revealed,
+  onRevealedChange,
+}: {
+  revealed: boolean;
+  onRevealedChange: (revealed: boolean) => void;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-7 whitespace-nowrap px-2 text-foreground text-xs"
+      aria-pressed={revealed}
+      title={
+        revealed
+          ? "Showing the original values. This view is recorded."
+          : "Personal data is hidden here; exports hold the original."
+      }
+      onClick={() => onRevealedChange(!revealed)}
+    >
+      {revealed ? <EyeOff data-icon="inline-start" /> : <Eye data-icon="inline-start" />}
+      {revealed ? "Hide personal data" : "Show personal data"}
+    </Button>
+  );
+}
+
+/** The table a Data run reads: its rows, the statistics of its columns and what the checks found. */
+function CombinedTablePreview({
+  projectId,
+  version,
+  rows,
+  revealed,
+  maskingAvailable,
+  onRevealedChange,
+  onMaskingAvailable,
+}: {
+  projectId: string;
+  version: DatasetVersionItem;
+  rows: number;
+  revealed: boolean;
+  maskingAvailable: boolean;
+  onRevealedChange: (revealed: boolean) => void;
+  onMaskingAvailable: (available: boolean) => void;
+}) {
+  // The same query (and cache) as the preview's own.
+  const table = useDatasetProfile(projectId, version.dataset_id, version.id).data?.tables[0];
+  const duplicates = table?.stats?.exact_duplicate_rows;
+  const personal = table?.personal_columns.length;
+  const facts = [
+    duplicates !== undefined && `${duplicates.toLocaleString("en-US")} duplicate ${duplicates === 1 ? "row" : "rows"}`,
+    personal !== undefined && `${personal} personal data ${personal === 1 ? "column" : "columns"}`,
+    rows > 100 && "preview of the first 100 rows",
+  ].filter(Boolean);
+  return (
+    <>
+      <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-muted-foreground text-xs">
+        <p className="tabular-nums">{["The table a Data run reads", ...facts].join(" · ")}</p>
+        {maskingAvailable && <PersonalDataSwitch revealed={revealed} onRevealedChange={onRevealedChange} />}
+      </div>
+      <DatasetCsvPreview
+        projectId={projectId}
+        datasetId={version.dataset_id}
+        version={version}
+        combined
+        inline
+        note={false}
+        revealed={revealed}
+        onMaskingAvailable={onMaskingAvailable}
+      />
+    </>
+  );
+}
+
 function PackageResourcePreviewGrid({
   projectId,
   datasetId,
   versionId,
   resource,
   revealed,
+  maskingAvailable: showsSwitch,
+  onRevealedChange,
   onMaskingAvailable,
+  combinedSummary,
+  onShowCombined,
 }: {
   projectId: string;
   datasetId: string;
   versionId: string;
   resource: PackageResource;
   revealed: boolean;
+  maskingAvailable: boolean;
+  onRevealedChange: (revealed: boolean) => void;
   onMaskingAvailable: (available: boolean) => void;
+  /** What the combined table is, in a sentence, for where its statistics are worked out. */
+  combinedSummary: string;
+  /** Opens the combined table; left out when the files do not combine yet. */
+  onShowCombined?: () => void;
 }) {
   const [view, setView] = useState("detail");
   const access = useProjectAccess(projectId);
@@ -221,8 +289,8 @@ function PackageResourcePreviewGrid({
           </EmptyMedia>
           <EmptyTitle>{displayFilename(resource.original_filename ?? resource.name)}</EmptyTitle>
           <EmptyDescription>
-            {resource.format.toUpperCase()} file · {formatSize(resource.bytes)}. Kept inside the Data Package as an
-            aside file; export the package to view its contents.
+            {resource.format.toUpperCase()} file · {formatSize(resource.bytes)}. Kept inside this dataset as a reference
+            file; export the package to view its contents.
           </EmptyDescription>
         </EmptyHeader>
       </Empty>
@@ -242,24 +310,62 @@ function PackageResourcePreviewGrid({
       />
       {preview && hasRows && (
         <Tabs value={view} onValueChange={setView} className="min-w-0">
-          <TabsList variant="line" className="justify-start">
-            <TabsTrigger value="detail">Detail</TabsTrigger>
-            <TabsTrigger value="compact">Compact</TabsTrigger>
-            <TabsTrigger value="column">Column</TabsTrigger>
-          </TabsList>
-          <TabsContent value="detail" className="min-w-0">
-            <div className="flex flex-wrap gap-x-5 gap-y-1 border-y bg-muted/25 px-3 py-3 text-muted-foreground text-xs">
-              <span>{resource.row_count?.toLocaleString("en-US") ?? "Unknown"} rows</span>
-              <span>{preview.columns.length} columns</span>
-              <span>Preview of {preview.rows.length} rows</span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b pb-1">
+            <TabsList variant="line" className="justify-start">
+              <TabsTrigger value="detail">Detail</TabsTrigger>
+              <TabsTrigger value="column">Column</TabsTrigger>
+            </TabsList>
+            <p className="text-muted-foreground text-xs tabular-nums">
+              {[
+                resource.row_count !== null && `${resource.row_count.toLocaleString("en-US")} rows`,
+                `${preview.columns.length} columns`,
+                `${resource.format.toUpperCase()}, ${formatSize(resource.bytes)}`,
+                resource.role === "lookup" && resource.key && `matched on ${resource.key}`,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+            <div className="flex items-center gap-2 text-muted-foreground text-xs sm:ml-auto">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span
+                    // biome-ignore lint/a11y/noNoninteractiveTabindex: the explanation must be reachable by keyboard.
+                    tabIndex={0}
+                    className="inline-flex cursor-help items-center gap-1.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span className="size-1.5 rounded-full bg-muted-foreground/50" aria-hidden="true" />
+                    Not profiled
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-xs">
+                  {onShowCombined
+                    ? "Files are not profiled one by one. The statistics are in Combined table, the table a Data run reads."
+                    : "Files are profiled as one table, once they are set to combine."}
+                </TooltipContent>
+              </Tooltip>
+              {showsSwitch && <PersonalDataSwitch revealed={revealed} onRevealedChange={onRevealedChange} />}
             </div>
-            <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />
-          </TabsContent>
-          <TabsContent value="compact" className="min-w-0">
+          </div>
+          <TabsContent value="detail" className="min-w-0">
             <PackageResourcePreviewTable resourceName={resource.name} preview={preview} />
           </TabsContent>
           <TabsContent value="column">
-            <DatasetPreviewColumns columns={preview.columns} />
+            <DatasetPreviewColumns
+              columns={preview.columns}
+              note={
+                <div className="flex flex-col gap-2 rounded-lg border bg-muted/25 px-3 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-muted-foreground">
+                    This dataset is studied as one combined table ({combinedSummary}). Each column&apos;s type, missing
+                    values and distinct counts are worked out on that table, not file by file.
+                  </p>
+                  {onShowCombined && (
+                    <Button type="button" size="sm" variant="outline" className="shrink-0" onClick={onShowCombined}>
+                      Open Combined table
+                    </Button>
+                  )}
+                </div>
+              }
+            />
           </TabsContent>
         </Tabs>
       )}
@@ -300,8 +406,8 @@ function fallbackDetailFromVersion(version: DatasetVersionItem): PackageVersionD
  * Full Data Package version view:
  * - Relations diagram (primary center, lookups joined by key, stacks underneath)
  * - Combine report (rows each file adds, lookup misses, refusals in plain words)
- * - Resource tabs with per-resource preview grid and per-file metadata/hash
- * - Integrity hashes (package SHA-256 and per-file SHA-256/MD5) and Data Package v2 metadata
+ * - Resource tabs with per-resource preview grid
+ * - License, creators, keywords and DOI, once someone has filled them in
  */
 export function DatasetPackageView({
   dataset,
@@ -336,6 +442,14 @@ export function DatasetPackageView({
   const [selectedResourceName, setSelectedResourceName] = useState<string>("");
   const [revealed, setRevealed] = useState(false);
   const [maskingAvailable, setMaskingAvailable] = useState(false);
+  // Closed until asked for, unless the files cannot be combined yet.
+  const [combineOpen, setCombineOpen] = useState<boolean | null>(null);
+  const [editInitialTab, setEditInitialTab] = useState<"resources" | "metadata">("resources");
+
+  function openPackageEditor(tab: "resources" | "metadata") {
+    setEditInitialTab(tab);
+    onEditOpenChange(true);
+  }
 
   const orderedResources = useMemo(() => {
     const list = detail?.resources ?? [];
@@ -347,9 +461,15 @@ export function DatasetPackageView({
     if (orderedResources.length === 0) return null;
     return orderedResources.find((item) => item.name === selectedResourceName) ?? orderedResources[0];
   }, [orderedResources, selectedResourceName]);
+  // The combined table comes first: it is the one studied.
+  const combinedRows = detail?.combine?.status === "ok" ? detail.combine.total_rows : null;
+  const activeTab =
+    combinedRows !== null && (selectedResourceName === "" || selectedResourceName === COMBINED)
+      ? COMBINED
+      : (activeResource?.name ?? "");
 
   // Reset revealed state when switching versions or resource tabs.
-  const activeKey = `${version.id}:${activeResource?.name ?? ""}`;
+  const activeKey = `${version.id}:${activeTab}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: changing version or resource hides personal data again.
   useEffect(() => {
     setRevealed(false);
@@ -403,6 +523,32 @@ export function DatasetPackageView({
   );
   const packageHash = detail.package_sha256 ?? (detail.sha256 || null);
   const hasExplicitCombination = hasExplicitPackageCombination(detail);
+  const combineRefused = Boolean(
+    detail.combine && (detail.combine.status === "refused" || detail.combine.refusals.length > 0),
+  );
+  const analysisSummary = formatCombinedTableSummary(orderedResources, detail.combine);
+  const activeLinksCount = orderedResources.filter(
+    (resource) => resource.role === "lookup" || resource.role === "stack",
+  ).length;
+  const fileTabs: FileTab[] = orderedResources.map((resource) => ({
+    value: resource.name,
+    name: displayFilename(resource.original_filename ?? resource.name),
+    title: resource.original_filename ?? resource.name,
+    icon: isTabularFormat(resource.format) ? (
+      <Sheet className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+    ) : (
+      <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+    ),
+    note: RESOURCE_ROLE_META[resource.role].shortLabel,
+  }));
+  if (combinedRows !== null) {
+    fileTabs.unshift({
+      value: COMBINED,
+      name: "Combined table",
+      icon: <Table2 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />,
+    });
+  }
+  const showMap = hasExplicitCombination && (orderedResources.length >= 4 || activeLinksCount >= 2);
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -416,321 +562,214 @@ export function DatasetPackageView({
               {detail.resources.length === 1 ? "file" : "files"}
             </span>
           </span>
-          <Button variant="outline" size="sm" className="h-7" onClick={onShowLatest}>
+          <Button variant="outline" size="sm" className="h-7 whitespace-nowrap" onClick={onShowLatest}>
             Back to latest (v{dataset.latest_version?.version_number})
           </Button>
         </div>
       )}
 
-      {/* Individual tables & resources FIRST so collections can be inspected and used immediately */}
-      <Card size="sm">
-        <CardHeader>
-          <CardTitle className="min-w-0 break-words">
-            {activeResource
-              ? displayFilename(activeResource.original_filename ?? activeResource.name)
-              : "Tables & files"}{" "}
-            {activeResource && (
-              <span className="font-normal text-muted-foreground">({formatSize(activeResource.bytes)})</span>
-            )}
-          </CardTitle>
-          {maskingAvailable && (
-            <CardAction>
-              <Button
+      {/* What the files make together: one sentence, with the file-by-file account behind it */}
+      <Collapsible
+        open={hasExplicitCombination && (combineOpen ?? combineRefused)}
+        onOpenChange={setCombineOpen}
+        className="rounded-xl border bg-card"
+        data-slot="package-analysis-summary"
+      >
+        <div className="flex min-w-0 flex-col gap-2 px-3.5 py-2.5 md:flex-row md:items-center md:justify-between">
+          <div className="flex min-w-0 items-start gap-2 text-sm">
+            <Table2 className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="min-w-0 break-words tabular-nums">{analysisSummary}</span>
+            {combineRefused && (
+              <Badge
                 variant="outline"
-                size="sm"
-                className="h-7"
-                aria-pressed={revealed}
-                title={
-                  revealed
-                    ? "Showing the original values. This view is recorded."
-                    : "Personal data is hidden here; exports hold the original."
-                }
-                onClick={() => setRevealed((value) => !value)}
+                className="shrink-0 gap-1 border-amber-500/40 bg-amber-500/10 font-normal text-amber-900 dark:text-amber-200"
               >
-                {revealed ? <EyeOff data-icon="inline-start" /> : <Eye data-icon="inline-start" />}
-                {revealed ? "Hide personal data" : "Show personal data"}
-              </Button>
-            </CardAction>
-          )}
-        </CardHeader>
-        <CardContent className="flex min-w-0 flex-col gap-4">
-          {orderedResources.length === 0 ? (
-            <Empty className="border border-dashed py-8">
-              <EmptyHeader>
-                <EmptyTitle>No resources listed</EmptyTitle>
-                <EmptyDescription>This dataset version does not contain any files yet.</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : (
-            <Tabs
-              value={activeResource?.name ?? orderedResources[0].name}
-              onValueChange={setSelectedResourceName}
-              className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_15rem]"
-            >
-              <div className="min-w-0 overflow-x-auto lg:order-2 lg:overflow-visible">
-                <p className="mb-2 font-medium text-sm">Data explorer</p>
-                <p className="mb-2 text-muted-foreground text-xs">
-                  Version {detail.version_number} · {formatSize(detail.size_bytes)}
-                </p>
-                <TabsList className="w-max min-w-full justify-start lg:h-auto lg:w-full lg:flex-col lg:items-stretch lg:gap-1 lg:bg-transparent lg:p-0">
-                  {orderedResources.map((resource) => (
-                    <TabsTrigger
-                      key={resource.name}
-                      value={resource.name}
-                      className="flex-none gap-1.5 px-2.5 lg:w-full lg:justify-start"
-                    >
-                      {isTabularFormat(resource.format) ? (
-                        <Sheet className="size-3.5 shrink-0 text-foreground/75" strokeWidth={1.75} aria-hidden="true" />
-                      ) : (
-                        <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      )}
-                      <span className="max-w-44 truncate" title={resource.original_filename ?? resource.name}>
-                        {displayFilename(resource.original_filename ?? resource.name)}
-                      </span>
-                      {hasExplicitCombination && (
-                        <span className="rounded bg-muted px-1 py-px text-[10px] text-muted-foreground capitalize">
-                          {resource.role}
-                        </span>
-                      )}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-                <div className="mt-4 hidden flex-col gap-2 border-t pt-4 lg:flex">
-                  <p className="font-medium text-sm">Summary</p>
-                  <p className="text-muted-foreground text-xs">{orderedResources.length} files</p>
-                  <p className="text-muted-foreground text-xs">
-                    {orderedResources.reduce((sum, resource) => sum + resource.column_names.length, 0)} columns
-                  </p>
-                </div>
-              </div>
-              {orderedResources.map((resource) => (
-                <TabsContent
-                  key={resource.name}
-                  value={resource.name}
-                  className="mt-0 flex min-w-0 flex-col gap-3 lg:order-1"
-                >
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border bg-muted/25 px-3 py-2 text-xs">
-                    {hasExplicitCombination && <ResourceRoleBadge role={resource.role} />}
-                    <Badge variant="outline" className="font-mono text-[11px] uppercase">
-                      {resource.format}
-                    </Badge>
-                    <span className="text-muted-foreground tabular-nums">{formatSize(resource.bytes)}</span>
-                    {resource.row_count !== null && (
-                      <span className="text-muted-foreground tabular-nums">
-                        {resource.row_count.toLocaleString("en-US")} rows
-                      </span>
-                    )}
-                    {resource.column_names.length > 0 && (
-                      <span className="text-muted-foreground tabular-nums">{resource.column_names.length} columns</span>
-                    )}
-                    {resource.role === "lookup" && resource.key && (
-                      <span className="inline-flex items-center gap-1 font-mono text-foreground">
-                        <KeyRound className="size-3 text-violet-600 dark:text-violet-400" aria-hidden="true" />
-                        {resource.key}
-                      </span>
-                    )}
-                    {resource.sha256 && (
-                      <div className="sm:ml-auto">
-                        <VersionHash hash={resource.sha256} />
-                      </div>
-                    )}
-                  </div>
-                  <PackageResourcePreviewGrid
-                    projectId={projectId}
-                    datasetId={dataset.id}
-                    versionId={detail.id}
-                    resource={resource}
-                    revealed={revealed}
-                    onMaskingAvailable={setMaskingAvailable}
-                  />
-                </TabsContent>
-              ))}
-            </Tabs>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Relationships & combination: preserved in full when configured, optional & non-blocking otherwise */}
-      {hasExplicitCombination ? (
-        <>
-          <DatasetPackageRelations
-            resources={orderedResources}
-            suggestion={relationSuggestion}
-            combineReport={detail.combine}
-            selectedResource={activeResource?.name}
-            onSelectResource={setSelectedResourceName}
-          />
-          <DatasetPackageCombineReport report={detail.combine} />
-        </>
-      ) : (
-        <Card size="sm" data-slot="optional-relationships-card">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <GitBranch className="size-4 text-muted-foreground" aria-hidden="true" />
-              <span>Relationships &amp; combination</span>
-              <Badge variant="secondary" className="h-5 px-1.5 font-normal text-[11px]">
-                Optional
+                <AlertTriangle data-icon="inline-start" aria-hidden="true" />
+                Needs adjustment
               </Badge>
-            </CardTitle>
-            <CardDescription>
-              Inspect each table above on its own. Optionally configure lookup joins or stack matching tables when you
-              want a combined view for downstream analysis.
-            </CardDescription>
+            )}
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1">
+            {hasExplicitCombination && (
+              <CollapsibleTrigger asChild>
+                <Button type="button" variant="ghost" size="sm" className="group whitespace-nowrap">
+                  How files combine
+                  <ChevronDown
+                    data-icon="inline-end"
+                    className="transition-transform group-data-[state=open]:rotate-180"
+                  />
+                </Button>
+              </CollapsibleTrigger>
+            )}
+            {canWrite && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="whitespace-nowrap"
+                aria-label="Change how files combine"
+                onClick={() => openPackageEditor("resources")}
+              >
+                <Pencil data-icon="inline-start" />
+                Change
+              </Button>
+            )}
+          </div>
+        </div>
+        <CollapsibleContent className="flex min-w-0 flex-col gap-3 border-t p-3.5">
+          <DatasetPackageCombineReport report={detail.combine} bare />
+          {showMap && (
+            <DatasetPackageRelations
+              resources={orderedResources}
+              suggestion={relationSuggestion}
+              combineReport={detail.combine}
+              selectedResource={activeTab === COMBINED ? undefined : activeResource?.name}
+              onSelectResource={setSelectedResourceName}
+              compact
+              hideSummary
+            />
+          )}
+        </CollapsibleContent>
+      </Collapsible>
+
+      {/* The files: pick one, then look at its rows */}
+      {orderedResources.length === 0 ? (
+        <Empty className="border border-dashed py-8">
+          <EmptyHeader>
+            <EmptyTitle>No files listed</EmptyTitle>
+            <EmptyDescription>This dataset version does not contain any files yet.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : (
+        <Tabs value={activeTab} onValueChange={setSelectedResourceName} className="min-w-0 gap-3 border-t pt-5">
+          <DatasetFileTabs tabs={fileTabs} active={activeTab} onSelect={setSelectedResourceName} />
+          {combinedRows !== null && (
+            <TabsContent value={COMBINED} className="mt-0 flex min-w-0 flex-col gap-2">
+              <CombinedTablePreview
+                key={packageHash}
+                projectId={projectId}
+                version={{ ...version, package_sha256: packageHash }}
+                rows={combinedRows}
+                revealed={revealed}
+                maskingAvailable={maskingAvailable}
+                onRevealedChange={setRevealed}
+                onMaskingAvailable={setMaskingAvailable}
+              />
+            </TabsContent>
+          )}
+          {orderedResources.map((resource) => (
+            <TabsContent key={resource.name} value={resource.name} className="mt-0 flex min-w-0 flex-col gap-2">
+              <PackageResourcePreviewGrid
+                projectId={projectId}
+                datasetId={dataset.id}
+                versionId={detail.id}
+                resource={resource}
+                revealed={revealed}
+                maskingAvailable={maskingAvailable}
+                onRevealedChange={setRevealed}
+                onMaskingAvailable={setMaskingAvailable}
+                combinedSummary={analysisSummary}
+                onShowCombined={combinedRows !== null ? () => setSelectedResourceName(COMBINED) : undefined}
+              />
+            </TabsContent>
+          ))}
+        </Tabs>
+      )}
+
+      {/* What the owner wrote about the data. Hashes live in the version history. */}
+      {hasMetadata && descriptor && (
+        <Card size="sm" data-slot="package-about">
+          <CardHeader>
+            <CardTitle className="text-sm">About this dataset</CardTitle>
             {canWrite && (
               <CardAction>
                 <Button
-                  variant="outline"
+                  variant="ghost"
                   size="sm"
                   className="h-7 whitespace-nowrap"
-                  onClick={() => onEditOpenChange(true)}
+                  onClick={() => openPackageEditor("metadata")}
                 >
                   <Pencil data-icon="inline-start" />
-                  Configure relationships
-                </Button>
-              </CardAction>
-            )}
-          </CardHeader>
-        </Card>
-      )}
-
-      {/* Integrity hashes + Package metadata */}
-      <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-        <Card size="sm">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-1.5">
-              <ShieldCheck className="size-4 text-muted-foreground" aria-hidden="true" />
-              Integrity hashes
-            </CardTitle>
-            <CardDescription>
-              One canonical SHA-256 names the whole package, alongside each resource&apos;s file hash.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex min-w-0 flex-col gap-3">
-            {packageHash && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/25 px-3 py-2">
-                <span className="font-medium text-xs">Package descriptor</span>
-                <CopyableHash label="SHA-256" hash={packageHash} />
-              </div>
-            )}
-            {orderedResources.length > 0 && (
-              <ul className="flex min-w-0 flex-col divide-y rounded-lg border" aria-label="Per-file hashes">
-                {orderedResources.map((resource) => (
-                  <li key={resource.name} className="flex min-w-0 flex-col gap-1 px-3 py-2 text-xs">
-                    <div className="flex min-w-0 items-center justify-between gap-2">
-                      <span className="truncate font-medium" title={resource.path}>
-                        {resource.name}
-                      </span>
-                      <span className="shrink-0 text-muted-foreground tabular-nums">
-                        {resource.format.toUpperCase()} · {formatSize(resource.bytes)}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                      {resource.sha256 ? (
-                        <CopyableHash label="SHA-256" hash={resource.sha256} />
-                      ) : (
-                        <span className="text-muted-foreground">SHA-256 pending</span>
-                      )}
-                      {resource.md5 && <CopyableHash label="MD5" hash={resource.md5} />}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card size="sm">
-          <CardHeader>
-            <CardTitle>Package metadata</CardTitle>
-            <CardDescription>Frictionless Data Package v2 descriptor fields.</CardDescription>
-            {canWrite && (
-              <CardAction>
-                <Button variant="outline" size="sm" className="h-7" onClick={() => onEditOpenChange(true)}>
-                  <Pencil data-icon="inline-start" />
-                  Edit package
+                  Edit details
                 </Button>
               </CardAction>
             )}
           </CardHeader>
           <CardContent>
-            {hasMetadata && descriptor ? (
-              <dl className="flex min-w-0 flex-col gap-3 text-sm">
-                {descriptor.title && (
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-muted-foreground text-xs">Title</dt>
-                    <dd className="break-words font-medium">{descriptor.title}</dd>
-                  </div>
-                )}
-                {descriptor.description && (
-                  <div className="flex flex-col gap-0.5">
-                    <dt className="text-muted-foreground text-xs">Description</dt>
-                    <dd className="whitespace-pre-wrap break-words text-sm">{descriptor.description}</dd>
-                  </div>
-                )}
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {descriptor.licenses.length > 0 && (
-                    <div className="flex flex-col gap-1">
-                      <dt className="text-muted-foreground text-xs">License</dt>
-                      <dd className="flex flex-wrap gap-1">
-                        {descriptor.licenses.map((lic) => (
-                          <Badge key={lic.name || lic.title} variant="outline" className="font-normal">
-                            {lic.title || lic.name}
-                          </Badge>
-                        ))}
-                      </dd>
-                    </div>
-                  )}
-                  {descriptor.doi && (
-                    <div className="flex flex-col gap-0.5">
-                      <dt className="text-muted-foreground text-xs">DOI</dt>
-                      <dd className="break-all font-mono text-xs">{descriptor.doi}</dd>
-                    </div>
-                  )}
+            <dl className="flex min-w-0 flex-col gap-3 text-sm">
+              {descriptor.title && (
+                <div className="flex flex-col gap-0.5">
+                  <dt className="text-muted-foreground text-xs">Title</dt>
+                  <dd className="break-words font-medium">{descriptor.title}</dd>
                 </div>
-                {descriptor.contributors.length > 0 && (
+              )}
+              {descriptor.description && (
+                <div className="flex flex-col gap-0.5">
+                  <dt className="text-muted-foreground text-xs">Description</dt>
+                  <dd className="whitespace-pre-wrap break-words text-sm">{descriptor.description}</dd>
+                </div>
+              )}
+              <div className="grid gap-3 sm:grid-cols-2">
+                {descriptor.licenses.length > 0 && (
                   <div className="flex flex-col gap-1">
-                    <dt className="text-muted-foreground text-xs">Creators</dt>
-                    <dd className="flex flex-wrap gap-1.5 text-sm">
-                      {descriptor.contributors.map((person) => (
-                        <Badge key={person.title} variant="secondary" className="font-normal">
-                          {person.title}
-                        </Badge>
-                      ))}
-                    </dd>
-                  </div>
-                )}
-                {descriptor.keywords.length > 0 && (
-                  <div className="flex flex-col gap-1">
-                    <dt className="text-muted-foreground text-xs">Keywords</dt>
+                    <dt className="text-muted-foreground text-xs">License</dt>
                     <dd className="flex flex-wrap gap-1">
-                      {descriptor.keywords.map((keyword) => (
-                        <Badge key={keyword} variant="outline" className="font-normal">
-                          {keyword}
+                      {descriptor.licenses.map((lic) => (
+                        <Badge key={lic.name || lic.title} variant="outline" className="font-normal">
+                          {lic.title || lic.name}
                         </Badge>
                       ))}
                     </dd>
                   </div>
                 )}
-              </dl>
-            ) : (
-              <p className={cn("text-muted-foreground text-sm")}>
-                No package metadata added yet.
-                {canWrite && " Use Edit package to add a license, creators, keywords, or DOI."}
-              </p>
-            )}
+                {descriptor.doi && (
+                  <div className="flex flex-col gap-0.5">
+                    <dt className="text-muted-foreground text-xs">DOI</dt>
+                    <dd className="break-all font-mono text-xs">{descriptor.doi}</dd>
+                  </div>
+                )}
+              </div>
+              {descriptor.contributors.length > 0 && (
+                <div className="flex flex-col gap-1">
+                  <dt className="text-muted-foreground text-xs">Creators</dt>
+                  <dd className="flex flex-wrap gap-1.5 text-sm">
+                    {descriptor.contributors.map((person) => (
+                      <Badge key={person.title} variant="secondary" className="font-normal">
+                        {person.title}
+                      </Badge>
+                    ))}
+                  </dd>
+                </div>
+              )}
+              {descriptor.keywords.length > 0 && (
+                <div className="flex flex-col gap-1">
+                  <dt className="text-muted-foreground text-xs">Keywords</dt>
+                  <dd className="flex flex-wrap gap-1">
+                    {descriptor.keywords.map((keyword) => (
+                      <Badge key={keyword} variant="outline" className="font-normal">
+                        {keyword}
+                      </Badge>
+                    ))}
+                  </dd>
+                </div>
+              )}
+            </dl>
           </CardContent>
         </Card>
-      </div>
+      )}
 
       {canWrite && (
         <DatasetPackageBuilderDialog
           open={editOpen}
-          onOpenChange={onEditOpenChange}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setEditInitialTab("resources");
+            onEditOpenChange(nextOpen);
+          }}
           projectId={projectId}
           datasetId={dataset.id}
           datasetName={dataset.name}
           initialVersion={detail}
           initialSuggestion={relationSuggestion}
+          initialTab={editInitialTab}
         />
       )}
     </div>

@@ -1,9 +1,10 @@
 import type { PlatformRole } from "@/lib/auth/types";
 import { ApiError, type ApiResult } from "@/types/api";
-import type { RunStatus, UserStatus } from "@/types/enums";
+import type { UserStatus } from "@/types/enums";
 
 import apiService from "../core";
 import type { ListParams, TimeRangeParams } from "../types";
+import type { TokenAllowance } from "./fetch-workspace-settings";
 
 export { UserStatus } from "@/types/enums";
 
@@ -37,13 +38,13 @@ export interface ProjectUsageItem {
   project_id: string;
   project_name: string;
   archived: boolean;
-  run_count: number;
-  runs_by_status: Partial<Record<RunStatus, number>>;
-  /** Tokens (input and output) the counted runs used. */
+  /** Model tokens (input and output) the project used in the window. */
   tokens_used: number;
-  /** The sum of the counted runs' token budgets. */
-  token_budget: number;
-  last_run_at: string | null;
+  last_used_at: string | null;
+  /** The most tokens the project may use in a month. */
+  token_ceiling: number;
+  /** Null while the project follows the platform's default. */
+  own_token_ceiling: number | null;
   /** The active Project Managers, the owner first. Absent from a backend that does not send them yet. */
   managers?: ProjectManagerRef[];
 }
@@ -55,44 +56,43 @@ export interface ProjectManagerRef {
   avatar_url: string | null;
 }
 
-/** `q` searches project names; `from` and `to` choose which runs are counted. */
+/** How one project is run, in counts and dates: never its research. */
+export interface AdminProjectDetails {
+  project_id: string;
+  project_name: string;
+  status: string;
+  created_at: string;
+  last_activity_at: string | null;
+  owner: ProjectManagerRef & { email: string /** False when the account is suspended or deleted. */; active: boolean };
+  managers: number;
+  researchers: number;
+  invited: number;
+  datasets: number;
+  runs: number;
+  storage_bytes: number;
+  tokens: TokenAllowance;
+  token_ceiling: number;
+  /** Null while the project follows the platform's default. */
+  own_token_ceiling: number | null;
+}
+
+/** `q` searches project names; `from` and `to` choose which usage is counted. */
 export interface ProjectUsageParams extends TimeRangeParams {
   q?: string;
 }
 
-/** What the PI is consulted about; the backend keeps one step limit per kind. */
-export const CONSULTATION_KINDS = ["charter", "stage_outcome", "failure", "close"] as const;
-export type ConsultationKind = (typeof CONSULTATION_KINDS)[number];
-
 /**
- * The platform's behaviour settings (`PlatformSettings` in the management service). Token fields count input and
- * output tokens. A save sends the whole object: the backend refuses unknown keys.
+ * The platform's settings (`PlatformSettings` in the management service). A save sends the whole object: the backend
+ * refuses unknown keys.
  */
 export interface PlatformSettings {
-  max_auto_revisions: number;
-  max_iterations: number;
-  max_rounds: number;
-  run_default_token_budget: number;
-  run_max_token_budget: number;
   allowed_signup_domains: string[];
-  max_active_runs_per_user: number;
-  max_active_runs_total: number;
-  user_monthly_token_limit: number;
-  platform_monthly_token_limit: number;
-  credits_per_million_tokens?: number;
-  release_share_max_days: number;
-  oversight_llm_timeout_seconds: number;
-  oversight_contact_email: string | null;
-  oversight_evalue_alpha: number;
-  oversight_pi_steps_by_kind: Record<ConsultationKind, number>;
-  oversight_pi_proposal_steps: number;
-  project_brief_chars: number;
-  project_lesson_min_runs: number;
-  max_active_runs_per_engine: number;
-  engine_run_retention_days: number;
-  sweep_engine_concurrency: number;
-  sweep_pass_seconds: number;
-  stage_finish_grace_seconds: number;
+  /** What the budget accounts of the research engine count in. No screen edits it. */
+  credits_per_million_tokens: number;
+  /** The most tokens a project may use in a month, unless it has its own ceiling. */
+  project_token_ceiling: number;
+  /** The average price in US dollars, for the estimated cost only. 0 when nobody entered one. */
+  usd_per_million_tokens: number;
 }
 
 /** The JSON schema of the settings and the defaults the backend fills in. */
@@ -124,6 +124,8 @@ export interface UserCreated extends UserAdminItem {
 export interface AuditListParams extends TimeRangeParams {
   project_id?: string;
   action?: string;
+  /** Actions to leave out. */
+  exclude_action?: string[];
 }
 
 export interface UpdateUserStatusRequest {
@@ -175,6 +177,13 @@ export interface ProviderMetrics {
   by_provider: ProviderRequestBreakdown[];
   by_model: ProviderRequestBreakdown[];
   by_capability: ProviderRequestBreakdown[];
+  /** Totals of the last 14 days. Absent from a backend that does not send them yet. */
+  window?: {
+    requests: number;
+    failed: number;
+    average_latency_ms: number | null;
+    by_model: ProviderRequestBreakdown[];
+  };
 }
 
 export interface SaveModelRequest {
@@ -185,6 +194,17 @@ export interface SaveModelRequest {
   api_key?: string;
   /** Replaces the saved settings (timeout, reasoning effort); send the saved ones back to keep them. */
   extra?: Record<string, unknown>;
+}
+
+/** One version of a role's API key: when it was saved and what ended it. The value never comes back. */
+export interface ModelCredential {
+  version: number;
+  state: "active" | "superseded" | "revoked";
+  created_by_user_id: string | null;
+  created_at: string;
+  superseded_at: string | null;
+  revoked_at: string | null;
+  revoked_by_user_id: string | null;
 }
 
 /** What a connection test sends: the form's values; a field left out is taken from the saved profile. */
@@ -204,6 +224,8 @@ export interface ModelTestResult {
 export interface IntegrationItem {
   name: string;
   configured: boolean;
+  /** Saved, but the platform can no longer open it: it has to be saved again. */
+  unreadable?: boolean;
   updated_at: string | null;
 }
 
@@ -220,6 +242,8 @@ export interface EmbeddingProvider {
   /** Hugging Face's key is the platform's integration key, which research runs use too. */
   shared_key: boolean;
   key_configured: boolean;
+  /** A key is saved, but the platform can no longer open it: it has to be pasted again. */
+  key_unreadable?: boolean;
   key_updated_at: string | null;
 }
 
@@ -324,7 +348,11 @@ export const fetchAdmin = {
     return response.data;
   },
   getAudit: async (params?: AuditListParams, signal?: AbortSignal): Promise<AuditListResponse> => {
-    const response = await apiService.get<AuditListResponse>("/audit", params, { signal });
+    const response = await apiService.get<AuditListResponse>("/audit", params, {
+      signal,
+      // the backend reads a list as the same name repeated
+      paramsSerializer: { indexes: null },
+    });
     return response.data;
   },
   getModels: async (signal?: AbortSignal): Promise<ApiResult<ModelProfiles>> => {
@@ -356,6 +384,22 @@ export const fetchAdmin = {
   },
   testModel: async (role: ModelRole, data: TestModelRequest): Promise<ApiResult<ModelTestResult>> => {
     const response = await apiService.post<ApiResult<ModelTestResult>>(`/admin/models/${role}/test`, data);
+    return response.data;
+  },
+  /** Every key version of the role, newest first. */
+  getModelCredentials: async (role: ModelRole, signal?: AbortSignal): Promise<ApiResult<ModelCredential[]>> => {
+    const response = await apiService.get<ApiResult<ModelCredential[]>>(
+      `/admin/models/${role}/credentials`,
+      undefined,
+      {
+        signal,
+      },
+    );
+    return response.data;
+  },
+  /** Wipes the key in force at once: nothing starts with this role until a new one is saved. */
+  revokeModelCredential: async (role: ModelRole): Promise<ApiResult<ModelCredential>> => {
+    const response = await apiService.post<ApiResult<ModelCredential>>(`/admin/models/${role}/credentials/revoke`);
     return response.data;
   },
   getIntegrations: async (signal?: AbortSignal): Promise<ApiResult<IntegrationItem[]>> => {
@@ -391,6 +435,22 @@ export const fetchAdmin = {
   saveSettings: async (data: PlatformSettings): Promise<ApiResult<PlatformSettings>> => {
     const response = await apiService.put<ApiResult<PlatformSettings>>("/admin/settings", data);
     return response.data;
+  },
+  getProjectDetails: async (projectId: string, signal?: AbortSignal): Promise<AdminProjectDetails> => {
+    const path = `/admin/projects/${encodeURIComponent(projectId)}`;
+    return (await apiService.get<ApiResult<AdminProjectDetails>>(path, undefined, { signal })).data.data;
+  },
+  /** For a project whose owner left. The admin still cannot open the project. */
+  giveProjectOwner: async (projectId: string, userId: string): Promise<void> => {
+    await apiService.post<ApiResult<null>>(`/admin/projects/${encodeURIComponent(projectId)}/owner`, {
+      user_id: userId,
+    });
+  },
+  /** The most tokens the project may use in a month; null puts it back on the platform's default. */
+  setTokenCeiling: async (projectId: string, tokenCeiling: number | null): Promise<void> => {
+    await apiService.put<ApiResult<unknown>>(`/admin/projects/${encodeURIComponent(projectId)}/token-ceiling`, {
+      token_ceiling: tokenCeiling,
+    });
   },
   getProjectUsage: async (params?: ProjectUsageParams, signal?: AbortSignal): Promise<ProjectUsageListResponse> => {
     const response = await apiService.get<ProjectUsageListResponse>("/admin/usage/projects", params, { signal });

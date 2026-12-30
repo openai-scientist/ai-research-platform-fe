@@ -15,6 +15,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { useAllDataConnections } from "@/hooks/use-data-connections";
 import { useDatasetFileTypes } from "@/hooks/use-dataset-file-types";
 import { usePackageFeatureAvailable } from "@/hooks/use-dataset-packages";
+import { useUploadQueue } from "@/hooks/use-upload-queue";
 import { adminKeys, projectKeys } from "@/lib/api/query-keys";
 import { requestContentName } from "@/lib/api/services/content-name-suggestion";
 import {
@@ -29,9 +30,16 @@ import {
   PACKAGE_ERROR_MESSAGES,
 } from "@/lib/api/services/dataset-package-schemas";
 import { connectionProvider } from "@/lib/api/services/fetch-data-connections";
-import { type CollectionProgress, type DatasetUploadOutcome, fetchDatasets } from "@/lib/api/services/fetch-datasets";
+import {
+  type CollectionProgress,
+  type DatasetUploadOutcome,
+  type DatasetUploadResponse,
+  fetchDatasets,
+} from "@/lib/api/services/fetch-datasets";
 import { type CollectionInspection, inspectDatasetCollection } from "@/lib/api/services/inspect-dataset-collection";
 import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } from "@/lib/dataset-file";
+import { projectRefOf } from "@/lib/projects/project-ref";
+import { projectUrl } from "@/lib/projects/project-url";
 
 import { ConnectionLogo } from "./data-connections/connection-display";
 import { DatasetCollectionDialog } from "./dataset-collection-dialog";
@@ -39,22 +47,24 @@ import { isZipFile, packageNameFor } from "./dataset-package-inspect";
 import { FileUploadQueue, type FileUploadQueueItem } from "./file-upload-queue";
 import { useWindowFileDrop } from "./use-window-file-drop";
 
-type QueuedUpload = {
-  id: string;
-  file: File;
-  progress: number | null;
-  status: "queued" | "uploading" | "processing" | "done" | "failed" | "cancelled";
-  datasetId?: string;
-  datasetName?: string;
-  errorMessage?: string;
-};
-
 type CollectionUploadPhase = "idle" | "uploading" | "processing";
 
 /** The dataset name a file gets: its name without the extension, kept within the 2 to 160 characters allowed. */
 export function datasetNameFor(fileName: string) {
   const base = fileName.replace(/\.(csv|xlsx|sav|zsav|dta|parquet)$/i, "").trim();
   return (base.length >= 2 ? base : `Dataset ${base}`.trim()).slice(0, 160);
+}
+
+/** One toast for each thing the uploads did: new datasets, new versions, copies. */
+function announceDatasets(uploaded: readonly DatasetUploadResponse[]) {
+  const announce = (outcome: DatasetUploadOutcome, one: string, many: string) => {
+    const names = uploaded.filter((item) => item.meta.upload.outcome === outcome).map((item) => item.data.name);
+    if (names.length === 1) toast.success(one, { description: names[0] });
+    else if (names.length) toast.success(`${names.length} ${many}`);
+  };
+  announce("created_dataset", "Dataset uploaded", "datasets uploaded.");
+  announce("created_version", "New version added", "new versions added.");
+  announce("created_copy", "Separate dataset created", "separate datasets created.");
 }
 
 /** Drop or pick CSV files: each becomes a dataset named after its file, uploaded one at a time. */
@@ -100,9 +110,35 @@ export function DatasetUpload({
     !collectionBusy;
   const connections = useAllDataConnections(projectId).data ?? [];
   const input = useRef<HTMLInputElement>(null);
-  const [uploads, setUploads] = useState<QueuedUpload[]>([]);
-  const running = useRef(false);
-  const activeUploadRef = useRef<{ id: string; controller: AbortController } | null>(null);
+  const openRef = useRef(true);
+  useEffect(() => {
+    openRef.current = true;
+    return () => {
+      openRef.current = false;
+    };
+  }, []);
+  // several files at once, each its own dataset; the server applies the version/copy policy
+  const {
+    entries: uploads,
+    add: addUploads,
+    cancel: cancelSingleUpload,
+    retry: retryUpload,
+    remove: removeUpload,
+  } = useUploadQueue<DatasetUploadResponse>(`datasets:${projectId}`, () => ({
+    send: (file, onProgress, signal) =>
+      fetchDatasets.create(projectId, { name: datasetNameFor(file.name), file }, onProgress, signal),
+    onSent: ({ data: dataset, meta }) => {
+      if (!dataset.latest_version?.name_suggestion)
+        void requestContentName(projectId, "dataset", meta.upload.version_id, dataset.id).then((ok) => {
+          if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
+        });
+      for (const queryKey of [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all])
+        void queryClient.invalidateQueries({ queryKey });
+    },
+    onFinished: announceDatasets,
+    nameOf: ({ data }) => data.name,
+    fallbackMessage: "Unable to upload the dataset. Please try again.",
+  }));
   const section = useRef<HTMLElement>(null);
   // Links to #upload-dataset (from the project overview) bring this into view and flash it.
   const [highlight, setHighlight] = useState(false);
@@ -113,104 +149,17 @@ export function DatasetUpload({
     const timer = setTimeout(() => setHighlight(false), 1600);
     return () => clearTimeout(timer);
   }, []);
-  const finished = useRef<Record<DatasetUploadOutcome, number>>({
-    created_dataset: 0,
-    created_version: 0,
-    created_copy: 0,
-  });
-
-  const patch = useCallback(
-    (id: string, change: Partial<QueuedUpload>) =>
-      setUploads((list) => list.map((item) => (item.id === id ? { ...item, ...change } : item))),
-    [],
-  );
-
-  // Upload once per queue entry; the server applies the version/copy policy atomically.
-  useEffect(() => {
-    if (running.current) return;
-    const next = uploads.find((item) => item.status === "queued");
-    if (!next) {
-      if (!uploads.some((item) => item.status === "uploading")) {
-        const counts = finished.current;
-        if (counts.created_dataset)
-          toast.success(`${counts.created_dataset} dataset${counts.created_dataset === 1 ? "" : "s"} uploaded.`);
-        if (counts.created_version)
-          toast.success(`${counts.created_version} new version${counts.created_version === 1 ? "" : "s"} added.`);
-        if (counts.created_copy)
-          toast.success(`${counts.created_copy} separate dataset${counts.created_copy === 1 ? "" : "s"} created.`);
-        finished.current = { created_dataset: 0, created_version: 0, created_copy: 0 };
-      }
-      return;
-    }
-    running.current = true;
-    const controller = new AbortController();
-    activeUploadRef.current = { id: next.id, controller };
-    patch(next.id, { status: "uploading", progress: null, errorMessage: undefined });
-    void (async () => {
-      const base = datasetNameFor(next.file.name);
-      try {
-        const { data: dataset, meta } = await fetchDatasets.create(
-          projectId,
-          { name: base, file: next.file },
-          (progress) => {
-            if (controller.signal.aborted) return;
-            patch(
-              next.id,
-              progress >= 100 ? { status: "processing", progress: 100 } : { status: "uploading", progress },
-            );
-          },
-          controller.signal,
-        );
-        patch(next.id, { status: "done", progress: 100, datasetId: dataset.id, datasetName: dataset.name });
-        if (!dataset.latest_version?.name_suggestion)
-          void requestContentName(projectId, "dataset", meta.upload.version_id, dataset.id).then((ok) => {
-            if (ok) void queryClient.invalidateQueries({ queryKey: projectKeys.detail(projectId) });
-          });
-        finished.current[meta.upload.outcome] += 1;
-        await Promise.all(
-          [projectKeys.detail(projectId), projectKeys.lists(), adminKeys.all].map((queryKey) =>
-            queryClient.invalidateQueries({ queryKey }),
-          ),
-        );
-        // Finished rows make room once the table shows the new dataset.
-        setTimeout(() => setUploads((list) => list.filter((item) => item.id !== next.id)), 2500);
-      } catch (error) {
-        if (controller.signal.aborted || axios.isCancel(error)) {
-          patch(next.id, { status: "cancelled", progress: null });
-        } else {
-          const message = error instanceof Error ? error.message : "Unable to upload the dataset. Please try again.";
-          patch(next.id, { status: "failed", errorMessage: message });
-          toast.error(message, { description: next.file.name });
-        }
-      } finally {
-        if (activeUploadRef.current?.id === next.id) {
-          activeUploadRef.current = null;
-        }
-        running.current = false;
-        setUploads((list) => [...list]);
-      }
-    })();
-  }, [uploads, projectId, queryClient, patch]);
-
-  const cancelSingleUpload = useCallback((id: string) => {
-    if (activeUploadRef.current?.id === id) {
-      activeUploadRef.current.controller.abort();
-      return;
-    }
-    setUploads((list) => list.filter((item) => item.id !== id));
-  }, []);
-
   const queueSingleFiles = useCallback(
     (files: readonly File[]) => {
-      const accepted: QueuedUpload[] = [];
+      const accepted: File[] = [];
       for (const file of files) {
         const reason = datasetFileRejection(file, fileTypes.types);
         if (reason) toast.error(reason, { description: file.name });
-        else accepted.push({ id: crypto.randomUUID(), file, progress: null, status: "queued" });
+        else accepted.push(file);
       }
-      if (accepted.length) setUploads((list) => [...list, ...accepted]);
+      addUploads(accepted);
     },
-    [fileTypes.types],
+    [addUploads, fileTypes.types],
   );
 
   const add = useCallback(
@@ -341,7 +290,8 @@ export function DatasetUpload({
       setCollectionName("");
       setStage("choose");
       setInspection(null);
-      router.push(`/projects/${projectId}/datasets/${targetDatasetId}`);
+      // the reader may have opened another page meanwhile: the toast tells them, and they stay where they are
+      if (openRef.current) router.push(projectUrl(projectRefOf(projectId), `/datasets/${targetDatasetId}`));
     } catch (error) {
       if (controller.signal.aborted || axios.isCancel(error)) {
         // Browser abort cannot guarantee server rollback; refresh project datasets before any manual retry.
@@ -424,7 +374,7 @@ export function DatasetUpload({
     () =>
       uploads.map((item) => {
         let detail: string | undefined;
-        if (item.status === "done") detail = `Added as ${item.datasetName}`;
+        if (item.status === "done") detail = `Added as ${item.resultName}`;
         else if (item.status === "failed") detail = item.errorMessage ?? "Upload failed";
         else if (item.status === "processing") detail = "Checking file…";
         return {
@@ -498,9 +448,9 @@ export function DatasetUpload({
                 )}
               </span>
               <span className="text-muted-foreground text-xs">
-                {acceptedTypesLabel} files · up to 50 MiB
+                {acceptedTypesLabel} files · up to 50 MiB each
                 {packageAvailable
-                  ? " · drop several files to upload as one multi-table dataset"
+                  ? " · several files or a .zip become one multi-table dataset (up to 256 MiB together)"
                   : " · existing names follow the project's version/copy policy"}
               </span>
             </span>
@@ -573,8 +523,8 @@ export function DatasetUpload({
             title="Files"
             items={singleUploadQueueItems}
             onCancel={cancelSingleUpload}
-            onRetry={(id) => patch(id, { status: "queued", progress: null, errorMessage: undefined })}
-            onRemove={(id) => setUploads((list) => list.filter((upload) => upload.id !== id))}
+            onRetry={retryUpload}
+            onRemove={removeUpload}
             className="border-t bg-card"
           />
         )}
@@ -617,8 +567,8 @@ export function DatasetUpload({
             </EmptyMedia>
             <EmptyTitle>Drop files to upload</EmptyTitle>
             <EmptyDescription>
-              {acceptedTypesLabel} files · Up to 50 MiB per file.
-              {packageAvailable && " Multiple files or a .zip can be kept together in a collection."}
+              {acceptedTypesLabel} files · Up to 50 MiB for a single file.
+              {packageAvailable && " Several files or a .zip are kept together in one dataset, up to 256 MiB in all."}
             </EmptyDescription>
           </EmptyHeader>
         </Empty>

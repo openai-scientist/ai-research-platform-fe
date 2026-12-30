@@ -15,22 +15,23 @@ import { useInheritedSeals } from "./workspace-adapter";
 import { hasRunWork, numberRuns, setupStateOf, statusOf, type WorkspaceSummary } from "./workspace-model";
 
 /**
- * Every Data workspace of a project with its runs.
- *
- * Backend gap: the API has no Workspace entity separate from a run. A workspace is the record created from the
- * Data page; its runs are records named "[dsw-run:<id>] …" (see `data-runs.ts`). Setup state, the dataset version
- * and the cover profile are read from the workspace's own record.
+ * Group legacy Data records for the gallery. A direct management link can target
+ * a specific legacy record, whose dataset must be read from that record itself.
  */
-export function useDataWorkspaces(projectId: string) {
+export function useDataWorkspaces(projectId: string, ownerId?: string, runId?: string | null) {
   const query = useWorkspacesQuery(projectId);
   const { homes, runsByHome, parents } = useMemo(() => {
-    const grouped = groupDataRuns(query.data ?? []);
+    const items = query.data ?? [];
+    const grouped = groupDataRuns(items);
+    const owner = ownerId && grouped.parents.has(ownerId) ? items.find((item) => item.id === ownerId) : undefined;
     return {
-      homes: grouped.visible.filter((item) => item.kind === "data"),
+      homes: owner
+        ? [owner]
+        : grouped.visible.filter((item) => item.kind === "data" && (!ownerId || item.id === ownerId)),
       runsByHome: grouped.runs,
       parents: grouped.parents,
     };
-  }, [query.data]);
+  }, [query.data, ownerId]);
 
   // The workspace's own record is always read: it carries setup (seal) state even before it holds any run work.
   const records: RunRecord[] = useMemo(
@@ -41,28 +42,34 @@ export function useDataWorkspaces(projectId: string) {
       }),
     [homes, runsByHome],
   );
-  const { runs: items, pending } = useRunItems(projectId, records, null);
+  const { runs: items, pending } = useRunItems(projectId, records, null, runId);
   const inherited = useInheritedSeals(projectId);
 
   const handoffs = useQueries({
-    queries: homes.map((home) => ({
-      queryKey: dataHandoffKey(projectId, home.id),
-      queryFn: async ({ signal }: { signal: AbortSignal }) =>
-        parseHandoffSummary((await fetchDataAsk.getHandoff(projectId, home.id, signal)).data),
-      enabled: items.some((item) => item.run.id === home.id && setupStateOf(item.progress).checked),
-      retry: false,
-      staleTime: 60000,
-    })),
+    queries: homes.map((home) => {
+      const scopedRunId = ownerId && home.id === ownerId ? runId : null;
+      return {
+        queryKey: [...dataHandoffKey(projectId, home.id), scopedRunId ?? "default"],
+        queryFn: async ({ signal }: { signal: AbortSignal }) =>
+          parseHandoffSummary((await fetchDataAsk.getHandoff(projectId, home.id, signal, scopedRunId)).data),
+        enabled: items.some((item) => item.run.id === home.id && setupStateOf(item.progress).checked),
+        retry: false,
+        staleTime: 60000,
+      };
+    }),
   });
   const dictionaries = useQueries({
-    queries: homes.map((home) => ({
-      queryKey: dictionaryKey(projectId, home.id),
-      queryFn: async ({ signal }: { signal: AbortSignal }) =>
-        parseDictionary((await fetchDataAsk.getDictionary(projectId, home.id, signal)).data),
-      enabled: items.some((item) => item.run.id === home.id && setupStateOf(item.progress).checked),
-      retry: shouldRetryProgressQuery,
-      staleTime: 60000,
-    })),
+    queries: homes.map((home) => {
+      const scopedRunId = ownerId && home.id === ownerId ? runId : null;
+      return {
+        queryKey: [...dictionaryKey(projectId, home.id), scopedRunId ?? "default"],
+        queryFn: async ({ signal }: { signal: AbortSignal }) =>
+          parseDictionary((await fetchDataAsk.getDictionary(projectId, home.id, signal, scopedRunId)).data),
+        enabled: items.some((item) => item.run.id === home.id && setupStateOf(item.progress).checked),
+        retry: shouldRetryProgressQuery,
+        staleTime: 60000,
+      };
+    }),
   });
 
   const summaries: WorkspaceSummary[] = homes.map((home, index) => {

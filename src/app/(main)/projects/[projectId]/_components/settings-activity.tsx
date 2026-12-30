@@ -45,6 +45,10 @@ function describe(item: AuditItem, person: People): { verb: string; object?: str
       return { verb: "marked the project as completed" };
     case "project.reopened":
       return { verb: "reopened the project" };
+    case "project.tokens_requested":
+      return { verb: "asked for a higher monthly token limit" };
+    case "project.tokens_decided":
+      return { verb: "answered a request for more tokens" };
     case "project.member_invited":
       return { verb: "invited", object: person(details.user_id), tail: role && `as ${role}` };
     case "project.member_invite_sent":

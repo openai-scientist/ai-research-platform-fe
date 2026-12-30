@@ -1,21 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 
 import { cn } from "cn";
-import { ArrowRight } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
 
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import type { StreamState } from "@/hooks/use-workspace-stream";
 import type { AskScreen, Design, StreamDelta, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { TypedLine, WorkOrb } from "../run-studio/run-bits";
-import { ActorAvatar, describe } from "./design-agents";
-import { type Asked, DesignAssistant } from "./design-assistant";
-import { ACTORS, type Actor, actorOf, type DesignView, firstOpen, stepMeta, viewOf } from "./design-meta";
-
-const TEAM: Actor[] = ["you", "platform", "sandbox", "assistant", "critic", "pm"];
+import { StudioAgentTabs } from "../../workspaces/_components/studio-layout";
+import { ActorAvatar, designActivity } from "./design-agents";
+import { agentNames, DesignNow } from "./design-aside-now";
+import { type Asked, type AssistantSource, DesignAssistant } from "./design-assistant";
+import type { PlanGate } from "./design-gate-queue";
+import { ACTORS, type Actor, actorOf, type DesignView, recordedAt, viewOf } from "./design-meta";
+import type { Viewer } from "./design-steps";
+import { type PersonOf, usePersonOf } from "./use-person-of";
 
 /** The records that belong to this design, plus the assistant's turns (they are Workspace-wide). */
 export function designRecords(records: StudyRecordItem[], designId: string) {
@@ -37,150 +37,67 @@ export function workingActors(design: Design, records: StudyRecordItem[], critiq
     const last = [...records].reverse().find((r) => r.kind === "design.dry_run_step");
     on.add(last && ["sandbox", "harness"].includes(String(last.payload.step)) ? "sandbox" : "platform");
   }
-  let open = 0;
+  const open = new Set<string>();
+  const waiting = new Set<string>();
+  const critics = new Set<string>();
   for (const r of records) {
-    if (r.kind === "turn.started") open += 1;
-    if (r.kind === "turn.finished") open = Math.max(0, open - 1);
+    const turn = String(r.payload.turn_id);
+    // a turn that waits for the person's answer is not at work
+    if (r.kind === "approval.requested") waiting.add(turn);
+    if (r.kind === "approval.decided") waiting.delete(turn);
+    if (r.kind === "turn.started" && r.payload.role === "critic") critics.add(turn);
+    else if (r.kind === "turn.started") open.add(turn);
+    else if (r.kind === "turn.finished") {
+      open.delete(turn);
+      waiting.delete(turn);
+    }
   }
-  if (open > 0) on.add("assistant");
+  if ([...open].some((turn) => !waiting.has(turn))) on.add("assistant");
   if (critiquing) on.add("critic");
   return on;
 }
 
-/** Who works on this design and on what: one line per agent, the one at work with its orb and its live words. */
-function Roster({
+function Activity({
   records,
-  live,
-  active,
+  designId,
+  personOf,
+  onView,
 }: {
   records: StudyRecordItem[];
-  live: Record<string, StreamDelta & { full: string }>;
-  active: Set<Actor>;
+  designId: string;
+  personOf: PersonOf;
+  onView(view: DesignView): void;
 }) {
-  const still = useReducedMotion();
-  const streaming = Object.values(live).at(-1);
-  const last = new Map<Actor, string>();
-  for (const r of records) {
-    const d = describe(r);
-    if (d) last.set(actorOf(r), d.text);
-  }
-  return (
-    <ul className="flex flex-col">
-      {TEAM.map((actor) => {
-        const on = active.has(actor);
-        let line = last.get(actor) ?? "Not started";
-        if (on && actor === "assistant" && streaming) line = streaming.full;
-        else if (on) line = `${line}…`;
-        return (
-          <motion.li
-            key={actor}
-            layout
-            transition={{ type: "spring", stiffness: 380, damping: 34 }}
-            className={cn(
-              "grid grid-cols-[32px_minmax(0,1fr)] items-start gap-2.5 rounded-xl px-2.5 py-2",
-              on && "bg-muted/70",
-            )}
-          >
-            <span className="relative mt-0.5 grid size-8 place-items-center">
-              {on && !still ? <WorkOrb step="write" size={32} /> : <ActorAvatar actor={actor} />}
-            </span>
-            <span className="min-w-0">
-              <span className={cn("block font-medium text-[13px]", on ? ACTORS[actor].text : "text-foreground")}>
-                {ACTORS[actor].name}
-              </span>
-              <span
-                className={cn("block text-muted-foreground text-xs leading-snug", on ? "line-clamp-4" : "line-clamp-1")}
-              >
-                {on && !still ? <TypedLine text={line} typing /> : line}
-              </span>
-            </span>
-          </motion.li>
-        );
-      })}
-    </ul>
-  );
-}
-
-/** The one thing to do next, as a button that goes there. */
-function NextStop({ design, onView }: { design: Design; onView(view: DesignView): void }) {
-  const next = firstOpen(design);
-  if (design.status === "committed")
-    return <p className="px-2.5 text-muted-foreground text-xs">Locked: Execution runs exactly this plan.</p>;
-  if (design.status === "proposed")
-    return (
-      <button type="button" onClick={() => onView("approve")} className={NEXT}>
-        <span className="text-muted-foreground text-xs">Waiting for</span>
-        <span className="font-medium text-sm">The Project Manager</span>
-      </button>
-    );
-  const target: DesignView = next;
-  return (
-    <button type="button" onClick={() => onView(target)} className={NEXT}>
-      <span className="text-muted-foreground text-xs">Next for you</span>
-      <span className="flex items-center justify-between gap-2 font-medium text-sm">
-        {stepMeta(target).number}. {stepMeta(target).label}
-        <ArrowRight className="size-4" aria-hidden />
-      </span>
-    </button>
-  );
-}
-
-const NEXT =
-  "flex w-full flex-col items-start gap-0.5 rounded-xl bg-foreground px-3.5 py-3 text-left text-background outline-none transition-transform hover:-translate-y-px focus-visible:ring-2 focus-visible:ring-ring [&_span]:text-inherit";
-
-/** The data in a few words a person reads: rows, the sealed part, the outcome. */
-function DataLine({ design }: { design: Design }) {
-  const d = design.data;
-  const facts = [
-    [d.rows.toLocaleString("en-US"), "rows"],
-    [d.sealed_rows ? d.sealed_rows.toLocaleString("en-US") : "0", "sealed"],
-    [d.outcome ?? "–", "outcome"],
-  ];
-  return (
-    <dl className="grid grid-cols-3 gap-2 px-1">
-      {facts.map(([v, k]) => (
-        <div key={k} className="flex flex-col rounded-xl bg-muted/50 px-3 py-2">
-          <dd className="truncate font-semibold text-sm tabular-nums">{v}</dd>
-          <dt className="text-[11px] text-muted-foreground">{k}</dt>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-function Activity({ records, onView }: { records: StudyRecordItem[]; onView(view: DesignView): void }) {
   const end = useRef<HTMLDivElement>(null);
-  const items = records
-    .map((r) => ({ r, d: describe(r) }))
-    .filter((x): x is { r: StudyRecordItem; d: NonNullable<ReturnType<typeof describe>> } => x.d !== null);
-  const last = items.at(-1)?.r.seq;
+  const nameOf = agentNames(records, designId, personOf);
+  const items = designActivity(records);
+  const last = items.at(-1)?.record.seq;
   useEffect(() => {
     if (last) end.current?.scrollIntoView({ block: "nearest" });
   }, [last]);
   if (!items.length)
     return (
-      <p className="text-muted-foreground text-xs">
+      <p className="px-1 py-2 text-muted-foreground text-xs leading-relaxed">
         Nothing recorded yet. Every step appears here the moment it is written to the study record.
       </p>
     );
   return (
-    <ol className="flex flex-col gap-3">
-      {items.map(({ r, d }) => {
+    <ol className="divide-y divide-border/60">
+      {items.map(({ record: r, said: d }) => {
         const actor = actorOf(r);
         const view = viewOf(r);
         return (
-          <li key={r.seq} className="grid grid-cols-[auto_1fr] gap-2.5 text-xs">
-            <ActorAvatar actor={actor} size="sm" />
-            <div className="min-w-0">
-              <b className={cn("font-semibold", ACTORS[actor].text)}>{ACTORS[actor].name}</b>
-              <time className="ml-1.5 text-[10.5px] text-muted-foreground tabular-nums" dateTime={r.created_at}>
-                {new Date(r.created_at).toLocaleTimeString("en-US", {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  second: "2-digit",
-                })}
+          <li key={r.seq} className="grid grid-cols-[auto_1fr] gap-2.5 py-2.5 text-xs">
+            <ActorAvatar actor={actor} name={nameOf(r)} size="sm" className="mt-0.5" />
+            <div className="min-w-0 [overflow-wrap:anywhere]">
+              <b className={cn("font-semibold", ACTORS[actor].text)}>{nameOf(r)}</b>
+              <time
+                className="ml-1.5 font-mono text-[10.5px] text-muted-foreground tabular-nums"
+                dateTime={r.created_at}
+              >
+                {recordedAt(r.created_at)}
               </time>
-              <p className="mt-px leading-relaxed">
+              <p className="mt-0.5 text-foreground/90 leading-relaxed">
                 {view ? (
                   <button type="button" className="text-left hover:underline" onClick={() => onView(view)}>
                     {d.text}
@@ -199,6 +116,18 @@ function Activity({ records, onView }: { records: StudyRecordItem[]; onView(view
                   </span>
                 )}
               </p>
+              {d.notes?.some((note) => note.text) && (
+                <ol className="mt-1.5 flex list-decimal flex-col gap-1.5 pl-4 text-muted-foreground leading-relaxed">
+                  {d.notes.map((note) => (
+                    <li key={`${note.about}:${note.text}`}>
+                      <span className="line-clamp-2" title={note.text}>
+                        {note.about && <span className="font-medium text-foreground/90">{note.about}: </span>}
+                        {note.text}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
             </div>
           </li>
         );
@@ -210,7 +139,7 @@ function Activity({ records, onView }: { records: StudyRecordItem[]; onView(view
 
 export function DesignAside({
   projectId,
-  workspaceId,
+  source,
   design,
   onView,
   records,
@@ -218,65 +147,102 @@ export function DesignAside({
   stream,
   active,
   canWrite,
+  assistantClosed,
   ask,
   screen,
+  context,
+  tab,
+  onTab,
+  pendingNow,
+  viewer,
+  draftRef,
+  proposals,
+  gate,
+  gatesWaiting,
+  onReviewGate,
+  asks,
+  onReviewAsk,
+  onHandOn,
+  onSign,
 }: {
   projectId: string;
-  workspaceId: string;
+  source: AssistantSource;
   design: Design;
-  view: DesignView;
   onView(view: DesignView): void;
   records: StudyRecordItem[];
   live: Record<string, StreamDelta & { full: string }>;
   stream: StreamState;
   active: Set<Actor>;
   canWrite: boolean;
+  /** Why the assistant cannot be asked here; null when it can. */
+  assistantClosed: string | null;
   ask?: Asked | null;
   /** What the researcher has on screen now, sent with each question to the assistant. */
   screen?: () => AskScreen;
+  /** The step that is open. */
+  context: string;
+  /** Held by the screen: the panel is unmounted while a narrow screen has it closed. */
+  tab: string;
+  onTab(tab: string): void;
+  /** The design waits for this viewer's decision. */
+  pendingNow: boolean;
+  viewer: Viewer;
+  /** The question being typed, kept above the panel. */
+  draftRef: RefObject<string>;
+  /** What the assistant proposed and nobody used yet. */
+  proposals?: ReactNode;
+  gate: PlanGate | null;
+  gatesWaiting: number;
+  onReviewGate(): void;
+  /** What the assistant asks this person now, and how many of its questions wait. */
+  asks: { title: string | null; count: number };
+  onReviewAsk(): void;
+  onHandOn(): void;
+  onSign(): void;
 }) {
-  const [tab, setTab] = useState("now");
-  // a question asked from the page opens the assistant's tab
-  useEffect(() => {
-    if (ask) setTab("ask");
-  }, [ask]);
-  const count = records.filter((r) => describe(r)).length;
+  const count = designActivity(records).length;
+  const personOf = usePersonOf(projectId);
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-0">
-        <TabsList variant="line" className="w-full justify-start border-b px-3">
-          <TabsTrigger value="now" className="flex-none">
-            Now
-          </TabsTrigger>
-          <TabsTrigger value="activity" className="flex-none">
-            Activity <span className="font-mono text-[10.5px] text-muted-foreground">{count}</span>
-          </TabsTrigger>
-          <TabsTrigger value="ask" className="flex-none" data-cursor="ask-tab">
-            Ask the assistant
-          </TabsTrigger>
-        </TabsList>
+      <Tabs value={tab} onValueChange={onTab} className="flex min-h-0 flex-1 flex-col gap-0">
+        <StudioAgentTabs pendingNow={pendingNow} count={count} pendingChat={false} />
         <TabsContent value="now" className="min-h-0 flex-1 overflow-y-auto">
-          <div className="flex flex-col gap-4 p-3">
-            <NextStop design={design} onView={onView} />
-            <Roster records={records} live={live} active={active} />
-            <DataLine design={design} />
-          </div>
+          <DesignNow
+            design={design}
+            viewer={viewer}
+            records={records}
+            live={live}
+            active={active}
+            gate={gate}
+            gatesWaiting={gatesWaiting}
+            asks={asks}
+            onReviewAsk={onReviewAsk}
+            activity={count}
+            personOf={personOf}
+            onReviewGate={onReviewGate}
+            onHandOn={onHandOn}
+            onSign={onSign}
+            onView={onView}
+            onTab={onTab}
+          />
         </TabsContent>
-        <TabsContent value="activity" className="min-h-0 flex-1 overflow-y-auto p-3">
-          <Activity records={records} onView={onView} />
+        <TabsContent value="activity" className="min-h-0 flex-1 overflow-y-auto px-3 py-1">
+          <Activity records={records} designId={design.id} personOf={personOf} onView={onView} />
         </TabsContent>
-        <TabsContent value="ask" className="min-h-0 flex-1">
+        {/* kept mounted, so a question being typed outlives a look at another tab */}
+        <TabsContent value="chat" forceMount className="min-h-0 flex-1 data-[state=inactive]:hidden">
           <DesignAssistant
-            projectId={projectId}
-            workspaceId={workspaceId}
-            designId={design.id}
-            designTitle={design.title}
+            source={source}
             records={records}
             live={live}
             stream={stream}
             disabled={!canWrite}
+            closed={assistantClosed}
             pending={ask}
             screen={screen}
+            context={context}
+            draftRef={draftRef}
+            proposals={proposals}
           />
         </TabsContent>
       </Tabs>

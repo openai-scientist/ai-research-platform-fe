@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 
 export default function PrivacyPage() {
   return (
-    <LegalPage title="Privacy Policy">
+    <LegalPage title="Privacy Policy" updated="December 28, 2026">
       <p>
         {APP_CONFIG.name} is a research platform that takes a research idea through hypothesis and experiment design to
         a report. This policy explains what we collect, why, and what you can do about it.
@@ -71,14 +71,16 @@ export default function PrivacyPage() {
         <li>Resend delivers our emails.</li>
         <li>
           AI model providers configured for the platform process the research content of a run in order to produce its
-          results.
+          results. That can include rows and values of the dataset the run reads. When a dataset has a column marked or
+          found as personal data and the project masks such columns, the models get names and summaries instead of rows.
         </li>
       </ul>
 
       <h2>Retention and deletion</h2>
       <p>
         We keep your data while your account or project exists. Deleting a dataset, connection or project removes it
-        from the platform. To delete your account and its data, write to us at the address below.
+        from the platform. A dataset that a research run has used can only be deleted with its project. You can delete
+        your account yourself: open the account menu, then Account and Security.
       </p>
 
       <h2>Contact</h2>

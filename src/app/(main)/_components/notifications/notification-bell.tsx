@@ -135,7 +135,8 @@ export function NotificationBell() {
                 aria-hidden={tab !== value}
                 className={cn("col-start-1 row-start-1 mt-0 min-w-0", tab !== value && "pointer-events-none invisible")}
               >
-                <ScrollArea className="[&_[data-slot=scroll-area-viewport]]:max-h-[min(24rem,calc(100dvh-14rem))]">
+                {/* Radix lays the viewport out as a table, which a long name widens past the edge */}
+                <ScrollArea className="[&_[data-slot=scroll-area-viewport]>div]:block! [&_[data-slot=scroll-area-viewport]]:max-h-[min(32rem,calc(100dvh-14rem))]">
                   {renderList(value)}
                 </ScrollArea>
               </TabsContent>

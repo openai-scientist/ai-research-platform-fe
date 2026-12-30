@@ -2,6 +2,11 @@ import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import type { ProjectFileItem } from "@/lib/api/services/fetch-project-files";
 import { displayFilename } from "@/lib/display-filename";
 
+/** The file as the person who uploaded it knows it. */
+export function uploadedName(file: Pick<ProjectFileItem, "filename" | "uploaded_filename">): string {
+  return file.uploaded_filename?.trim() || file.filename;
+}
+
 export function documentDisplayName(file: ProjectFileItem, paper?: PaperIndexItem | null): string {
   const saved = paper?.display_name?.trim();
   const original = displayFilename(file.filename);
@@ -57,6 +62,14 @@ export function documentIndexingAvailability(file: Pick<ProjectFileItem, "filena
 
 export function isTableReference(filename: string | null | undefined): boolean {
   return /\.(csv|tsv|xlsx)$/i.test(filename ?? "");
+}
+
+/** Why a document could not be read, without the name the reader's own code has for it. */
+export function documentReadError(error: string | null | undefined): string {
+  const text = error?.trim() ?? "";
+  if (!text || /^Document indexing failed \(\w+\)$/.test(text))
+    return "We could not read this file. Check that it opens on your computer, then upload it again.";
+  return text;
 }
 
 export const TABLE_INDEX_FAILURE_GUIDANCE =

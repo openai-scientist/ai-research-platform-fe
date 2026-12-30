@@ -10,7 +10,14 @@ import { z } from "zod";
 import { AuthTextField } from "@/components/auth/auth-text-field";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { useCreateUserMutation } from "@/hooks/use-admin-query";
 import type { UserCreated } from "@/lib/api/services/fetch-admin";
@@ -74,9 +81,11 @@ export function CreateUserDialog({ onClose }: { onClose: () => void }) {
                 ? "An email told the user how to sign in."
                 : "No email was sent. Ask the user to sign in with this address."}
             </p>
-            <Button type="button" onClick={onClose}>
-              Done
-            </Button>
+            <DialogFooter>
+              <Button type="button" onClick={onClose}>
+                Done
+              </Button>
+            </DialogFooter>
           </>
         ) : (
           <form
@@ -119,9 +128,14 @@ export function CreateUserDialog({ onClose }: { onClose: () => void }) {
                 )}
               />
             </FieldGroup>
-            <Button type="submit" disabled={busy}>
-              {busy ? "Creating..." : "Create user"}
-            </Button>
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={busy}>
+                {busy ? "Creating..." : "Create user"}
+              </Button>
+            </DialogFooter>
           </form>
         )}
       </DialogContent>

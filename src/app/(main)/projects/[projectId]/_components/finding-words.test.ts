@@ -1,0 +1,86 @@
+import { describe, expect, it } from "vitest";
+
+import { findingWords } from "./finding-words";
+
+describe("findingWords", () => {
+  it("names what the assistant decided without the code of the field", () => {
+    expect(
+      findingWords(
+        "sesoi (H1): decided by the assistant, not by the researcher: '1 millisecond', because It is small.",
+      ),
+    ).toBe(
+      "The assistant chose the smallest difference that matters, not the researcher: 1 millisecond. Why: It is small.",
+    );
+  });
+
+  it("tells what a confirmed point of the review still needs in a sentence of its own", () => {
+    expect(
+      findingWords("The rows of one student (id 7) repeat. (it takes The data owner must say which are true.)"),
+    ).toBe("The rows of one student (id 7) repeat. What it still needs: The data owner must say which are true.");
+  });
+
+  it("says which rows are on both sides of the split", () => {
+    expect(
+      findingWords(
+        "A seal over rows that repeat a unit (person_id): rows of one unit are on both sides; seal by_group on the unit to confirm",
+      ),
+    ).toMatch(/^rows with the same person_id are both/);
+  });
+
+  it("keeps what is missing of a check that was not met", () => {
+    expect(
+      findingWords(
+        "Put the evidence together: every kept study has its design appraised, confirmed by a person (not met: some kept studies are not appraised or confirmed)",
+      ),
+    ).toBe("Some kept studies are not appraised or confirmed");
+  });
+
+  it("leaves out the step a check was left at, and counts a repeated finding", () => {
+    expect(
+      findingWords(
+        "Intake: a seal over rows that change along the file keeps their order, or says why (not known yet: not settled: student_id) (not met when the study moved to Understand)",
+      ),
+    ).toBe("the data changes along the file (student_id), so check that the rows kept aside are like the rest");
+    expect(findingWords("Left open: multivariate_outlier (found again after the recipe) x2")).toBe(
+      "Left open: rows with an unusual mix of values (found again after the recipe, 2 times)",
+    );
+  });
+
+  it("says in words what a step was left with", () => {
+    expect(
+      findingWords(
+        "Open when the study moved on (1): Intake: a seal over rows that change along the file keeps their order, or says why (not known yet: not settled: student_id)",
+      ),
+    ).toBe(
+      "Left open when the run moved on: Intake: the data changes along the file (student_id), so check that the rows kept aside are like the rest",
+    );
+  });
+
+  it("says a note written for the agent as the reader needs it", () => {
+    expect(
+      findingWords(
+        "gap 1: written before sourcecard-1a2b, sourcecard-3c4d, sourcecard-5e6f: write it again with replaces if one of these changes it",
+      ),
+    ).toContain("Gap 1 was written before 3 more papers were kept, and nobody checked whether that changes it");
+    expect(findingWords("explore the data: it added nothing to the study")).toBe(
+      'The step "Explore the data" changed nothing in the study',
+    );
+    expect(findingWords("Not clean v2: not met rerun (the analysis was not run again)")).toBe(
+      "This check is not met yet: the analysis was not run again",
+    );
+    expect(findingWords("not settled: student_id")).toBe("A decision about student_id is still open");
+    expect(findingWords("Intake: every decision was made (unknown: not settled: student_id)")).toBe(
+      "A decision about student_id is still open",
+    );
+    expect(findingWords("1 timing question open")).toBe("1 question about timing is still open");
+    expect(findingWords("3 timing questions open")).toBe("3 questions about timing are still open");
+  });
+
+  it("counts the points left open and names the first", () => {
+    const said = findingWords("3 phase conditions not met when the study moved on: the order is unknown");
+    expect(said).toBe("3 points were left open when the run moved on. The first: The order is unknown");
+    expect(findingWords("1 phase condition not met when the study moved on: the order is unknown")).toBe(
+      "The order is unknown",
+    );
+  });
+});

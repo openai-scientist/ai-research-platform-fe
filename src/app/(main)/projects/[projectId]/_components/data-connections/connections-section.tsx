@@ -25,6 +25,7 @@ import {
   connectionProvider,
   isGoogleConnection,
 } from "@/lib/api/services/fetch-data-connections";
+import { projectUrl } from "@/lib/projects/project-url";
 
 import { ConnectionCardsSkeleton } from "../workspace-skeletons";
 import { ListState, perform, type WorkspaceProps } from "../workspace-ui";
@@ -110,7 +111,7 @@ export function ConnectionsSection({
       (newest, dataset) => (!newest || dataset.updated_at > newest.updated_at ? dataset : newest),
       undefined,
     );
-    if (latest) router.push(`/projects/${project.id}/datasets/${latest.id}`);
+    if (latest) router.push(projectUrl(project, `/datasets/${latest.id}`));
     else if (canImport) setImporting(connection);
   };
 
@@ -225,6 +226,7 @@ export function ConnectionsSection({
                   revoked={isRevoked(connection)}
                   disabled={disabled}
                   onOpen={() => open(connection)}
+                  onImport={() => setImporting(connection)}
                   onRemove={() => setRemove(connection)}
                 />
               </li>
@@ -272,7 +274,7 @@ export function ConnectionsSection({
           onClose={() => setAdding(null)}
           onComplete={(dataset) => {
             setAdding(null);
-            router.push(`/projects/${project.id}/datasets/${dataset.id}`);
+            router.push(projectUrl(project, `/datasets/${dataset.id}`));
           }}
         />
       )}
@@ -295,7 +297,7 @@ export function ConnectionsSection({
           onClose={() => setImporting(null)}
           onComplete={(dataset) => {
             setImporting(null);
-            router.push(`/projects/${project.id}/datasets/${dataset.id}`);
+            router.push(projectUrl(project, `/datasets/${dataset.id}`));
           }}
         />
       )}

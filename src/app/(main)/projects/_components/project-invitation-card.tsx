@@ -56,7 +56,7 @@ export function ProjectInvitationCard({
               Expires{" "}
               {invitation.invite_expires_at ? (
                 <time dateTime={invitation.invite_expires_at}>
-                  {new Date(invitation.invite_expires_at).toLocaleString("en-US")}
+                  {new Date(invitation.invite_expires_at).toLocaleDateString("en-US", { dateStyle: "medium" })}
                 </time>
               ) : (
                 "—"

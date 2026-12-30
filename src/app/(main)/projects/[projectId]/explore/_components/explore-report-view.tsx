@@ -12,15 +12,18 @@ import type { ExploreReportChartBlock, ExploreReportTableBlock, ExploreStep } fr
 import { AskChart } from "./ask-chart";
 import { ChartInsightSection } from "./explore-chart-insight";
 import { type ColumnPercentMode, formatResultCell, inferColumnPercentMode } from "./explore-format";
-import { summarizeStepTables } from "./explore-model";
+import { readableTitle, summarizeStepTables } from "./explore-model";
 import { stripProgressLabelMarkdown } from "./explore-progress-timeline";
 import {
+  columnNames,
   formatReportCountsLabel,
   insightTargetKey,
   parseReportMarkdown,
   planReportChartBlock,
+  reportHeading,
   resolveReportTableColumns,
   summarizeReportBlocks,
+  withoutRepeatedOpening,
 } from "./explore-report";
 import { ExploreMarkdownTable, FormattedRichText } from "./explore-rich-text";
 import { columnMark } from "./thread-tree";
@@ -114,8 +117,10 @@ function ReportChartCard({
   onExplain: () => void;
 }) {
   const plan = useMemo(() => planReportChartBlock(block), [block]);
-  const title = stripProgressLabelMarkdown(block.title.trim() || block.insight?.title.trim() || `Chart ${chartIndex}`);
-  const totalRows = block.row_count ?? block.rows.length;
+  const title = readableTitle(
+    stripProgressLabelMarkdown(block.title.trim() || block.insight?.title.trim() || `Chart ${chartIndex}`),
+    block.evidence?.refined_goal,
+  );
 
   return (
     <figure className={`flex min-w-0 flex-col gap-3 p-4 ${CARD}`}>
@@ -130,14 +135,9 @@ function ReportChartCard({
       >
         <div className="flex min-w-0 items-start justify-between gap-2">
           <div className="flex min-w-0 flex-col gap-0.5">
-            <figcaption className="truncate font-semibold text-foreground text-sm group-hover/chart:text-primary">
+            <figcaption className="text-pretty font-semibold text-foreground text-sm group-hover/chart:text-primary">
               {chartIndex}. {title}
             </figcaption>
-            {totalRows > 0 && (
-              <span className="text-muted-foreground text-xs tabular-nums">
-                {countFormat.format(totalRows)} {totalRows === 1 ? "row" : "rows"}
-              </span>
-            )}
           </div>
           <span className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground text-xs transition-colors group-hover/chart:bg-muted group-hover/chart:text-foreground">
             <span className="hidden sm:inline">Inspect</span>
@@ -147,7 +147,7 @@ function ReportChartCard({
 
         {plan ? (
           <div className="min-w-0 overflow-hidden rounded-lg bg-card pt-1">
-            <AskChart plan={plan} />
+            <AskChart plan={plan} names={columnNames(block.evidence?.refined_goal)} />
           </div>
         ) : (
           <div className="flex items-center justify-between gap-2 rounded-lg bg-muted/40 px-3 py-4 text-muted-foreground text-xs">
@@ -199,7 +199,9 @@ function ReportTableCard({ block }: { block: ExploreReportTableBlock }) {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/25 px-3.5 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <Table2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <h3 className="truncate font-semibold text-foreground text-xs">{block.title.trim() || "Table"}</h3>
+          <h3 className="truncate font-semibold text-foreground text-xs">
+            {readableTitle(block.title.trim() || "Table", block.evidence?.refined_goal)}
+          </h3>
         </div>
         <span className="text-[11px] text-muted-foreground tabular-nums">
           {countFormat.format(totalRows)} {totalRows === 1 ? "row" : "rows"}
@@ -319,10 +321,10 @@ export function ExploreReportView({
             <EmptyMedia variant="icon">
               <FileText />
             </EmptyMedia>
-            <EmptyTitle>No report selected</EmptyTitle>
+            <EmptyTitle>No report open</EmptyTitle>
             <EmptyDescription>
-              Switch the composer to Report mode to generate a multi-chart analysis, or click a report card in the
-              conversation.
+              Ask for one in your own words, for example “Write a report comparing the offices”. It puts several charts
+              and their explanations on one page.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -330,7 +332,7 @@ export function ExploreReportView({
     );
   }
 
-  const reportTitle = report.title.trim() || step.question;
+  const reportTitle = reportHeading(report, step.question);
   const countsLabel = formatReportCountsLabel(summary);
   const tableSummary = summarizeStepTables(step);
   const isCancelled = step.status === "cancelled";
@@ -392,7 +394,11 @@ export function ExploreReportView({
                   return (
                     // biome-ignore lint/suspicious/noArrayIndexKey: report blocks preserve backend order
                     <div key={`md-${index}`} className="min-w-0">
-                      <ReportMarkdownBlock text={block.text} />
+                      <ReportMarkdownBlock
+                        text={
+                          index === 0 ? withoutRepeatedOpening(block.text, reportTitle, report.summary) : block.text
+                        }
+                      />
                     </div>
                   );
                 }

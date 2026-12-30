@@ -15,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Spinner } from "@/components/ui/spinner";
 import {
   useConfirmDocumentClassificationMutation,
@@ -32,6 +33,12 @@ import { displayFilename } from "@/lib/display-filename";
 export interface DocumentUploadToastCopy {
   title: string;
   description?: string;
+}
+
+/** Why the check failed, unless all the server kept is the name of an error in its code. */
+function checkError(error: string | null | undefined): string | null {
+  const said = error?.trim();
+  return said && !/^Classification failed \(/.test(said) ? said : null;
 }
 
 /**
@@ -366,13 +373,10 @@ function DocumentClassificationDialogBody({
 
   const isUnchanged = selectedType !== null && selectedType === confirmedType;
   const confirmLabel = confirmedType !== null ? "Save change" : "Confirm type";
-  const provenanceLine = [
-    activeClassification?.input_scope ? `Scope: ${activeClassification.input_scope}` : null,
-    activeClassification?.model,
-    activeClassification?.prompt_version ? `v${activeClassification.prompt_version}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const pagesRead = activeClassification?.input_scope?.match(/first_(\d+)_pages/)?.[1];
+  const provenanceLine = activeClassification?.input_scope
+    ? `The AI read only the ${pagesRead ? `first ${pagesRead} pages` : "beginning"} to suggest this. You decide.`
+    : null;
 
   const options: Array<{
     type: DocumentClassificationType;
@@ -383,13 +387,15 @@ function DocumentClassificationDialogBody({
     {
       type: "paper",
       title: "Research paper",
-      description: "Index for Explore paper Q&A and generate a structured Research Profile.",
+      description:
+        "The AI reads all of it and sums up its question, method and findings, so you can ask about it in Explore.",
       icon: BookOpen,
     },
     {
       type: "other",
       title: "Other document",
-      description: "Keep in Documents as a project reference without paper indexing.",
+      description:
+        "Notes, a data dictionary, a policy. It stays here as a reference that Explore can look things up in.",
       icon: FileText,
     },
   ];
@@ -443,8 +449,8 @@ function DocumentClassificationDialogBody({
 
             {activeClassification?.status === "failed" && (
               <p className="text-destructive text-xs leading-relaxed">
-                {activeClassification.error?.trim() ||
-                  "Automatic document type check failed. You can retry or choose manually below."}
+                {checkError(activeClassification.error) ??
+                  "The type of this file could not be checked. Try again, or choose it below."}
               </p>
             )}
 
@@ -460,8 +466,16 @@ function DocumentClassificationDialogBody({
           </div>
 
           {/* Clear semantic radio choice cards */}
-          <fieldset className="m-0 grid grid-cols-1 gap-2.5 border-0 p-0">
-            <legend className="sr-only">Document type</legend>
+          <RadioGroup
+            aria-label="Document type"
+            value={selectedType ?? ""}
+            onValueChange={(value) => {
+              setUserTouched(true);
+              setSelectedType(value as (typeof options)[number]["type"]);
+            }}
+            disabled={!canWrite || busy}
+            className="gap-2.5"
+          >
             {options.map((option) => {
               const Icon = option.icon;
               const selected = selectedType === option.type;
@@ -470,6 +484,7 @@ function DocumentClassificationDialogBody({
               return (
                 <label
                   key={option.type}
+                  htmlFor={`doc-type-${fileId}-${option.type}`}
                   className={cn(
                     "flex w-full cursor-pointer items-start gap-3 rounded-xl border p-3.5 text-left transition-colors duration-150",
                     "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/60",
@@ -479,17 +494,11 @@ function DocumentClassificationDialogBody({
                       : "border-border bg-card hover:border-foreground/25 hover:bg-muted/40",
                   )}
                 >
-                  <input
-                    type="radio"
-                    name={`doc-type-${fileId}`}
+                  {/* the tick at the end of the card shows the choice */}
+                  <RadioGroupItem
+                    id={`doc-type-${fileId}-${option.type}`}
                     value={option.type}
-                    checked={selected}
-                    disabled={!canWrite || busy}
-                    onChange={() => {
-                      setUserTouched(true);
-                      setSelectedType(option.type);
-                    }}
-                    className="sr-only"
+                    className="pointer-events-none absolute opacity-0"
                   />
                   <span
                     className={cn(
@@ -531,7 +540,7 @@ function DocumentClassificationDialogBody({
                 </label>
               );
             })}
-          </fieldset>
+          </RadioGroup>
 
           {!papersEnabled && selectedType === "paper" && confirmedType !== "paper" && (
             <p className="text-muted-foreground text-xs leading-relaxed">
@@ -815,7 +824,7 @@ export function DocumentClassificationRow({
 
       {classification?.status === "failed" && confirmedType === null && (
         <p className="pl-9.5 text-[11px] text-destructive leading-snug">
-          {classification.error?.trim() || "Automatic check failed. Retry or confirm manually."}
+          {checkError(classification.error) ?? "The type of this file could not be checked. Try again, or choose it."}
         </p>
       )}
 

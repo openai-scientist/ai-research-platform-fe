@@ -44,8 +44,8 @@ export function thumbShapes(plan: ChartPlan): ThumbShape[] {
   }
 
   const step = innerW / Math.max(rows.length, 1);
-  if (plan.kind === "bar") {
-    const barW = Math.max(2, Math.min(12, step * 0.7));
+  if (plan.kind === "bar" || plan.kind === "hist") {
+    const barW = Math.min(12, step * 0.7);
     return ys.flatMap((value, index) => {
       if (value === null) return [];
       const top = Math.min(yAt(value), base);
@@ -63,7 +63,7 @@ export function thumbShapes(plan: ChartPlan): ThumbShape[] {
 
   const at = (index: number) => (rows.length === 1 ? WIDTH / 2 : PAD + (index / (rows.length - 1)) * innerW);
   const coords = ys.flatMap((value, index) => (value === null ? [] : [[at(index), yAt(value)] as const]));
-  if (plan.kind === "dot") return coords.map(([x, y]) => ({ kind: "dot" as const, x, y }));
+  if (plan.kind === "dot" || plan.kind === "box") return coords.map(([x, y]) => ({ kind: "dot" as const, x, y }));
   const points = coords.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`);
   if (plan.kind === "area" && coords.length > 1) {
     const first = coords[0][0].toFixed(1);
@@ -79,7 +79,12 @@ export function thumbShapes(plan: ChartPlan): ThumbShape[] {
 export function ChartThumb({ plan }: { plan: ChartPlan }) {
   const shapes = thumbShapes(plan);
   return (
-    <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} className="h-11 w-16 shrink-0" aria-hidden="true" focusable="false">
+    <svg
+      viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+      className="h-11 w-16 max-w-full shrink-0"
+      aria-hidden="true"
+      focusable="false"
+    >
       {shapes.map((shape, index) => {
         const key = `${shape.kind}-${index}`;
         if (shape.kind === "rect")
@@ -90,7 +95,7 @@ export function ChartThumb({ plan }: { plan: ChartPlan }) {
               y={shape.y}
               width={shape.width}
               height={shape.height}
-              rx={1}
+              rx={Math.min(1, shape.width / 4)}
               fill="currentColor"
             />
           );

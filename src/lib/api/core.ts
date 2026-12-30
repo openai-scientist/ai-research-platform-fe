@@ -1,6 +1,9 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse } from "axios";
+import { toast } from "sonner";
 
 import { PUBLIC_AUTH_PATHS, SESSION_INVALID_CODES } from "@/lib/auth/auth-config";
+import { addressScopeAt } from "@/lib/projects/address-registry";
+import { holdPage } from "@/lib/uploads/leave-guard";
 import { ApiError, type ApiFailure, type ApiResult, type RequestParams } from "@/types/api";
 
 import { getApiBaseUrl } from "./config";
@@ -24,9 +27,9 @@ function parseRetryAfter(raw: string | null | undefined): number | null {
 
 function formatUploadMegabytes(bytes: number): string {
   const mib = bytes / (1024 * 1024);
-  if (mib >= 10) return `${Math.round(mib)} MiB`;
-  if (mib >= 1) return `${mib.toFixed(1)} MiB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
+  if (mib >= 10) return `${Math.round(mib)} MB`;
+  if (mib >= 1) return `${mib.toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 /** Measures total bytes of `Blob` / `File` entries attached to a `FormData` upload payload. */
@@ -69,6 +72,19 @@ export function createNoResponseApiError(options: {
   return new ApiError(0, "NETWORK_ERROR", "Unable to connect to the server. Please try again.");
 }
 
+/** Names the first field a form got wrong. The API's own summary, "Request validation failed", says nothing of it. */
+export function validationMessage(details: ApiFailure["error"]["details"]): string | null {
+  const detail = details.find(({ field }) => /^(body|query|path)\b/.test(field));
+  if (!detail) return null;
+  // The last part that is a name: a list item is addressed by its number.
+  const words = (detail.field.split(".").findLast((part) => !/^\d+$/.test(part)) ?? "").replaceAll("_", " ");
+  const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1).replace(/\.$/, "")}.`;
+  if (detail.message === "Field required") return sentence(`${words} is required`);
+  const message = detail.message.replace(/^Value error, /, "").replace(/^(String|Input|Value|List) should /, "should ");
+  if (message.toLowerCase().startsWith(words.toLowerCase())) return sentence(message);
+  return sentence(message.startsWith("should ") ? `${words} ${message}` : `${words}: ${message}`);
+}
+
 function extractResponseErrorFields(
   status: number,
   rawBody: unknown,
@@ -91,12 +107,77 @@ function extractResponseErrorFields(
 
   return {
     code: body?.error?.code ?? fallbackCode,
-    message: bodyMessage ?? detailText ?? fallbackMessage,
+    message:
+      (body?.error?.code === "VALIDATION_ERROR" ? validationMessage(body.error.details ?? []) : null) ??
+      bodyMessage ??
+      detailText ??
+      fallbackMessage,
     details: body?.error?.details ?? [],
     requestId: body?.meta?.request_id ?? null,
     reason: body?.error?.reason ?? null,
   };
 }
+
+/** A read that a proxy answered with its own error page: the connection to the API broke, the API refused nothing. */
+function isDroppedRead(method: string | undefined, response: AxiosResponse<unknown> | undefined): boolean {
+  if (!response || response.status < 500 || (method ?? "get").toUpperCase() !== "GET") return false;
+  const body = response.data as Partial<ApiFailure> | null | undefined;
+  return !response.headers["x-request-id"] && !(body && typeof body === "object" && body.error);
+}
+
+const WORKSPACE_WIDE_SEGMENTS = new Set(["runs", "inputs", "skills", "exposures", "events", "configuration"]);
+
+/** Which workspace calls the page in the address bar binds to its `?runId=`, or null. */
+function studioRunPath(pathname: string): { projectId: string; workspaceId: string | null } | null {
+  const workspace = /^\/projects\/([^/]+)\/workspaces\/([^/]+)$/.exec(pathname);
+  if (workspace) return { projectId: workspace[1], workspaceId: workspace[2] };
+  // one design: its page names the run, not the workspace
+  const design = /^\/projects\/([^/]+)\/design\/[^/]+$/.exec(pathname);
+  return design ? { projectId: design[1], workspaceId: null } : null;
+}
+
+/**
+ * When viewing a live studio run or a design (the ids its page registered, else read from
+ * `/projects/{pid}/workspaces/{wid}?runId={rid}` or `/projects/{pid}/design/{designId}?runId={rid}`), automatically attaches `run_id` to the
+ * workspace-scoped API calls of that page unless the caller already specified `run_id` or hits a
+ * workspace-wide route. A design page binds only the design and session routes. `runId=none`
+ * (made outside any run) is sent with reads only.
+ */
+function injectStudioRunScope(config: AxiosRequestConfig): void {
+  if (typeof window === "undefined" || !window.location) return;
+  const page = addressScopeAt(window.location.pathname) ?? studioRunPath(window.location.pathname);
+  if (!page) return;
+  const runId = ("runId" in page && page.runId) || new URLSearchParams(window.location.search).get("runId");
+  if (!runId) return;
+
+  const rawUrl = config.url ?? "";
+  const [pathnameOnly, queryPart] = rawUrl.split("?");
+  const call = /^\/projects\/([^/]+)\/workspaces\/([^/]+)\/(.+)$/.exec(pathnameOnly);
+  if (!call || call[1] !== page.projectId) return;
+  if (page.workspaceId !== null && call[2] !== page.workspaceId) return;
+
+  const rest = call[3].split("/").filter(Boolean);
+  if (rest.length === 0 || WORKSPACE_WIDE_SEGMENTS.has(rest[0])) return;
+  if (page.workspaceId === null && rest[0] !== "design" && rest[0] !== "sessions") return;
+  const method = (config.method ?? "get").toUpperCase();
+  if (method === "GET" && rest.length === 2 && rest[0] === "data" && rest[1] === "schema") return;
+  if (runId === "none" && method !== "GET") return;
+
+  const existingQuery = queryPart ? new URLSearchParams(queryPart) : null;
+  const existingParams =
+    config.params && typeof config.params === "object" && !Array.isArray(config.params)
+      ? (config.params as Record<string, unknown>)
+      : null;
+  if (existingQuery?.has("run_id") || (existingParams && existingParams.run_id !== undefined)) return;
+
+  config.params = { ...(existingParams ?? {}), run_id: runId };
+}
+
+const CLOSING_RUN_RETRY_MS = 800;
+const DROPPED_READ_RETRY_MS = 600;
+
+/** Fired on the window when the project's monthly token limit refused an action. */
+export const TOKEN_LIMIT_EVENT = "project-token-limit";
 
 export class ApiService {
   private readonly baseURL: string;
@@ -107,6 +188,10 @@ export class ApiService {
   private authRetryAt = 0;
   private authRateLimit: ApiError | null = null;
   private reauthHandler: (() => Promise<boolean>) | null = null;
+  /** Reads refused because their run had just closed: retried once before anyone is told. */
+  private readonly closingRunReads = new WeakSet<ApiError>();
+  /** Reads the way to the server broke off: the answer is not one of the API's own. Read once more too. */
+  private readonly droppedReads = new WeakSet<ApiError>();
 
   constructor(baseURL: string, timeout = 30000) {
     this.baseURL = baseURL.replace(/\/+$/, "");
@@ -134,13 +219,14 @@ export class ApiService {
       if (typeof FormData !== "undefined" && config.data instanceof FormData) {
         config.headers.delete("Content-Type");
       }
+      injectStudioRunScope(config);
       return config;
     });
     this.client.interceptors.response.use(
       (response) => {
         if (response.data?.success === false) {
           const error = this.responseError(response);
-          this.handleApiError(error, response.config.url);
+          this.handleApiError(error, response.config.url, response.config.params);
           throw error;
         }
         return response;
@@ -164,24 +250,65 @@ export class ApiService {
               isMultipartUpload,
               uploadBytes: isMultipartUpload ? measureFormDataFileBytes(error.config?.data) : 0,
             });
-        this.handleApiError(apiError, error.config?.url);
+        if (isDroppedRead(error.config?.method, error.response)) this.droppedReads.add(apiError);
+        this.handleApiError(apiError, error.config?.url, error.config?.params, error.config?.method);
         return Promise.reject(apiError);
       },
     );
   }
 
-  private handleApiError(error: ApiError, path?: string): void {
+  private handleApiError(error: ApiError, path?: string, params?: unknown, method?: string): void {
+    const normalizedMethod = (method ?? "get").toUpperCase();
+    const isWriteRequest = normalizedMethod !== "GET" && normalizedMethod !== "HEAD";
+    const hasRunParam =
+      Boolean(path?.includes("run_id=")) ||
+      (Boolean(params) &&
+        typeof params === "object" &&
+        !Array.isArray(params) &&
+        Boolean((params as Record<string, unknown>).run_id));
+    if (
+      error.code === "RUN_MISMATCH" &&
+      hasRunParam &&
+      path?.includes("/workspaces/") &&
+      typeof window !== "undefined"
+    ) {
+      if (method?.toUpperCase() === "GET") this.closingRunReads.add(error);
+      else this.reportRunMismatch(error);
+    }
+    if (
+      error.code === "RUN_ID_REQUIRED" &&
+      isWriteRequest &&
+      path?.includes("/workspaces/") &&
+      typeof window !== "undefined"
+    ) {
+      toast.error(error.message || "Select an active run to continue.", {
+        id: "workspace-run-required",
+        description: "Multiple runs are active in this workspace. Choose one run explicitly.",
+      });
+      window.dispatchEvent(new Event("workspace-run-required"));
+    }
     if (error.code === "RATE_LIMITED" && error.retryAfter !== null) {
       if (PUBLIC_AUTH_PATHS.includes(path ?? "")) {
         this.authRetryAt = Date.now() + error.retryAfter * 1000;
         this.authRateLimit = error;
       }
     }
+    if (error.code === "PROJECT_BUDGET_EXCEEDED" && isWriteRequest && typeof window !== "undefined") {
+      window.dispatchEvent(new Event(TOKEN_LIMIT_EVENT));
+    }
     if (error.code === "CSRF_INVALID") this.setCsrfToken(null);
     if (SESSION_INVALID_CODES.includes(error.code)) {
       this.setCsrfToken(null);
       if (typeof window !== "undefined") window.dispatchEvent(new Event("auth:expired"));
     }
+  }
+
+  private reportRunMismatch(error: ApiError): void {
+    toast.error(error.message || "The selected run is no longer active.", {
+      id: "workspace-run-mismatch",
+      description: "Select an active run from the stage before trying again.",
+    });
+    window.dispatchEvent(new Event("data-run-mismatch"));
   }
 
   private responseError(response: AxiosResponse<unknown>): ApiError {
@@ -271,11 +398,33 @@ export class ApiService {
     try {
       return await this.client.request<T>(config);
     } catch (error) {
+      if (error instanceof ApiError && this.closingRunReads.has(error)) return this.readAgain<T>(config, error);
+      if (error instanceof ApiError && this.droppedReads.has(error)) {
+        await new Promise((resolve) => setTimeout(resolve, DROPPED_READ_RETRY_MS));
+        if (config.signal?.aborted) throw error;
+        return this.client.request<T>(config);
+      }
       if (!(error instanceof ApiError) || error.code !== "CSRF_INVALID" || config.signal?.aborted) throw error;
       // Only retry an explicitly rejected CSRF request, once. Never replay other mutations.
       return this.client.request<T>(config);
     }
   }
+
+  /**
+   * A read under way while its run closes is refused, although a closed run can be read. It is read once more
+   * after the close; a refusal that stays means the run is really not there, and is said.
+   */
+  private async readAgain<T>(config: AxiosRequestConfig, refused: ApiError): Promise<AxiosResponse<T>> {
+    await new Promise((resolve) => setTimeout(resolve, CLOSING_RUN_RETRY_MS));
+    if (config.signal?.aborted) throw refused;
+    try {
+      return await this.client.request<T>(config);
+    } catch (error) {
+      if (error instanceof ApiError && this.closingRunReads.has(error)) this.reportRunMismatch(error);
+      throw error;
+    }
+  }
+
   get<T>(url: string, params?: RequestParams, options?: RequestOptions): Promise<AxiosResponse<T>> {
     return this.request<T>({ ...options, method: "GET", url, params });
   }
@@ -363,6 +512,7 @@ export class ApiService {
     onProgress?: (progress: number) => void,
     options?: RequestOptions,
   ): Promise<AxiosResponse<T>> {
+    const release = holdPage();
     return this.request<T>({
       ...options,
       method: "POST",
@@ -375,7 +525,7 @@ export class ApiService {
           onProgress?.(Math.min(100, Math.round(progress * 100)));
         }
       },
-    });
+    }).finally(release);
   }
 }
 const apiService = new ApiService(getApiBaseUrl());

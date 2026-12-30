@@ -35,7 +35,16 @@ export interface ProjectActivity {
   category: ActivityCategory;
   action: string;
   actor: { user_id: string | null; display_name: string; avatar_url: string | null; type: "user" | "system" };
-  resource: { type: string; id: string | null; display_name: string; available: boolean };
+  /** `stage`, `workspace_id` and `run_id` come with a stage run, a handoff or a design. */
+  resource: {
+    type: string;
+    id: string | null;
+    stage?: string | null;
+    workspace_id?: string | null;
+    run_id?: string | null;
+    display_name: string;
+    available: boolean;
+  };
   summary: string;
   changes: { field: string; before: unknown; after: unknown }[];
   created_at: string;
@@ -52,21 +61,21 @@ export interface SpendingUsage {
   coverage: { status: "complete" | "partial" | "unavailable"; from: string | null; reason_code: string | null };
   totals: {
     tokens: number | null;
-    run_count: number | null;
-    average_tokens_per_run: number | null;
     input_tokens: number | null;
     output_tokens: number | null;
   };
   budget: {
-    capped: boolean;
-    /** The monthly limit in tokens. */
-    token_limit?: number | null;
+    /** The monthly limit in tokens, never above the ceiling. */
+    token_limit: number;
+    /** The most the limit can be; only an administrator changes it. */
+    token_ceiling: number;
     /** Tokens left this month; null when coverage is partial. Only the null case was seen live. */
     remaining: number | null;
     used_percent: number | null;
     warning_percent: number;
-    status: "within_budget" | "warning" | "exceeded" | "uncapped" | "unknown";
+    status: "within_budget" | "warning" | "exceeded" | "unknown";
     at_limit: "stop" | "pause" | "notify";
+    /** Whether the agents stop at the limit; with `notify` they go on past it, up to the ceiling. */
     enforced: boolean;
     reason_code: string | null;
   } | null;
@@ -74,26 +83,58 @@ export interface SpendingUsage {
     provider: string | null;
     model_id: string;
     display_name: string;
-    run_count: number;
     input_tokens: number | null;
     output_tokens: number | null;
     tokens: number | null;
   }[];
+  /** Who used the most comes first. */
+  by_member: MemberUsage[];
 }
-/** The Platform's limits that hold this project's runs, in tokens (input and output). Read-only, for any member. */
-export interface PlatformLimits {
-  /** The Platform settings version these values come from; 0 while the Platform runs on its defaults. */
-  /** Only a server whose Platform settings are versioned sends it. */
-  version?: number;
-  /** The budget a new run starts with when it names none. */
-  run_default_token_budget: number;
-  /** The most a run may have; a project setting above it is cut to it. */
-  run_max_token_budget: number;
-  /** Runs in progress one user may have at once. */
-  max_active_runs_per_user: number;
-  /** Tokens one user's runs may use in a calendar month (UTC), over all projects. */
-  user_monthly_token_limit: number;
+export interface MemberUsage {
+  /** Null for the tokens used before it was kept who used them. */
+  user_id: string | null;
+  /** "Unknown" without a user. */
+  display_name: string;
+  avatar_url: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  tokens: number;
 }
+/** This month's tokens against the project's limit, for every member. The numbers are null where they are not known. */
+export interface TokenAllowance {
+  month: string;
+  resets_at: string;
+  tokens_used: number | null;
+  token_limit: number;
+  /** The most the limit can be; only an administrator changes it. */
+  token_ceiling: number;
+  remaining: number | null;
+  used_percent: number | null;
+  status: "within_budget" | "warning" | "exceeded" | "unknown";
+  /** Whether the agents stop at the limit. */
+  stops: boolean;
+}
+/** A member's request for a higher monthly token limit, and its answer. */
+export interface TokenRequest {
+  id: string;
+  status: "open" | "approved" | "rejected";
+  requested_by_user_id: string;
+  requested_by: string;
+  message: string | null;
+  created_at: string;
+  /** When it was last sent. */
+  asked_at: string;
+  decided_by_user_id: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  /** Why it was turned down. */
+  reason: string | null;
+  /** The limit an approval set; null when the project now goes on past its limit. */
+  token_limit: number | null;
+}
+export type TokenRequestDecision =
+  | { decision: "approve"; token_limit: number }
+  | { decision: "reject"; reason: string };
 export type NotificationEventKey = "review" | "finished" | "comments" | "members" | "budget" | "integrations";
 export type NotificationChannels = { in_app: boolean; email: boolean };
 type Capability = { supported: boolean; reason_code: string | null };
@@ -146,11 +187,29 @@ export const fetchWorkspaceSettings = {
     );
     return response.data;
   },
-  platformLimits: async (projectId: string, signal?: AbortSignal) => {
-    const response = await apiService.get<ApiResult<PlatformLimits>>(
-      `${projectPath(projectId)}/platform-limits`,
-      undefined,
-      { signal },
+  allowance: async (projectId: string, signal?: AbortSignal) =>
+    (
+      await apiService.get<ApiResult<TokenAllowance>>(`${projectPath(projectId)}/spending/allowance`, undefined, {
+        signal,
+      })
+    ).data.data,
+  /** Asks the Project Managers for a higher monthly token limit; the message is optional. */
+  requestTokens: async (projectId: string, message: string) => {
+    const response = await apiService.post<ApiResult<null>>(`${projectPath(projectId)}/spending/requests`, { message });
+    return response.data;
+  },
+  /** Every request for a Project Manager; for another member, their own. The latest first. */
+  tokenRequests: async (projectId: string, signal?: AbortSignal) =>
+    (
+      await apiService.get<ApiResult<TokenRequest[]>>(`${projectPath(projectId)}/spending/requests`, undefined, {
+        signal,
+      })
+    ).data.data,
+  /** Raising the limit answers every open request of the project. */
+  decideTokenRequest: async (projectId: string, requestId: string, body: TokenRequestDecision) => {
+    const response = await apiService.post<ApiResult<null>>(
+      `${projectPath(projectId)}/spending/requests/${encodeURIComponent(requestId)}/decision`,
+      body,
     );
     return response.data;
   },

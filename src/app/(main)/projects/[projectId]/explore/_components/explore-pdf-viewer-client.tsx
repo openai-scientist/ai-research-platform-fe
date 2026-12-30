@@ -22,6 +22,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { getProjectFileContentUrl } from "@/lib/api/services/fetch-papers";
@@ -31,6 +32,7 @@ import {
   filterBboxesForPage,
   getCitationPositionedBboxes,
   type PdfViewportMetrics,
+  readableQuote,
   scalePdfBboxes,
 } from "./explore-papers";
 import { pdfLoadFailure } from "./explore-pdf-error";
@@ -317,7 +319,7 @@ function ExplorePdfViewerClientInner({
           <ChevronLeft />
         </Button>
         <form onSubmit={handlePageSubmit} className="flex items-center gap-1 px-0.5">
-          <input
+          <Input
             type="text"
             inputMode="numeric"
             aria-label="Page number"
@@ -329,7 +331,7 @@ function ExplorePdfViewerClientInner({
               else setPageInput(String(currentPage));
             }}
             className={cn(
-              "h-5 w-9 rounded bg-background px-1 text-center font-mono text-[11px] text-foreground tabular-nums ring-1 ring-border/80",
+              "h-5 w-9 rounded border-0 bg-background px-1 py-0 text-center font-mono text-[11px] text-foreground tabular-nums ring-1 ring-border/80 md:text-[11px]",
               FOCUS,
             )}
           />
@@ -435,7 +437,7 @@ function ExplorePdfViewerClientInner({
               </div>
               {target.quote.trim() && (
                 <p className="line-clamp-2 text-foreground/85 text-xs italic leading-snug">
-                  &ldquo;{target.quote.trim()}&rdquo;
+                  &ldquo;{readableQuote(target.quote)}&rdquo;
                 </p>
               )}
             </div>

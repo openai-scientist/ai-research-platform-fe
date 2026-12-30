@@ -195,7 +195,6 @@ export function usePapersStatusPolling(options: {
 
         toast.warning("Paper status could not be refreshed. Retrying…", {
           id: `paper-status-poll:${projectId}`,
-          position: "bottom-right",
         });
         const delay = paperPollRetryDelay(error);
         retryNotBefore = error instanceof ApiError && error.status === 429 ? Date.now() + delay : 0;

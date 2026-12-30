@@ -19,7 +19,7 @@ import type {
 } from "@/lib/api/services/fetch-writing-bank";
 
 import { LevelBadge } from "./bank-colors";
-import type { CardOpener } from "./step-sheet";
+import type { CardOpener } from "./step-dialog";
 import { ForceBadge, ToneBadge } from "./writing-bank-badges";
 import {
   formatDate,

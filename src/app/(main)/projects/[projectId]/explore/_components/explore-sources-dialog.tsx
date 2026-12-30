@@ -7,19 +7,26 @@ import { ArrowLeft, Grid2X2, List, Plug, Search, Upload, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { ExploreSource } from "@/lib/api/services/fetch-explore";
 import type { PaperIndexItem } from "@/lib/api/services/fetch-papers";
 import type { DocumentClassificationType, ProjectFileItem } from "@/lib/api/services/fetch-project-files";
+import { workspaceLabel } from "@/lib/projects/stage-name";
 
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
 import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
 import type { ExploreIngestJob } from "./explore-ingest";
 import { ExploreIngestList } from "./explore-ingest-list";
 import { filterExploreSourceGroups, groupExploreSources, MAX_EXPLORE_TABLES } from "./explore-model";
-import { formatPaperProfilePreviewLine, getPaperDisplayTitle, isPaperSelectable } from "./explore-papers";
+import {
+  formatPaperProfilePreviewLine,
+  getPaperDisplayTitle,
+  isPaperSelectable,
+  paperFileName,
+  paperFileNames,
+} from "./explore-papers";
 import { ExploreSourcePicker } from "./explore-source-picker";
 
 export type ExploreSourcesTab = "datasets" | "documents";
@@ -39,7 +46,6 @@ export interface ExploreSourcesPickerSharedProps {
   loadedPaperFileIds: readonly string[];
   projectDocuments?: readonly ProjectFileItem[];
   sourcesError: StudioInlineError | null;
-  askError: StudioInlineError | null;
   ingestJobs: readonly ExploreIngestJob[];
   canAsk: boolean;
   busyVersionId: string | null;
@@ -73,7 +79,6 @@ export interface ExploreSourcesPickerSharedProps {
 export interface ExploreSourcesDialogProps extends ExploreSourcesPickerSharedProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  isMobile: boolean;
   onNestedEscape?: () => void;
 }
 
@@ -116,7 +121,6 @@ export function ExploreSourcesPanelBody({
   loadedPaperFileIds,
   projectDocuments = [],
   sourcesError,
-  askError,
   ingestJobs,
   canAsk,
   busyVersionId,
@@ -245,7 +249,7 @@ export function ExploreSourcesPanelBody({
     const matchedIds = new Set<string>();
     for (const paper of visiblePapers) {
       const title = getPaperDisplayTitle(paper).toLowerCase();
-      const filename = paper.filename?.toLowerCase() ?? "";
+      const filename = paperFileNames(paper);
       const preview = formatPaperProfilePreviewLine(paper)?.toLowerCase() ?? "";
       if (title.includes(needle) || filename.includes(needle) || preview.includes(needle)) {
         matchedIds.add(paper.project_file_id);
@@ -338,7 +342,7 @@ export function ExploreSourcesPanelBody({
               variant="ghost"
               disabled={busy}
               aria-pressed={selectAllState === true}
-              aria-label="Select all indexed documents"
+              aria-label="Select all searchable documents"
               onClick={() => handleSelectAllChange(selectAllState !== true)}
               className="h-7 whitespace-nowrap rounded-full px-2 font-medium text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
             >
@@ -385,13 +389,13 @@ export function ExploreSourcesPanelBody({
         <div className="flex shrink-0 items-center gap-2 px-3 pt-2.5 pb-1.5">
           <div className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-full bg-muted/65 px-3 ring-1 ring-transparent transition-colors focus-within:bg-background focus-within:ring-border">
             <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <input
+            <Input
               type="search"
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}
-              className="min-w-0 flex-1 bg-transparent text-foreground text-xs outline-none placeholder:text-muted-foreground sm:text-[13px]"
+              className="h-auto flex-1 rounded-none border-0 bg-transparent! p-0 text-foreground text-xs focus-visible:ring-0 md:text-xs sm:text-[13px] md:text-[13px] [&::-webkit-search-cancel-button]:hidden"
             />
             {searchQuery && (
               <Button
@@ -518,7 +522,6 @@ export function ExploreSourcesPanelBody({
             <div data-sources-overlay-body="true" className={scrollClassName}>
               <div className="flex min-w-0 flex-col gap-2.5">
                 {sourcesError && <StudioErrorAlert error={sourcesError} onAction={onErrorAction} />}
-                {askError && <StudioErrorAlert error={askError} onAction={onErrorAction} />}
                 {ingestJobs.length > 0 && (
                   <ExploreIngestList jobs={ingestJobs} onRetry={onRetryIngest} onDismiss={onDismissIngest} />
                 )}
@@ -716,7 +719,7 @@ export function ExploreSourcesPanelBody({
                         <p className="font-medium text-foreground">Sealed in</p>
                         {preview.source.sealed_in.map((workspace) => (
                           <p className="break-words" key={workspace.workspace_id}>
-                            {workspace.workspace_name}
+                            {workspaceLabel("data", workspace.workspace_name)}
                           </p>
                         ))}
                       </div>
@@ -737,9 +740,10 @@ export function ExploreSourcesPanelBody({
                   </div>
                 ) : (
                   <div className="flex flex-col gap-3 text-muted-foreground text-sm">
-                    {preview.paper.filename && preview.paper.filename !== getPaperDisplayTitle(preview.paper) && (
-                      <p className="break-all">{preview.paper.filename}</p>
-                    )}
+                    {paperFileName(preview.paper) &&
+                      paperFileName(preview.paper) !== getPaperDisplayTitle(preview.paper) && (
+                        <p className="break-all">{paperFileName(preview.paper)}</p>
+                      )}
                     {preview.paper.doi && <p className="break-all">DOI {preview.paper.doi}</p>}
                     <p className="capitalize">{preview.paper.status}</p>
                     {preview.paper.profile_preview?.field && <p>{preview.paper.profile_preview.field}</p>}
@@ -816,38 +820,12 @@ export function ExploreSourcesPanelBody({
 export function ExploreSourcesDialog({
   open,
   onOpenChange,
-  isMobile,
   onNestedEscape,
   ...sharedProps
 }: ExploreSourcesDialogProps) {
   const accessibleDescription = sharedProps.papersEnabled
     ? "Choose datasets, dataset packages, or confirmed project documents for this Explore session."
     : "Choose datasets or dataset packages for this Explore session.";
-
-  if (isMobile) {
-    return (
-      <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent
-          side="bottom"
-          showCloseButton={false}
-          data-sources-overlay="sheet"
-          className="flex max-h-[min(82dvh,38rem)] min-h-0 flex-col gap-0 overflow-hidden rounded-t-2xl bg-popover p-0 motion-reduce:animate-none motion-reduce:transition-none"
-        >
-          <SheetTitle className="sr-only">Sources</SheetTitle>
-          <SheetDescription className="sr-only">{accessibleDescription}</SheetDescription>
-          <SheetClose className="sr-only">Close</SheetClose>
-          {open && (
-            <ExploreSourcesPanelBody
-              {...sharedProps}
-              open={open}
-              onClose={() => onOpenChange(false)}
-              scrollClassName="min-h-0 max-h-[55dvh] overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-2.5"
-            />
-          )}
-        </SheetContent>
-      </Sheet>
-    );
-  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

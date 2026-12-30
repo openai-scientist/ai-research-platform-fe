@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import type { DataTableColumn } from "@/components/data-table";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { ProjectMemberItem } from "@/lib/api/services/fetch-members";
-import type { AssignableProjectRole } from "@/lib/auth/project-access";
+import type { ProjectRole } from "@/types/enums";
 
 import { MemberActions } from "./member-actions";
 import { InvitationActions, InvitationStatus, MemberIdentity, MemberRole } from "./member-rows";
@@ -19,6 +19,7 @@ export function MembersTable({
   invitations = false,
   busy,
   editable,
+  roleEditable = editable,
   onRoleChange,
   onRemove,
   onResend,
@@ -31,7 +32,9 @@ export function MembersTable({
   invitations?: boolean;
   busy: boolean;
   editable: (member: ProjectMemberItem) => boolean;
-  onRoleChange: (member: ProjectMemberItem, role: AssignableProjectRole) => void;
+  /** Whose role can be changed, where that reaches further than the row's other actions. */
+  roleEditable?: (member: ProjectMemberItem) => boolean;
+  onRoleChange: (member: ProjectMemberItem, role: ProjectRole) => void;
   onRemove: (member: ProjectMemberItem) => Promise<unknown>;
   onResend: (member: ProjectMemberItem) => Promise<unknown>;
   toolbar: ReactNode;
@@ -54,7 +57,8 @@ export function MembersTable({
       cell: (member) => (
         <MemberRole
           member={member}
-          editable={editable(member)}
+          editable={roleEditable(member)}
+          viewerOwns={userId === ownerId}
           disabled={busy}
           onChange={(role) => onRoleChange(member, role)}
         />

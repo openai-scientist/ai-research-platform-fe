@@ -5,25 +5,6 @@ import { ApiError } from "@/types/api";
 import apiService from "../../core";
 import { workspacePath } from "../fetch-workspaces";
 
-/** Backend `logos_agent.Mode` values controlling when data changes wait for approval. */
-export const AGENT_MODES = ["guided", "together", "auto"] as const;
-export type AgentMode = (typeof AGENT_MODES)[number];
-
-export const AGENT_MODE_META: Record<AgentMode, { label: string; description: string }> = {
-  guided: {
-    label: "Guided",
-    description: "Asks before every data change and asks for your prediction first.",
-  },
-  together: {
-    label: "Together",
-    description: "Applies format fixes on its own; asks before changing values, rows, or decisions.",
-  },
-  auto: {
-    label: "Auto",
-    description: "Applies evidenced value fixes automatically; still asks on row changes and decisions.",
-  },
-};
-
 /** Backend `logos_agent.Role` values. */
 export const AGENT_ROLES = ["guide", "demo", "tutor", "assistant", "critic"] as const;
 export type AgentRole = (typeof AGENT_ROLES)[number];
@@ -37,7 +18,6 @@ export type AgentSessionStatus = "idle" | "running" | "waiting_approval";
 export interface AgentSessionItem {
   id: string;
   workspace_id: string;
-  mode: AgentMode;
   role: AgentRole | string;
   status: AgentSessionStatus | string;
   turn_id: string | null;
@@ -54,6 +34,8 @@ export interface TutorScreenPayload {
   tab?: string | null;
   in_view?: string[];
   shown?: string[];
+  /** What the researcher asked about from the page (label up to 200 characters, text up to 2000). */
+  focus?: { kind: string; label: string; text?: string } | null;
   waiting?: string[];
   editable?: boolean;
 }
@@ -71,7 +53,8 @@ export interface MessageQueuedItem {
 export interface ApprovalDecisionInput {
   call_id: string;
   approve: boolean;
-  prediction?: string;
+  /** Why the change is not approved, in the person's words: the agent reads it. */
+  reason?: string;
   response?: ApprovalResponseKind;
   answer?: string;
 }
@@ -120,10 +103,6 @@ export interface AskQuestionOption {
   label: string;
   consequence: string;
   recommended: boolean;
-}
-
-export function isAgentMode(value: unknown): value is AgentMode {
-  return typeof value === "string" && (AGENT_MODES as readonly string[]).includes(value);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -243,7 +222,7 @@ export function parseAskOptions(raw: unknown): AskQuestionOption[] {
 export type ApprovalDecisionSpec =
   | { kind: "ask"; callId: string; response: "choose" | "answer" | "clarify"; answer: string }
   | { kind: "ask"; callId: string; response: "delegate" | "defer"; answer?: undefined }
-  | { kind: "tool"; callId: string; approve: boolean; prediction?: string };
+  | { kind: "tool"; callId: string; approve: boolean; reason?: string };
 
 export function buildApprovalDecision(input: ApprovalDecisionSpec): ApprovalDecisionInput {
   if (input.kind === "ask") {
@@ -262,28 +241,31 @@ export function buildApprovalDecision(input: ApprovalDecisionSpec): ApprovalDeci
       answer: trimmed,
     };
   }
-  const prediction = input.prediction?.trim();
+  const reason = input.reason?.trim();
   return {
     call_id: input.callId,
     approve: input.approve,
-    ...(input.approve && prediction ? { prediction } : {}),
+    ...(!input.approve && reason ? { reason } : {}),
   };
 }
 
 const sessionsPath = (projectId: string, workspaceId: string) => `${workspacePath(projectId, workspaceId)}/sessions`;
 const sessionPath = (projectId: string, workspaceId: string, sessionId: string) =>
   `${sessionsPath(projectId, workspaceId)}/${encodeURIComponent(sessionId)}`;
+const scoped = (path: string, runId?: string | null) =>
+  runId ? `${path}?${new URLSearchParams({ run_id: runId })}` : path;
 
 export const dswAgentChat = {
   openSession: async (
     projectId: string,
     workspaceId: string,
-    body: { mode?: AgentMode; role?: AgentRole } = {},
+    body: { role?: AgentRole } = {},
+    runId?: string | null,
   ): Promise<ApiResult<AgentSessionItem>> => {
-    const response = await apiService.post<ApiResult<AgentSessionItem>>(sessionsPath(projectId, workspaceId), {
-      mode: body.mode ?? "together",
-      role: body.role ?? "assistant",
-    });
+    const response = await apiService.post<ApiResult<AgentSessionItem>>(
+      scoped(sessionsPath(projectId, workspaceId), runId),
+      { role: body.role ?? "assistant" },
+    );
     return response.data;
   },
 
@@ -295,10 +277,11 @@ export const dswAgentChat = {
     projectId: string,
     workspaceId: string,
     signal?: AbortSignal,
+    runId?: string | null,
   ): Promise<AgentSessionItem[] | null> => {
     try {
       const response = await apiService.get<ApiResult<AgentSessionItem[]>>(
-        sessionsPath(projectId, workspaceId),
+        scoped(sessionsPath(projectId, workspaceId), runId),
         undefined,
         { signal },
       );
@@ -316,9 +299,10 @@ export const dswAgentChat = {
     workspaceId: string,
     sessionId: string,
     text: string,
+    runId?: string | null,
   ): Promise<ApiResult<TurnStartedItem>> => {
     const response = await apiService.post<ApiResult<TurnStartedItem>>(
-      `${sessionPath(projectId, workspaceId, sessionId)}/turns`,
+      scoped(`${sessionPath(projectId, workspaceId, sessionId)}/turns`, runId),
       { text },
     );
     return response.data;
@@ -329,9 +313,10 @@ export const dswAgentChat = {
     workspaceId: string,
     sessionId: string,
     text: string,
+    runId?: string | null,
   ): Promise<ApiResult<MessageQueuedItem>> => {
     const response = await apiService.post<ApiResult<MessageQueuedItem>>(
-      `${sessionPath(projectId, workspaceId, sessionId)}/messages`,
+      scoped(`${sessionPath(projectId, workspaceId, sessionId)}/messages`, runId),
       { text },
     );
     return response.data;
@@ -342,35 +327,33 @@ export const dswAgentChat = {
     workspaceId: string,
     sessionId: string,
     decisions: readonly ApprovalDecisionInput[],
+    runId?: string | null,
   ): Promise<ApiResult<TurnStartedItem>> => {
     const response = await apiService.post<ApiResult<TurnStartedItem>>(
-      `${sessionPath(projectId, workspaceId, sessionId)}/approvals`,
+      scoped(`${sessionPath(projectId, workspaceId, sessionId)}/approvals`, runId),
       { decisions },
     );
     return response.data;
   },
 
-  changeMode: async (
+  /** Answers a question left for later. It starts no turn: the next one reads the answer. */
+  answerDeferred: async (
     projectId: string,
     workspaceId: string,
-    sessionId: string,
-    mode: AgentMode,
-    reason?: string,
-  ): Promise<ApiResult<AgentSessionItem>> => {
-    const response = await apiService.post<ApiResult<AgentSessionItem>>(
-      `${sessionPath(projectId, workspaceId, sessionId)}/mode`,
-      { mode, ...(reason?.trim() ? { reason: reason.trim() } : {}) },
-    );
-    return response.data;
+    body: { question: string; response: "choose" | "answer"; answer: string },
+    runId?: string | null,
+  ): Promise<void> => {
+    await apiService.post(scoped(`${workspacePath(projectId, workspaceId)}/questions/deferred`, runId), body);
   },
 
   cancelTurn: async (
     projectId: string,
     workspaceId: string,
     sessionId: string,
+    runId?: string | null,
   ): Promise<ApiResult<AgentSessionItem>> => {
     const response = await apiService.post<ApiResult<AgentSessionItem>>(
-      `${sessionPath(projectId, workspaceId, sessionId)}/cancel`,
+      scoped(`${sessionPath(projectId, workspaceId, sessionId)}/cancel`, runId),
       {},
     );
     return response.data;
@@ -384,9 +367,10 @@ export const dswAgentChat = {
     projectId: string,
     workspaceId: string,
     body: { text: string; screen?: TutorScreenPayload | null },
+    runId?: string | null,
   ): Promise<ApiResult<TutorAskResponse>> => {
     const response = await apiService.post<ApiResult<TutorAskResponse>>(
-      `${workspacePath(projectId, workspaceId)}/ask`,
+      scoped(`${workspacePath(projectId, workspaceId)}/ask`, runId),
       body,
     );
     return response.data;
@@ -398,11 +382,16 @@ export type WorkspaceStreamStatus = "connecting" | "live" | "reconnecting" | "cl
 export interface WorkspaceEventHandlers {
   onRecord: (record: StudyRecordItem, live: boolean) => void;
   onDelta: (delta: AgentDeltaEvent) => void;
+  onCaughtUp?: () => void;
   onStatusChange?: (status: WorkspaceStreamStatus) => void;
   onSessionEnded?: (code: string) => void;
 }
 
 const RECONNECT_DELAYS_SECONDS = [1, 2, 5, 10, 30] as const;
+/** Fallback quiet windows when talking to a server that has not emitted `event: caught-up`. */
+const EMPTY_REPLAY_TIMEOUT_MS = 1800;
+const REPLAY_QUIET_MS = 600;
+const HISTORICAL_AGE_MS = 15_000;
 
 /**
  * Subscribes to `GET /api/v1/projects/{projectId}/workspaces/{workspaceId}/events` using
@@ -413,7 +402,7 @@ const RECONNECT_DELAYS_SECONDS = [1, 2, 5, 10, 30] as const;
 export function subscribeWorkspaceEvents(
   projectId: string,
   workspaceId: string,
-  options: { after?: number } = {},
+  options: { after?: number; runId?: string | null } = {},
   handlers: WorkspaceEventHandlers,
 ): () => void {
   if (typeof window === "undefined" || typeof EventSource === "undefined") {
@@ -426,8 +415,28 @@ export function subscribeWorkspaceEvents(
   let attempt = 0;
   let openedOnce = false;
   let liveReady = false;
+  let hasCaughtUp = false;
+  let receivedAnyLive = false;
   let liveTimer: ReturnType<typeof setTimeout> | undefined;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const markCaughtUp = () => {
+    clearTimeout(liveTimer);
+    liveTimer = undefined;
+    const wasReady = liveReady;
+    liveReady = true;
+    hasCaughtUp = true;
+    if (!wasReady) {
+      handlers.onCaughtUp?.();
+    }
+  };
+
+  const scheduleCaughtUpFallback = (delayMs: number) => {
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(() => {
+      if (!disposed) markCaughtUp();
+    }, delayMs);
+  };
 
   const closeCurrent = () => {
     clearTimeout(liveTimer);
@@ -477,6 +486,7 @@ export function subscribeWorkspaceEvents(
     if (disposed) return;
     handlers.onStatusChange?.(openedOnce ? "reconnecting" : "connecting");
     const url = new URL(`${getApiBaseUrl()}${workspacePath(projectId, workspaceId)}/events`, window.location.origin);
+    if (options.runId) url.searchParams.set("run_id", options.runId);
     if (lastSeq > 0) {
       url.searchParams.set("after", String(lastSeq));
     }
@@ -487,20 +497,23 @@ export function subscribeWorkspaceEvents(
     current.onopen = () => {
       if (disposed || source !== current) return;
       attempt = 0;
-      const wasOpened = openedOnce;
       openedOnce = true;
       handlers.onStatusChange?.("live");
-      // Initial replay arrives immediately in one burst after open; once quiet for 250ms,
-      // subsequent records are treated as live mutations that should refresh canvas queries.
-      if (wasOpened) {
-        liveReady = true;
+      // Only treat reconnects as immediately live when we have already caught up past seq > 0.
+      // Otherwise wait for the server's `caught-up` boundary (or fallback quiet timer) so large
+      // multi-page historical replays never bleed into live mode.
+      if (hasCaughtUp && lastSeq > 0) {
+        markCaughtUp();
       } else {
-        clearTimeout(liveTimer);
-        liveTimer = setTimeout(() => {
-          liveReady = true;
-        }, 250);
+        liveReady = false;
+        scheduleCaughtUpFallback(EMPTY_REPLAY_TIMEOUT_MS);
       }
     };
+
+    current.addEventListener("caught-up", () => {
+      if (disposed || source !== current) return;
+      markCaughtUp();
+    });
 
     current.addEventListener("record", (event) => {
       if (disposed || source !== current) return;
@@ -512,11 +525,19 @@ export function subscribeWorkspaceEvents(
       }
       if (!parsed || parsed.seq <= lastSeq) return;
       lastSeq = parsed.seq;
+
+      // Guard against slow initial DB queries on older backends without `caught-up`:
+      // if a clearly historical record arrives before any real live event, keep it in replay mode.
+      const recordTs = Date.parse(parsed.created_at);
+      const isHistoricalTimestamp = Number.isFinite(recordTs) && Date.now() - recordTs > HISTORICAL_AGE_MS;
+      if (liveReady && !receivedAnyLive && isHistoricalTimestamp) {
+        liveReady = false;
+      }
+
       if (!liveReady) {
-        clearTimeout(liveTimer);
-        liveTimer = setTimeout(() => {
-          liveReady = true;
-        }, 250);
+        scheduleCaughtUpFallback(REPLAY_QUIET_MS);
+      } else {
+        receivedAnyLive = true;
       }
       handlers.onRecord(parsed, liveReady);
     });
@@ -530,7 +551,8 @@ export function subscribeWorkspaceEvents(
         parsed = null;
       }
       if (!parsed) return;
-      liveReady = true;
+      receivedAnyLive = true;
+      markCaughtUp();
       handlers.onDelta(parsed);
     });
 

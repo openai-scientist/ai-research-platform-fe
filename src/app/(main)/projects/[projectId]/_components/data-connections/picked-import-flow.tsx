@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 
 import { useConnectionActions } from "@/hooks/use-data-connections";
 import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
+import { projectUrl } from "@/lib/projects/project-url";
 
 import type { WorkspaceProps } from "../workspace-ui";
 import { ConnectionFlow } from "./connection-flow";
@@ -43,7 +44,7 @@ export function PickedImportFlow({
       onComplete={(dataset) => {
         onClose();
         if (onComplete) onComplete(dataset);
-        else router.push(`/projects/${project.id}/datasets/${dataset.id}`);
+        else router.push(projectUrl(project, `/datasets/${dataset.id}`));
       }}
     />
   );

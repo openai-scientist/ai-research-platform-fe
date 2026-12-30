@@ -1,7 +1,13 @@
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { Lock } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { getProjectAccess } from "@/lib/auth/project-access";
-import { getAuthenticatedUser } from "@/server/auth";
+import { projectUrl } from "@/lib/projects/project-url";
+import { getAuthenticatedUser, loginAddress } from "@/server/auth";
 import { getWorkspaceProject } from "@/server/projects";
 
 import { WorkspaceSection } from "../_components/workspace-section";
@@ -12,7 +18,7 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
   const user = await getAuthenticatedUser(projectId);
 
   if (!user) {
-    redirect("/auth/login");
+    redirect(await loginAddress());
   }
 
   const project = await getWorkspaceProject(projectId);
@@ -25,20 +31,42 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
   const access = getProjectAccess(project.my_role, project.status);
 
   if (config.managerOnly && !access.canAccessSettings) {
-    redirect(`/projects/${project.id}`);
+    return (
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Lock aria-hidden />
+          </EmptyMedia>
+          <EmptyTitle>Settings are for Project Managers</EmptyTitle>
+          <EmptyDescription>
+            Ask a Project Manager of this project to change something here. You can see who they are under Members.
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button asChild size="sm">
+              <Link href={projectUrl(project)}>Back to the overview</Link>
+            </Button>
+            <Button asChild size="sm" variant="outline">
+              <Link href={projectUrl(project, "/members")}>See members</Link>
+            </Button>
+          </div>
+        </EmptyContent>
+      </Empty>
+    );
   }
 
   if (section === "activity" && !access.canViewActivity) {
-    redirect(`/projects/${project.id}`);
+    redirect(projectUrl(project));
   }
 
   // A Project Manager reads the full log inside Settings.
   if (section === "activity" && access.canAccessSettings) {
-    redirect(`/projects/${project.id}/settings?tab=activity`);
+    redirect(projectUrl(project, "/settings?tab=activity"));
   }
 
   if (section === "members" && access.canAccessSettings) {
-    redirect(`/projects/${project.id}/settings?tab=access`);
+    redirect(projectUrl(project, "/settings?tab=access"));
   }
 
   const readOnly = !access.canWrite;
@@ -46,7 +74,7 @@ export default async function Page({ params }: { params: Promise<{ projectId: st
 
   return (
     <div className="flex flex-col gap-6">
-      {section !== "members" && section !== "connections" && section !== "files" && section !== "settings" && header}
+      {!["members", "connections", "files", "settings", "design"].includes(section) && header}
       <WorkspaceSection
         project={project}
         section={section}

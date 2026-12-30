@@ -5,13 +5,8 @@ import { useProjectAccess } from "@/hooks/use-project-access";
 import { DATASET_FILE_TYPE_LABELS } from "@/lib/dataset-file";
 import { formatLifetime } from "@/lib/format-lifetime";
 
-import { ChoiceRow, DraftTab, NumberRow, type Option, SwitchRow, useDraft } from "./settings-kit";
+import { ChoiceRow, DraftTab, SwitchRow, useDraft } from "./settings-kit";
 import { SettingsGroup, SettingsRow, TagInput } from "./settings-panel";
-
-const ROLE_OPTIONS: Option[] = [
-  { value: "researcher", label: "Researcher" },
-  { value: "reviewer", label: "Reviewer" },
-];
 
 /** Who gets into the project, and how. */
 export function SettingsAccess({
@@ -26,12 +21,10 @@ export function SettingsAccess({
   const access = useProjectAccess(projectId);
   const draft = useDraft("access", {
     inviters: "managers",
-    defaultRole: "researcher",
     expiry: "7",
     domains: [] as string[],
     link: false,
     approval: true,
-    reviewersSeeData: true,
   });
   const { values: v, set } = draft;
   const maximumHours = access.context?.invitation?.maximum_ttl_hours;
@@ -71,16 +64,6 @@ export function SettingsAccess({
           ]}
         />
         <ChoiceRow
-          id="access-role"
-          field="defaultRole"
-          label="Default role"
-          hint="Picked first in the invite form."
-          value={v.defaultRole}
-          onChange={set("defaultRole")}
-          options={ROLE_OPTIONS}
-          disabled={readOnly}
-        />
-        <ChoiceRow
           id="access-expiry"
           field="expiry"
           label="Invitations expire after"
@@ -98,9 +81,15 @@ export function SettingsAccess({
           field="domains"
           label="Allowed email domains"
           htmlFor="access-domains"
-          hint="Leave empty to invite anyone with an account."
+          hint="Only addresses of these domains can be invited. Leave empty to allow any address."
         >
-          <TagInput id="access-domains" value={v.domains} onChange={set("domains")} disabled={readOnly} />
+          <TagInput
+            id="access-domains"
+            value={v.domains}
+            onChange={set("domains")}
+            disabled={readOnly}
+            placeholder="For example, university.edu"
+          />
         </SettingsRow>
       </SettingsGroup>
       <SettingsGroup title="Invite link">
@@ -125,216 +114,6 @@ export function SettingsAccess({
           />
         )}
       </SettingsGroup>
-      <SettingsGroup title="Reviewers">
-        <SwitchRow
-          id="access-reviewer-data"
-          field="reviewersSeeData"
-          label="Reviewers can open datasets"
-          hint="Off: reviewers see results and papers, not the raw data."
-          checked={v.reviewersSeeData}
-          onChange={set("reviewersSeeData")}
-          disabled={readOnly}
-        />
-      </SettingsGroup>
-    </DraftTab>
-  );
-}
-
-const MODEL_OPTIONS: Option[] = [
-  { value: "default", label: "Platform default" },
-  { value: "claude-opus-5-5", label: "Claude Opus 5.5" },
-  { value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
-  { value: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
-  { value: "gpt-5", label: "GPT-5" },
-  { value: "gemini-2-5-pro", label: "Gemini 2.5 Pro" },
-];
-
-/** Which AI models do the work and how they think. */
-export function SettingsModels({ readOnly }: { readOnly: boolean }) {
-  const draft = useDraft("models", {
-    stage: "default",
-    review: "default",
-    fallback: "none",
-    effort: "medium",
-    style: "balanced",
-  });
-  const { values: v, set } = draft;
-
-  return (
-    <DraftTab
-      id="models"
-      title="AI models"
-      what="model settings"
-      dirty={draft.dirty}
-      onDiscard={draft.discard}
-      onSave={draft.save}
-    >
-      <SettingsGroup title="Models">
-        <ChoiceRow
-          id="models-stage"
-          field="stage"
-          label="Research model"
-          hint="Reads papers, writes hypotheses and code."
-          value={v.stage}
-          onChange={set("stage")}
-          options={MODEL_OPTIONS}
-          disabled={readOnly}
-          wide
-        />
-        <ChoiceRow
-          id="models-review"
-          field="review"
-          label="Review model"
-          hint="Checks each stage's work before it moves on."
-          value={v.review}
-          onChange={set("review")}
-          options={MODEL_OPTIONS}
-          disabled={readOnly}
-          wide
-        />
-        <ChoiceRow
-          id="models-fallback"
-          field="fallback"
-          label="Fallback"
-          hint="Used when the chosen model is unavailable."
-          value={v.fallback}
-          onChange={set("fallback")}
-          options={[{ value: "none", label: "None, pause the run" }, ...MODEL_OPTIONS.slice(1)]}
-          disabled={readOnly}
-          wide
-        />
-      </SettingsGroup>
-      <SettingsGroup title="Behaviour">
-        <ChoiceRow
-          id="models-effort"
-          field="effort"
-          label="Reasoning effort"
-          hint="More effort is slower and costs more."
-          value={v.effort}
-          onChange={set("effort")}
-          disabled={readOnly}
-          options={[
-            { value: "low", label: "Low" },
-            { value: "medium", label: "Medium" },
-            { value: "high", label: "High" },
-          ]}
-        />
-        <ChoiceRow
-          id="models-style"
-          field="style"
-          label="Hypothesis style"
-          value={v.style}
-          onChange={set("style")}
-          disabled={readOnly}
-          options={[
-            { value: "conservative", label: "Conservative" },
-            { value: "balanced", label: "Balanced" },
-            { value: "exploratory", label: "Exploratory" },
-          ]}
-        />
-      </SettingsGroup>
-    </DraftTab>
-  );
-}
-
-const SOURCES = [
-  { key: "arxiv", name: "arXiv", line: "Preprints in physics, maths and computer science." },
-  { key: "semantic", name: "Semantic Scholar", line: "Papers across every field, with citations." },
-  { key: "openalex", name: "OpenAlex", line: "An open index of scholarly works." },
-  { key: "pubmed", name: "PubMed", line: "Biomedical and life-science literature." },
-  { key: "crossref", name: "Crossref", line: "Metadata for papers with a DOI." },
-] as const;
-
-/** Where runs look for papers and which ones they keep. */
-export function SettingsLiterature({ readOnly }: { readOnly: boolean }) {
-  const draft = useDraft("literature", {
-    arxiv: true,
-    semantic: true,
-    openalex: true,
-    pubmed: false,
-    crossref: false,
-    years: "10",
-    preprints: true,
-    perRound: "40",
-    languages: ["English"],
-    exclude: [] as string[],
-  });
-  const { values: v, set } = draft;
-  const anySource = SOURCES.some((source) => v[source.key]);
-
-  return (
-    <DraftTab
-      id="literature"
-      title="Literature"
-      what="literature settings"
-      dirty={draft.dirty}
-      onDiscard={draft.discard}
-      onSave={draft.save}
-      validate={() => {
-        if (!anySource) return "Turn on at least one source.";
-        const count = Number(v.perRound);
-        if (!(count >= 5 && count <= 200)) return "Screen between 5 and 200 papers per round.";
-      }}
-    >
-      <SettingsGroup title="Sources">
-        {SOURCES.map((source) => (
-          <SwitchRow
-            key={source.key}
-            id={`literature-${source.key}`}
-            field={source.key}
-            label={source.name}
-            hint={source.line}
-            checked={v[source.key]}
-            onChange={set(source.key)}
-            disabled={readOnly}
-          />
-        ))}
-      </SettingsGroup>
-      <SettingsGroup title="Filters">
-        <ChoiceRow
-          id="literature-years"
-          field="years"
-          label="Published within"
-          value={v.years}
-          onChange={set("years")}
-          disabled={readOnly}
-          options={[
-            { value: "3", label: "Last 3 years" },
-            { value: "5", label: "Last 5 years" },
-            { value: "10", label: "Last 10 years" },
-            { value: "any", label: "Any time" },
-          ]}
-        />
-        <SwitchRow
-          id="literature-preprints"
-          field="preprints"
-          label="Include preprints"
-          hint="Papers not yet peer reviewed."
-          checked={v.preprints}
-          onChange={set("preprints")}
-          disabled={readOnly}
-        />
-        <SettingsRow field="languages" label="Paper languages" htmlFor="literature-languages">
-          <TagInput id="literature-languages" value={v.languages} onChange={set("languages")} disabled={readOnly} />
-        </SettingsRow>
-        <SettingsRow
-          field="exclude"
-          label="Leave out"
-          htmlFor="literature-exclude"
-          hint="Venues, authors or keywords to skip."
-        >
-          <TagInput id="literature-exclude" value={v.exclude} onChange={set("exclude")} disabled={readOnly} />
-        </SettingsRow>
-        <NumberRow
-          id="literature-per-round"
-          field="perRound"
-          label="Papers screened per round"
-          value={v.perRound}
-          onChange={set("perRound")}
-          unit="papers"
-          disabled={readOnly}
-        />
-      </SettingsGroup>
     </DraftTab>
   );
 }
@@ -343,7 +122,6 @@ export function SettingsLiterature({ readOnly }: { readOnly: boolean }) {
 export function SettingsReview({ readOnly }: { readOnly: boolean }) {
   const draft = useDraft("review", {
     approvals: "1",
-    approvers: "reviewers",
     selfApproval: false,
     beforeLock: false,
     format: "latex",
@@ -377,25 +155,11 @@ export function SettingsReview({ readOnly }: { readOnly: boolean }) {
             label: `${count} ${count === "1" ? "approval" : "approvals"}`,
           }))}
         />
-        <ChoiceRow
-          id="review-approvers"
-          field="approvers"
-          label="Who can approve"
-          value={v.approvers}
-          onChange={set("approvers")}
-          disabled={readOnly}
-          wide
-          options={[
-            { value: "reviewers", label: "Reviewers" },
-            { value: "reviewers-managers", label: "Reviewers and managers" },
-            { value: "anyone", label: "Anyone in the project" },
-          ]}
-        />
         <SwitchRow
           id="review-before-lock"
           field="beforeLock"
-          label="Independent review before the plan is locked"
-          hint="On: an approved independent review of the run is needed before its plan can be locked."
+          label="Independent critique before a design is locked"
+          hint="On: a design is locked only after a critique by a different AI model than the assistant's."
           checked={v.beforeLock}
           onChange={set("beforeLock")}
           disabled={readOnly}

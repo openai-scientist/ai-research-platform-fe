@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
-import { ArrowLeftRight, ChevronDown } from "lucide-react";
+import { cn } from "cn";
+import { ArrowLeftRight, CheckCircle2, ChevronDown, GitCompareArrows, RefreshCw, UserCheck } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,141 +11,314 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { useDswJob } from "@/hooks/use-dsw-job";
-import { type CleanVersionItem, type CompareVersionsResult, dswVerifyCompare } from "@/lib/api/services/dsw";
+import { useApiQuery } from "@/hooks/use-api";
+import { useWorkspaceRunId } from "@/hooks/use-data-run-scope";
+import { dswVersionsKey } from "@/hooks/use-dsw-workflow";
+import { type CleanVersionItem, dswVerifyCompare } from "@/lib/api/services/dsw";
 
-import type { StudioInlineError } from "../../data-studio-errors";
-import { StudioErrorAlert } from "../../studio-error-alert";
-import { dswTone } from "../../studio-tone";
-import { ImpactView } from "../phase-5-treat/impact-view";
-import { describeTreatError } from "../phase-5-treat/treat-errors";
 import { versionLabel } from "../phase-5-treat/treat-model";
 import { type CompareView, viewCompare } from "./verify-model";
 
-function Question({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
-  return (
-    <section className="flex min-w-0 flex-col gap-2 rounded-xl border p-3.5" aria-label={title}>
-      <h4 className="flex items-center gap-2 font-medium text-sm">
-        <Badge
-          variant="secondary"
-          className={`inline-flex size-5 items-center justify-center rounded-full font-mono text-[11px] ${dswTone.analysis}`}
-        >
-          {n}
-        </Badge>
-        {title}
-      </h4>
-      {children}
-    </section>
-  );
+const numFmt = new Intl.NumberFormat("en-US");
+
+interface UnifiedDiffStep {
+  key: string;
+  side: "a" | "b";
+  stepLabel: string;
+  rawStep: string;
+  reason: string | null;
+  findings: { check: string; kind: string; columns: string[] }[];
+  proposedBy: string | null;
+  reviewer: string | null;
+  reviewReason: string | null;
 }
 
-function StepList({ title, steps }: { title: string; steps: string[] }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-1.5">
-      <span className="text-muted-foreground text-xs">{title}</span>
-      {steps.length === 0 ? (
-        <span className="text-xs">No step only here</span>
-      ) : (
-        <ul className="flex flex-col gap-1">
-          {steps.map((s) => (
-            <li key={s} className="break-words rounded-md bg-muted/40 px-2 py-1 font-mono text-[11px]">
-              {s}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
+function humanizeStepLabel(raw: string): string {
+  const withoutJson = raw.replace(/;\s*\{[^}]*\}/g, "").trim();
+  const match = /^([a-z0-9_]+)\((.+)\)$/i.exec(withoutJson);
+  if (match) {
+    const kind = match[1].replaceAll("_", " ");
+    const prettyKind = kind.charAt(0).toUpperCase() + kind.slice(1);
+    const target = match[2].replace(/;\s*\{.*$/, "").trim();
+    return target ? `${prettyKind} · ${target}` : prettyKind;
+  }
+  const cleaned = withoutJson.replaceAll("_", " ").trim();
+  return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : raw;
+}
+
+function humanizeActor(actor: string | null): string | null {
+  if (!actor) return null;
+  const trimmed = actor.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower === "agent" || lower === "assistant" || lower === "agent:assistant" || lower === "agent:data") {
+    return "Data agent";
+  }
+  if (lower === "critic" || lower === "agent:critic") return "Critic";
+  if (lower === "steward" || lower === "agent:steward") return "Steward";
+  if (/^(user:)?[0-9a-f]{8}-[0-9a-f]{4}-/i.test(trimmed)) return "Researcher";
+  return trimmed.replace(/^(agent|user):/i, "");
+}
+
+function mergeDiffSteps(view: CompareView): UnifiedDiffStep[] {
+  const map = new Map<string, UnifiedDiffStep>();
+
+  const ensure = (side: "a" | "b", rawStep: string): UnifiedDiffStep => {
+    const key = `${side}:${rawStep}`;
+    const existing = map.get(key);
+    if (existing) return existing;
+    const created: UnifiedDiffStep = {
+      key,
+      side,
+      stepLabel: humanizeStepLabel(rawStep),
+      rawStep,
+      reason: null,
+      findings: [],
+      proposedBy: null,
+      reviewer: null,
+      reviewReason: null,
+    };
+    map.set(key, created);
+    return created;
+  };
+
+  for (const s of view.onlyInB) ensure("b", s);
+  for (const s of view.onlyInA) ensure("a", s);
+
+  // Attach `why` and `who` entries (matching by exact step or positional fallback when backend returns UUIDs in why/who vs kind(col) in steps)
+  const attachEntry = (
+    sideRaw: string,
+    stepKey: string,
+    indexInSide: number,
+    updater: (target: UnifiedDiffStep) => void,
+  ) => {
+    const side: "a" | "b" = sideRaw === "a" ? "a" : "b";
+    const exact = map.get(`${side}:${stepKey}`);
+    if (exact) {
+      updater(exact);
+      return;
+    }
+    const sideSteps = Array.from(map.values()).filter((item) => item.side === side);
+    const positional = sideSteps[indexInSide];
+    if (positional) {
+      updater(positional);
+      return;
+    }
+    updater(ensure(side, stepKey));
+  };
+
+  const whySideCounts = { a: 0, b: 0 };
+  for (const entry of view.why) {
+    const side: "a" | "b" = entry.side === "a" ? "a" : "b";
+    const idx = whySideCounts[side];
+    whySideCounts[side] += 1;
+    attachEntry(side, entry.step, idx, (target) => {
+      if (entry.reason) target.reason = entry.reason;
+      if (entry.findings.length > 0) target.findings = entry.findings;
+    });
+  }
+
+  const whoSideCounts = { a: 0, b: 0 };
+  for (const entry of view.who) {
+    const side: "a" | "b" = entry.side === "a" ? "a" : "b";
+    const idx = whoSideCounts[side];
+    whoSideCounts[side] += 1;
+    attachEntry(side, entry.step, idx, (target) => {
+      target.proposedBy = entry.proposedBy;
+      target.reviewer = entry.reviewer;
+      target.reviewReason = entry.reviewReason;
+    });
+  }
+
+  // Show additions in B first, then removals/only-in-A
+  return Array.from(map.values()).sort((x, y) => (x.side === y.side ? 0 : x.side === "b" ? -1 : 1));
 }
 
 function CompareResult({ view, aName, bName }: { view: CompareView; aName: string; bName: string }) {
-  const side = (s: string) => (s === "a" ? aName : bName);
+  const diffSteps = useMemo(() => mergeDiffSteps(view), [view]);
+  const impact = view.impact;
+  const rowsDelta =
+    impact.rowsBefore !== null && impact.rowsAfter !== null ? impact.rowsAfter - impact.rowsBefore : null;
+  const columnsAdded = impact.columnsAdded;
+  const columnsRemoved = impact.columnsRemoved;
+  const colsChanged = columnsAdded.length + columnsRemoved.length;
+
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <Question n={1} title="What differs?">
-        <div className="grid gap-3 sm:grid-cols-2">
-          <StepList title={`Only in ${aName}`} steps={view.onlyInA} />
-          <StepList title={`Only in ${bName}`} steps={view.onlyInB} />
+      {/* 1. Flat 3-column impact summary strip (hairline dividers, no nested cards) */}
+      <dl className="grid grid-cols-3 divide-x divide-border/70 border-border/70 border-y py-2">
+        <div className="flex flex-col gap-0.5 pr-3">
+          <dt className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Cells changed</dt>
+          <dd
+            className={cn(
+              "font-mono font-semibold text-sm tabular-nums",
+              impact.cellsChanged > 0 ? "text-teal-700 dark:text-teal-300" : "text-foreground",
+            )}
+          >
+            {numFmt.format(impact.cellsChanged)}
+            <span className="ml-1.5 font-normal font-sans text-[11px] text-muted-foreground">exploration</span>
+          </dd>
         </div>
-      </Question>
 
-      <Question n={2} title="How much does it change?">
-        <ImpactView impact={view.impact} />
-        <p className="text-[11px] text-muted-foreground">
-          Measured on the exploration rows. A relation with the outcome is never compared here.
-        </p>
-      </Question>
+        <div className="flex flex-col gap-0.5 px-3">
+          <dt className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Rows</dt>
+          <dd className="font-mono font-semibold text-foreground text-sm tabular-nums">
+            {rowsDelta === null
+              ? "—"
+              : rowsDelta === 0
+                ? "Unchanged"
+                : `${rowsDelta > 0 ? "+" : ""}${numFmt.format(rowsDelta)}`}
+            {impact.rowsBefore !== null && impact.rowsAfter !== null && (
+              <span className="ml-1.5 font-normal text-[11px] text-muted-foreground">
+                ({numFmt.format(impact.rowsBefore)} → {numFmt.format(impact.rowsAfter)})
+              </span>
+            )}
+          </dd>
+        </div>
 
-      <Question n={3} title="Why was each step added?">
-        {view.why.length === 0 ? (
-          <p className="text-muted-foreground text-xs">No differing step has a recorded reason.</p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {view.why.map((w) => (
-              <li key={`${w.side}:${w.step}`} className="flex min-w-0 flex-col gap-1 text-xs">
-                <span className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant="outline" className="font-mono text-[10px]">
-                    {side(w.side)}
-                  </Badge>
-                  <span className="font-mono text-muted-foreground">{w.step}</span>
-                </span>
-                <span className="leading-relaxed">{w.reason || "No reason recorded."}</span>
-                {w.findings.length > 0 && (
-                  <span className="text-muted-foreground">
-                    Answers{" "}
-                    {w.findings
-                      .map((f) => `${f.kind}${f.columns.length ? ` (${f.columns.join(", ")})` : ""}`)
-                      .join(", ")}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Question>
+        <div className="flex flex-col gap-0.5 pl-3">
+          <dt className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">Columns</dt>
+          <dd className="font-mono font-semibold text-foreground text-sm tabular-nums">
+            {colsChanged === 0 ? "Unchanged" : `${colsChanged} changed`}
+            {colsChanged > 0 && (
+              <span className="ml-1.5 font-normal text-[11px] text-muted-foreground">
+                {[
+                  columnsAdded.length > 0 ? `+${columnsAdded.length}` : null,
+                  columnsRemoved.length > 0 ? `-${columnsRemoved.length}` : null,
+                ]
+                  .filter(Boolean)
+                  .join(" / ")}
+              </span>
+            )}
+          </dd>
+        </div>
+      </dl>
 
-      <Question n={4} title="Who approved it?">
-        {view.who.length === 0 ? (
-          <p className="text-muted-foreground text-xs">No differing step to attribute.</p>
-        ) : (
-          <ul className="flex flex-col gap-2">
-            {view.who.map((w) => (
-              <li key={`${w.side}:${w.step}`} className="flex min-w-0 flex-col gap-0.5 text-xs">
-                <span className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant="outline" className="font-mono text-[10px]">
-                    {side(w.side)}
-                  </Badge>
-                  <span className="font-mono text-muted-foreground">{w.step}</span>
-                </span>
-                <span>
-                  Proposed by {w.proposedBy ?? "unknown"} · {w.reviewer ? `approved by ${w.reviewer}` : "not reviewed"}
-                  {w.reviewReason && <span className="text-muted-foreground"> · “{w.reviewReason}”</span>}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Question>
-
-      {view.text.length > 0 && (
-        <Collapsible className="rounded-lg border px-3 py-2 text-xs">
-          <CollapsibleTrigger asChild>
-            <Button type="button" variant="ghost" size="sm" className="group w-full justify-between">
-              Backend summary
-              <ChevronDown className="group-data-[state=open]:rotate-180" />
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="pt-3">
-            <ul className="mt-2 flex flex-col gap-1 text-muted-foreground">
-              {view.text.map((t) => (
-                <li key={t} className="break-words">
-                  {t}
-                </li>
-              ))}
-            </ul>
-          </CollapsibleContent>
-        </Collapsible>
+      {(columnsAdded.length > 0 || columnsRemoved.length > 0) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] text-muted-foreground">Schema:</span>
+          {columnsAdded.map((col) => (
+            <Badge
+              key={`add:${col}`}
+              variant="outline"
+              className="h-5 border-emerald-600/30 bg-emerald-500/8 px-1.5 font-mono text-[10.5px] text-emerald-800 dark:border-emerald-400/35 dark:text-emerald-300"
+            >
+              + {col}
+            </Badge>
+          ))}
+          {columnsRemoved.map((col) => (
+            <Badge
+              key={`drop:${col}`}
+              variant="outline"
+              className="h-5 border-rose-600/30 bg-rose-500/8 px-1.5 font-mono text-[10.5px] text-rose-800 dark:border-rose-400/35 dark:text-rose-300"
+            >
+              − {col}
+            </Badge>
+          ))}
+        </div>
       )}
+
+      {/* 2. Flat hairline-divided recipe diff list */}
+      <section aria-label="Step differences" className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-medium font-mono text-[10.5px] text-muted-foreground uppercase tracking-wider">
+            Recipe changes ({diffSteps.length})
+          </span>
+          <span className="font-mono text-[10.5px] text-muted-foreground">
+            {aName} → {bName}
+          </span>
+        </div>
+
+        {diffSteps.length === 0 ? (
+          <p className="py-2 text-muted-foreground text-xs">
+            No recipe step differences recorded between {aName} and {bName}.
+          </p>
+        ) : (
+          <ul className="divide-y divide-border/65 border-border/65 border-t">
+            {diffSteps.map((step) => {
+              const isAddedInB = step.side === "b";
+              const proposer = humanizeActor(step.proposedBy);
+              const reviewer = humanizeActor(step.reviewer);
+              return (
+                <li key={step.key} className="flex flex-col gap-1.5 py-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-foreground">{step.stepLabel}</span>
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "h-5 px-1.5 font-mono text-[10px]",
+                        isAddedInB
+                          ? "border-teal-700/30 bg-teal-500/8 text-teal-800 dark:border-teal-400/35 dark:text-teal-300"
+                          : "border-amber-600/30 bg-amber-500/8 text-amber-900 dark:border-amber-400/35 dark:text-amber-200",
+                      )}
+                    >
+                      {isAddedInB ? `Added in ${bName}` : `Only in ${aName}`}
+                    </Badge>
+                  </div>
+
+                  {step.reason && <p className="text-foreground/85 leading-relaxed">{step.reason}</p>}
+
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                    {step.findings.map((f, idx) => (
+                      <Badge
+                        key={`${f.check}:${f.kind}:${idx}`}
+                        variant="secondary"
+                        className="h-4.5 px-1.5 font-mono text-[10px]"
+                      >
+                        {f.kind.replaceAll("_", " ")}
+                        {f.columns.length > 0 ? ` · ${f.columns.join(", ")}` : ""}
+                      </Badge>
+                    ))}
+                    {proposer && (
+                      <span className="inline-flex items-center gap-1">
+                        <UserCheck className="size-3 shrink-0" aria-hidden />
+                        {proposer}
+                      </span>
+                    )}
+                    {reviewer && (
+                      <span className="inline-flex items-center gap-1">
+                        <CheckCircle2 className="size-3 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
+                        Approved by {reviewer}
+                      </span>
+                    )}
+                    {step.reviewReason && <span className="italic">“{step.reviewReason}”</span>}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-border/60 border-t pt-2">
+        <p className="text-[11px] text-muted-foreground">
+          Measured on exploration rows only; sealed confirmation rows are never compared.
+        </p>
+        {view.text.length > 0 && (
+          <Collapsible className="w-full text-xs">
+            <CollapsibleTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="group h-6 justify-start gap-1 px-0 text-[11px] text-muted-foreground hover:bg-transparent hover:text-foreground"
+              >
+                <span>Technical diff summary</span>
+                <ChevronDown className="size-3 transition-transform group-data-[state=open]:rotate-180" />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-1.5">
+              <ul className="flex flex-col gap-1 font-mono text-[11px] text-muted-foreground">
+                {view.text.map((t) => (
+                  <li key={t} className="break-words">
+                    {t}
+                  </li>
+                ))}
+              </ul>
+            </CollapsibleContent>
+          </Collapsible>
+        )}
+      </div>
     </div>
   );
 }
@@ -152,49 +326,53 @@ function CompareResult({ view, aName, bName }: { view: CompareView; aName: strin
 export function ComparePanel({
   projectId,
   workspaceId,
-  datasetId,
   versions,
-  canWrite,
+  embedded = false,
 }: {
   projectId: string;
   workspaceId: string;
-  datasetId?: string | null;
   versions: CleanVersionItem[];
-  canWrite: boolean;
+  /** When true (e.g. inside right sidebar or Dialog), omits the outer card chrome & duplicate header. */
+  embedded?: boolean;
 }) {
-  const job = useDswJob<CompareVersionsResult>(projectId, workspaceId, { label: "Compare" });
-  const [a, setA] = useState<string>("");
-  const [b, setB] = useState<string>("");
-  const [view, setView] = useState<{ view: CompareView; aName: string; bName: string } | null>(null);
-  const [error, setError] = useState<StudioInlineError | null>(null);
-
-  const sorted = [...versions].sort((x, y) => x.number - y.number);
-  const name = (id: string) => {
-    const found = versions.find((v) => v.id === id);
-    return found ? versionLabel(found) : id;
-  };
-
-  const run = async () => {
-    if (!canWrite || !a || !b || a === b || job.isRunning) return;
-    setError(null);
-    try {
-      const result = await job.start(() => dswVerifyCompare.compareVersions(projectId, workspaceId, { a, b }));
-      setView({ view: viewCompare(result), aName: name(a), bName: name(b) });
-    } catch (e) {
-      if (e instanceof DOMException && e.name === "AbortError") return;
-      setError(describeTreatError(e, { area: "compare", projectId, datasetId }));
-    }
+  const runId = useWorkspaceRunId(projectId, workspaceId);
+  const [a, setA] = useState("");
+  const [b, setB] = useState("");
+  const sorted = useMemo(() => [...versions].sort((x, y) => x.number - y.number), [versions]);
+  const baseline = sorted.find((v) => v.id === a) ?? sorted[0];
+  const compared = sorted.find((v) => v.id === b && v !== baseline) ?? sorted.findLast((v) => v !== baseline);
+  const selectedA = baseline?.id ?? "";
+  const selectedB = compared?.id ?? "";
+  const comparison = useApiQuery(
+    [...dswVersionsKey(projectId, workspaceId), runId ?? "default", "compare", selectedA, selectedB],
+    async (signal) => {
+      const pair = { a: selectedA, b: selectedB };
+      const result = await dswVerifyCompare.readVersionComparison(projectId, workspaceId, pair, signal, runId);
+      return viewCompare(result.data);
+    },
+    {
+      enabled: Boolean(selectedA && selectedB && selectedA !== selectedB),
+      refetchOnWindowFocus: false,
+      staleTime: 60_000,
+    },
+  );
+  const isRunning = comparison.isFetching;
+  const view = comparison.data;
+  const handleSwap = () => {
+    if (!selectedA || !selectedB || isRunning) return;
+    setA(selectedB);
+    setB(selectedA);
   };
 
   const picker = (value: string, onChange: (v: string) => void, label: string, other: string) => (
-    <Select value={value} onValueChange={onChange} disabled={job.isRunning}>
-      <SelectTrigger size="sm" aria-label={label} className="w-full min-w-0 sm:w-44">
+    <Select value={value} onValueChange={onChange} disabled={isRunning}>
+      <SelectTrigger size="sm" aria-label={label} className="h-8 min-w-0 flex-1 bg-background text-xs">
         <SelectValue placeholder={label} />
       </SelectTrigger>
       <SelectContent>
         <SelectGroup>
           {sorted.map((v) => (
-            <SelectItem key={v.id} value={v.id} disabled={v.id === other}>
+            <SelectItem key={v.id} value={v.id} disabled={v.id === other} className="text-xs">
               {versionLabel(v)} · {v.rows.toLocaleString("en-US")} rows
             </SelectItem>
           ))}
@@ -203,39 +381,145 @@ export function ComparePanel({
     </Select>
   );
 
-  if (versions.length < 2) {
-    return (
-      <p className="text-muted-foreground text-sm">
-        Comparing needs two clean versions. Approve a step in Treat to build the next one.
+  const body =
+    versions.length < 2 ? (
+      <p className="rounded-xl border border-dashed border-border/80 bg-muted/20 px-3.5 py-3 text-muted-foreground text-xs leading-relaxed">
+        Only {versions.length === 1 ? versionLabel(sorted[0]) : "0 versions"} recorded so far — approve a cleaning step
+        in Treat to create a second version and compare before vs. after.
       </p>
+    ) : (
+      <>
+        <div className="flex items-center gap-1.5">
+          {picker(selectedA, setA, "Baseline version", selectedB)}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            disabled={isRunning}
+            onClick={handleSwap}
+            aria-label="Swap compared versions"
+            title="Swap versions"
+            className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeftRight className="size-3.5" aria-hidden="true" />
+          </Button>
+          {picker(selectedB, setB, "Compared version", selectedA)}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            disabled={isRunning || !selectedA || !selectedB || selectedA === selectedB}
+            onClick={() => void comparison.refetch()}
+            aria-label="Re-run comparison"
+            title="Re-run comparison"
+            className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            {isRunning ? <Spinner className="size-3.5" /> : <RefreshCw className="size-3.5" aria-hidden="true" />}
+          </Button>
+        </div>
+        {isRunning && !view && (
+          <div className="flex flex-col gap-2.5" role="status" aria-label="Comparing versions">
+            <div className="grid grid-cols-3 gap-2">
+              <Skeleton className="h-18 rounded-xl" />
+              <Skeleton className="h-18 rounded-xl" />
+              <Skeleton className="h-18 rounded-xl" />
+            </div>
+            <Skeleton className="h-28 w-full rounded-xl" />
+          </div>
+        )}
+        {view && baseline && compared && (
+          <CompareResult view={view} aName={versionLabel(baseline)} bName={versionLabel(compared)} />
+        )}
+      </>
     );
+
+  if (embedded) {
+    return <div className="flex min-w-0 flex-col gap-3.5">{body}</div>;
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        {picker(a, setA, "Version A", b)}
-        <ArrowLeftRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        {picker(b, setB, "Version B", a)}
-        <Button
-          type="button"
-          size="sm"
-          disabled={!canWrite || !a || !b || a === b || job.isRunning}
-          onClick={() => void run()}
-        >
-          {job.isRunning && <Spinner data-icon="inline-start" />}
-          Compare
-        </Button>
-        {!canWrite && <span className="text-muted-foreground text-xs">Only a writer can start a comparison.</span>}
-      </div>
-      {error && <StudioErrorAlert error={error} />}
-      {job.isRunning && (
-        <div className="flex flex-col gap-2" role="status" aria-label="Comparing versions">
-          <Skeleton className="h-20 w-full" />
-          <Skeleton className="h-20 w-full" />
+    <section
+      aria-label="Version comparison"
+      className="flex min-w-0 flex-col gap-3.5 rounded-xl border border-border/80 bg-card p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <GitCompareArrows className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <h3 className="font-semibold text-foreground text-xs">Compare clean versions</h3>
+            <Badge variant="outline" className="h-5 font-mono text-[10px]">
+              {sorted.length} {sorted.length === 1 ? "version" : "versions"}
+            </Badge>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            Diff cleaning steps, changed exploration cells, rationales, and approvals between any two versions.
+          </p>
         </div>
-      )}
-      {!job.isRunning && view && <CompareResult {...view} />}
-    </div>
+      </div>
+
+      {body}
+    </section>
+  );
+}
+
+/**
+ * Compact inline collapsible version comparison hosted directly inside the Step 8 Verify decision gate,
+ * avoiding a nested modal dialog on top of the gate.
+ */
+export function VerifyGateCompareCard({
+  projectId,
+  workspaceId,
+  versions,
+}: {
+  projectId: string;
+  workspaceId: string;
+  versions: CleanVersionItem[];
+}) {
+  const [open, setOpen] = useState(false);
+  const sorted = useMemo(() => [...versions].sort((x, y) => x.number - y.number), [versions]);
+  if (sorted.length < 2) return null;
+
+  const first = sorted[0];
+  const latest = sorted[sorted.length - 1];
+  const label = `Compare ${versionLabel(first)} vs ${versionLabel(latest)}`;
+
+  return (
+    <Collapsible
+      open={open}
+      onOpenChange={setOpen}
+      className="overflow-hidden rounded-xl border border-border/80 bg-card"
+    >
+      <CollapsibleTrigger asChild>
+        <button
+          type="button"
+          className="flex w-full cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="flex min-w-0 items-start gap-2.5">
+            <GitCompareArrows className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="flex flex-wrap items-center gap-1.5 font-medium text-foreground text-xs">
+                <span>{label}</span>
+                <Badge variant="outline" className="h-4.5 px-1.5 font-normal text-[10px] text-muted-foreground">
+                  Optional
+                </Badge>
+              </span>
+              <span className="text-[11px] text-muted-foreground leading-snug">
+                Diff cleaning steps, changed exploration cells, and approvals right here
+              </span>
+            </span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 font-medium text-[11px] text-muted-foreground">
+            <span>{open ? "Hide" : "Inspect"}</span>
+            <ChevronDown
+              className={cn("size-3.5 transition-transform duration-200", open && "rotate-180")}
+              aria-hidden="true"
+            />
+          </span>
+        </button>
+      </CollapsibleTrigger>
+      <CollapsibleContent className="border-border/70 border-t px-3.5 py-3">
+        {open && <ComparePanel projectId={projectId} workspaceId={workspaceId} versions={versions} embedded />}
+      </CollapsibleContent>
+    </Collapsible>
   );
 }

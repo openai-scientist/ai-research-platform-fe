@@ -1,16 +1,16 @@
+import { isAnothersRun } from "@/lib/runs/answer-gate";
 import { ProjectRole, ProjectStatus } from "@/types/enums";
 
-export const ASSIGNABLE_PROJECT_ROLES = [ProjectRole.Researcher, ProjectRole.Reviewer] as const;
+export const ASSIGNABLE_PROJECT_ROLES = [ProjectRole.Researcher] as const;
 export type AssignableProjectRole = (typeof ASSIGNABLE_PROJECT_ROLES)[number];
 
 export const PROJECT_ROLE_LABELS: Record<ProjectRole, string> = {
   [ProjectRole.ProjectManager]: "Project Manager",
   [ProjectRole.Researcher]: "Researcher",
-  [ProjectRole.Reviewer]: "Reviewer",
 };
 
 export function isAssignableProjectRole(role: string): role is AssignableProjectRole {
-  return role === ProjectRole.Researcher || role === ProjectRole.Reviewer;
+  return role === ProjectRole.Researcher;
 }
 
 export function canManageProjectMember(
@@ -24,16 +24,41 @@ export function canManageProjectMember(
   );
 }
 
+/** A role change also reaches another Project Manager when the person making it owns the project. */
+export function canChangeProjectMemberRole(
+  project: { owner_user_id: string; status: ProjectStatus },
+  member: { user_id: string; role: ProjectRole },
+  viewerId: string,
+) {
+  if (canManageProjectMember(project, member)) return true;
+  return (
+    project.status !== ProjectStatus.Archived &&
+    viewerId === project.owner_user_id &&
+    member.user_id !== project.owner_user_id
+  );
+}
+
 export function getProjectAccess(role: ProjectRole | null | undefined, status: ProjectStatus) {
   const writable = status !== ProjectStatus.Archived;
+  const member = role === ProjectRole.ProjectManager || role === ProjectRole.Researcher;
   return {
-    canRead: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher || role === ProjectRole.Reviewer,
+    canRead: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher,
     canAccessSettings: role === ProjectRole.ProjectManager,
-    // The activity log is for the people who do the work; a Reviewer never sees it.
     canViewActivity: role === ProjectRole.ProjectManager || role === ProjectRole.Researcher,
     canManage: writable && role === ProjectRole.ProjectManager,
-    canWrite: writable && (role === ProjectRole.ProjectManager || role === ProjectRole.Researcher),
+    canWrite: writable && member,
+    /** What is open in a completed project can be finished; a new run needs it reopened first. */
+    canStartRuns: writable && member && status !== ProjectStatus.Completed,
   };
+}
+
+/** Only who started a run and the Project Managers decide in it; everyone else reads it. */
+export function canDecideInRun(
+  role: ProjectRole | null | undefined,
+  starterId: string | null | undefined,
+  viewerId: string | undefined,
+) {
+  return role === ProjectRole.ProjectManager || !isAnothersRun(starterId, viewerId);
 }
 
 /**

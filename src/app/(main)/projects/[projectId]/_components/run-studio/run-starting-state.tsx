@@ -120,7 +120,7 @@ export function RunStartingState({
           <div className="border-t pt-5">
             <h2 className="font-semibold text-base tracking-tight">The run stopped before its first stage</h2>
             <p className="mt-1 max-w-[56ch] text-muted-foreground text-sm leading-relaxed">
-              {state.failure ?? "Popper could not start this run."}
+              {state.failure ?? "This run could not start."}
             </p>
           </div>
         </motion.section>
@@ -185,7 +185,7 @@ export function RunStartingState({
               className="inline-flex items-center gap-2 rounded-full bg-sky-500/10 px-3 py-1 font-medium text-sky-700 text-xs ring-1 ring-sky-500/20 dark:text-sky-300"
             >
               <PulseDot className="bg-sky-500" pulse={!reduced} />
-              <span>Starting Popper</span>
+              <span>Starting the agents</span>
               <span aria-hidden className="text-sky-700/35 dark:text-sky-300/35">
                 ·
               </span>
@@ -224,11 +224,11 @@ export function RunStartingState({
               {cleanTopic ? "Research question" : "Preparing session"}
             </p>
             <h1 className="mt-3 max-w-[44ch] break-words text-pretty font-(family-name:--font-lora) font-normal text-2xl text-foreground leading-[1.32] tracking-[-0.01em] sm:text-3xl lg:text-[34px]">
-              {cleanTopic || "Waiting for Popper to start"}
+              {cleanTopic || "Waiting for the agents to start"}
             </h1>
             {cleanTopic && (
               <p className="mt-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-sm">
-                <b className="font-medium text-foreground">Waiting for Popper to start</b>
+                <b className="font-medium text-foreground">Waiting for the agents to start</b>
                 <span aria-hidden>·</span>
                 <span>Assembling agents and preparing the opening stage from this question.</span>
               </p>

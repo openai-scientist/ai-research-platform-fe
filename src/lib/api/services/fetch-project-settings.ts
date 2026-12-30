@@ -6,7 +6,6 @@ import { projectPath } from "../request";
 export const SETTINGS_SECTIONS = [
   "general",
   "access",
-  "runs",
   "models",
   "literature",
   "review",
@@ -15,7 +14,7 @@ export const SETTINGS_SECTIONS = [
   "notifications",
 ] as const;
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number];
-export type SettingValue = string | boolean | string[];
+export type SettingValue = string | number | boolean | string[];
 export type SettingValues = Record<string, SettingValue>;
 export interface ProjectSettingsSnapshot {
   version: number;

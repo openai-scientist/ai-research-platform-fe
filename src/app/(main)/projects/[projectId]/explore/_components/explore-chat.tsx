@@ -10,6 +10,7 @@ import {
   BarChart3,
   Check,
   ChevronRight,
+  CircleAlert,
   Clock,
   Code2,
   Copy,
@@ -37,8 +38,9 @@ import type { ExploreAskScope, PaperCitation, PaperIndexItem } from "@/lib/api/s
 
 import { ChatCopyButton, ChatProgressToggle, UserQuestionBubble } from "../../_components/chat-primitives";
 import type { StudioErrorAction, StudioInlineError } from "../../workspaces/_components/data-studio/data-studio-errors";
-import { StudioErrorAlert } from "../../workspaces/_components/data-studio/studio-error-alert";
-import { planChart } from "./ask-chart-spec";
+import { StudioErrorActions } from "../../workspaces/_components/data-studio/studio-error-alert";
+import { AskChart } from "./ask-chart";
+import { CHART_KIND_LABEL, planChart } from "./ask-chart-spec";
 import { ChartThumb } from "./chart-thumb";
 import { DataAnswerText } from "./explore-data-answer";
 import type { DraftStream } from "./explore-draft-stream";
@@ -52,6 +54,7 @@ import {
   type ExploreLoadConfirmation,
   formatStepRailSummary,
   type PendingExploreStep,
+  readableTitle,
   summarizeStepTables,
   type ThreadChainItem,
 } from "./explore-model";
@@ -64,11 +67,13 @@ import {
 } from "./explore-papers";
 import { ExploreProgressTimeline, stripProgressLabelMarkdown } from "./explore-progress-timeline";
 import {
+  columnNames,
   formatReportCountsLabel,
   hasOpenableReport,
   isCancelledReportStep,
   isReportStep,
   isRunningReportStep,
+  reportHeading,
   summarizeReportBlocks,
 } from "./explore-report";
 import { ReportMarkdownBlock } from "./explore-report-view";
@@ -294,30 +299,31 @@ function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; o
   let thumbTone =
     "bg-teal-500/10 text-teal-700 ring-teal-500/25 dark:bg-teal-500/15 dark:text-teal-300 dark:ring-teal-500/30";
   if (plan) {
-    thumbNode = <ChartThumb plan={plan} />;
+    thumbNode = <BarChart3 className="size-4" aria-hidden="true" />;
     thumbTone = "bg-sky-500/10 text-sky-700 ring-sky-500/25 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30";
   } else if (step.rows_hidden) {
     thumbNode = <EyeOff className="size-4 text-muted-foreground" aria-hidden="true" />;
     thumbTone = "bg-secondary/80 text-muted-foreground ring-border dark:bg-muted/45 dark:ring-border/70";
   }
 
-  return (
+  const header = (
     <button
       type="button"
       onClick={onOpen}
       aria-pressed={opened}
       aria-label={`Open result ${item.number}: ${item.title}`}
       className={cn(
-        "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl border bg-card text-left transition-[background-color,border-color,box-shadow,transform] duration-150 ease-out active:scale-[0.995] motion-reduce:transform-none",
+        "group/card flex w-full min-w-0 cursor-pointer flex-col overflow-hidden rounded-xl text-left transition-colors duration-150 ease-out dark:hover:bg-accent/15",
         FOCUS,
-        opened
-          ? "border-sky-500/45 shadow-sm ring-1 ring-sky-500/20 dark:border-sky-400/50 dark:shadow-xs dark:ring-sky-400/20"
-          : "border-border shadow-xs hover:border-foreground/25 hover:bg-card hover:shadow-sm dark:border-border/70 dark:shadow-2xs dark:hover:border-foreground/20 dark:hover:bg-accent/15",
       )}
     >
       <div className="flex min-w-0 items-center gap-3 px-3.5 py-2.5">
         <span
-          className={cn("grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg px-1 ring-1", thumbTone)}
+          className={cn(
+            plan ? "h-9 w-9" : "h-12 w-16",
+            "grid shrink-0 grid-cols-1 place-items-center overflow-hidden rounded-lg ring-1",
+            thumbTone,
+          )}
         >
           {thumbNode}
         </span>
@@ -332,8 +338,7 @@ function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; o
                 variant="secondary"
                 className="h-4.5 shrink-0 border border-sky-500/25 bg-sky-500/10 px-1.5 font-normal text-[10px] text-sky-800 capitalize dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-200"
               >
-                <BarChart3 className="mr-0.5 size-2.5 text-sky-600 dark:text-sky-400" aria-hidden="true" />
-                {plan.kind}
+                {CHART_KIND_LABEL[plan.kind]}
               </Badge>
             )}
           </span>
@@ -355,6 +360,29 @@ function ResultArtifactCard({ item, opened, onOpen }: { item: ThreadChainItem; o
 
       {hasMiniTable && <ResultMiniTable step={step} />}
     </button>
+  );
+
+  return (
+    <div
+      className={cn(
+        "flex w-full min-w-0 flex-col rounded-xl border bg-card transition-[border-color,box-shadow] duration-150 ease-out",
+        opened
+          ? "border-sky-500/45 shadow-sm ring-1 ring-sky-500/20 dark:border-sky-400/50 dark:shadow-xs dark:ring-sky-400/20"
+          : "border-border shadow-xs hover:border-foreground/25 hover:shadow-sm dark:border-border/70 dark:shadow-2xs dark:hover:border-foreground/20",
+      )}
+    >
+      {header}
+      {plan && (
+        <div className="min-w-0 px-2.5 pt-1 pb-2">
+          <AskChart
+            plan={plan}
+            rowsBehind={step.row_count ?? undefined}
+            names={columnNames(step.refined_goal)}
+            className="h-60"
+          />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -612,7 +640,7 @@ function ReportChatBlock({
   const summary = useMemo(() => summarizeReportBlocks(report), [report]);
   const countsLabel = formatReportCountsLabel(summary);
   const tableSummary = summarizeStepTables(step);
-  const reportTitle = report?.title.trim() || item.title;
+  const reportTitle = report ? reportHeading(report, item.step.question) : item.title;
   const reportSummary = report?.summary.trim() || "";
   const stepTimeLabel = formatStepTime(step.created_at);
 
@@ -647,7 +675,7 @@ function ReportChatBlock({
           ) : (
             <span className="inline-flex items-center gap-1.5 font-medium text-foreground/75 text-xs dark:text-muted-foreground">
               <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-              <span>Made 1 artifact</span>
+              <span>Made a report</span>
             </span>
           )
         }
@@ -696,7 +724,7 @@ function ReportChatBlock({
             </div>
 
             <div className="flex min-w-0 items-center gap-3 px-3.5 py-3">
-              <span className="grid h-12 w-16 shrink-0 place-items-center overflow-hidden rounded-lg bg-indigo-500/10 px-1 text-indigo-700 ring-1 ring-indigo-500/25 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/30">
+              <span className="grid h-12 w-16 shrink-0 grid-cols-1 place-items-center overflow-hidden rounded-lg bg-indigo-500/10 text-indigo-700 ring-1 ring-indigo-500/25 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/30">
                 {summary.firstChartPlan ? (
                   <ChartThumb plan={summary.firstChartPlan} />
                 ) : (
@@ -706,7 +734,10 @@ function ReportChatBlock({
 
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="truncate font-medium text-foreground text-sm">
-                  {stripProgressLabelMarkdown(summary.firstChartBlock?.title.trim() || reportTitle)}
+                  {readableTitle(
+                    stripProgressLabelMarkdown(summary.firstChartBlock?.title.trim() || reportTitle),
+                    summary.firstChartBlock?.evidence?.refined_goal,
+                  )}
                 </span>
                 <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-muted-foreground text-xs">
                   <span className="tabular-nums">{cancelled ? `Partial · ${countsLabel}` : countsLabel}</span>
@@ -862,6 +893,7 @@ export function ExploreChat({
   explanationStream = null,
   steps,
   stepsLoading,
+  onReloadSteps,
   openedStepId,
   openedReportStepId = null,
   activeCitationKey = null,
@@ -912,6 +944,8 @@ export function ExploreChat({
   userId?: string;
   steps: readonly ExploreStep[];
   stepsLoading: boolean;
+  /** Given when the conversation could not be read. */
+  onReloadSteps?: () => void;
   openedStepId: string | null;
   openedReportStepId?: string | null;
   activeCitationKey?: string | null;
@@ -979,7 +1013,6 @@ export function ExploreChat({
     pending?.requestId,
     stoppedTurn?.question,
     askFailure,
-    ingestJobs.length,
   ]);
 
   // An answer being written (or typed out) grows without a new step: keep the bottom in view
@@ -1026,6 +1059,8 @@ export function ExploreChat({
     el.scrollTo({ top: el.scrollHeight, behavior: reducedMotion ? "instant" : "smooth" });
   };
 
+  // a loaded dataset is a chip in the composer already
+  const openIngestJobs = ingestJobs.filter((job) => job.phase !== "loaded");
   const columnWidthClass = panelOpen ? "max-w-[760px]" : "max-w-[760px]";
 
   return (
@@ -1037,33 +1072,20 @@ export function ExploreChat({
           className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-5 pb-8 sm:px-6"
         >
           <div className={cn("mx-auto flex w-full min-w-0 flex-col gap-6", columnWidthClass)}>
-            {loadConfirmations.length > 0 && (
-              <div className="flex flex-col gap-1">
-                {loadConfirmations.map((item) => (
-                  <div
-                    key={item.id}
-                    className="explore-message-enter flex items-center gap-1.5 text-muted-foreground text-xs"
-                  >
-                    <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                    <span className="truncate">{item.text}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {ingestJobs.length > 0 && (
-              <ExploreIngestList
-                jobs={ingestJobs}
-                onRetry={onRetryIngest ?? (() => undefined)}
-                onDismiss={onDismissIngest ?? (() => undefined)}
-              />
-            )}
-
             {stepsLoading && steps.length === 0 && (
               <div role="status" aria-label="Loading conversation" className="flex flex-col gap-3">
                 <Skeleton className="ml-auto h-9 w-2/3 rounded-2xl" />
                 <Skeleton className="h-24 w-full rounded-xl" />
                 <Skeleton className="h-4 w-5/6 rounded" />
+              </div>
+            )}
+
+            {onReloadSteps && steps.length === 0 && (
+              <div className="flex flex-col items-center gap-3 py-10 text-center">
+                <p className="text-muted-foreground text-sm">This analysis is saved, but it did not load.</p>
+                <Button size="sm" variant="outline" onClick={onReloadSteps}>
+                  <RotateCw data-icon="inline-start" /> Load again
+                </Button>
               </div>
             )}
 
@@ -1355,19 +1377,17 @@ export function ExploreChat({
                     parentNumber={askFailure.parentId ? (numberById.get(askFailure.parentId) ?? null) : null}
                   />
                 )}
-                <div className="flex min-w-0 flex-col gap-1.5">
-                  <StudioErrorAlert error={askFailure.error} onAction={onAskErrorAction} />
+                {/* what went wrong is said in a toast; here stays what can be done about it */}
+                <div className="flex min-w-0 flex-wrap items-center gap-2 text-muted-foreground text-xs">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-muted/70 px-2.5 py-1">
+                    <CircleAlert className="size-3" aria-hidden="true" />
+                    {askFailure.question ? "Not answered" : "Not done"}
+                  </span>
+                  <StudioErrorActions actions={askFailure.error.actions} onAction={onAskErrorAction} />
                   {onDismissAskFailure && !askFailure.error.actions.some((a) => a.label === "Dismiss") && (
-                    <button
-                      type="button"
-                      onClick={onDismissAskFailure}
-                      className={cn(
-                        "w-fit cursor-pointer rounded-xs px-1 text-muted-foreground text-xs hover:text-foreground",
-                        FOCUS,
-                      )}
-                    >
+                    <Button type="button" size="xs" variant="ghost" onClick={onDismissAskFailure}>
                       Dismiss
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
@@ -1390,7 +1410,28 @@ export function ExploreChat({
       </div>
 
       <div className="shrink-0 bg-gradient-to-t from-background via-background/95 to-transparent px-4 pt-3 pb-4 sm:px-6">
-        <div className={cn("mx-auto w-full", columnWidthClass)}>{composer}</div>
+        <div className={cn("mx-auto w-full", columnWidthClass)}>
+          {/* beside the composer, not in the thread: a long conversation would scroll them out of sight */}
+          {(loadConfirmations.length > 0 || openIngestJobs.length > 0) && (
+            <div className="mb-2 flex max-h-40 flex-col gap-2 overflow-y-auto p-px">
+              {loadConfirmations.map((item) => (
+                <div
+                  key={item.id}
+                  className="explore-message-enter flex items-center gap-1.5 text-muted-foreground text-xs"
+                >
+                  <Check className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  <span className="truncate">{item.text}</span>
+                </div>
+              ))}
+              <ExploreIngestList
+                jobs={openIngestJobs}
+                onRetry={onRetryIngest ?? (() => undefined)}
+                onDismiss={onDismissIngest ?? (() => undefined)}
+              />
+            </div>
+          )}
+          {composer}
+        </div>
       </div>
     </div>
   );
