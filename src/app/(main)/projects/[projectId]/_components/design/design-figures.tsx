@@ -10,7 +10,7 @@ import { motion, useReducedMotion } from "motion/react";
 import type { CritiqueItem, Design, Fork, Protocol, VariableRow } from "@/lib/api/services/fetch-design";
 
 import { AskButton } from "./design-ask";
-import { plainCodes, words } from "./design-labels";
+import { plainCodes, pointText, refText, words } from "./design-labels";
 
 /* The figures of the nine steps, drawn the way a methods section draws them: the estimand framework of ICH E9(R1), a
    participant flow in the manner of CONSORT and STROBE, a variable availability timeline, a design matrix, an if-then
@@ -667,7 +667,7 @@ export function ChecklistMap({ items }: { items: CritiqueItem[] }) {
             {list.map((i, k) => (
               <motion.span
                 key={i.id}
-                title={`${i.ref}: ${i.text}`}
+                title={`${refText(i.ref)}: ${pointText(i.text)}`}
                 initial={still ? false : { opacity: 0, scale: 0.5 }}
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{ delay: still ? 0 : g * 0.08 + k * 0.03 }}

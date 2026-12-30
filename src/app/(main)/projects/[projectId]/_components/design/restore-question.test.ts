@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Decisions, Design } from "@/lib/api/services/fetch-design";
 
 import { cleaned, proposalWhy } from "./design-decisions";
-import { critiqueCounts, gapStep, isSettled, pointText } from "./design-labels";
+import { critiqueCounts, gapStep, isSettled, pointText, refText } from "./design-labels";
 import { questionRestored } from "./restore-question";
 
 const sets = [
@@ -84,5 +84,9 @@ describe("words for a reader", () => {
     expect(pointText("Please draft it. (The question's rivals, item code:rival:hypothesis-5b1c): x")).toBe(
       "Please draft it. (The question's rivals): x",
     );
+    expect(pointText("Not told apart: it may bend..")).toBe("Not told apart: it may bend.");
+    expect(pointText("And so on...")).toBe("And so on...");
+    expect(refText("SAP missing data, if_then, data.limitations, hypothesis.rivals[0]")).toBe("SAP missing data");
+    expect(refText("REFORMS 3.2")).toBe("REFORMS 3.2");
   });
 });

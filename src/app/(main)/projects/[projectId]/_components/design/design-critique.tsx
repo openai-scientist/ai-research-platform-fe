@@ -24,7 +24,15 @@ import { Textarea } from "@/components/ui/textarea";
 import type { CritiqueItem, CritiqueResolution, Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { PulseDot } from "../run-studio/run-bits";
-import { answeredByAssistant, critiqueCounts, isRequired, isSettled, PROMISE_ITEM, pointText } from "./design-labels";
+import {
+  answeredByAssistant,
+  critiqueCounts,
+  isRequired,
+  isSettled,
+  PROMISE_ITEM,
+  pointText,
+  refText,
+} from "./design-labels";
 import { isReviewed, leftToDo } from "./design-sign";
 
 const STATE_WORDS: Record<string, { label: string; dot: string; text: string }> = {
@@ -174,7 +182,7 @@ function ItemCard({
           {item.source === "critic" && <ShieldCheck className="size-3" aria-hidden />}
           {item.source === "critic" ? "Critic" : "Checked by code"}
         </span>
-        <span className="text-muted-foreground">{item.ref}</span>
+        <span className="text-muted-foreground">{refText(item.ref)}</span>
         {open && (
           <span className={cn("ml-auto inline-flex items-center gap-1.5 font-medium", STATE_WORDS[stripe].text)}>
             <span className={cn("size-1.5 rounded-full", STATE_WORDS[stripe].dot)} />
@@ -488,7 +496,7 @@ export function CritiqueStep({
                     aria-hidden
                   />
                   <span className="min-w-0">
-                    <span className="text-muted-foreground">{i.ref}: </span>
+                    <span className="text-muted-foreground">{refText(i.ref)}: </span>
                     {pointText(i.text)}
                   </span>
                 </li>

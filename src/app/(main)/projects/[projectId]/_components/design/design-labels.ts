@@ -225,8 +225,17 @@ export function pointText(text: string): string {
   return text
     .replace(/: decision \w+(?=\))/g, "")
     .replace(/, item (?:code|critic):[^\s)]+(?=\))/g, "")
-    .replace(/([.)])\.(?=[\s)])/g, "$1")
+    .replace(/(?<!\.)([.)])\.(?=[\s)]|$)/g, "$1")
     .replace(/\.;/g, ";");
+}
+
+/** Where a point of the review looked, without the plan's inner fields ("hypothesis.rivals[0]", "if_then"). */
+export function refText(ref: string): string {
+  const field = /^[a-z]\w*(?:\.\w+|\[\d+\])+$|^[a-z]+(?:_[a-z]+)+$/;
+  return ref
+    .split(/,\s*/)
+    .filter((part) => !field.test(part))
+    .join(", ");
 }
 
 /** The part of the plan a gap of the design input belongs to: "S1" by its title, "rows" as a word. */
