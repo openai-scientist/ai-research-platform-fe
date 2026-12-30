@@ -91,6 +91,7 @@ describe("the stages", () => {
   it("says what a stage is worth, or that it is still open", () => {
     expect(stageUse("data", "exploration", true)?.label).toBe("In progress");
     expect(stageUse("execution", "exploration", false)?.label).toBe("Lead, not proof");
+    expect(stageUse("execution", "not_usable", false)?.label).toBe("No conclusion");
   });
 });
 

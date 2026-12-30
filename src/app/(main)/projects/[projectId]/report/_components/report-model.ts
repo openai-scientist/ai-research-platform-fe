@@ -243,6 +243,7 @@ export const roleOf = (role: string | null) =>
 const USES: Record<string, { label: string; tone: ChipTone }> = {
   exploration: { label: "Lead, not proof", tone: "amber" },
   confirmation: { label: "Confirmed test", tone: "emerald" },
+  not_usable: { label: "No conclusion", tone: "amber" },
 };
 
 /** What Execution's result may be used for: its answers say it. The stage itself reads the weakest of all its

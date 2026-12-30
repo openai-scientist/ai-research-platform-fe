@@ -23,10 +23,13 @@ export interface AnswerGroup {
 export function summaryOf(report: ResearchReport, state: ExecutionState | undefined) {
   const { answer, decides, not_usable_for } = report.first_screen;
   const confirmed = isConfirmed(report);
-  const reasons = once(not_usable_for.map((text) => ({ text })))
+  // the rows kept aside were opened, also when nothing came out of it
+  const opened = confirmed || Boolean(state?.answers.some((a) => a.part === "sealed"));
+  const noResult = (state?.answers ?? []).flatMap((a) => (a.why_no_result ? [{ text: a.why_no_result }] : []));
+  const reasons = once([...noResult, ...not_usable_for.map((text) => ({ text }))])
     .map((r) => r.text.replace(/^A confirmed claim: (\w)/, (_, c: string) => c.toUpperCase()))
     // said before the confirmation ran: once it has, it is no caveat
-    .filter((text) => !confirmed || !/rows kept aside are whole/.test(text));
+    .filter((text) => !opened || !/rows kept aside are whole/.test(text));
   const answers = new Map<string, AnswerGroup>();
   answer.forEach((a, i) => {
     const meta = answerShown(a, a.hypothesis);

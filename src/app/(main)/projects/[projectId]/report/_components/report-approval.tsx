@@ -41,6 +41,8 @@ export function ReportApprovalBar({
   const said = found && `${found.approved_by_name} on ${day.format(new Date(found.approved_at))}`;
   const told = { description: titleOf(study) };
   const confirm = () => {
+    // the closing dialog can still be pressed: a double click must not withdraw what it just approved
+    if (!asking || busy) return;
     if (asking === "approve") approve.mutate(report, { onSuccess: () => toast.success("Report approved", told) });
     else withdraw.mutate(report, { onSuccess: () => toast.success("Approval withdrawn", told) });
   };
