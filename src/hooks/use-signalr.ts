@@ -82,6 +82,8 @@ export function useSignalR() {
         if (!notification) break;
         const invitation = notification.kind === NotificationKind.ProjectInvited;
         const { text, href } = getNotificationContent(notification);
+        // the documents page shows each document's state as it changes
+        if (notification.kind === NotificationKind.DocumentsRead && window.location.pathname === href) continue;
         const toastId = `notification:${notification.id}`;
         toastIds.add(toastId);
         const finish = () => {
@@ -103,8 +105,11 @@ export function useSignalR() {
         );
         const budgetNotice =
           notification.kind === NotificationKind.BudgetWarning || notification.kind === NotificationKind.BudgetExceeded;
+        const unread = notification.kind === NotificationKind.DocumentsRead && notification.note?.startsWith("failed");
         const notify =
-          notification.kind === NotificationKind.IntegrationFailed || budgetNotice ? toast.warning : toast.info;
+          notification.kind === NotificationKind.IntegrationFailed || budgetNotice || unread
+            ? toast.warning
+            : toast.info;
         notify(title, {
           id: toastId,
           // Our motion uses wall time instead of a frozen browser animation timeline.

@@ -1,6 +1,8 @@
 import {
   ArrowRightLeft,
   CircleDollarSign,
+  FileCheck2,
+  FileX2,
   Flag,
   FlaskConical,
   MessageSquare,
@@ -104,6 +106,21 @@ export function getNotificationContent(notification: NotificationItem) {
             ? `${actor ?? "A Project Manager"} turned down your request for more tokens in ${project}: ${said}`
             : `${actor ?? "A Project Manager"} gave ${project} more tokens${said ? `: ${said}` : ""}.`,
         href: projectHref,
+      };
+    }
+    case NotificationKind.DocumentsRead: {
+      // "ready: 3: the latest file" or "failed: 1: the file"
+      const [, outcome, count, file] = /^(ready|failed): (\d+): ([\s\S]+)$/.exec(notification.note ?? "") ?? [];
+      const failed = outcome === "failed";
+      const one = !count || count === "1";
+      const what = one ? (file ? `“${file}”` : "A document") : `${count} documents`;
+      const how = failed
+        ? "could not be read. Open Documents to see why"
+        : `${one ? "is" : "are"} read and ready to search`;
+      return {
+        icon: failed ? FileX2 : FileCheck2,
+        text: `${what} in ${project} ${how}.`,
+        href: `${projectHref}/files`,
       };
     }
     case NotificationKind.StudyFinished:

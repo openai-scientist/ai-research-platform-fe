@@ -64,6 +64,11 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
       ];
     case NotificationKind.IntegrationFailed:
       return audit;
+    case NotificationKind.DocumentsRead:
+      return [
+        { queryKey: [...projectKeys.detail(projectId), "papers"] },
+        { queryKey: projectKeys.fileLists(projectId) },
+      ];
     case NotificationKind.ProjectInvited:
       return [{ queryKey: invitationKeys.all }, ...audit];
     case NotificationKind.InviteAccepted:

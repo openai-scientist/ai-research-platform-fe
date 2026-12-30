@@ -126,4 +126,12 @@ describe("notification content", () => {
   it("opens the Needs you page for handoffs", () => {
     expect(getNotificationContent(notice(NotificationKind.LinkRequested)).href).toBe("/projects/p/needs-you");
   });
+
+  it.each([
+    ["ready: 1: notes: v2.pdf", "“notes: v2.pdf” in Study is read and ready to search."],
+    ["ready: 4: notes.pdf", "4 documents in Study are read and ready to search."],
+    ["failed: 1: scan.pdf", "“scan.pdf” in Study could not be read. Open Documents to see why."],
+  ])("says what became of the documents: %s", (note, text) => {
+    expect(getNotificationContent(notice(NotificationKind.DocumentsRead, note)).text).toBe(text);
+  });
 });
