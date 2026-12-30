@@ -104,8 +104,8 @@ interface EnrichedReportRow {
   title?: string;
   authors?: string[];
   year?: number | null;
-  venue?: string;
-  doi?: string;
+  venue?: string | null;
+  doi?: string | null;
   included?: boolean | null;
   round?: string;
   stance?: string;
@@ -973,7 +973,7 @@ export function HswLiteratureTab({
           )}
 
           {/* Include / Exclude criteria cards */}
-          {((protocol?.include?.length ?? 0) > 0 || (protocol?.exclude?.length ?? 0) > 0) && (
+          {protocol && ((protocol.include?.length ?? 0) > 0 || (protocol.exclude?.length ?? 0) > 0) && (
             <div className="grid gap-3.5 @xl:grid-cols-2">
               {protocol.include && protocol.include.length > 0 && (
                 <div className="flex flex-col gap-2.5 rounded-xl border border-teal-700/25 bg-teal-500/[0.03] p-4 dark:border-teal-400/25">

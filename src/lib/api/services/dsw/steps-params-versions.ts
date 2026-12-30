@@ -4,6 +4,7 @@ import apiService from "../../core";
 import { dataWorkspacePath } from "../fetch-workspaces";
 import { dswHandoff } from "./handoff";
 import type { DataJob } from "./jobs";
+import type { OpenedWorkspaceResponse, OpenWorkspaceRequest, WorkspacePurpose } from "./progress-phase";
 import { withRunScope } from "./run-scope";
 
 export type StepState = "proposed" | "approved" | "rejected" | "in_fold";
@@ -37,21 +38,6 @@ export interface RevisionItem {
   outcome: string | null;
   steps: StepItem[];
   output_sha256: string | null;
-}
-
-export type OpenWorkspacePurpose = "explore" | "predict_or_test" | "describe" | "prepare_for_others";
-
-export interface OpenWorkspaceRequest {
-  version_id: string;
-  purpose: OpenWorkspacePurpose;
-  outcome?: string | null;
-}
-
-export interface OpenedWorkspaceResponse {
-  revision: RevisionItem;
-  claim_level: "exploratory" | "confirmatory";
-  seal_suggestion: Record<string, unknown> | null;
-  warnings: Array<Record<string, unknown>>;
 }
 
 export interface StepAddRequest {
@@ -327,7 +313,7 @@ export async function ensureWorkspaceOpened({
   workspaceId: string;
   datasetId: string;
   versionId: string;
-  purpose: OpenWorkspacePurpose;
+  purpose: WorkspacePurpose;
   outcome?: string | null;
   signal?: AbortSignal;
   runId?: string | null;

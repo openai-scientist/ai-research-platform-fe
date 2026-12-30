@@ -49,6 +49,7 @@ import {
   type EdaStoryResult,
   type FindingStatus,
   type OutcomeViewResponse,
+  outcomeOf,
   type SealMethod,
   type StepPreviewResult,
   type VerificationResult,
@@ -228,15 +229,12 @@ export function useDataSheetWorkspace({
 
   const checked = Boolean(progress.clean_version);
   const intakeItem = progress.phases?.find((p) => p.key === "intake");
-  const understandItem = progress.phases?.find((p) => p.key === "understand");
   const exploreItem = progress.phases?.find((p) => p.key === "explore");
   const sealed =
     intakeItem?.sealed === true || (intakeItem?.exit?.some((e) => e.key === "seal_decided" && e.met) ?? false);
   const exploratoryOnly = progress.constraints?.some((c) => c.kind === "exploratory_only");
   const currentHandoff = currentHandoffForVersion(handoff, progress.clean_version);
-  const declaredOutcome =
-    currentHandoff?.outcome ??
-    (typeof understandItem?.outcome === "string" && understandItem.outcome ? understandItem.outcome : null);
+  const declaredOutcome = currentHandoff?.outcome ?? outcomeOf(progress);
   const recordedLooksCount = typeof exploreItem?.outcome_looks === "number" ? exploreItem.outcome_looks : 0;
 
   const mode = useMemo(() => deriveSheetMode(activePhase, { checking: isChecking }), [activePhase, isChecking]);
@@ -286,7 +284,7 @@ export function useDataSheetWorkspace({
     datasetInfo?.filename === "datapackage.json";
   const packageDetailQuery = usePackageVersionDetailQuery(
     projectId,
-    collectionDatasetId ?? undefined,
+    collectionDatasetId ?? "",
     collectionVersionId ?? undefined,
     Boolean(sheetActive && isCollectionRun && collectionDatasetId && collectionVersionId),
   );
@@ -657,16 +655,6 @@ export function useDataSheetWorkspace({
   // Auto-select a time-order-preserving seal method before the user edits the split controls.
   useEffect(() => {
     if (sealMethodTouched || sealed) return;
-    const rec = progress.seal_recommendation;
-    if (rec && rec.method !== "none") {
-      setCustomSplitMethod(rec.method);
-      if (rec.columns?.[0]) setCustomSplitColumn(rec.columns[0]);
-      else if (rec.method === "by_time" && detectedIntakeTimeCol) setCustomSplitColumn(detectedIntakeTimeCol);
-      if (typeof rec.fraction === "number" && rec.fraction > 0 && rec.fraction < 1) {
-        setCustomSplitPercent(String(Math.round(rec.fraction * 100)));
-      }
-      return;
-    }
     if (detectedIntakeTimeCol) {
       setCustomSplitMethod("by_time");
       setCustomSplitColumn(detectedIntakeTimeCol);
@@ -676,7 +664,7 @@ export function useDataSheetWorkspace({
       setCustomSplitMethod("tail_by_order");
       setCustomSplitColumn("");
     }
-  }, [detectedIntakeTimeCol, hasIntakeOrderDrift, progress.seal_recommendation, sealMethodTouched, sealed]);
+  }, [detectedIntakeTimeCol, hasIntakeOrderDrift, sealMethodTouched, sealed]);
   const sortedSteps = useMemo(() => sortSteps(stepsQuery.data ?? []), [stepsQuery.data]);
   const versionsList = useMemo(() => versionsQuery.data ?? [], [versionsQuery.data]);
   const currentId = currentVersionId(versionsList, progress.clean_version);

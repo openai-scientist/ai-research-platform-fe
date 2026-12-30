@@ -60,7 +60,7 @@ export interface QuestionPhasesResponse {
     at?: string;
     open?: string[];
   }>;
-  limitations: Array<Record<string, unknown>>;
+  limitations: Array<string | Record<string, unknown>>;
 }
 
 export interface ResearchQuestionItem {

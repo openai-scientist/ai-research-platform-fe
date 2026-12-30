@@ -23,8 +23,8 @@ const VALID_ENTITY_TYPES = new Set<EntityType>([
   "gap",
   "question",
   "hypothesis",
+  "assumption",
   "contribution",
-  "context",
 ]);
 
 const VALID_RELATIONS = new Set<MapRelation>([

@@ -226,9 +226,7 @@ export function TreatScene({
   } = controller;
 
   const hasCleanRevision = Boolean(
-    progress.clean_version ||
-      (studioSummary?.review.provenance.clean_version && studioSummary.review.provenance.clean_version > 0) ||
-      versionsList.length > 1,
+    progress.clean_version || studioSummary?.review.provenance.clean_version || versionsList.length > 1,
   );
 
   const steps = useMemo<NormalizedTreatStep[]>(() => {
@@ -282,7 +280,7 @@ export function TreatScene({
   const latestVersionLabel = headVersion
     ? versionLabel(headVersion)
     : studioSummary?.review.provenance.clean_version
-      ? `v${studioSummary.review.provenance.clean_version}`
+      ? "Clean copy"
       : null;
 
   const diffPreviewEntries = useMemo(

@@ -140,6 +140,9 @@ export function formatLimitationRecord(record: Record<string, unknown>): {
   return { id, code, text };
 }
 
-export function currentHandoffForVersion(snapshot: DataHandoffDocument | undefined, version: string | null) {
+export function currentHandoffForVersion(
+  snapshot: DataHandoffDocument | undefined,
+  version: string | null | undefined,
+) {
   return snapshot && version && snapshot.clean_version?.id === version ? snapshot : undefined;
 }

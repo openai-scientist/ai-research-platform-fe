@@ -219,6 +219,12 @@ export interface OpenedWorkspaceResponse {
   warnings: OpenWorkspaceWarning[];
 }
 
+/** The outcome the study declared: a constraint of the plan names it, on older servers the phase does. */
+export function outcomeOf(progress: Pick<DataProgressResponse, "constraints" | "phases"> | null | undefined) {
+  const named = progress?.constraints?.find((c) => c.kind === "outcome")?.columns[0];
+  return named ?? (progress?.phases?.find((p) => p.key === "understand")?.outcome || null);
+}
+
 const base = (projectId: string, workspaceId: string) => dataWorkspacePath(projectId, workspaceId);
 
 export const dswProgressPhase = {

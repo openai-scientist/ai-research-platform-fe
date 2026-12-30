@@ -54,7 +54,7 @@ import {
   WORKSPACE_KIND_INFO,
   type WorkspaceKind,
 } from "@/lib/api/services/fetch-workspaces";
-import { type HswPhasesResponse, hswApi, type WorkspaceRunRecord } from "@/lib/api/services/hsw";
+import { hswApi, type QuestionPhasesResponse, type WorkspaceRunRecord } from "@/lib/api/services/hsw";
 import { type RunDataset, type StageRun, stageRuns } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { projectUrl, stageRunUrl, stageUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
@@ -245,7 +245,7 @@ function HandedInput({ handed, beside }: { handed: HandedDesign | undefined; bes
 function deriveRunProgress(
   run: StageRun,
   dswProgress?: DataProgressResponse,
-  hswPhases?: HswPhasesResponse,
+  hswPhases?: QuestionPhasesResponse,
   sessions?: AgentSessionItem[] | null,
   executionPhases?: ExecutionPhases,
   executionState?: ReturnType<typeof openRunState>,
@@ -1298,7 +1298,7 @@ export function StageHub({
       now ? [[run.id, openRunState(now, !isAnothersRun(run.started_by, userId))] as const] : [],
     ),
   );
-  const hswPhasesByRun = new Map<string, { data?: HswPhasesResponse; loading: boolean }>();
+  const hswPhasesByRun = new Map<string, { data?: QuestionPhasesResponse; loading: boolean }>();
   if (kind === "question") {
     activePageRuns.forEach((r, idx) => {
       const q = hswPhaseQueries[idx];

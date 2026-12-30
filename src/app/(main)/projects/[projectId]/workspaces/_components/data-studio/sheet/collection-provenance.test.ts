@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { PackageVersionDetail } from "@/lib/api/services/dataset-package-schemas";
+import {
+  type PackageVersionDetail,
+  packageResourceSchema,
+  packageVersionDetailSchema,
+} from "@/lib/api/services/dataset-package-schemas";
 import type { RunDataset } from "@/lib/api/services/stage-runs";
 
 import {
@@ -12,45 +16,45 @@ import {
 
 function makePackageDetail(overrides: Partial<PackageVersionDetail> = {}): PackageVersionDetail {
   return {
-    id: "ver-1",
-    dataset_id: "ds-1",
-    version_number: 1,
-    filename: "datapackage.json",
-    original_filename: "datapackage.json",
-    file_size_bytes: 2048,
-    row_count: 5000,
-    column_count: 27,
-    layout: "package",
-    package_sha256: "abc123",
-    descriptor: {
-      name: "diabetes-cohort",
-      title: "QA diabetes collection 2026-12-20",
-    },
-    resources: [
-      {
-        name: "diabetes-clinic-cohort",
-        path: "resources/diabetes_clinic_cohort.csv",
-        original_filename: "diabetes_clinic_cohort.csv",
-        role: "primary",
-        format: "csv",
-        bytes: 860000,
-        row_count: 5000,
-        column_names: ["patient_id", "age", "hba1c"],
-        sha256: "sha-1",
+    ...packageVersionDetailSchema.parse({
+      id: "ver-1",
+      dataset_id: "ds-1",
+      version_number: 1,
+      original_filename: "datapackage.json",
+      size_bytes: 2048,
+      row_count: 5000,
+      layout: "package",
+      package_sha256: "abc123",
+      descriptor: {
+        name: "diabetes-cohort",
+        title: "QA diabetes collection 2026-12-20",
       },
-      {
-        name: "data-dictionary",
-        path: "resources/data_dictionary.csv",
-        original_filename: "data_dictionary.csv",
-        role: "aside",
-        format: "csv",
-        bytes: 12400,
-        row_count: 81,
-        column_names: ["file", "column", "type", "description"],
-        sha256: "sha-2",
-      },
-    ],
-    combine: null,
+      resources: [
+        {
+          name: "diabetes-clinic-cohort",
+          path: "resources/diabetes_clinic_cohort.csv",
+          original_filename: "diabetes_clinic_cohort.csv",
+          role: "primary",
+          format: "csv",
+          bytes: 860000,
+          row_count: 5000,
+          column_names: ["patient_id", "age", "hba1c"],
+          sha256: "sha-1",
+        },
+        {
+          name: "data-dictionary",
+          path: "resources/data_dictionary.csv",
+          original_filename: "data_dictionary.csv",
+          role: "aside",
+          format: "csv",
+          bytes: 12400,
+          row_count: 81,
+          column_names: ["file", "column", "type", "description"],
+          sha256: "sha-2",
+        },
+      ],
+      combine: null,
+    }),
     ...overrides,
   };
 }
@@ -106,7 +110,8 @@ describe("buildDswCollectionProvenance", () => {
         dataset_id: "ds-plain",
         dataset_name: "patients.csv",
         version_id: "v-1",
-        version_number: 1,
+        number: 1,
+        kind: "published",
         role: "primary",
         rows: 500,
         layout: "single",
@@ -127,7 +132,8 @@ describe("buildDswCollectionProvenance", () => {
         dataset_id: "ds-1",
         dataset_name: "QA diabetes collection 2026-12-20",
         version_id: "ver-1",
-        version_number: 1,
+        number: 1,
+        kind: "published",
         role: "primary",
         rows: 5000,
         layout: "package",
@@ -170,7 +176,7 @@ describe("buildDswCollectionProvenance", () => {
   it("computes lookup match rate, warning threshold, and column provenance tooltips", () => {
     const pkg = makePackageDetail({
       resources: [
-        {
+        packageResourceSchema.parse({
           name: "patients",
           path: "resources/patients.csv",
           original_filename: "patients.csv",
@@ -180,8 +186,8 @@ describe("buildDswCollectionProvenance", () => {
           row_count: 1000,
           column_names: ["patient_id", "age"],
           sha256: "s1",
-        },
-        {
+        }),
+        packageResourceSchema.parse({
           name: "labs",
           path: "resources/labs.csv",
           original_filename: "labs.csv",
@@ -192,8 +198,8 @@ describe("buildDswCollectionProvenance", () => {
           row_count: 960,
           column_names: ["patient_id", "hba1c", "egfr"],
           sha256: "s2",
-        },
-        {
+        }),
+        packageResourceSchema.parse({
           name: "genetics",
           path: "resources/genetics.csv",
           original_filename: "genetics.csv",
@@ -204,7 +210,7 @@ describe("buildDswCollectionProvenance", () => {
           row_count: 620,
           column_names: ["patient_id", "prs_score"],
           sha256: "s3",
-        },
+        }),
       ],
     });
 
@@ -300,7 +306,7 @@ describe("computeStackFileComparison", () => {
   it("compares stacked files and flags a file with notably higher preview missingness", () => {
     const pkg = makePackageDetail({
       resources: [
-        {
+        packageResourceSchema.parse({
           name: "site-a",
           path: "resources/site_a.csv",
           original_filename: "site_a.csv",
@@ -310,8 +316,8 @@ describe("computeStackFileComparison", () => {
           row_count: 300,
           column_names: ["patient_id", "age", "hba1c"],
           sha256: "a",
-        },
-        {
+        }),
+        packageResourceSchema.parse({
           name: "site-b",
           path: "resources/site_b.csv",
           original_filename: "site_b.csv",
@@ -321,7 +327,7 @@ describe("computeStackFileComparison", () => {
           row_count: 250,
           column_names: ["patient_id", "age", "hba1c"],
           sha256: "b",
-        },
+        }),
       ],
     });
     const provenance = buildDswCollectionProvenance({

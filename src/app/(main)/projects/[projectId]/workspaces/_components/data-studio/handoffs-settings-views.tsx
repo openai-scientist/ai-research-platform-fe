@@ -47,7 +47,7 @@ import {
   useDswWorkingRevisionQuery,
 } from "@/hooks/use-dsw-workflow";
 import { useWorkspaceConfigQuery } from "@/hooks/use-workspace-configuration";
-import { dswHandoff, dswStepsParamsVersions, type ParamsIntegrityBound } from "@/lib/api/services/dsw";
+import { dswHandoff, dswStepsParamsVersions, outcomeOf, type ParamsIntegrityBound } from "@/lib/api/services/dsw";
 import type { StageRun } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { workspacesUrl, workspaceUrl } from "@/lib/projects/project-url";
@@ -1501,7 +1501,7 @@ export function SettingsView({
   const note = useSetupNotes(projectId)[summary.home.id];
   const counts = useSealCounts(projectId, summary.home.id, summary.sealed ? summary.versionId : null);
   const split = deriveHoldoutSplit(summary.rows, counts, summary.runs);
-  const targetOutcome = note?.outcome ?? summary.runs.find((r) => r.progress?.outcome)?.progress?.outcome ?? null;
+  const targetOutcome = note?.outcome ?? summary.runs.map((r) => outcomeOf(r.progress)).find(Boolean) ?? null;
   const datasetName = dataset.info?.datasetName ?? null;
   const paramsWorkspaceId = summary.home.id;
   const scopedRunId = getDataRunId(projectId, paramsWorkspaceId);

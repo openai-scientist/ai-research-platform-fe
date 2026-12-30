@@ -27,7 +27,7 @@ import {
 import { invalidateDswWorkspace, useDswHandoffQuery, useDswProgressQuery } from "@/hooks/use-dsw-workflow";
 import { useWorkspaceAgent } from "@/hooks/use-workspace-agent";
 import { useCreateWorkspaceMutation, workspacesKey } from "@/hooks/use-workspaces-query";
-import { dswAgentChat, dswProgressPhase, ensureWorkspaceOpened } from "@/lib/api/services/dsw";
+import { dswAgentChat, dswProgressPhase, ensureWorkspaceOpened, outcomeOf } from "@/lib/api/services/dsw";
 import { type DataJob, fetchDataAsk, formatJobErrorMessage, jobErrorCode } from "@/lib/api/services/fetch-data-ask";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
@@ -1043,7 +1043,7 @@ export function DataStudio({
   const fallbackEmptyProgress = dswProgress.data ?? EMPTY_PROGRESS_FALLBACK;
 
   const [actionHost, setActionHost] = useState<HTMLDivElement | null>(null);
-  const target = dswProgress.data?.phases?.find((phase) => phase.key === "understand")?.outcome;
+  const target = outcomeOf(dswProgress.data);
   const goalDecision = useGoalDecision({
     projectId,
     workspaceId: workspace.id,
@@ -1051,7 +1051,7 @@ export function DataStudio({
     review: reviewingGoal ? goalReview : null,
     purpose: researchGoal,
     dataset: resolvedDatasetInfo?.datasetName ? resolvedDatasetInfo.datasetName : runTitle,
-    target: typeof target === "string" ? target : null,
+    target,
     historyHref,
     send: agent.sendText,
     busy: agent.busyAction,

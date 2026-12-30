@@ -304,7 +304,7 @@ export function FrozenRunActivity({ workspace, runId }: { workspace: ProjectWork
   const records = query.data?.pages.flatMap((page) => page.data.records) ?? [];
   const runNumber = run ? `#${String(run.number).padStart(3, "0")}` : null;
   const dateRange = run?.started_at
-    ? [`Started ${formatDateTime(run.started_at)}`, run.ended_at ? `Ended ${formatDateTime(run.ended_at)}` : null]
+    ? [`Started ${formatDateTime(run.started_at)}`, run.finished_at ? `Ended ${formatDateTime(run.finished_at)}` : null]
         .filter(Boolean)
         .join(" · ")
     : null;

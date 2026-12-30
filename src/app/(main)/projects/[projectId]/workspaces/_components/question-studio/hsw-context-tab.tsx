@@ -637,21 +637,21 @@ export function HswContextTab({
                       label: "Decision informed",
                       hint: "Operational decision this study guides",
                       stages: ["purpose"],
-                      value: purpose?.use ?? null,
+                      value: null,
                     },
                     {
                       id: "if_a",
                       label: "If supported → Action A",
                       hint: "Action taken if evidence supports the hypothesis",
                       stages: ["purpose"],
-                      value: purpose?.if_a ?? null,
+                      value: null,
                     },
                     {
                       id: "if_b",
                       label: "If refuted → Action B",
                       hint: "Fallback action if evidence refutes it",
                       stages: ["purpose"],
-                      value: purpose?.if_b ?? null,
+                      value: null,
                     },
                   ]}
                 />

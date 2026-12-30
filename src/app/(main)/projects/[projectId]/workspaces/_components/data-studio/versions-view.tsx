@@ -144,7 +144,7 @@ export function VersionDetailAside({
 
   const inStudio = Boolean(useStudioPanel());
   const active = summary.runs.find((run) => run.state === "active" || run.state === "waiting");
-  const compareWorkspaceId = active?.id ?? summary.home.id;
+  const compareWorkspaceId = active?.run.id ?? summary.home.id;
   const cleanVersionsQuery = useTreatVersionsQuery(projectId, compareWorkspaceId, Boolean(summary.versionId));
   const cleanVersions = cleanVersionsQuery.data ?? [];
   const canCompare = cleanVersions.length >= 2;
@@ -421,7 +421,7 @@ export function VersionsView({
   const selectedNode = nodes.find((node) => node.id === selectedId) ?? defaultSelected;
   const active = summary.runs.find((run) => run.state === "active" || run.state === "waiting");
   const datasetName = dataset.info?.datasetName ?? null;
-  const compareWorkspaceId = active?.id ?? summary.home.id;
+  const compareWorkspaceId = active?.run.id ?? summary.home.id;
   const cleanVersionsQuery = useTreatVersionsQuery(projectId, compareWorkspaceId, Boolean(summary.versionId));
   const cleanVersions = cleanVersionsQuery.data ?? [];
 

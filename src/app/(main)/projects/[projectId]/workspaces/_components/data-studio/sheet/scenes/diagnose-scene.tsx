@@ -210,7 +210,6 @@ export function DiagnoseScene({
         reason: f.reason,
         source: f.source,
         part: f.part,
-        stale: f.stale,
         treatments: approvedByFinding.get(f.id) ?? [],
         display: { reason: f.reason ?? null, reason_excerpt: false },
       };
@@ -245,12 +244,11 @@ export function DiagnoseScene({
         const id = item.id ?? `${key}:${item.check}:${(item.columns ?? []).join(",")}`;
         if (seen.has(id)) continue;
         seen.add(id);
-        const full = item.id ? fullFindingById.get(item.id) : undefined;
-        if (item.stale || full?.stale) count += 1;
+        if (item.stale) count += 1;
       }
     }
     return count;
-  }, [normalized.groups, fullFindingById]);
+  }, [normalized.groups]);
 
   const limitationCount = useMemo(() => {
     let count = 0;
@@ -541,7 +539,7 @@ export function DiagnoseScene({
                     >
                       {categoryMeta(activeCategory, diagnoseDone).label}
                     </Badge>
-                    {(activeFinding.stale || fullActiveFinding?.stale) && (
+                    {activeFinding.stale && (
                       <Badge
                         variant="outline"
                         className="h-5 border-amber-500/35 bg-amber-500/10 px-1.5 text-[10px] text-amber-800 dark:text-amber-300"

@@ -143,7 +143,7 @@ export function DswCollectionBuiltFromStrip({
   const stacks = provenance.parts.filter((part) => part.role === "stack");
   const lookups = provenance.parts.filter((part) => part.role === "lookup");
   const unused = provenance.parts.filter((part) => part.role === "aside");
-  const entity = main ? inferRowEntity(main.columnNames, main.label) : null;
+  const entity = main ? inferRowEntity(main.columnNames) : null;
   const mainName = main ? shortPartName(main.label) : "Main table";
   const accentMap = useMemo(() => buildSourceAccentMap(provenance), [provenance]);
 

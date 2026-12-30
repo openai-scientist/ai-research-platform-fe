@@ -198,7 +198,7 @@ export function PublishVersionDialogBody({
           key: cond.name,
           label: humanizeKey(cond.name, CONDITION_LABELS),
           holds: cond.holds,
-          detail: cond.detail,
+          detail: cond.why,
         })),
       ),
     [readinessView.levels],

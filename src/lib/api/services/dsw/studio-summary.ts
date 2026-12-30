@@ -255,7 +255,7 @@ export interface StudioReviewSummary {
     note: string;
   };
   provenance: {
-    clean_version: number | null;
+    clean_version: string | null;
     verification_id: string | null;
   };
 }
@@ -285,7 +285,7 @@ export const NON_PROBLEM_KINDS: ReadonlySet<string> = new Set([
   "leakage_reference",
 ]);
 
-export function isActionableDiagnoseFinding(finding: StudioSummaryDiagnoseFinding): boolean {
+export function isActionableDiagnoseFinding(finding: Pick<StudioSummaryDiagnoseFinding, "kind" | "source">): boolean {
   return !NON_PROBLEM_KINDS.has(finding.kind ?? "") && finding.source !== "rejected";
 }
 

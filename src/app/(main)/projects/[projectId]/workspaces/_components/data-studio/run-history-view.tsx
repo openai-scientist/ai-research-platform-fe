@@ -10,7 +10,7 @@ import { ArrowRight, Check, Database, Flag, Lock, LockOpen, Play, Plus, ShieldAl
 import { EmptyState } from "@/components/affectui/empty-state-clean";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { DataConstraint } from "@/lib/api/services/dsw";
+import { type HandedConstraint, outcomeOf } from "@/lib/api/services/dsw";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { workspacesUrl } from "@/lib/projects/project-url";
 
@@ -85,7 +85,7 @@ function guardrailDotClass(tone: GuardrailGroup["tone"]): string {
 
 /** Deduplicate & group structured backend constraints into clean vertical dossier entries. */
 function buildGuardrailGroups(
-  constraints: readonly DataConstraint[] | undefined,
+  constraints: readonly HandedConstraint[] | undefined,
   fallbackLocks: readonly string[],
 ): GuardrailGroup[] {
   const binding = (constraints ?? []).filter((c) => c.binding);
@@ -240,14 +240,14 @@ export function WorkspaceContractAside({
   const inStudio = Boolean(useStudioPanel());
   const note = useSetupNotes(projectId)[summary.home.id];
   const latestWithProgress = summary.runs.find(
-    (r) => r.progress?.constraints?.length || r.progress?.readiness || r.progress?.outcome,
+    (r) => r.progress?.constraints?.length || r.progress?.readiness || outcomeOf(r.progress),
   );
   const rows = summary.rows;
   const counts = useSealCounts(projectId, summary.home.id, summary.sealed ? summary.versionId : null);
   const split = deriveHoldoutSplit(rows, counts, summary.runs);
   const holdoutPct = split ? 100 - split.explorePct : null;
   const guardrails = buildGuardrailGroups(latestWithProgress?.progress?.constraints, note?.locks ?? []);
-  const targetOutcome = note?.outcome ?? latestWithProgress?.progress?.outcome ?? null;
+  const targetOutcome = note?.outcome ?? outcomeOf(latestWithProgress?.progress);
   const readinessView = deriveReadinessView(latestWithProgress?.progress?.readiness);
   const readinessTotal = readinessView.conditions.length;
 

@@ -784,7 +784,7 @@ function HypothesisCard({
 
               {(Boolean(h.test?.supports) || Boolean(h.test?.refutes)) && (
                 <div className="grid gap-1.5 @md:grid-cols-2">
-                  {h.test.supports && (
+                  {h.test?.supports && (
                     <div className="flex flex-col gap-0.5 rounded-lg border border-teal-600/25 bg-teal-500/[0.05] px-2.5 py-2 dark:border-teal-400/25">
                       <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-teal-800 uppercase tracking-wider dark:text-teal-300">
                         <CheckCircle2 className="size-3" aria-hidden />
@@ -804,7 +804,7 @@ function HypothesisCard({
                       </p>
                     </div>
                   )}
-                  {h.test.refutes && (
+                  {h.test?.refutes && (
                     <div className="flex flex-col gap-0.5 rounded-lg border border-rose-600/25 bg-rose-500/[0.045] px-2.5 py-2 dark:border-rose-400/25">
                       <span className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-rose-800 uppercase tracking-wider dark:text-rose-300">
                         <XCircle className="size-3" aria-hidden />

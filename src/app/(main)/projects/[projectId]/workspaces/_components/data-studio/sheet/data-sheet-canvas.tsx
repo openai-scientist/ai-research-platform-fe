@@ -856,7 +856,7 @@ export function DataSheetCanvas({
         {((affected.length > 0 && activePhase !== "treat" && !(showingScene && activePhase === "explore")) ||
           ((activePhase === "intake" || activePhase === "understand") && showingTable && checked)) && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-[11.5px]">
-            {affected.length > 0 && activePhase !== "treat" && !(showingScene && activePhase === "explore") && (
+            {affected.length > 0 && !(showingScene && activePhase === "explore") && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-muted-foreground">Related columns</span>
                 {affected.map((name) => (
