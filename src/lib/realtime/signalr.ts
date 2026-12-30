@@ -10,23 +10,31 @@ import { NotificationKind } from "@/types/enums";
 
 export type NotificationConnectionStatus = "connecting" | "connected" | "reconnecting";
 
+const KINDS = new Set<string>(Object.values(NotificationKind));
 const snapshotSchema = z.object({
-  items: z.array(
-    z.object({
-      id: z.string(),
-      kind: z.enum(NotificationKind),
-      project_id: z.string(),
-      project_name: z.string(),
-      dataset_id: z.string().nullable().optional(),
-      dataset_name: z.string().nullable().optional(),
-      note: z.string().nullable().optional(),
-      workspace_id: z.string().nullable().optional(),
-      subject_id: z.string().nullable().optional(),
-      actor_user_id: z.string().nullable(),
-      actor_display_name: z.string().nullable(),
-      created_at: z.iso.datetime({ offset: true }),
-      read_at: z.iso.datetime({ offset: true }).nullable(),
-    }),
+  // a kind this client does not know yet is left out, not the whole snapshot with it
+  items: z.preprocess(
+    (items) =>
+      Array.isArray(items)
+        ? items.filter((item) => typeof item === "object" && item !== null && KINDS.has(String(item.kind)))
+        : items,
+    z.array(
+      z.object({
+        id: z.string(),
+        kind: z.enum(NotificationKind),
+        project_id: z.string(),
+        project_name: z.string(),
+        dataset_id: z.string().nullable().optional(),
+        dataset_name: z.string().nullable().optional(),
+        note: z.string().nullable().optional(),
+        workspace_id: z.string().nullable().optional(),
+        subject_id: z.string().nullable().optional(),
+        actor_user_id: z.string().nullable(),
+        actor_display_name: z.string().nullable(),
+        created_at: z.iso.datetime({ offset: true }),
+        read_at: z.iso.datetime({ offset: true }).nullable(),
+      }),
+    ),
   ),
   unread_count: z.number().int().nonnegative(),
 });
