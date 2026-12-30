@@ -12,9 +12,20 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Design } from "@/lib/api/services/fetch-design";
 
 import { WeakPoints } from "../../workspaces/_components/decision-summary";
+import { DetailsDialog } from "../execution/steps/details-dialog";
 import { designBrief } from "./design-brief";
 import { ChosenByAssistant } from "./design-chosen";
-import { CLEARLY, offeredStatement, planStatement, readOn, unusedSize, type Verdict, verdicts } from "./design-sign";
+import {
+  CLEARLY,
+  offeredStatement,
+  planStatement,
+  readOn,
+  SHORT_TITLES,
+  shortWhen,
+  unusedSize,
+  type Verdict,
+  verdicts,
+} from "./design-sign";
 
 export const SIGN_TITLE_ID = "design-sign-title";
 
@@ -24,6 +35,72 @@ const MARK: Record<Verdict["key"], { icon: typeof CircleCheck; tone: string }> =
   against: { icon: CircleX, tone: "text-rose-700 dark:text-rose-400" },
   not_settled: { icon: CircleDashed, tone: "text-amber-700 dark:text-amber-400" },
 };
+
+/** What each result will mean, one line each; the exact conditions are in the details. */
+function ResultMeanings({ design, rows }: { design: Design; rows: readonly Verdict[] }) {
+  // how the hypotheses of one study share the chance of a false claim
+  const shared = design.protocol?.readings?.find((r) => r.id.startsWith("family_"));
+  const sesoi = design.decisions?.sesoi;
+  const clearly = rows.some((row) => row.when.some((when) => when.includes("clearly")));
+  const notes = [
+    clearly && CLEARLY,
+    design.protocol?.level === "exploration" && "This plan explores, so any result is a lead to test again.",
+    shared?.say,
+  ].filter((note): note is string => Boolean(note));
+  const on = `Read on ${readOn(design)}${sesoi == null ? "" : `, smallest difference that matters: ${sesoi}`}`;
+  return (
+    <section aria-label="What each result will mean" className="flex flex-col gap-2 border-t pt-3 text-[13px]">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="font-medium">What the result will mean</h4>
+        <DetailsDialog title="What the result will mean" description={on}>
+          <ul className="flex flex-col gap-3">
+            {rows.map((row) => {
+              const { icon: Icon, tone } = MARK[row.key];
+              return (
+                <li key={row.key} className="flex items-start gap-2.5">
+                  <Icon className={cn("mt-0.5 size-4 shrink-0", tone)} aria-hidden />
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="font-medium">{row.title}</span>
+                    {row.when.map((when) => (
+                      <span key={when} className="text-muted-foreground [overflow-wrap:anywhere]">
+                        {when}
+                      </span>
+                    ))}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {notes.length > 0 && (
+            <div className="flex flex-col gap-1.5 border-t pt-3 text-muted-foreground">
+              {notes.map((note) => (
+                <p key={note}>{note}</p>
+              ))}
+            </div>
+          )}
+        </DetailsDialog>
+      </div>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 leading-snug">
+        {rows.map((row) => {
+          const { icon: Icon, tone } = MARK[row.key];
+          return (
+            <div key={row.key} className="col-span-2 grid grid-cols-subgrid">
+              <dt className="flex items-start gap-2 font-medium">
+                <Icon className={cn("mt-px size-4 shrink-0", tone)} aria-hidden />
+                {SHORT_TITLES[row.key]}
+              </dt>
+              <dd className="flex flex-col text-muted-foreground [overflow-wrap:anywhere]">
+                {shortWhen(row.when).map((when) => (
+                  <span key={when}>{when}</span>
+                ))}
+              </dd>
+            </div>
+          );
+        })}
+      </dl>
+    </section>
+  );
+}
 
 /** The body of the sheet on which the researcher signs what the plan will conclude and sends it. */
 export function DesignSignBody({
@@ -45,8 +122,6 @@ export function DesignSignBody({
   const [typed, setTyped] = useState<string | null>(null);
   const text = typed ?? offered.text;
   const rows = verdicts(design);
-  // how the hypotheses of one study share the chance of a false claim
-  const shared = design.protocol?.readings?.find((r) => r.id.startsWith("family_"));
   const sesoi = design.decisions?.sesoi;
   const cannotHold = rows.length > 0 && !rows.some((r) => r.key === "fits" || r.key === "fits_side");
   const unused = unusedSize(design);
@@ -60,8 +135,6 @@ export function DesignSignBody({
         : "No result of this plan can show that the hypothesis holds.";
   // the warning above already says that no smallest difference is set
   const weak = designBrief(design).weak.filter((line) => !warning || !line.startsWith("No smallest difference"));
-  const clearly = rows.some((row) => row.when.some((when) => when.includes("clearly")));
-  const explores = design.protocol?.level === "exploration";
   const [reading, setReading] = useState(false);
   // the rows above already say what the plan's own sentence says
   const folded = offered.from === "plan" && !offered.outdated && rows.length > 0 && typed === null && !reading;
@@ -75,7 +148,7 @@ export function DesignSignBody({
               Sign what this plan will conclude
             </h3>
             <p className="text-muted-foreground text-xs">
-              Fixed before any result. The Project Manager reads it, then approves and locks the plan.
+              Fixed before any result. The Project Manager approves it next.
             </p>
           </div>
 
@@ -93,47 +166,11 @@ export function DesignSignBody({
 
           <ChosenByAssistant design={design} />
 
-          {rows.length > 0 && (
-            <section
-              aria-label="What each result will mean"
-              className="flex flex-col gap-3 rounded-xl border border-border/80 p-3.5 text-[13px]"
-            >
-              <p className="text-muted-foreground text-xs">
-                Read on {readOn(design)}
-                {sesoi !== null && sesoi !== undefined && `, smallest difference that matters: ${sesoi}`}
-              </p>
-              <ul className="flex flex-col gap-3">
-                {rows.map((row) => {
-                  const { icon: Icon, tone } = MARK[row.key];
-                  return (
-                    <li key={row.key} className="flex items-start gap-2.5">
-                      <Icon className={cn("mt-0.5 size-4 shrink-0", tone)} aria-hidden />
-                      <div className="flex min-w-0 flex-col gap-0.5 leading-snug">
-                        <span className="font-medium">{row.title}</span>
-                        {row.when.map((when) => (
-                          <span key={when} className="text-muted-foreground [overflow-wrap:anywhere]">
-                            {when}
-                          </span>
-                        ))}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-              {(clearly || explores) && (
-                <p className="text-muted-foreground text-xs leading-relaxed">
-                  {[clearly && CLEARLY, explores && "This plan explores, so any result is a lead to test again."]
-                    .filter(Boolean)
-                    .join(" ")}
-                </p>
-              )}
-              {shared && <p className="border-t pt-2.5 text-muted-foreground text-xs leading-relaxed">{shared.say}</p>}
-            </section>
-          )}
+          {rows.length > 0 && <ResultMeanings design={design} rows={rows} />}
 
-          <section className="flex flex-col gap-1.5 text-[13px]">
+          <section className="flex flex-col gap-1.5 border-t pt-3 text-[13px]">
             <div className="flex items-center justify-between gap-2">
-              <h4 className="text-muted-foreground text-xs">The sentence that goes into the plan</h4>
+              <h4 className="font-medium">The sentence that goes into the plan</h4>
               {folded && (
                 <Button size="xs" variant="ghost" onClick={() => setReading(true)}>
                   Read or edit it

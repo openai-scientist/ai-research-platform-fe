@@ -85,6 +85,28 @@ export function verdicts(design: Design): Verdict[] {
   });
 }
 
+/** The verdicts in two or three words, where each stands beside the results that lead to it. */
+export const SHORT_TITLES: Record<Verdict["key"], string> = {
+  fits: "Holds",
+  fits_side: "Right direction",
+  against: "Does not hold",
+  not_settled: "Stays open",
+};
+
+/** The results that lead to a verdict in one line; those with no shorter form stay as they are, one line each. */
+export function shortWhen(when: readonly string[]): string[] {
+  const lines = when.map((line) =>
+    line
+      .replace(/^The outcome is clearly /, "Clearly ")
+      .replace(/^The difference is clearly smaller than (.+), either way$/, "Clearly within $1, either way"),
+  );
+  // lower by more and lower by less than the size: lower, whatever the amount
+  const sides = lines.filter((line) => /^Clearly lower\b/.test(line));
+  const said = sides.length > 1 ? ["Clearly lower", ...lines.filter((line) => !/^Clearly lower\b/.test(line))] : lines;
+  if (!said.every((line) => /^Clearly (higher|lower|within)\b/.test(line))) return said;
+  return [said.map((line, i) => (i ? clause(line) : line)).join(", or ")];
+}
+
 /** The sentence of the plan, written from its rule alone; null when the plan has no rule to say it from. */
 export function planStatement(design: Design): string | null {
   const said = verdicts(design);
