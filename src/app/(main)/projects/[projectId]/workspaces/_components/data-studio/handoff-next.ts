@@ -55,6 +55,29 @@ export function handoffNext(link: Link, viewer: HandoffViewer, stage: string): H
   return null;
 }
 
+/** The last gates of a Data and a Hypothesis run, with the stage that gets what they publish. */
+const LAST_GATES: Record<string, string> = {
+  data_request_handoff: "Hypothesis",
+  question_request_handoff: "Design",
+};
+
+/** What approving the last gate of a run does with it; null for any other gate. */
+export function lastGateSays(tool: string, viewer: HandoffViewer): string | null {
+  const stage = LAST_GATES[tool];
+  if (!stage) return null;
+  return viewer.canManage && !viewer.otherManagers
+    ? `Finish this run and hand it off to ${stage}`
+    : `Finish this run and ask the Project Manager to hand it off to ${stage}`;
+}
+
+/** Where a completed run went, for the toast that says it is completed. */
+export function handedOnSays(link: Pick<WorkspaceLinkRecord, "status" | "target"> | null | undefined): string | null {
+  const stage = link?.target?.kind === "design" ? "Design" : "Hypothesis";
+  if (link?.status === "accepted") return `${stage} has it now.`;
+  if (link?.status === "submitted") return `Waiting for the Project Manager to approve it for ${stage}.`;
+  return null;
+}
+
 /** The word on a row's button: the decision this person can take there, or that they can only look. */
 export function handoffVerb(link: Link, viewer: HandoffViewer): { label: string; acts: boolean } {
   const { actions } = handoffView(link, viewer);

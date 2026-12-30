@@ -480,6 +480,7 @@ export function ComposerDecisionDock({
   activeDecision,
   openAsk,
   openApproval,
+  approveSays,
   skepticNote,
   canWrite,
   submittingCallId,
@@ -498,6 +499,8 @@ export function ComposerDecisionDock({
   activeDecision: DockedDecisionSpec | null;
   openAsk: AskQuestionItem | null;
   openApproval: ApprovalRequestItem | null;
+  /** What approving does, when it does more than apply the change. */
+  approveSays?: string | null;
   skepticNote?: string | null;
   canWrite: boolean;
   submittingCallId: string | null;
@@ -633,7 +636,7 @@ export function ComposerDecisionDock({
         {
           id: "approve",
           label: isBudget ? "Continue" : "Approve",
-          consequence: isBudget ? "Resume the agent turn" : "Apply this change and continue",
+          consequence: isBudget ? "Resume the agent turn" : (approveSays ?? "Apply this change and continue"),
           recommended: questionWorkflow ? openApproval.recommended === true : true,
           onPick: () =>
             onDecideApproval({
@@ -758,6 +761,7 @@ export function ComposerDecisionDock({
   }, [
     questionWorkflow,
     agentLabel,
+    approveSays,
     reviewStep,
     activeDecision,
     canWrite,

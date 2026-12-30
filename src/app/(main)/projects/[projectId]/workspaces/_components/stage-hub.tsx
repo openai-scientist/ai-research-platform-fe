@@ -70,6 +70,7 @@ import { useOpenExecutions } from "../../_components/execution/use-open-executio
 import { WaitingDesigns } from "../../_components/execution/waiting-designs";
 import { RunStarter } from "../../_components/run-starter";
 import { CompletedProjectNote } from "./completed-project-note";
+import { handedOnSays } from "./data-studio/handoff-next";
 import { deriveAllPhaseStatuses, WORKFLOW_PHASES } from "./data-studio/workflow/phase-status";
 import { EndRunButton } from "./end-run-dialog";
 import { RunNextStep } from "./next-handoff";
@@ -1359,19 +1360,17 @@ export function StageHub({
     let cancelled = false;
     void (async () => {
       const finishedRuns: StageRun[] = [];
+      let handedOn: string | null = null;
       for (const entry of targets) {
         autoCompletedRef.current.add(entry);
         const [workspaceId, runId] = entry.split(":");
         if (!workspaceId || !runId) continue;
         try {
-          await stageRuns.finish(
-            project.id,
-            workspaceId,
-            runId,
-            "completed",
-            undefined,
-            kind === "question" ? { handoff: true } : undefined,
-          );
+          const done = await stageRuns.finish(project.id, workspaceId, runId, "completed", undefined, {
+            handoff: kind === "question",
+            handOn: true,
+          });
+          handedOn = handedOnSays(done.data.handed_on);
           const matched = byKey.get(entry);
           if (matched) finishedRuns.push(matched);
         } catch {
@@ -1384,12 +1383,18 @@ export function StageHub({
           const prefix = kind === "question" ? "hsw" : "dsw";
           toast.success(kind === "question" ? "Hypothesis run completed" : "Data run completed", {
             id: `${prefix}-run-completed-${run.id}`,
-            description: [formatRunNumber(run.number), run.title || run.workspace.name].filter(Boolean).join(" · "),
+            description: [formatRunNumber(run.number), run.title || run.workspace.name, handedOn]
+              .filter(Boolean)
+              .join(" · "),
           });
         } else {
           toast.success(`${finishedRuns.length} ${kind === "question" ? "hypothesis" : "data"} runs completed.`);
         }
-        await queryClient.invalidateQueries({ queryKey: ["stage-history", project.id] });
+        await Promise.all(
+          ["stage-history", "project-links"].map((key) =>
+            queryClient.invalidateQueries({ queryKey: [key, project.id] }),
+          ),
+        );
       }
     })();
 

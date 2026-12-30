@@ -41,12 +41,13 @@ import { STATUS_TONE } from "../../../_components/run-studio/run-meta";
 import { affectTheme } from "../data-studio/affect-theme";
 import { DataStudioSkeleton } from "../data-studio/data-studio";
 import { isOpenLink } from "../data-studio/handoff-link";
+import { handedOnSays } from "../data-studio/handoff-next";
 import { RunBar } from "../data-studio/run-bar";
 import { hypothesisRunResult } from "../data-studio/run-result";
 import { FollowAgentBanner, LiveWorkstreamBanner, PausedRunBanner } from "../data-studio/sheet/live-agent-choreography";
 import { StudioComposer, useNowComposerMode } from "../data-studio/studio-composer";
 import { derivePauseExplanation, type TimelineItem } from "../data-studio/timeline-reducer";
-import { useProjectLinks } from "../data-studio/use-handoffs";
+import { useFinishRun, useProjectLinks } from "../data-studio/use-handoffs";
 import { useOpenDecisions, WorkspaceTimeline } from "../data-studio/workspace-timeline";
 import { EndRunButton } from "../end-run-dialog";
 import { useNextHandoff } from "../next-handoff";
@@ -182,7 +183,9 @@ export function QuestionStudio({
   const openRun = run;
   const isRunWritable = canWrite && currentRun.status === "running";
 
+  const [finishing, setFinishing] = useState<string | null>(null);
   const nextStage = useNextHandoff(project, "question", {
+    finishing: finishing === currentRun.id,
     id: currentRun.id,
     workspaceId: workspace.id,
     title: workspace.name,
@@ -361,6 +364,7 @@ export function QuestionStudio({
   const gate = useRunAnswerGate();
   const gateRef = useRef(gate);
   gateRef.current = gate;
+  const { mutateAsync: finishRun } = useFinishRun(project.id, workspace.id, true);
   useEffect(() => {
     if (!hswCompletedReady) return;
     if (autoCompletedRunRef.current.has(currentRun.id)) return;
@@ -368,10 +372,11 @@ export function QuestionStudio({
     const runId = currentRun.id;
     let cancelled = false;
     const finish = async () => {
-      await stageRuns.finish(project.id, workspace.id, runId, "completed", undefined, { handoff: true });
+      const done = await finishRun(runId);
       toast.success("Hypothesis run completed", {
         id: `hsw-run-completed-${runId}`,
-        description: hswRunToastDescription || undefined,
+        description:
+          [hswRunToastDescription, handedOnSays(done.data.handed_on)].filter(Boolean).join(" · ") || undefined,
       });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["stage-history", project.id] }),
@@ -380,6 +385,7 @@ export function QuestionStudio({
     };
     const transient = (error: unknown) =>
       !(error instanceof ApiError) || error.status >= 500 || error.code === "RUN_BUSY" || error.status === 429;
+    setFinishing(runId);
     void (async () => {
       for (let attempt = 0; ; attempt += 1) {
         try {
@@ -415,11 +421,11 @@ export function QuestionStudio({
           return;
         }
       }
-    })();
+    })().finally(() => setFinishing(null));
     return () => {
       cancelled = true;
     };
-  }, [currentRun.id, hswCompletedReady, hswRunToastDescription, project.id, queryClient, workspace.id]);
+  }, [currentRun.id, finishRun, hswCompletedReady, hswRunToastDescription, project.id, queryClient, workspace.id]);
   const [nowMode, setComposerMode] = useNowComposerMode(openAsk?.callId);
   const idle = currentRun.status === "running" && !turnRunning && !hasWaiting;
   const steps: StudioStep<QuestionPhaseKey>[] = PHASE_ORDER.map(({ key, label, group }) => ({

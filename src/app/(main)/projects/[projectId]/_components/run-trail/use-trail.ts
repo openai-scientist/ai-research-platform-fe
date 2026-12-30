@@ -14,7 +14,7 @@ import { projectUrl, stageRunUrl, stageUrl, withStageQuery } from "@/lib/project
 import { studyUrl } from "../../report/_components/study-model";
 import { isOpenLink } from "../../workspaces/_components/data-studio/handoff-link";
 import { handoffNext } from "../../workspaces/_components/data-studio/handoff-next";
-import { useHandoffViewer, useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
+import { useHandingOn, useHandoffViewer, useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
 import { useRunRights } from "../../workspaces/_components/use-can-write";
 import { nextRunOf, trailOf } from "./trail-model";
 
@@ -70,12 +70,18 @@ export interface NextStage {
 }
 
 /** Where a finished run leads: the run made from it, a new run with it already chosen, its handoff, or the stage. */
-export function useNextStage(project: ProjectItem, kind: keyof typeof NEXT, runId: string): NextStage {
+export function useNextStage(
+  project: ProjectItem,
+  kind: keyof typeof NEXT,
+  runId: string,
+  finishing = false,
+): NextStage {
   const next = NEXT[kind];
   const { canStart } = useRunRights(project);
   const { trail } = useTrail(project.id, kind, runId);
   const links = useProjectLinks(project.id);
   const viewer = useHandoffViewer(project.id);
+  const handingOn = useHandingOn(runId) || finishing;
   const run = nextRunOf(trail, kind);
   if (run) {
     return {
@@ -96,6 +102,10 @@ export function useNextStage(project: ProjectItem, kind: keyof typeof NEXT, runI
       text: next.about,
       made: false,
     };
+  }
+  // the decision that finished the run is still handing it on: nothing to press meanwhile
+  if (handingOn) {
+    return { href: stage, label: `Go to ${next.name}`, text: `Handing this run off to ${next.name}…`, made: false };
   }
   const handoff =
     sent && !accepted && !viewer.isPending ? handoffNext(sent.find(isOpenLink) ?? sent[0], viewer, next.name) : null;

@@ -48,6 +48,7 @@ import { type ActivityRole, type ActivityRow, activityRows, isInternalWorkflowPr
 import { AgentLiveActivity } from "./agent-live-activity";
 import { type ComposerBridge, ComposerBridgeContext } from "./composer-bridge";
 import { ComposerDecisionDock } from "./composer-decision-dock";
+import { lastGateSays } from "./handoff-next";
 import { lastProgressAt, RunProgressLine } from "./run-progress-line";
 import type { RunResult } from "./run-result";
 import { RunResultPanel } from "./run-result-panel";
@@ -77,6 +78,7 @@ import {
   toolActionLabel,
 } from "./tool-call-group";
 import { tutorReadableText } from "./tutor-readable-text";
+import { useHandoffViewer } from "./use-handoffs";
 import type { WorkflowPhaseKey } from "./workflow/types";
 
 import "../../../explore/_components/explore.css";
@@ -570,7 +572,7 @@ export function WorkspaceTimeline({
   onCurrentStep,
   doneCount,
   stepCount,
-  projectId: _projectId,
+  projectId,
   userId: _userId,
   studioPhase,
   items,
@@ -688,9 +690,9 @@ export function WorkspaceTimeline({
   runResult?: RunResult | null;
   readyCopy?: { title: string; description: string; cta: string };
 }) {
-  void _projectId;
   void _userId;
 
+  const viewer = useHandoffViewer(projectId);
   const separateChat = askComposer !== undefined && !setupChat;
   const [railTab, setRailTab] = useState<"now" | "chat" | "activity">(
     setupChat || (!separateChat && (!currentStep || activeDecision || context.pending > 0)) ? "chat" : "now",
@@ -1117,6 +1119,7 @@ export function WorkspaceTimeline({
       activeDecision={dockDecision}
       openAsk={openAsk}
       openApproval={openApproval}
+      approveSays={openApproval && !viewer.isPending ? lastGateSays(openApproval.tool, viewer) : null}
       skepticNote={skepticNote}
       canWrite={canWrite && (separateChat || !collapsed)}
       submittingCallId={submittingCallId}

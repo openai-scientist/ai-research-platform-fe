@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { useCurrentUserQuery } from "@/hooks/use-auth-query";
@@ -10,6 +10,7 @@ import { useMembersQuery } from "@/hooks/use-members-query";
 import { useProjectDetailQuery } from "@/hooks/use-projects-query";
 import { defaultStageWorkspace, fetchWorkspaces, type ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
 import { type WorkspaceLinkRecord, workspaceLinksApi } from "@/lib/api/services/hsw";
+import { stageRuns } from "@/lib/api/services/stage-runs";
 import { getProjectAccess } from "@/lib/auth/project-access";
 import { ProjectRole } from "@/types/enums";
 
@@ -55,6 +56,29 @@ export function useProjectLinks(projectId: string) {
     refetchInterval: 30000,
     // Someone else may have moved the request on: opening it reads it again.
     refetchOnMount: "always",
+  });
+}
+
+const FINISH_RUN = ["finish-run"];
+
+/** True while the page completes this run and hands it on (`useFinishRun`). */
+export function useHandingOn(runId: string): boolean {
+  return useIsMutating({ mutationKey: FINISH_RUN, predicate: ({ state }) => state.variables === runId }) > 0;
+}
+
+/** Completes a run whose last decision was taken and hands it on; it ends once the page's links hold the handoff. */
+export function useFinishRun(projectId: string, workspaceId: string, handoff?: boolean) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: FINISH_RUN,
+    mutationFn: async (runId: string) => {
+      const done = await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
+        handoff,
+        handOn: true,
+      });
+      await client.invalidateQueries({ queryKey: ["project-links", projectId] });
+      return done;
+    },
   });
 }
 

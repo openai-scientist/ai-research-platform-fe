@@ -62,6 +62,7 @@ import { MAX_PREVIEW_ROWS } from "../../../../_components/dataset-sheet-utils";
 import type { AddDataTab } from "../add-data-dialog";
 import { cardSchema, publishedSplitOf } from "../card-schema";
 import type { StudioInlineError } from "../data-studio-errors";
+import { handedOnSays } from "../handoff-next";
 import { suggestOutcomeColumns } from "../outcome-suggestions";
 import { currentHandoffForVersion } from "../readiness-model";
 import { detectTimeColumn, SEAL_METHOD_OPTIONS } from "../seal-dialog";
@@ -435,19 +436,22 @@ export function useDataSheetWorkspace({
         { restatement },
         runId,
       );
+      let handedOn: string | null = null;
       if (runId) {
         try {
-          await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
+          const done = await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
             handoff: true,
+            handOn: true,
             revision: handoffRevisionNumber,
             restatement,
           });
+          handedOn = handedOnSays(done.data.handed_on);
         } catch {
           // Keep the published dataset version even if the run is already finished or a turn is still winding down.
         }
       }
       toast.success(`Published dataset version v${res.data.version_number}`, {
-        description: `Frozen from working revision #${handoffRevisionNumber}.`,
+        description: handedOn ?? `Frozen from working revision #${handoffRevisionNumber}.`,
       });
       setHandoffPublishNote("");
       setHandoffPublishMode(false);

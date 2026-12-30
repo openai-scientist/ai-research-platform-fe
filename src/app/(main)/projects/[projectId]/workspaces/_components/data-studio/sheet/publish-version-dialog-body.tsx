@@ -36,6 +36,7 @@ import {
 } from "@/lib/api/services/dsw";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 
+import { handedOnSays } from "../handoff-next";
 import { currentHandoffForVersion, deriveReadinessView, type ReadinessStatus } from "../readiness-model";
 
 const numFmt = new Intl.NumberFormat("en-US");
@@ -239,19 +240,22 @@ export function PublishVersionDialogBody({
         { restatement: trimmedNote },
         runId,
       );
+      let handedOn: string | null = null;
       if (runId) {
         try {
-          await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
+          const done = await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
             handoff: true,
+            handOn: true,
             revision: revisionNumber,
             restatement: trimmedNote,
           });
+          handedOn = handedOnSays(done.data.handed_on);
         } catch {
           // Keep the published dataset version even if the run is already finished or a turn is still winding down.
         }
       }
       toast.success(`Published dataset version v${res.data.version_number}`, {
-        description: `Frozen from working revision #${revisionNumber}.`,
+        description: handedOn ?? `Frozen from working revision #${revisionNumber}.`,
       });
       await Promise.all([
         invalidateDswWorkspace(queryClient, projectId, workspaceId),

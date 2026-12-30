@@ -1,10 +1,12 @@
 "use client";
 
+import { useEffect } from "react";
+
 import Link from "next/link";
 
-import { AlertCircle, ArrowUpRight } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
+import { toast } from "sonner";
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 
 import type { StudioErrorAction, StudioInlineError } from "./data-studio-errors";
@@ -39,25 +41,26 @@ export function StudioErrorActions({
   );
 }
 
+/** The same error shown in two places is one toast. */
+export function toastStudioError({ title, message }: Pick<StudioInlineError, "title" | "message">) {
+  toast.error(title, { id: `studio-error:${title}:${message}`, description: message });
+}
+
+/** Says an error once, in a toast. What the person can do about it stays on the page as buttons. */
 export function StudioErrorAlert({
-  error,
+  error: { title, message, actions },
   onAction,
 }: {
   error: StudioInlineError;
   onAction?: (action: StudioErrorAction) => void;
 }) {
+  useEffect(() => toastStudioError({ title, message }), [title, message]);
+  // there is nothing left on the page to dismiss
+  const useful = actions.filter((action) => action.label !== "Dismiss");
+  if (!useful.length) return null;
   return (
-    <Alert variant="destructive" className="border-destructive/40 bg-destructive/5">
-      <AlertCircle />
-      <AlertTitle>{error.title}</AlertTitle>
-      <AlertDescription className="flex flex-col gap-2">
-        <p className="text-foreground/90 text-xs leading-relaxed">{error.message}</p>
-        {error.actions.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <StudioErrorActions actions={error.actions} onAction={onAction} />
-          </div>
-        )}
-      </AlertDescription>
-    </Alert>
+    <div className="flex flex-wrap items-center gap-2">
+      <StudioErrorActions actions={useful} onAction={onAction} />
+    </div>
   );
 }

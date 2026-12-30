@@ -235,6 +235,8 @@ export interface WorkspaceRunRecord {
   } | null;
   metrics?: Record<string, unknown> | null;
   seq?: { from: number; to: number | null };
+  /** What completing it with `hand_on` did: the handoff to the next stage, or null when it was not handed on. */
+  handed_on?: WorkspaceLinkRecord | null;
 }
 
 export interface QuestionConsideredItem {

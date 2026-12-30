@@ -220,6 +220,7 @@ export function PublishReadinessCard({
         try {
           await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
             handoff: true,
+            handOn: true,
             revision: revisionNumber,
             restatement: trimmedNote,
           });

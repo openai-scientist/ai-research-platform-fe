@@ -21,6 +21,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { invalidateHswWorkspace } from "@/hooks/use-hsw-workflow";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 
+import { handedOnSays } from "../data-studio/handoff-next";
+
 /**
  * Complete a Hypothesis run whose review rounds are spent: the work changed after the last
  * review, so the researcher states what was repaired; the backend accepts it only once the agent
@@ -49,17 +51,19 @@ export function RestatementDialog({
     if (!(await gate.confirm("your restatement, which completes the run and hands it off"))) return;
     setSubmitting(true);
     try {
-      await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
+      const done = await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
         handoff: true,
+        handOn: true,
         restatement: restatement.trim(),
       });
       toast.success("Hypothesis run completed", {
-        description: "The handoff records your restatement of the repairs.",
+        description: handedOnSays(done.data.handed_on) ?? "The handoff records your restatement of the repairs.",
       });
       setRestatement("");
       onOpenChange(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] }),
+        queryClient.invalidateQueries({ queryKey: ["project-links", projectId] }),
         invalidateHswWorkspace(queryClient, projectId, workspaceId),
       ]);
     } catch (err) {

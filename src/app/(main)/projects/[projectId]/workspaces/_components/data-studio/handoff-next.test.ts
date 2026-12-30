@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
 
-import { handoffNext, handoffTurns, handoffVerb } from "./handoff-next";
+import { handedOnSays, handoffNext, handoffTurns, handoffVerb, lastGateSays } from "./handoff-next";
 
 const researcher = { userId: "r", canManage: false, canWrite: true, otherManagers: true };
 const manager = { userId: "m", canManage: true, canWrite: true, otherManagers: false };
@@ -65,5 +65,26 @@ describe("handoffTurns", () => {
     expect(handoffTurns("accepted", locked as WorkspaceLinkRecord, () => "Minh")?.[1].detail).toBe(
       "Minh, with the lock of the plan",
     );
+  });
+});
+
+describe("the last gate of a run", () => {
+  it("says that one click finishes the run and hands it off", () => {
+    expect(lastGateSays("data_request_handoff", manager)).toBe("Finish this run and hand it off to Hypothesis");
+    expect(lastGateSays("question_request_handoff", manager)).toBe("Finish this run and hand it off to Design");
+  });
+
+  it("names the Project Manager when someone else has to approve", () => {
+    const asks = "Finish this run and ask the Project Manager to hand it off to Hypothesis";
+    expect(lastGateSays("data_request_handoff", researcher)).toBe(asks);
+    expect(lastGateSays("data_request_handoff", { ...manager, otherManagers: true })).toBe(asks);
+    expect(lastGateSays("data_apply_step", manager)).toBeNull();
+  });
+
+  it("says where the completed run went", () => {
+    const to = (status: string, kind: string) => handedOnSays({ status, target: { kind } } as never);
+    expect(to("accepted", "question")).toBe("Hypothesis has it now.");
+    expect(to("submitted", "design")).toBe("Waiting for the Project Manager to approve it for Design.");
+    expect(handedOnSays(null)).toBeNull();
   });
 });

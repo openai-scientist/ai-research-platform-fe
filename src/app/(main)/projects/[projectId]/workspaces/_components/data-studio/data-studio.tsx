@@ -31,7 +31,7 @@ import { dswAgentChat, dswProgressPhase, ensureWorkspaceOpened } from "@/lib/api
 import { type DataJob, fetchDataAsk, formatJobErrorMessage, jobErrorCode } from "@/lib/api/services/fetch-data-ask";
 import type { ProjectItem } from "@/lib/api/services/fetch-project";
 import type { ProjectWorkspace } from "@/lib/api/services/fetch-workspaces";
-import { type RunDetail, stageRuns } from "@/lib/api/services/stage-runs";
+import type { RunDetail } from "@/lib/api/services/stage-runs";
 import { projectRefOf } from "@/lib/projects/project-ref";
 import { workspaceUrl } from "@/lib/projects/project-url";
 import { workspaceLabel } from "@/lib/projects/stage-name";
@@ -55,6 +55,7 @@ import {
   type StudioErrorAction,
   type StudioInlineError,
 } from "./data-studio-errors";
+import { handedOnSays } from "./handoff-next";
 import { recordStart } from "./run-adapter";
 import { RunBar } from "./run-bar";
 import { RunEditor, type View, viewOf } from "./run-editor";
@@ -64,7 +65,7 @@ import { PausedRunBanner } from "./sheet/live-agent-choreography";
 import { useDataSheetWorkspace } from "./sheet/use-data-sheet-workspace";
 import { summarizeBindingConstraints } from "./steward-context";
 import { StudioComposer, useNowComposerMode } from "./studio-composer";
-import { StudioErrorAlert } from "./studio-error-alert";
+import { StudioErrorAlert, toastStudioError } from "./studio-error-alert";
 import { AgentControls } from "./studio-header";
 import { deriveSealControl, deriveStudioPhase, isStudioBroken } from "./studio-model";
 import {
@@ -79,6 +80,7 @@ import {
   type TimelineItem,
 } from "./timeline-reducer";
 import { useGoalDecision } from "./use-goal-decision";
+import { useFinishRun } from "./use-handoffs";
 import { ChoosePhase } from "./workflow/phase-0-choose";
 import { PHASE_META_BY_KEY, parseWorkflowPhase } from "./workflow/phase-status";
 import type { DerivedPhaseState, WorkflowPhaseKey } from "./workflow/types";
@@ -355,7 +357,7 @@ export function DataStudio({
   const { error: agentError, clearError: clearAgentError } = agent;
   useEffect(() => {
     if (!agentError) return;
-    toast.error(agentError.message || agentError.title);
+    toastStudioError(agentError);
     if (agentError.code !== "AGENT_UNAVAILABLE") {
       clearAgentError();
     }
@@ -491,6 +493,8 @@ export function DataStudio({
 
   // Automatically finalize the Data run once all 9 steps reach done (covers both UI publish and agent-driven publish).
   const autoCompletedDswRunRef = useRef<Set<string>>(new Set());
+  /** The run whose toast already said it is completed, and where it went. */
+  const saidCompletedRef = useRef<string | null>(null);
   const prevDswStatusRef = useRef<{ id: string | null; status: RunDetail["status"] }>({
     id: dswActiveRunId,
     status: serverRunStatus,
@@ -502,7 +506,13 @@ export function DataStudio({
   useEffect(() => {
     const prev = prevDswStatusRef.current;
     prevDswStatusRef.current = { id: dswActiveRunId, status: serverRunStatus };
-    if (dswActiveRunId && prev.id === dswActiveRunId && prev.status === "running" && serverRunStatus === "completed") {
+    if (
+      dswActiveRunId &&
+      prev.id === dswActiveRunId &&
+      prev.status === "running" &&
+      serverRunStatus === "completed" &&
+      saidCompletedRef.current !== dswActiveRunId
+    ) {
       toast.success("Data run completed", {
         id: `dsw-run-completed-${dswActiveRunId}`,
         description: dswRunToastDescription || undefined,
@@ -521,29 +531,27 @@ export function DataStudio({
     !openAsk &&
     !openApproval &&
     !agent.isReplaying;
+  const { mutateAsync: finishRun } = useFinishRun(projectId, workspace.id);
   useEffect(() => {
     if (!dswCompletedReady || !dswActiveRunId) return;
     if (autoCompletedDswRunRef.current.has(dswActiveRunId)) return;
     autoCompletedDswRunRef.current.add(dswActiveRunId);
-    let cancelled = false;
     void (async () => {
       try {
-        await stageRuns.finish(projectId, workspace.id, dswActiveRunId, "completed");
-        if (!cancelled) {
-          toast.success("Data run completed", {
-            id: `dsw-run-completed-${dswActiveRunId}`,
-            description: dswRunToastDescription || undefined,
-          });
-          await queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] });
-        }
+        const done = await finishRun(dswActiveRunId);
+        // the page may show the run as completed before this answer: the same toast then also says where it went
+        saidCompletedRef.current = dswActiveRunId;
+        toast.success("Data run completed", {
+          id: `dsw-run-completed-${dswActiveRunId}`,
+          description:
+            [dswRunToastDescription, handedOnSays(done.data.handed_on)].filter(Boolean).join(" · ") || undefined,
+        });
+        await queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] });
       } catch {
         // Ignore if run is already completed or backend still holds an active turn.
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [dswActiveRunId, dswCompletedReady, dswRunToastDescription, projectId, queryClient, workspace.id]);
+  }, [dswActiveRunId, dswCompletedReady, dswRunToastDescription, finishRun, projectId, queryClient]);
 
   const [storyPhase, setStoryPhase] = useState<WorkflowPhaseKey | null>(null);
   const [debateBusy, setDebateBusy] = useState(false);

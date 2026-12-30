@@ -23,9 +23,10 @@ import { useRunRights } from "./use-can-write";
 export function useNextHandoff(
   project: ProjectItem,
   kind: "data" | "question",
-  run: { id: string; workspaceId: string; title: string },
+  /** `finishing`: its last decision was taken and the page is still completing it. */
+  run: { id: string; workspaceId: string; title: string; finishing?: boolean },
 ): { next: NextStage & { onOpen?: () => void }; dialog: ReactNode } {
-  const stage = useNextStage(project, kind, run.id);
+  const stage = useNextStage(project, kind, run.id, run.finishing);
   const { canWrite } = useRunRights(project);
   const [open, setOpen] = useState(false);
   if (!stage.handoff) return { next: stage, dialog: null };

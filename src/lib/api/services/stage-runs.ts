@@ -144,6 +144,8 @@ export const stageRuns = {
     reason?: string,
     options?: {
       handoff?: boolean;
+      /** The next stage gets it with the same decision, or the Project Manager is asked when there is another one. */
+      handOn?: boolean;
       revision?: number;
       restatement?: string | null;
     },
@@ -155,6 +157,7 @@ export const stageRuns = {
           status,
           reason: reason ? reason : null,
           ...(options?.handoff ? { handoff: true } : {}),
+          ...(options?.handOn ? { hand_on: true } : {}),
           ...(options?.revision !== undefined ? { revision: options.revision } : {}),
           ...(options?.restatement ? { restatement: options.restatement } : {}),
         },
