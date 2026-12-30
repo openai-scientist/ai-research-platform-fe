@@ -239,7 +239,9 @@ export function FileUploadQueue({
                 </span>
                 <span className="shrink-0 text-muted-foreground text-xs tabular-nums">({formatSize(item.size)})</span>
                 {item.status === "failed" && statusCopy && (
-                  <span className="basis-full text-destructive text-xs">{statusCopy}</span>
+                  <span className="shrink-0 text-destructive text-xs" title={statusCopy}>
+                    Not uploaded
+                  </span>
                 )}
               </div>
 

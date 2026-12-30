@@ -160,7 +160,8 @@ export class UploadQueue<R> {
   private fail(id: string, file: File, error: unknown) {
     const message = error instanceof Error && error.message ? error.message : this.handlers.fallbackMessage;
     this.patch(id, { status: "failed", errorMessage: message });
-    toast.error(message, { description: file.name });
+    // the row only says that it failed: the reason needs time to be read
+    toast.error(message, { description: file.name, duration: 12000 });
     if (this.handlers.stopsRest?.(error)) {
       this.set({
         entries: this.state.entries.map((entry) =>

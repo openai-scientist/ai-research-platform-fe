@@ -109,7 +109,10 @@ describe("UploadQueue", () => {
     queue.add([file("a.csv"), file("b.csv")]);
     calls[0].fail(new Error("The file is not a table."));
     await settle();
-    expect(toast.error).toHaveBeenCalledExactlyOnceWith("The file is not a table.", { description: "a.csv" });
+    expect(toast.error).toHaveBeenCalledExactlyOnceWith("The file is not a table.", {
+      description: "a.csv",
+      duration: 12000,
+    });
     expect(statuses()).toEqual(["failed", "uploading"]);
   });
 
