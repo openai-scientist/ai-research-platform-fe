@@ -62,7 +62,7 @@ const TOOL_TITLES: Record<string, string> = {
   design_critique_note: "Noted a problem",
   step_propose: "Proposed a decision",
   step_note: "Noted a risk",
-  step_challenge: "Challenged a proposal",
+  step_challenge: "Raised an objection",
   read_input: "Read a pinned input",
   show_researcher: "Showed you a note",
 };
@@ -103,10 +103,17 @@ export function stepEvidence(step: string, detail: Record<string, unknown> | und
   ];
 }
 
+interface Said {
+  text: string;
+  status?: string;
+  bad?: boolean;
+  lines?: string[];
+  /** The points a review wrote, each with what it is about. */
+  notes?: { about: string; text: string }[];
+}
+
 /** What a record says, in English, with the evidence it carries (hashes, counts), never a row. */
-export function describe(
-  record: StudyRecordItem,
-): { text: string; status?: string; bad?: boolean; lines?: string[] } | null {
+export function describe(record: StudyRecordItem): Said | null {
   const p = record.payload;
   const tool = String(p.tool ?? "");
   switch (record.kind) {
@@ -117,7 +124,8 @@ export function describe(
     case "tool.finished":
       return {
         text: TOOL_TITLES[tool] ?? tool.replaceAll("_", " "),
-        status: String(p.status ?? "done"),
+        // that a step went well needs no word
+        status: ["ran", "done", undefined].includes(p.status as string | undefined) ? undefined : String(p.status),
         bad: p.status === "error",
         lines: [
           [
@@ -174,8 +182,13 @@ export function describe(
       const items = Array.isArray(p.items) ? p.items.length : 0;
       const read = (p.read ?? {}) as { sha256?: string; characters?: number };
       return {
-        text: p.independent ? `Read the plan and wrote ${items} notes` : "No independent model: recorded as a limit",
+        text: p.independent
+          ? `Read the plan and wrote ${items} ${items === 1 ? "note" : "notes"}`
+          : "No independent model: recorded as a limit",
         bad: !p.independent,
+        notes: Array.isArray(p.items)
+          ? p.items.map((item) => ({ about: String(item?.ref ?? ""), text: String(item?.text ?? "") }))
+          : [],
         lines: short(read.sha256)
           ? [`read the plan: ${String(read.characters ?? "")} characters, sha256 ${short(read.sha256)}`]
           : [],
@@ -198,4 +211,64 @@ export function describe(
     default:
       return null;
   }
+}
+
+const NOTE_TOOL = "design_critique_note";
+
+/** The tools an assistant calls once per point, many times in a row, and what the points are called together. */
+const POINT_TOOLS: Record<string, (count: number) => string> = {
+  step_note: (count) => (count === 1 ? "Noted a risk" : `Noted ${count} risks`),
+  step_challenge: (count) => (count === 1 ? "Raised an objection" : `Raised ${count} objections`),
+};
+
+/**
+ * The rows of the activity list: one for a tool call, not one when it starts and one when it ends, and one for all
+ * the points an assistant writes in a row, naming each. The points of the independent review are counted while it is
+ * written; once it is recorded, its own row names them.
+ */
+export function designActivity(records: readonly StudyRecordItem[]): { record: StudyRecordItem; said: Said }[] {
+  const callOf = (record: StudyRecordItem) => (record.payload.call_id ? String(record.payload.call_id) : null);
+  const ended = new Set(records.filter((r) => r.kind === "tool.finished").map(callOf));
+  // what a call was given stands on the record of its start
+  const givenTo = new Map(
+    records
+      .filter((r) => r.kind === "tool.started")
+      .map((r) => [callOf(r), (r.payload.arguments ?? {}) as { text?: unknown }]),
+  );
+  const rows: { record: StudyRecordItem; said: Said }[] = [];
+  // where the points noted since the last review stand in the list, and how many they are
+  let at = -1;
+  let count = 0;
+  for (const record of records) {
+    const call = callOf(record);
+    if (record.kind === "tool.started" && call && ended.has(call)) continue;
+    if (record.kind === "tool.finished" && record.payload.tool === NOTE_TOOL && record.payload.status !== "error") {
+      count += 1;
+      if (at < 0) at = rows.length;
+      const row = { record, said: { text: `Noted ${count} ${count === 1 ? "point" : "points"} so far` } };
+      rows[at] = row;
+      continue;
+    }
+    const said = describe(record);
+    if (!said) continue;
+    const tool = String(record.payload.tool ?? "");
+    const points = record.kind === "tool.finished" && !said.bad ? POINT_TOOLS[tool] : undefined;
+    if (points) {
+      const text = givenTo.get(call)?.text;
+      const last = rows.at(-1);
+      const before = last?.record.kind === "tool.finished" && last.record.payload.tool === tool && !last.said.bad;
+      const notes = [...((before && last.said.notes) || []), { about: "", text: String(text ?? "") }];
+      const row = { record, said: { text: points(notes.length), notes } };
+      if (before) rows[rows.length - 1] = row;
+      else rows.push(row);
+      continue;
+    }
+    if (record.kind === "design.critique" && at >= 0) {
+      rows.splice(at, 1);
+      at = -1;
+      count = 0;
+    }
+    rows.push({ record, said });
+  }
+  return rows;
 }

@@ -9,7 +9,7 @@ import type { StreamState } from "@/hooks/use-workspace-stream";
 import type { AskScreen, Design, StreamDelta, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import { StudioAgentTabs } from "../../workspaces/_components/studio-layout";
-import { ActorAvatar, describe } from "./design-agents";
+import { ActorAvatar, designActivity } from "./design-agents";
 import { agentNames, DesignNow } from "./design-aside-now";
 import { type Asked, DesignAssistant } from "./design-assistant";
 import type { PlanGate } from "./design-gate-queue";
@@ -64,10 +64,8 @@ function Activity({
 }) {
   const end = useRef<HTMLDivElement>(null);
   const nameOf = agentNames(records, designId, personOf);
-  const items = records
-    .map((r) => ({ r, d: describe(r) }))
-    .filter((x): x is { r: StudyRecordItem; d: NonNullable<ReturnType<typeof describe>> } => x.d !== null);
-  const last = items.at(-1)?.r.seq;
+  const items = designActivity(records);
+  const last = items.at(-1)?.record.seq;
   useEffect(() => {
     if (last) end.current?.scrollIntoView({ block: "nearest" });
   }, [last]);
@@ -79,7 +77,7 @@ function Activity({
     );
   return (
     <ol className="divide-y divide-border/60">
-      {items.map(({ r, d }) => {
+      {items.map(({ record: r, said: d }) => {
         const actor = actorOf(r);
         const view = viewOf(r);
         return (
@@ -112,6 +110,18 @@ function Activity({
                   </span>
                 )}
               </p>
+              {d.notes?.some((note) => note.text) && (
+                <ol className="mt-1.5 flex list-decimal flex-col gap-1.5 pl-4 text-muted-foreground leading-relaxed">
+                  {d.notes.map((note) => (
+                    <li key={`${note.about}:${note.text}`}>
+                      <span className="line-clamp-2" title={note.text}>
+                        {note.about && <span className="font-medium text-foreground/90">{note.about}: </span>}
+                        {note.text}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              )}
             </div>
           </li>
         );
@@ -180,7 +190,7 @@ export function DesignAside({
   onHandOn(): void;
   onSign(): void;
 }) {
-  const count = records.filter((r) => describe(r)).length;
+  const count = designActivity(records).length;
   const personOf = usePersonOf(projectId);
   const approvals = useMyApprovals(projectId, workspaceId, records).length;
   return (
