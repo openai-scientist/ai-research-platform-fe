@@ -66,7 +66,18 @@ const METRICS: Record<string, { short: string; meaning: string }> = {
   risk_difference: { short: "Risk difference", meaning: "how much the share of rows with the outcome differs" },
 };
 
-export function metricOf(code: string): { short: string; meaning: string } {
+/** The same measures when they stand for one more of an amount ("The change in … with each extra hour"). */
+const CHANGES: Record<string, { short: string; meaning: string }> = {
+  mean_difference: { short: "Average change", meaning: "how much the average outcome moves with each step" },
+  risk_difference: {
+    short: "Change in the share",
+    meaning: "how much the share of rows with the outcome moves with each step",
+  },
+};
+
+/** `of`: what the number is of, in the plan's words; it tells a change with an amount from two groups apart. */
+export function metricOf(code: string, of?: string | null): { short: string; meaning: string } {
+  if (of && /^the change in\b/i.test(of) && CHANGES[code]) return CHANGES[code];
   return METRICS[code] ?? { short: code.replaceAll("_", " "), meaning: "the measure the plan locked" };
 }
 

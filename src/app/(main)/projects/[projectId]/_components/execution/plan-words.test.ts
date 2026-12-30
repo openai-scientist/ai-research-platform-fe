@@ -70,6 +70,10 @@ describe("the locked plan in words", () => {
       "The plan asks for 237 rows and has 64.",
     ]);
     expect(weakness({ ...design, diagnosis: null, sample_size: { n: 900, required: 237, enough: true } })).toEqual([]);
+    // newer plans give the chance and leave the judging to the reader
+    const chance = (power_at_sesoi: number) =>
+      weakness({ ...design, sample_size: null, diagnosis: { power_at_sesoi } }).length;
+    expect([chance(0.5), chance(1)]).toEqual([1, 0]);
   });
 
   it("keeps the results that decide, not those that qualify", () => {

@@ -338,7 +338,7 @@ export function OtherAnalysesFigure({ figure, design }: FigureProps) {
             rows={g.rows.map((r) => ({ ...r, faint: !r.main }))}
             margin={margin}
             edge={edge}
-            unit={metricOf(design.metric).short}
+            unit={metricOf(design.metric, design.estimand?.contrast).short}
             higherIsBetter={design.rule.higher_is_better}
           />
         </div>

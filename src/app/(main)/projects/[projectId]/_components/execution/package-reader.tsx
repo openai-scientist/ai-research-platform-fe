@@ -164,7 +164,7 @@ function CsvView({
         <IntervalPlot
           rows={plot}
           margin={design?.rule.smallest_difference}
-          unit={metricOf(design?.metric ?? "").short}
+          unit={metricOf(design?.metric ?? "", design?.estimand?.contrast).short}
           higherIsBetter={design?.rule.higher_is_better}
         />
       )}

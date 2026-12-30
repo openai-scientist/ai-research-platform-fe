@@ -31,7 +31,7 @@ export function NumbersList({
 }) {
   const members = state.family?.members ?? [];
   const rows = listed(read, state.answers);
-  const metrics = [...new Set(read.map((c) => c.metric))].map(metricOf);
+  const metrics = [...new Map(read.map((c) => metricOf(c.metric, c.compared)).map((m) => [m.short, m])).values()];
   const margins = [...new Set(read.flatMap((c) => (c.margin ? [amount(c.margin, c.unit)] : [])))];
   return (
     <div className="flex min-w-0 flex-col">
@@ -74,7 +74,8 @@ export function NumbersList({
             {metric.short} is {metric.meaning}.{" "}
           </span>
         ))}
-        {margins.length > 0 && `A difference under ${margins.join(" or ")} is too small to matter.`}
+        {margins.length > 0 &&
+          `${metrics.every((m) => /change/i.test(m.short)) ? "A change" : "A difference"} under ${margins.join(" or ")} is too small to matter.`}
       </p>
     </div>
   );

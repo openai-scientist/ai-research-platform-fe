@@ -368,7 +368,7 @@ export function TurnTable({
 /** How to read the colours of the turns, and how many there are when not all are drawn. */
 export function TurnsKey({ design, measure = false }: { design: ExecutionDesign; measure?: boolean }) {
   const turns = turnsOf(design);
-  const metric = metricOf(design.metric);
+  const metric = metricOf(design.metric, design.estimand?.contrast);
   return (
     <p className="text-[11.5px] text-muted-foreground leading-relaxed">
       {measure && (

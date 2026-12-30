@@ -37,7 +37,7 @@ function Findings({ findings, edges }: { findings: Finding[]; edges: Map<string,
           <IntervalPlot
             rows={rows}
             margin={of.margin}
-            unit={metricOf(of.metric).short}
+            unit={metricOf(of.metric, of.compared).short}
             edge={edges.get(of.metric)}
             higherIsBetter={of.higherIsBetter ?? undefined}
           />

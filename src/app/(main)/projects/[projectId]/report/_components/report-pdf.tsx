@@ -331,6 +331,7 @@ function Figure({
   const at = (v: number) => `${((v + edge) / (2 * edge)) * 100}%`;
   const wide = (v: number) => `${(v / (2 * edge)) * 100}%`;
   const end = edge.toFixed(edge < 1 ? 2 : 1);
+  const measure = metricOf(of.metric, of.compared).short;
   const better = of.higherIsBetter;
   const side = (lower: boolean) => {
     if (better === undefined || better === null) return "";
@@ -403,7 +404,8 @@ function Figure({
         </Text>
       </View>
       <Text style={{ fontSize: 8, color: QUIET, marginTop: 3 }}>
-        Difference in {metricOf(of.metric).short}, with its interval. The center line marks zero difference.
+        {/difference|change/i.test(measure) ? measure : `Difference in ${measure}`}, with its interval. The center line
+        marks zero difference.
         {of.margin ? ` The shaded zone (±${of.margin}) is too small to matter.` : ""}
       </Text>
     </View>

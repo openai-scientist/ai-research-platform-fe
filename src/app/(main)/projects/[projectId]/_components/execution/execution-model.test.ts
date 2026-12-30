@@ -25,6 +25,7 @@ import {
   itemText,
   keptAside,
   keptAsideText,
+  metricOf,
   needsRetry,
   openRunState,
   plain,
@@ -337,6 +338,11 @@ describe("words on screen", () => {
 });
 
 describe("names a person reads", () => {
+  it("tells a change with an amount from a difference between groups", () => {
+    expect(metricOf("mean_difference", "The change in score with each extra hour").short).toBe("Average change");
+    expect(metricOf("mean_difference", "Trained minus not trained").short).toBe("Mean difference");
+  });
+
   const set = (id: string, columns: string[]) => ({
     id,
     model: "linear_regression",

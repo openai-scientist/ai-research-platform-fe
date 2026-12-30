@@ -8,7 +8,7 @@ import { motion, useReducedMotion } from "motion/react";
 
 import type { Decisions, Design, Problem, Protocol, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { weakness } from "../execution/plan-words";
+import { tooWeak, weakness } from "../execution/plan-words";
 import { AskButton } from "./design-ask";
 import { chosenAlone } from "./design-chosen";
 import { critiqueCounts, minutes, plainCodes, rowsTested, words } from "./design-labels";
@@ -351,7 +351,7 @@ export function CheckHead({ protocol, running }: { protocol: Protocol; running: 
         {
           label: "Power at the margin",
           value: powerText(power, Boolean(dry)),
-          tone: protocol.diagnosis?.adequate === false ? "text-amber-700 dark:text-amber-300" : undefined,
+          tone: tooWeak(protocol.diagnosis) ? "text-amber-700 dark:text-amber-300" : undefined,
         },
       ]}
     />

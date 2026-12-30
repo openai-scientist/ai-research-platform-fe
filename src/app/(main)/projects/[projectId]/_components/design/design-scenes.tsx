@@ -39,6 +39,7 @@ import type {
   VariableRow,
 } from "@/lib/api/services/fetch-design";
 
+import { tooWeak } from "../execution/plan-words";
 import { SplitBoard } from "./design-boards";
 import { openedBefore } from "./design-brief";
 import {
@@ -736,7 +737,8 @@ export function DiagnosisScene({
     ...(band[i] ? { low: band[i].power, range: [band[i].power, p.power] as [number, number] } : {}),
   }));
   let verdict = sesoi == null ? "No smallest difference to judge by. " : "";
-  if (g.adequate != null) verdict = g.adequate ? "Enough power. " : "Low power. ";
+  if (g.adequate != null || (sesoi != null && g.power_at_sesoi != null))
+    verdict = tooWeak(g) ? "Low power. " : "Enough power. ";
   const lowAt = g.power_at_sesoi_low;
   const counts = countsText(g.inputs);
   const powerText =
@@ -750,7 +752,7 @@ export function DiagnosisScene({
             <Stat
               label={`Power at your margin (${sesoi})${band.length ? ", as a band" : ""}`}
               value={powerText}
-              tone={g.adequate === false ? "text-amber-700 dark:text-amber-300" : undefined}
+              tone={tooWeak(g) ? "text-amber-700 dark:text-amber-300" : undefined}
             />
             <Stat label="Chance of 'equivalent' if there is no difference" value={pct(g.equivalence_at_zero)} />
           </>

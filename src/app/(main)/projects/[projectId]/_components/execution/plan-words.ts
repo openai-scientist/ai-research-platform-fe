@@ -56,11 +56,20 @@ export function besideTheHypothesis(design: ExecutionDesign): boolean {
   return design.features.some((column) => said.includes(words(column)));
 }
 
+/** The chance a test is usually asked to have of finding what matters. */
+export const ENOUGH_POWER = 0.8;
+
+/** Whether the test may well miss a difference that matters. Older plans say so themselves; newer ones give the chance. */
+export const tooWeak = (diagnosis: ExecutionDesign["diagnosis"]): boolean =>
+  diagnosis?.adequate != null
+    ? !diagnosis.adequate
+    : diagnosis?.power_at_sesoi != null && diagnosis.power_at_sesoi < ENOUGH_POWER;
+
 /** Why the test may miss what it looks for; empty when the plan found it strong enough. */
 export function weakness(design: Pick<ExecutionDesign, "diagnosis" | "sample_size">): string[] {
   const said: string[] = [];
   const { diagnosis, sample_size: size } = design;
-  if (diagnosis?.adequate === false)
+  if (diagnosis && tooWeak(diagnosis))
     said.push(
       diagnosis.power_at_sesoi == null
         ? "It is too weak to reliably find the smallest difference that matters."

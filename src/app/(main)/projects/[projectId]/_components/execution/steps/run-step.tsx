@@ -187,7 +187,7 @@ export function RunStep(props: StepProps) {
                       rows={rows}
                       margin={design?.rule.smallest_difference}
                       edge={edges.get(design?.metric ?? "")}
-                      unit={design ? metricOf(design.metric).short : "the measure"}
+                      unit={design ? metricOf(design.metric, design.estimand?.contrast).short : "the measure"}
                       higherIsBetter={isEstimate(design) ? undefined : design?.rule.higher_is_better}
                     />
                     <p className="text-muted-foreground text-xs leading-relaxed">

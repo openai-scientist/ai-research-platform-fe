@@ -55,6 +55,18 @@ describe("a limit chosen by the assistant", () => {
   });
 });
 
+describe("the chance a test has", () => {
+  const says = (power_at_the_margin: number | null, kind?: string) =>
+    limitText({ source: "diagnosis", kind, power_at_the_margin }, []);
+
+  it("is a limit only when it is low", () => {
+    expect(says(1, "chance_at_the_margin")).toBeNull();
+    expect(says(0.5, "chance_at_the_margin")).toContain("50 times in 100");
+    expect(says(null, "chance_at_the_margin")).toBeNull();
+    expect(says(null)).toContain("too weak");
+  });
+});
+
 describe("curves", () => {
   it("puts the configurations on shared points and keeps a hidden value empty", () => {
     const made = curves(

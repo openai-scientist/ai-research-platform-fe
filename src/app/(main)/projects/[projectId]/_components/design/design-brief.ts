@@ -1,7 +1,7 @@
 import type { CritiqueResolution, Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
 import type { DecisionBrief } from "../../workspaces/_components/decision-summary";
-import { weakness } from "../execution/plan-words";
+import { tooWeak, weakness } from "../execution/plan-words";
 import { answeredByAssistant, critiqueCounts, decisionLabel, PROMISE_ITEM, pointText, words } from "./design-labels";
 import { namesNumber } from "./design-sign";
 
@@ -29,11 +29,11 @@ export function designWeakness(design: Design): string[] {
     weak.push("The rows kept aside were already opened by an earlier run, so the result can only be a lead.");
   else if (protocol.level !== "confirmation") weak.push("The result can only be a lead, not a confirmed result.");
   weak.push(...weakness({ diagnosis: protocol.diagnosis, sample_size: protocol.sample_size }));
-  if (protocol.diagnosis?.adequate !== false && protocol.analysis.rule.sesoi == null)
+  if (!tooWeak(protocol.diagnosis) && protocol.analysis.rule.sesoi == null)
     weak.push(
       "No smallest difference that matters is set, so a tiny difference counts and the chance to find one is unknown.",
     );
-  else if (protocol.diagnosis?.adequate !== false && protocol.diagnosis?.power_at_sesoi == null)
+  else if (!tooWeak(protocol.diagnosis) && protocol.diagnosis?.power_at_sesoi == null)
     weak.push(`The chance that this test finds a difference of ${protocol.analysis.rule.sesoi} was not estimated.`);
   const sesoi = protocol.analysis.rule.sesoi;
   const anyGain = protocol.readings?.some((r) => r.id === "better_size_unclear" && r.hypothesis === "fits");

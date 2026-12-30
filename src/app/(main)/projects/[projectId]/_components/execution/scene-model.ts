@@ -41,7 +41,7 @@ export const sceneModels = (design: ExecutionDesign | undefined): SceneModel[] =
   (design?.configs ?? []).map((c) => {
     const inputs = c.columns?.length ? c.columns : (design?.features ?? []);
     let reads = `Uses ${inputs.length} inputs`;
-    if (isEstimate(design)) reads = metricOf(design?.metric ?? "").short;
+    if (isEstimate(design)) reads = metricOf(design?.metric ?? "", design?.estimand?.contrast).short;
     else if (GUESSES.has(c.model)) reads = "Always gives the same answer";
     else if (inputs.length <= 3) reads = `Uses ${inputs.join(", ")}`;
     return { id: c.id, name: configName(c, design?.configs), reads, baseline: c.role === "baseline" };

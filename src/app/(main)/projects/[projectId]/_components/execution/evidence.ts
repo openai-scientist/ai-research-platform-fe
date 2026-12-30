@@ -8,6 +8,7 @@ import type {
 
 import { findingWords } from "../finding-words";
 import { itemText } from "./execution-model";
+import { ENOUGH_POWER } from "./plan-words";
 import { besideSize, deniesSize, type Measured } from "./size-claim";
 import type { ChipTone } from "./step-parts";
 
@@ -133,6 +134,8 @@ const FOUND = /^data stage found (.+) (?:on|in) (.+)$/;
 export function limitText(l: Limitation, designs: readonly ExecutionDesign[]): string | null {
   if (l.source === "diagnosis") {
     const chance = l.power_at_the_margin;
+    // the package names the chance of every test: only a low one, or the older note of a weak plan, is a limit
+    if (chance == null ? l.kind : chance >= ENOUGH_POWER) return null;
     return chance == null
       ? "The test is too weak to reliably find the smallest difference that matters."
       : `The test is weak: it would find the smallest difference that matters only about ${Math.round(chance * 100)} times in 100.`;

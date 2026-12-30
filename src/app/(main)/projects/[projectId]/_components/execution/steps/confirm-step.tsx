@@ -284,7 +284,7 @@ export function ConfirmStep({
                                           ]}
                                           margin={c.margin}
                                           edge={edges.get(c.metric)}
-                                          unit={metricOf(c.metric).short}
+                                          unit={metricOf(c.metric, c.compared).short}
                                           higherIsBetter={c.higherIsBetter ?? undefined}
                                         />
                                         <p className="text-muted-foreground text-xs">
