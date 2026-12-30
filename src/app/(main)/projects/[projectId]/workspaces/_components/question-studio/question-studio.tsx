@@ -157,9 +157,6 @@ function noStudiesYet(summary: HswStudioSummary | null | undefined): boolean {
   return sources.length === 0 && verified_literature.length === 0 && !flow.identified && !flow.found;
 }
 
-const AUTO_FINISH_RETRIES = 4;
-const AUTO_FINISH_DELAY_MS = 3000;
-
 export function QuestionStudio({
   project,
   userId,
@@ -183,13 +180,6 @@ export function QuestionStudio({
   const openRun = run;
   const isRunWritable = canWrite && currentRun.status === "running";
 
-  const [finishing, setFinishing] = useState<string | null>(null);
-  const nextStage = useNextHandoff(project, "question", {
-    finishing: finishing === currentRun.id,
-    id: currentRun.id,
-    workspaceId: workspace.id,
-    title: workspace.name,
-  });
   const phasesQuery = useHswPhases(project.id, workspace.id, currentRun.id);
   const progressQuery = useHswProgress(project.id, workspace.id, currentRun.id);
   const studioSummaryQuery = useHswStudioSummary(project.id, workspace.id, currentRun.id);
@@ -364,13 +354,18 @@ export function QuestionStudio({
   const gate = useRunAnswerGate();
   const gateRef = useRef(gate);
   gateRef.current = gate;
-  const { mutateAsync: finishRun } = useFinishRun(project.id, workspace.id, true);
+  const { mutateAsync: finishRun, isError: finishFailed } = useFinishRun(project.id, workspace.id, true);
+  const nextStage = useNextHandoff(project, "question", {
+    id: currentRun.id,
+    workspaceId: workspace.id,
+    title: workspace.name,
+    finishing: hswCompletedReady && !finishFailed,
+  });
   useEffect(() => {
     if (!hswCompletedReady) return;
     if (autoCompletedRunRef.current.has(currentRun.id)) return;
     autoCompletedRunRef.current.add(currentRun.id);
     const runId = currentRun.id;
-    let cancelled = false;
     const finish = async () => {
       const done = await finishRun(runId);
       toast.success("Hypothesis run completed", {
@@ -383,48 +378,22 @@ export function QuestionStudio({
         queryClient.invalidateQueries({ queryKey: hswRootKey(project.id, workspace.id) }),
       ]);
     };
-    const transient = (error: unknown) =>
-      !(error instanceof ApiError) || error.status >= 500 || error.code === "RUN_BUSY" || error.status === 429;
-    setFinishing(runId);
-    void (async () => {
-      for (let attempt = 0; ; attempt += 1) {
-        try {
-          await finish();
-          return;
-        } catch (error) {
-          if (cancelled) {
-            autoCompletedRunRef.current.delete(runId);
-            return;
-          }
-          if (attempt < AUTO_FINISH_RETRIES && transient(error)) {
-            await new Promise((resolve) => setTimeout(resolve, AUTO_FINISH_DELAY_MS * (attempt + 1)));
-            if (cancelled) {
-              autoCompletedRunRef.current.delete(runId);
-              return;
-            }
-            continue;
-          }
-          toast.warning("The run is still open", {
-            id: `hsw-run-finish-failed-${runId}`,
-            description: error instanceof ApiError ? error.message : "Closing the run failed.",
-            duration: Number.POSITIVE_INFINITY,
-            action: {
-              label: "Finish run",
-              onClick: async () => {
-                if (!(await gateRef.current.confirm("finish this run and hand it off"))) return;
-                void finish().catch((again) =>
-                  toast.error(again instanceof ApiError ? again.message : "Could not finish the run."),
-                );
-              },
-            },
-          });
-          return;
-        }
-      }
-    })().finally(() => setFinishing(null));
-    return () => {
-      cancelled = true;
-    };
+    void finish().catch((error) => {
+      toast.warning("The run is still open", {
+        id: `hsw-run-finish-failed-${runId}`,
+        description: error instanceof ApiError ? error.message : "Closing the run failed.",
+        duration: Number.POSITIVE_INFINITY,
+        action: {
+          label: "Finish run",
+          onClick: async () => {
+            if (!(await gateRef.current.confirm("finish this run and hand it off"))) return;
+            void finish().catch((again) =>
+              toast.error(again instanceof ApiError ? again.message : "Could not finish the run."),
+            );
+          },
+        },
+      });
+    });
   }, [currentRun.id, finishRun, hswCompletedReady, hswRunToastDescription, project.id, queryClient, workspace.id]);
   const [nowMode, setComposerMode] = useNowComposerMode(openAsk?.callId);
   const idle = currentRun.status === "running" && !turnRunning && !hasWaiting;

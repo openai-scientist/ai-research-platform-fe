@@ -23,7 +23,7 @@ import { useRunRights } from "./use-can-write";
 export function useNextHandoff(
   project: ProjectItem,
   kind: "data" | "question",
-  /** `finishing`: its last decision was taken and the page is still completing it. */
+  /** `finishing`: its last decision was taken and the page is about to complete it. */
   run: { id: string; workspaceId: string; title: string; finishing?: boolean },
 ): { next: NextStage & { onOpen?: () => void }; dialog: ReactNode } {
   const stage = useNextStage(project, kind, run.id, run.finishing);

@@ -12,6 +12,7 @@ import { defaultStageWorkspace, fetchWorkspaces, type ProjectWorkspace } from "@
 import { type WorkspaceLinkRecord, workspaceLinksApi } from "@/lib/api/services/hsw";
 import { stageRuns } from "@/lib/api/services/stage-runs";
 import { getProjectAccess } from "@/lib/auth/project-access";
+import { ApiError } from "@/types/api";
 import { ProjectRole } from "@/types/enums";
 
 import type { HandoffViewer } from "./handoff-link";
@@ -60,6 +61,12 @@ export function useProjectLinks(projectId: string) {
 }
 
 const FINISH_RUN = ["finish-run"];
+const FINISH_RETRIES = 4;
+const FINISH_DELAY_MS = 3000;
+
+/** The last turn of a run may still be closing when its decision is taken: the run is then completed a little later. */
+export const finishAgain = (error: unknown) =>
+  !(error instanceof ApiError) || error.status >= 500 || error.status === 429 || error.code === "RUN_BUSY";
 
 /** True while the page completes this run and hands it on (`useFinishRun`). */
 export function useHandingOn(runId: string): boolean {
@@ -71,6 +78,8 @@ export function useFinishRun(projectId: string, workspaceId: string, handoff?: b
   const client = useQueryClient();
   return useMutation({
     mutationKey: FINISH_RUN,
+    retry: (failures, error) => failures < FINISH_RETRIES && finishAgain(error),
+    retryDelay: (failures) => FINISH_DELAY_MS * (failures + 1),
     mutationFn: async (runId: string) => {
       const done = await stageRuns.finish(projectId, workspaceId, runId, "completed", undefined, {
         handoff,

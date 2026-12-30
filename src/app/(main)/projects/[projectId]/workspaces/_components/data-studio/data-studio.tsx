@@ -307,7 +307,6 @@ export function DataStudio({
 }) {
   const getDataRunId = useDataRunScope();
   const projectId = project.id;
-  const nextStage = useNextHandoff(project, "data", { id: runId, workspaceId: workspace.id, title: runTitle });
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
 
@@ -531,12 +530,18 @@ export function DataStudio({
     !openAsk &&
     !openApproval &&
     !agent.isReplaying;
-  const { mutateAsync: finishRun } = useFinishRun(projectId, workspace.id);
+  const { mutateAsync: finishRun, isError: finishFailed } = useFinishRun(projectId, workspace.id);
+  const nextStage = useNextHandoff(project, "data", {
+    id: runId,
+    workspaceId: workspace.id,
+    title: runTitle,
+    finishing: dswCompletedReady && !finishFailed,
+  });
   useEffect(() => {
     if (!dswCompletedReady || !dswActiveRunId) return;
     if (autoCompletedDswRunRef.current.has(dswActiveRunId)) return;
     autoCompletedDswRunRef.current.add(dswActiveRunId);
-    void (async () => {
+    const finish = async () => {
       try {
         const done = await finishRun(dswActiveRunId);
         // the page may show the run as completed before this answer: the same toast then also says where it went
@@ -547,10 +552,18 @@ export function DataStudio({
             [dswRunToastDescription, handedOnSays(done.data.handed_on)].filter(Boolean).join(" · ") || undefined,
         });
         await queryClient.invalidateQueries({ queryKey: ["stage-history", projectId] });
-      } catch {
-        // Ignore if run is already completed or backend still holds an active turn.
+      } catch (error) {
+        // completed from elsewhere (another tab): nothing is left to do
+        if (error instanceof ApiError && error.code === "RUN_FINISHED") return;
+        toast.warning("The run is still open", {
+          id: `dsw-run-finish-failed-${dswActiveRunId}`,
+          description: error instanceof ApiError ? error.message : "Closing the run failed.",
+          duration: Number.POSITIVE_INFINITY,
+          action: { label: "Finish run", onClick: () => void finish() },
+        });
       }
-    })();
+    };
+    void finish();
   }, [dswActiveRunId, dswCompletedReady, dswRunToastDescription, finishRun, projectId, queryClient]);
 
   const [storyPhase, setStoryPhase] = useState<WorkflowPhaseKey | null>(null);
