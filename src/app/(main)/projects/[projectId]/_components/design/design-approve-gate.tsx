@@ -68,29 +68,6 @@ export function DesignApproveBody({
               ) : (
                 <p>The plan itself was not changed since.</p>
               )}
-              {again.answered.length > 0 && (
-                <div className="mt-1 flex flex-col gap-2 border-t pt-2.5">
-                  <h5 className="font-medium">
-                    {again.answered.length === 1
-                      ? "1 point of the review answered since"
-                      : `${again.answered.length} points of the review answered since`}
-                  </h5>
-                  <ul className="flex flex-col gap-2.5">
-                    {again.answered.map((answer) => {
-                      const point = items.find((i) => i.id === answer.id);
-                      return (
-                        <li key={answer.id} className="flex flex-col gap-0.5">
-                          {point && <span className="text-muted-foreground">{pointText(point.text)}</span>}
-                          <span>
-                            {ANSWER_SAID[answer.resolution]}
-                            {answer.reason && `: “${answer.reason}”`}
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
             </section>
           )}
           <DecisionSummary brief={brief}>
@@ -133,6 +110,32 @@ export function DesignApproveBody({
               <KeyRound className="mt-0.5 size-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />
               {design.final_check}
             </p>
+          )}
+          {again && again.answered.length > 0 && (
+            <section
+              aria-label="Points of the review answered since it was returned"
+              className="flex flex-col gap-2 rounded-xl bg-muted/50 p-3.5 text-[13px] leading-snug"
+            >
+              <h4 className="font-medium">
+                {again.answered.length === 1
+                  ? "1 point of the review answered since"
+                  : `${again.answered.length} points of the review answered since`}
+              </h4>
+              <ul className="flex flex-col gap-2.5">
+                {again.answered.map((answer) => {
+                  const point = items.find((i) => i.id === answer.id);
+                  return (
+                    <li key={answer.id} className="flex flex-col gap-0.5">
+                      {point && <span className="text-muted-foreground">{pointText(point.text)}</span>}
+                      <span>
+                        {ANSWER_SAID[answer.resolution]}
+                        {answer.reason && `: “${answer.reason}”`}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
           )}
         </div>
       </div>
