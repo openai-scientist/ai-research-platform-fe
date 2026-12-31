@@ -399,6 +399,13 @@ function HswDebateThreadCard({
             </p>
           )}
 
+          {streamPhase !== "critic" && !hasReply && item.harm && (
+            <p className="max-w-3xl text-muted-foreground text-xs leading-relaxed [overflow-wrap:anywhere]">
+              <span className="font-medium text-foreground/80">If nothing changes:</span>{" "}
+              {capitalizeSentence(reviewCopy(item.harm))}
+            </p>
+          )}
+
           {streamPhase !== "critic" && ((!hasReply && Boolean(item.clear_when)) || Boolean(doi)) && (
             <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
               {!hasReply && item.clear_when && (

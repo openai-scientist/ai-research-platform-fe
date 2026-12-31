@@ -226,6 +226,8 @@ export interface HswStudioCritiqueObjection {
   evidence: unknown;
   rejected_why: string | null;
   clear_when: string | null;
+  /** What goes wrong when nobody acts on it; empty on a review made before it was asked. */
+  harm?: string | null;
   resolution: HswStudioCritiqueResolution | null;
 }
 
