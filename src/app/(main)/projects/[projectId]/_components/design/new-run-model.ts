@@ -195,7 +195,7 @@ export function sealedLine(draft: HandoffDraft): string | null {
   if (sealed.opened) {
     const kept =
       sealed.rows === 1 ? "The row kept aside was" : `The ${sealed.rows.toLocaleString("en-US")} rows kept aside were`;
-    return `${kept} already opened by an earlier run, so this design can give a lead, not a confirmed result.`;
+    return `${kept} already looked at, so this design can give a lead, not a confirmed result.`;
   }
   const rows = sealed.rows === 1 ? "1 row is" : `${sealed.rows.toLocaleString("en-US")} rows are`;
   return `${rows} kept unopened and ${sealed.rows === 1 ? "is" : "are"} used once, at the end, to confirm the result.`;

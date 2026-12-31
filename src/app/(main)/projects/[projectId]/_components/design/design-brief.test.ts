@@ -53,7 +53,7 @@ describe("designBrief", () => {
 
   it("does not promise a confirmed result on rows already opened", () => {
     const got = designBrief(design({}, { sealed_spent: true }));
-    expect(says(got, TRUST)?.[0]).toMatch(/^As a lead, not proof.*already opened/);
+    expect(says(got, TRUST)?.[0]).toMatch(/^As a lead, not proof.*already looked at/);
     expect(says(got, TRUST)?.join(" ")).not.toMatch(/nobody has looked/);
   });
 
@@ -149,7 +149,9 @@ describe("sentAgain", () => {
       [
         first,
         record(2, "object.rejected", { reason: "Set 1 ms." }),
-        record(3, "design.decided", { decisions: { sesoi: 1, primary_metric: "mae", features: ["age"] } }),
+        record(3, "design.decided", {
+          decisions: { sesoi: 1, primary_metric: "mae", features: ["age"], missing_mechanism: "mar" },
+        }),
         record(4, "design.statement", {}),
       ],
       "d",
@@ -159,6 +161,7 @@ describe("sentAgain", () => {
       changes: [
         "The smallest difference that matters: not set → 1",
         "The variables the models read: changed",
+        "Why values are missing: not set → At random, given other columns",
         "The researcher's statement was written again.",
       ],
       answered: [],

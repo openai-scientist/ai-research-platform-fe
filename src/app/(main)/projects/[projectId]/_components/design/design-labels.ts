@@ -57,6 +57,9 @@ export const STATUS: Record<
 };
 
 const WORDS: Record<string, string> = {
+  mcar: "Completely at random",
+  mar: "At random, given other columns",
+  mnar: "Because of the missing value itself",
   "imbalance:none": "No handling",
   "imbalance:class_weight": "Class weight",
   "imbalance:smote": "SMOTE",

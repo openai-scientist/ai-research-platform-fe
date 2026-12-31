@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
@@ -60,23 +60,27 @@ export function AgentAskGate({
   asks: AgentAsk;
   canAnswer: boolean;
   /** Resolves false when the person cancelled and nothing was sent. */
-  onAnswer(record: StudyRecordItem, decision: ApprovalDecisionInput): Promise<boolean>;
+  onAnswer(record: StudyRecordItem, decision: ApprovalDecisionInput, sending: () => void): Promise<boolean>;
 }) {
   // stays set once sent, until the record says the call was answered: a second press sends nothing
   const [sent, setSent] = useState<string | null>(null);
+  // from the press on: the person may still be asked whether to answer on someone else's run
+  const asking = useRef(false);
   const { waiting, id } = asks;
   if (!host || !waiting || !id) return null;
   const send = async (decision: ApprovalDecisionInput) => {
-    if (sent === id) return;
-    setSent(id);
+    if (sent === id || asking.current) return;
+    asking.current = true;
     try {
-      if (!(await onAnswer(waiting.record, decision))) return setSent(null);
+      if (!(await onAnswer(waiting.record, decision, () => setSent(id)))) return;
       let title = decision.approve ? "Approved" : "Rejected";
       if (decision.response) title = decision.response === "defer" ? "Question left for later" : "Answer sent";
       toast.success(title, { description: asks.title ?? undefined });
     } catch (error) {
       setSent(null);
       showApiError(error);
+    } finally {
+      asking.current = false;
     }
   };
   return createPortal(

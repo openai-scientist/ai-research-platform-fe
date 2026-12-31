@@ -219,7 +219,7 @@ export function DesignSection({ project, canWrite, canManage }: WorkspaceProps) 
                 onFilter={setDesignFilter}
                 search={designSearch}
                 onSearch={setDesignSearch}
-                placeholder="Search designs or questions…"
+                placeholder="Search designs…"
               />
             )}
             {tab === "runs" && runs.length > 0 && (

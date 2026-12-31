@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { mayChangeDesign, takeOverLine, undecidedCalls, waitsForLine } from "./design-access";
+import { askedOfThePlan, mayChangeDesign, takeOverLine, undecidedCalls, waitsForLine } from "./design-access";
 
 const given = { question_key: "q:1", assignee_user_id: "me", due: null, by: "pm", seq: 1 };
 const base = { canManage: false, userId: "me", createdBy: "linh", questionKey: "q:1", assignments: [] };
@@ -49,5 +49,19 @@ describe("undecidedCalls", () => {
     expect(
       undecidedCalls([asked, paused, record("turn.finished", { turn_id: "t", status: "cancelled" })]),
     ).toHaveLength(0);
+  });
+});
+
+describe("askedOfThePlan", () => {
+  const at = (seq: number, kind: string) => ({ seq, kind, payload: {} }) as unknown as StudyRecordItem;
+  const before = at(3, "approval.requested");
+  const after = at(9, "approval.requested");
+  const sent = at(5, "object.proposed");
+
+  it("drops a question from before the plan was sent for approval, until the plan is a draft again", () => {
+    expect(askedOfThePlan([before, after], [before, sent, after], "proposed")).toEqual([after]);
+    expect(askedOfThePlan([before], [before, sent], "committed")).toEqual([]);
+    expect(askedOfThePlan([before], [before, sent], "rejected")).toEqual([before]);
+    expect(askedOfThePlan([before], [before], "draft")).toEqual([before]);
   });
 });

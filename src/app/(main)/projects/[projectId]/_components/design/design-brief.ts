@@ -26,7 +26,7 @@ export function designWeakness(design: Design): string[] {
   const weak = testWeakness(design);
   if (!design.protocol) return weak;
   if (openedBefore(design))
-    weak.unshift("The rows kept aside were already opened by an earlier run, so the result can only be a lead.");
+    weak.unshift("The rows kept aside were already looked at, so the result can only be a lead.");
   else if (design.protocol.level !== "confirmation")
     weak.unshift("The result can only be a lead, not a confirmed result.");
   return weak;
@@ -104,8 +104,7 @@ export function sentAgain(
 
 /** What a result of this plan is worth, before anything that is weak in the test itself. */
 function standing(design: Design): BriefLine {
-  if (openedBefore(design))
-    return warn("As a lead, not proof. The rows kept aside were already opened by an earlier run.");
+  if (openedBefore(design)) return warn("As a lead, not proof. The rows kept aside were already looked at.");
   if (design.protocol?.level !== "confirmation") return warn("As a lead, not proof.");
   const sealed = design.data.sealed_rows;
   return sealed

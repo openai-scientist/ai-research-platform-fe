@@ -68,7 +68,7 @@ import type { WorkspaceProps } from "../workspace-ui";
 import { AgentAskGate, useAgentAsk } from "./agent-ask-gate";
 import { type SectionKey, sectionOf } from "./decision-sections";
 import { DecisionsDialog } from "./decisions-dialog";
-import { mayChangeDesign, questionKeyOf, takeOverLine, waitsForLine } from "./design-access";
+import { askedOfThePlan, mayChangeDesign, questionKeyOf, takeOverLine, waitsForLine } from "./design-access";
 import { APPROVE_TITLE_ID, DesignApproveBody } from "./design-approve-gate";
 import { DesignAside, designRecords, workingActors } from "./design-aside";
 import { AskContext, type Focus, questionFor } from "./design-ask";
@@ -577,7 +577,7 @@ function DesignWorkspace({
     }, 250);
   });
   const mine = designRecords(stream.records, design.id);
-  const approvals = useMyApprovals(projectId, workspaceId, mine);
+  const approvals = askedOfThePlan(useMyApprovals(projectId, workspaceId, mine), mine, design.status);
   const { confirm } = useRunAnswerGate();
   const runId = run?.id;
   const asked = stream.records.findLast((r) => r.kind === "design.turn_asked")?.payload.session_id;
@@ -1177,7 +1177,9 @@ function DesignWorkspace({
             host={actionHost}
             asks={asks}
             canAnswer={canWrite}
-            onAnswer={async (record, decision) => (conversation ? await conversation.answer(record, decision) : false)}
+            onAnswer={async (record, decision, sending) =>
+              conversation ? await conversation.answer(record, decision, sending) : false
+            }
           />
           {actionHost &&
             !asks.waiting &&

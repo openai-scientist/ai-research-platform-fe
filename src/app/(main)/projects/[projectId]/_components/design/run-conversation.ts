@@ -50,10 +50,16 @@ export function runConversation({
       return turn ?? "";
     },
     /** Answers what the assistant waits for. False: the person cancelled and nothing was sent. */
-    answer: async (record: StudyRecordItem, decision: ApprovalDecisionInput): Promise<boolean> => {
+    answer: async (
+      record: StudyRecordItem,
+      decision: ApprovalDecisionInput,
+      /** The person agreed to send it: it is on its way. */
+      sending?: () => void,
+    ): Promise<boolean> => {
       let what = decision.approve ? "an approval of what the assistant asked for" : "a rejection";
       if (decision.response) what = "an answer to the assistant";
       if (!(await confirm(what))) return false;
+      sending?.();
       const session =
         typeof record.payload.session_id === "string"
           ? record.payload.session_id

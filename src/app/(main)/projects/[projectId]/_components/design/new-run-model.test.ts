@@ -138,7 +138,7 @@ describe("what is compared, in a sentence", () => {
     expect(sealedLine(draft)).toBe("64 rows are kept unopened and are used once, at the end, to confirm the result.");
     if (draft.fields.data) draft.fields.data.sealed = { method: "random", rows: 64, opened: true };
     expect(sealedLine(draft)).toBe(
-      "The 64 rows kept aside were already opened by an earlier run, so this design can give a lead, not a confirmed result.",
+      "The 64 rows kept aside were already looked at, so this design can give a lead, not a confirmed result.",
     );
     if (draft.fields.data) draft.fields.data.sealed = { method: "random", rows: 0, opened: false };
     expect(sealedLine(draft)).toBeNull();

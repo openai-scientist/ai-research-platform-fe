@@ -39,6 +39,20 @@ export function takeOverLine(managers: readonly string[]) {
   return `To take it over, ask ${who} to assign its question to you, with the Assign button on the Design page.`;
 }
 
+/**
+ * The waiting calls that still matter to a plan as it stands. One asked before the plan was sent for approval is
+ * settled by that signature: the Project Manager decides on the plan, not on a question of its author.
+ */
+export function askedOfThePlan(
+  pending: readonly StudyRecordItem[],
+  records: readonly StudyRecordItem[],
+  status: string,
+) {
+  if (status !== "proposed" && status !== "committed") return [...pending];
+  const sent = records.findLast((r) => r.kind === "object.proposed");
+  return sent ? pending.filter((r) => r.seq > sent.seq) : [...pending];
+}
+
 /** The assistant's calls that nobody has approved or rejected yet; a turn that ended otherwise waits no more. */
 export function undecidedCalls(records: readonly StudyRecordItem[]) {
   const decided = new Set(records.filter((r) => r.kind === "approval.decided").map((r) => String(r.payload.call_id)));
