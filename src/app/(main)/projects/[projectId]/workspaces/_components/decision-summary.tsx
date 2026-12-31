@@ -1,20 +1,26 @@
 import type { ReactNode } from "react";
 
 import { cn } from "cn";
-import { Check, ShieldCheck, TriangleAlert } from "lucide-react";
+import { Check, TriangleAlert } from "lucide-react";
+
+/** A line of an answer; `warn` has to be weighed before the yes, `good` is settled. */
+export type BriefLine = string | { text: string; tone: "good" | "warn" };
+
+export interface BriefAnswer {
+  ask: string;
+  /** The answer, a line for each thing it says. */
+  says: BriefLine[];
+  /** What the answer is read on, in a quieter line. */
+  note?: string;
+}
 
 export interface DecisionBrief {
-  /** What is handed over or fixed by saying yes. */
-  approves: string;
-  /** What was done or holds, each as one line. */
-  facts: string[];
-  /** What could make the result wrong or weak, worst first. */
-  weak: string[];
+  answers: BriefAnswer[];
   /** What happens after the yes, and whether it can be taken back. */
   after: string;
 }
 
-/** What a Project Manager reads before saying yes: what it is, what is weak in it, and what follows. */
+/** What a Project Manager reads before saying yes, as the questions they would ask and a short answer to each. */
 export function DecisionSummary({
   brief,
   decided = false,
@@ -28,32 +34,33 @@ export function DecisionSummary({
   /** The yes still missing: an approved request waits to be accepted. */
   yes?: "approved" | "accepted";
   className?: string;
-  /** Shown under the summary's own lines, over what follows. */
+  /** Shown under the answers, over what follows. */
   children?: ReactNode;
 }) {
   return (
     <section
       aria-label="Before you decide"
-      className={cn("flex flex-col gap-3 rounded-xl border border-border/80 bg-card p-3.5 text-[13px]", className)}
+      className={cn("flex flex-col gap-3.5 rounded-xl border border-border/80 bg-card p-4 text-[13.5px]", className)}
     >
-      <div className="flex flex-col gap-1">
-        <h3 className="text-muted-foreground text-xs">What this hands over</h3>
-        <p className="font-medium text-foreground leading-snug [overflow-wrap:anywhere]">{brief.approves}</p>
-      </div>
-      {brief.facts.length > 0 && (
-        <Lines
-          lines={brief.facts}
-          icon={<Check className="mt-0.5 size-3.5 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />}
-        />
-      )}
-      {brief.weak.length > 0 ? (
-        <WeakPoints lines={brief.weak} />
-      ) : (
-        <p className="flex items-start gap-2 text-foreground/90">
-          <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
-          No weak point was recorded.
-        </p>
-      )}
+      <dl className="flex flex-col gap-3.5">
+        {brief.answers.map(({ ask, says, note }) => (
+          <div key={ask} className="flex flex-col gap-1">
+            <dt className="text-muted-foreground text-xs">{ask}</dt>
+            {says.map((line) =>
+              typeof line === "string" ? (
+                <dd key={line} className="font-medium text-foreground leading-snug [overflow-wrap:anywhere]">
+                  {line}
+                </dd>
+              ) : (
+                <dd key={line.text}>
+                  <Marked tone={line.tone}>{line.text}</Marked>
+                </dd>
+              ),
+            )}
+            {note && <dd className="text-muted-foreground text-xs leading-snug [overflow-wrap:anywhere]">{note}</dd>}
+          </div>
+        ))}
+      </dl>
       {children}
       {!decided && (
         <p className="border-t pt-2.5 text-muted-foreground text-xs leading-relaxed">
@@ -62,6 +69,30 @@ export function DecisionSummary({
         </p>
       )}
     </section>
+  );
+}
+
+/** Words marked for the eye: amber has to be weighed, teal is settled. The icon says it without the colour. */
+export function Marked({ tone, children }: { tone: "good" | "warn"; children: ReactNode }) {
+  const Icon = tone === "warn" ? TriangleAlert : Check;
+  return (
+    <span
+      className={cn(
+        "inline-flex max-w-full items-start gap-1.5 rounded-md px-2 py-1 font-medium leading-snug",
+        tone === "warn"
+          ? "bg-amber-500/15 text-amber-950 dark:text-amber-100"
+          : "bg-teal-500/10 text-teal-900 dark:text-teal-100",
+      )}
+    >
+      <Icon
+        className={cn(
+          "mt-0.5 size-3.5 shrink-0",
+          tone === "warn" ? "text-amber-700 dark:text-amber-300" : "text-teal-700 dark:text-teal-400",
+        )}
+        aria-hidden
+      />
+      <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
+    </span>
   );
 }
 

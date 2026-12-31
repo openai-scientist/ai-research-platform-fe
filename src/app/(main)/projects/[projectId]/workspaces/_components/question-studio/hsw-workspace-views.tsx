@@ -1126,6 +1126,7 @@ function HswHandoffDetailDialogBody({
   );
 
   const brief = hypothesisBrief({
+    question: primaryQuestion?.text ? stripInternalIdsFromCopy(primaryQuestion.text) : null,
     hypotheses,
     objections: critiqueObjections.map((o) => ({ outcome: o.answer?.outcome, dropped: Boolean(o.rejected_why) })),
     reviewStale: activeCritique?.state?.toLowerCase() === "stale",

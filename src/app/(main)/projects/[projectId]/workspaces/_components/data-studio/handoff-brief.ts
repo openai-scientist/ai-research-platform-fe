@@ -1,21 +1,29 @@
-import type { DecisionBrief } from "../decision-summary";
-import { objectionReply } from "../question-studio/plain-copy";
+import type { BriefLine, DecisionBrief } from "../decision-summary";
+import { objectionReply, unitAfter } from "../question-studio/plain-copy";
 
 const count = (n: number) => n.toLocaleString("en-US");
 const many = (n: number, one: string, more = `${one}s`) => `${count(n)} ${n === 1 ? one : more}`;
 const list = (names: readonly string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : (names[0] ?? "");
-const stop = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
-/** Weak points beyond these are counted, and stand in full further down. */
-const SHOWN = 4;
+const OPEN = "What is still open?";
 
-function shorten(weak: string[]): string[] {
-  if (weak.length <= SHOWN) return weak;
-  return [...weak.slice(0, SHOWN - 1), `${weak.length - SHOWN + 1} more, listed below.`];
+export const warn = (text: string): BriefLine => ({ text, tone: "warn" });
+export const good = (text: string): BriefLine => ({ text, tone: "good" });
+
+/** What is left open: first what somebody still had to do, then the limits everybody knows of. */
+export function openLines(undone: readonly (string | null)[], known: readonly (string | null)[]): BriefLine[] {
+  const [first, then] = [counted(undone), counted(known)];
+  if (!first && !then) return [good("Nothing was recorded.")];
+  return [...(first ? [warn(first)] : []), ...(then ? [then] : [])];
 }
 
-const later = (stage: string) =>
-  `${stage} can start from it at once. With conditions, the person who asked accepts them first. From then on it stays, and only a newer handoff replaces it.`;
+/** Counts as one sentence: "2 checks not passed, 3 known limits."; null when there is nothing to count. */
+export function counted(parts: readonly (string | null)[]): string | null {
+  const said = parts.filter(Boolean).join(", ");
+  return said ? `${said}.` : null;
+}
+
+const later = (stage: string) => `${stage} can start from it. Only a newer handoff can replace it.`;
 
 export function dataBrief({
   name,
@@ -54,45 +62,60 @@ export function dataBrief({
   gaps: readonly string[];
   limitations: readonly string[];
 }): DecisionBrief {
-  const facts: string[] = [];
+  const size = [`${name}: ${many(rows, "row")}, ${many(columns, "column")}.`];
   if (rowsBefore !== null && rowsBefore >= rows) {
     const removed = rowsBefore - rows;
-    facts.push(
-      removed > 0 ? `Cleaning removed ${count(removed)} of ${count(rowsBefore)} rows.` : "Cleaning removed no rows.",
-    );
+    size.push(removed > 0 ? `Cleaning removed ${many(removed, "row")}.` : "Cleaning removed no rows.");
   }
-  if (keptAside && !noFinalCheck) {
-    const before = !keptIsClean && rowsBefore !== null && rowsBefore > rows ? ", counted before cleaning" : "";
-    facts.push(`${many(keptAside, "row")} kept aside${keptWasRead ? "" : " for the final check"}${before}.`);
-  } else if (!noFinalCheck) facts.push("Some rows are kept aside for the final check.");
-  if (blocked.length > 0) facts.push(`Not to be used as inputs: ${list(blocked)}.`);
-  const weak = [...gaps, ...limitations].map(stop);
+
+  let trust: BriefLine = good("A result can be confirmed once, on rows kept aside.");
+  let note: string | undefined;
+  if (noFinalCheck) trust = warn("For a first look only. No rows are kept aside for a final check.");
+  else if (keptWasRead) trust = warn("For a first look only. A test already read the rows kept aside.");
+  else if (keptAside) {
+    trust = good(`A result can be confirmed once, on ${many(keptAside, "row")} kept aside.`);
+    if (!keptIsClean && rowsBefore !== null && rowsBefore > rows) note = "Those rows were counted before cleaning.";
+  }
+
+  const open: BriefLine[] = [];
   if (missing.length > 0) {
-    const most = [...missing].sort((a, b) => b.cells - a.cells);
-    const named = most.slice(0, 3).map((c) => `${c.name} in ${many(c.cells, "row")}`);
-    if (most.length > 3) named.push(`${many(most.length - 3, "more column")}`);
-    weak.unshift(`Values are missing: ${list(named)}.`);
+    const most = [...missing].sort((x, y) => y.cells - x.cells);
+    const named = most.slice(0, 3).map((column) => `${column.name} (${many(column.cells, "row")})`);
+    if (most.length > 3) named.push(many(most.length - 3, "more column"));
+    open.push(warn(`Values are missing in ${list(named)}.`));
   }
-  if (keptAside && keptWasRead && !noFinalCheck)
-    weak.unshift(
-      "A test already read the rows kept aside, so a new result from this data cannot be confirmed on them.",
+  if (open.length === 0 || gaps.length + limitations.length > 0)
+    open.push(
+      ...openLines(
+        [gaps.length > 0 ? `${many(gaps.length, "check")} not passed` : null],
+        [limitations.length > 0 ? many(limitations.length, "known limit") : null],
+      ),
     );
-  if (noFinalCheck) weak.unshift("No rows are kept aside, so a result from this data cannot be confirmed on it.");
+
   return {
-    approves: `${name}: ${many(rows, "row")}, ${many(columns, "column")}${outcome ? `. The outcome is ${outcome}` : ""}.`,
-    facts,
-    weak: shorten([...new Set(weak)]),
+    answers: [
+      { ask: "What is handed over?", says: size },
+      {
+        ask: "What will it explain?",
+        says: [outcome ? `${outcome}.` : warn("No outcome is named yet.")],
+        note: blocked.length > 0 ? `Not to be used as inputs: ${list(blocked)}.` : undefined,
+      },
+      { ask: "How far can we trust it?", says: [trust], note },
+      { ask: OPEN, says: open },
+    ],
     after: later("Hypothesis"),
   };
 }
 
 export function hypothesisBrief({
+  question,
   hypotheses,
   objections,
   reviewStale,
   limitations,
 }: {
-  hypotheses: readonly { rival?: boolean | null }[];
+  question: string | null;
+  hypotheses: readonly { rival?: boolean | null; sesoi?: { value?: number; metric?: string } | null }[];
   objections: readonly CountedObjection[];
   /** The reviewer has not read the last changes. */
   reviewStale: boolean;
@@ -101,20 +124,47 @@ export function hypothesisBrief({
   const named = (rival: boolean) => hypotheses.flatMap((h, i) => (Boolean(h.rival) === rival ? [`H${i + 1}`] : []));
   const main = named(false);
   const rivals = named(true);
-  const facts: string[] = [];
-  if (main.length > 0) facts.push(`${list(main)} can be tested.`);
-  if (rivals.length > 0) facts.push(`${list(rivals)} ${rivals.length === 1 ? "is" : "are"} the other explanation.`);
-  const weak: string[] = [];
+  const against =
+    rivals.length > 0 ? `, against ${list(rivals)} as the other explanation${rivals.length > 1 ? "s" : ""}` : "";
+  const sizes = hypotheses.flatMap((h, i) =>
+    !h.rival && typeof h.sesoi?.value === "number"
+      ? [
+          `${main.length > 1 ? `H${i + 1}: a` : "A"}n effect of at least ${h.sesoi.value}${
+            h.sesoi.metric ? ` ${unitAfter(h.sesoi.value, h.sesoi.metric)}` : ""
+          }.`,
+        ]
+      : [],
+  );
   const review = objectionCount(objections);
-  if (review.total > 0 && review.settled === review.total) facts.push(review.text);
-  else if (review.total > 0) weak.push(review.text);
-  if (reviewStale) weak.push("The reviewer has not read the last changes.");
-  if (limitations > 0)
-    weak.push(`${many(limitations, "limitation is", "limitations are")} carried along, listed below.`);
+  const open = openLines(
+    [
+      review.open > 0 ? `${many(review.open, "reviewer objection")} not answered` : null,
+      review.kept > 0
+        ? `${review.open > 0 ? review.kept : many(review.kept, "reviewer objection")} answered without a fix`
+        : null,
+    ],
+    [limitations > 0 ? many(limitations, "known limit") : null],
+  );
   return {
-    approves: `One question and ${many(hypotheses.length, "hypothesis", "hypotheses")} for Design to plan a test of.`,
-    facts,
-    weak,
+    answers: [
+      {
+        ask: "What will be tested?",
+        says: [question ?? `${many(hypotheses.length, "hypothesis", "hypotheses")} on one question.`],
+        note: main.length > 0 ? `${list(main)}${against}.` : undefined,
+      },
+      {
+        ask: "What counts as a real effect?",
+        says: sizes.length > 0 ? sizes : [warn("No smallest effect that matters is set yet.")],
+      },
+      {
+        ask: "How far can we trust it?",
+        says: [
+          "It is an idea, not a result. Nothing is tested yet.",
+          ...(reviewStale ? [warn("The reviewer has not read the last changes.")] : []),
+        ],
+      },
+      { ask: OPEN, says: open },
+    ],
     after: later("Design"),
   };
 }

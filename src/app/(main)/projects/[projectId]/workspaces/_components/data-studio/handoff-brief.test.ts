@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { dataBrief, hypothesisBrief, objectionCount } from "./handoff-brief";
+import type { BriefLine } from "../decision-summary";
+import { dataBrief, good, hypothesisBrief, objectionCount, warn } from "./handoff-brief";
 
 const base = {
   name: "sleep, clean version 2",
@@ -15,22 +16,39 @@ const base = {
   limitations: [],
 };
 
+const text = (line: BriefLine) => (typeof line === "string" ? line : line.text);
+const says = (brief: ReturnType<typeof dataBrief>, ask: string) => {
+  const answer = brief.answers.find((a) => a.ask === ask);
+  return answer && { ...answer, says: answer.says.map(text) };
+};
+const TRUST = "How far can we trust it?";
+const OPEN = "What is still open?";
+
 describe("dataBrief", () => {
   it("does not promise a final check on rows a test read already", () => {
     const got = dataBrief({ ...base, keptAside: 96, keptIsClean: true, keptWasRead: true });
-    expect(got.facts).toContain("96 rows kept aside.");
-    expect(got.weak[0]).toContain("cannot be confirmed on them");
+    expect(says(got, TRUST)?.says).toEqual(["For a first look only. A test already read the rows kept aside."]);
   });
 
-  it("says what was changed and what is kept aside", () => {
+  it("says what is handed over, what it explains and what is kept aside", () => {
     const got = dataBrief(base);
-    expect(got.approves).toBe("sleep, clean version 2: 480 rows, 7 columns. The outcome is reaction_ms.");
-    expect(got.facts).toEqual([
-      "Cleaning removed 4 of 484 rows.",
-      "97 rows kept aside for the final check, counted before cleaning.",
-      "Not to be used as inputs: person_id.",
+    expect(got.answers).toEqual([
+      {
+        ask: "What is handed over?",
+        says: ["sleep, clean version 2: 480 rows, 7 columns.", "Cleaning removed 4 rows."],
+      },
+      {
+        ask: "What will it explain?",
+        says: ["reaction_ms."],
+        note: "Not to be used as inputs: person_id.",
+      },
+      {
+        ask: TRUST,
+        says: [good("A result can be confirmed once, on 97 rows kept aside.")],
+        note: "Those rows were counted before cleaning.",
+      },
+      { ask: OPEN, says: [good("Nothing was recorded.")] },
     ]);
-    expect(got.weak).toEqual([]);
   });
 
   it("names the columns with empty cells, most first, and counts rows kept aside on the cleaned table", () => {
@@ -43,34 +61,60 @@ describe("dataBrief", () => {
         { name: "sleep_hours", cells: 14 },
       ],
     });
-    expect(got.facts).toContain("96 rows kept aside for the final check.");
-    expect(got.weak).toEqual(["Values are missing: sleep_hours in 14 rows and screen_hours in 9 rows."]);
+    expect(says(got, TRUST)).toMatchObject({ says: ["A result can be confirmed once, on 96 rows kept aside."] });
+    expect(says(got, TRUST)?.note).toBeUndefined();
+    expect(says(got, OPEN)?.says).toEqual(["Values are missing in sleep_hours (14 rows) and screen_hours (9 rows)."]);
   });
 
-  it("puts a missing final check first and counts what does not fit", () => {
-    const got = dataBrief({ ...base, noFinalCheck: true, limitations: ["a", "b", "c", "d"] });
-    expect(got.weak[0]).toMatch(/^No rows are kept aside/);
-    expect(got.weak).toHaveLength(4);
-    expect(got.weak.at(-1)).toBe("2 more, listed below.");
+  it("says a missing final check and counts every known limit", () => {
+    const got = dataBrief({ ...base, noFinalCheck: true, gaps: ["g"], limitations: ["a", "b", "c", "d"] });
+    expect(says(got, TRUST)?.says[0]).toMatch(/^For a first look only\. No rows/);
+    expect(got.answers.at(-1)?.says).toEqual([warn("1 check not passed."), "4 known limits."]);
   });
 });
 
 describe("hypothesisBrief", () => {
   it("does not count an answer without a fix as settled", () => {
     const got = hypothesisBrief({
-      hypotheses: [{}, { rival: true }],
+      question: "Does sleep help?",
+      hypotheses: [{ sesoi: { value: 1, metric: "points" } }, { rival: true }],
       objections: [{ outcome: "limitation" }, { outcome: "disagree" }, { outcome: null }],
       reviewStale: false,
       limitations: 1,
     });
-    expect(got.weak).toEqual([
-      "The reviewer raised 3 objections: 2 answered without a fix, 1 not answered.",
-      "1 limitation is carried along, listed below.",
+    expect(says(got, OPEN)?.says).toEqual([
+      "1 reviewer objection not answered, 2 answered without a fix.",
+      "1 known limit.",
     ]);
-    expect(got.facts).toEqual(["H1 can be tested.", "H2 is the other explanation."]);
+    expect(got.answers[0]).toEqual({
+      ask: "What will be tested?",
+      says: ["Does sleep help?"],
+      note: "H1, against H2 as the other explanation.",
+    });
+    expect(got.answers[1].says).toEqual(["An effect of at least 1 point."]);
   });
 
-  it("has nothing to weigh when every objection is fixed", () => {
+  it("says what was answered when no objection is left open", () => {
+    const got = hypothesisBrief({
+      question: null,
+      hypotheses: [{}],
+      objections: [{ outcome: "limitation" }],
+      reviewStale: false,
+      limitations: 0,
+    });
+    expect(says(got, OPEN)?.says).toEqual(["1 reviewer objection answered without a fix."]);
+  });
+
+  it("has nothing open when every objection is fixed", () => {
+    const got = hypothesisBrief({
+      question: null,
+      hypotheses: [{}],
+      objections: [{ outcome: "fixed" }],
+      reviewStale: true,
+      limitations: 0,
+    });
     expect(objectionCount([{ outcome: "fixed" }]).text).toBe("The reviewer raised 1 objection: 1 settled by a fix.");
+    expect(says(got, OPEN)?.says).toEqual(["Nothing was recorded."]);
+    expect(says(got, TRUST)?.says).toContain("The reviewer has not read the last changes.");
   });
 });

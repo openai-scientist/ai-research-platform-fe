@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import type { CritiqueResolution, Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { DecisionSummary } from "../../workspaces/_components/decision-summary";
+import { DecisionSummary, Marked } from "../../workspaces/_components/decision-summary";
 import { designBrief, sentAgain } from "./design-brief";
 import { ChosenByAssistant } from "./design-chosen";
 import { pointText } from "./design-labels";
@@ -94,10 +94,25 @@ export function DesignApproveBody({
             </section>
           )}
           <DecisionSummary brief={brief}>
+            {brief.open.length > 0 && (
+              <Disclosure
+                className="text-[13px]"
+                triggerClassName="font-medium text-amber-800 dark:text-amber-300"
+                title={`Read the ${brief.open.length === 1 ? "point" : `${brief.open.length} points`} left without an answer`}
+              >
+                <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 text-muted-foreground leading-snug">
+                  {brief.open.map((text) => (
+                    <li key={text}>{text}</li>
+                  ))}
+                </ul>
+              </Disclosure>
+            )}
             {brief.accepted.map((change) => (
               <div key={change.text} className="flex flex-col gap-1">
                 <h4 className="text-muted-foreground text-xs">A change of the approved question, accepted</h4>
-                <p className="leading-snug">{change.text}</p>
+                <p>
+                  <Marked tone="warn">{change.text}</Marked>
+                </p>
                 {change.reason && <p className="text-muted-foreground leading-snug">Reason: “{change.reason}”</p>}
                 {change.drafted && (
                   <p className="text-muted-foreground text-xs">Drafted by the assistant, accepted by the researcher</p>
@@ -110,19 +125,6 @@ export function DesignApproveBody({
                 <p className="leading-snug">“{design.statement}”</p>
                 {source && <p className="text-muted-foreground text-xs">{source}</p>}
               </div>
-            )}
-            {brief.open.length > 0 && (
-              <Disclosure
-                className="text-[13px]"
-                triggerClassName="font-medium"
-                title={`Read the ${brief.open.length === 1 ? "point" : `${brief.open.length} points`} left without an answer`}
-              >
-                <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5 text-muted-foreground leading-snug">
-                  {brief.open.map((text) => (
-                    <li key={text}>{text}</li>
-                  ))}
-                </ul>
-              </Disclosure>
             )}
             <ChosenByAssistant design={design} />
           </DecisionSummary>

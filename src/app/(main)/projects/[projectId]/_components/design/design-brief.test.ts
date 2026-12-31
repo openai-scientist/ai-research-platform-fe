@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import { designBrief, designWeakness, sentAgain } from "./design-brief";
+import type { BriefLine } from "../../workspaces/_components/decision-summary";
+import { designBrief, designWeakness, handedBrief, openCounts, sentAgain, signWeakness } from "./design-brief";
 import { answeredByAssistant } from "./design-labels";
 
 const point = (over: object) => ({
@@ -32,25 +33,34 @@ const design = (protocol: object, data: object = {}) =>
     },
   }) as unknown as Design;
 
+const texts = (lines?: BriefLine[]) => lines?.map((line) => (typeof line === "string" ? line : line.text));
+const marked = (lines?: BriefLine[]) => lines?.flatMap((line) => (typeof line === "string" ? [] : [line.tone]));
+const lines = (brief: ReturnType<typeof handedBrief>, ask: string) => brief.answers.find((a) => a.ask === ask)?.says;
+const says = (brief: ReturnType<typeof handedBrief>, ask: string) => texts(lines(brief, ask));
+const TRUST = "How far can we trust it?";
+
 describe("designBrief", () => {
   it("says a weak test in plain words before the plan is locked", () => {
     const got = designBrief(design({}));
-    expect(got.weak).toEqual([
+    expect(says(got, "What will be tested?")).toEqual(["Sleep helps to predict reaction time."]);
+    expect(says(got, TRUST)).toEqual([
+      "It can confirm the answer once, on 96 rows nobody has looked at.",
       "If a difference just big enough to matter exists, this test finds it only about 4 times in 100.",
     ]);
-    expect(got.facts).toContain("Tested once on 96 rows nobody has looked at.");
+    expect(says(got, "What is still open?")).toEqual(["Nothing was recorded."]);
+    expect(marked(lines(got, TRUST))).toEqual(["good", "warn"]);
   });
 
   it("does not promise a confirmed result on rows already opened", () => {
     const got = designBrief(design({}, { sealed_spent: true }));
-    expect(got.weak[0]).toMatch(/already opened/);
-    expect(got.facts.join(" ")).not.toMatch(/nobody has looked/);
+    expect(says(got, TRUST)?.[0]).toMatch(/^As a lead, not proof.*already opened/);
+    expect(says(got, TRUST)?.join(" ")).not.toMatch(/nobody has looked/);
   });
 
   it("keeps the promise once the plan's own run has opened the rows", () => {
     const got = designBrief(design({}, { sealed_spent: true, sealed_opened_here: true }));
-    expect(got.weak.join(" ")).not.toContain("earlier run");
-    expect(got.facts.join(" ")).toContain("Tested once on 96 rows");
+    expect(says(got, TRUST)?.join(" ")).not.toContain("earlier run");
+    expect(says(got, TRUST)?.[0]).toContain("on 96 rows nobody has looked at");
   });
 
   it("tells the assistant's own words from the researcher's", () => {
@@ -62,19 +72,46 @@ describe("designBrief", () => {
   });
 
   it("lists what was left open and what was accepted, with its reason", () => {
-    const got = designBrief(
-      design({
-        critique: {
-          items: [
-            point({}),
-            point({ id: "code:promise", source: "code", text: "Changed.", resolution: "limit", reason: "Fine here." }),
-          ],
-        },
-      }),
-    );
+    const plan = design({
+      critique: {
+        items: [
+          point({}),
+          point({ id: "code:promise", source: "code", text: "Changed.", resolution: "limit", reason: "Fine here." }),
+        ],
+      },
+    });
+    const got = designBrief(plan);
     expect(got.open).toEqual(["Rows are weighed, not people."]);
     expect(got.accepted).toEqual([{ text: "Changed.", reason: "Fine here.", drafted: false }]);
-    expect(got.weak).toContain("1 point of the review left without an answer.");
+    expect(signWeakness(plan)).toContain("1 point of the review left without an answer.");
+    expect(says(got, "What is still open?")).toEqual(["1 reviewer point."]);
+  });
+
+  it("counts every limit of the plan by its kind, and a point it also carries once", () => {
+    const limits = [
+      "Not told apart by this plan: age.",
+      "Not told apart by this plan: diet.",
+      "The reviewer's opinion: Rows are weighed, not people. (nobody answered)",
+      "Asked for and not answered before the plan was submitted: a code book",
+      "Blank cells were not counted. Two columns.",
+    ];
+    const got = openCounts(design({ limits, critique: { items: [point({})] } }));
+    expect(got).toEqual([
+      { text: "1 request not answered.", tone: "warn" },
+      "2 other explanations not ruled out, 1 reviewer point, 1 other limit.",
+    ]);
+  });
+
+  it("says in one line each what counts as a yes", () => {
+    const readings = [
+      { id: "better", hypothesis: "fits", when: "x" },
+      { id: "better_size_unclear", hypothesis: "fits_side", when: "y" },
+    ];
+    const got = handedBrief(design({ readings }));
+    expect(says(got, "When is the answer yes?")).toHaveLength(2);
+    const onlyGain = handedBrief(design({ readings: readings.slice(0, 1) }));
+    expect(says(onlyGain, "When is the answer yes?")).toHaveLength(1);
+    expect(says(handedBrief(design({})), "When is the answer yes?")).toBeUndefined();
   });
 
   it("says when the chance to find the difference was not estimated", () => {

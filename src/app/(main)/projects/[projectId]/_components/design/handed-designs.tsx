@@ -40,24 +40,23 @@ export function HandedDesigns({ projectId, link }: { projectId: string; link: Wo
   const designs = named.length > 0 ? named : read;
   if (designs.length === 0) return null;
   return (
-    <DecisionSummary
-      brief={handedBrief(designs)}
-      yes={link.status === "approved" ? "accepted" : "approved"}
-      decided={link.status === "accepted"}
-    >
-      <ul className="flex flex-col gap-1.5">
-        {designs.map((design) => (
-          <li key={design.id} className="flex items-start gap-2 leading-snug">
-            <Lock className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-            <Link
-              href={designUrl(projectRefOf(projectId), design.id, runId)}
-              className="min-w-0 underline underline-offset-4 [overflow-wrap:anywhere]"
-            >
-              {design.question.text || design.title}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </DecisionSummary>
+    <div className="flex flex-col gap-3">
+      {designs.map((design) => (
+        <DecisionSummary
+          key={design.id}
+          brief={handedBrief(design)}
+          yes={link.status === "approved" ? "accepted" : "approved"}
+          decided={link.status === "accepted"}
+        >
+          <Link
+            href={designUrl(projectRefOf(projectId), design.id, runId)}
+            className="flex items-center gap-1.5 self-start text-xs underline underline-offset-4"
+          >
+            <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            Read the locked plan
+          </Link>
+        </DecisionSummary>
+      ))}
+    </div>
   );
 }

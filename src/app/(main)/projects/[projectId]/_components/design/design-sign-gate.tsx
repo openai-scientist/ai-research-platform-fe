@@ -13,7 +13,7 @@ import type { Design } from "@/lib/api/services/fetch-design";
 
 import { WeakPoints } from "../../workspaces/_components/decision-summary";
 import { DetailsDialog } from "../execution/steps/details-dialog";
-import { designBrief } from "./design-brief";
+import { signWeakness } from "./design-brief";
 import { ChosenByAssistant } from "./design-chosen";
 import {
   CLEARLY,
@@ -134,7 +134,7 @@ export function DesignSignBody({
         ? "No result of this plan can show that the hypothesis holds, because no smallest difference that matters is set."
         : "No result of this plan can show that the hypothesis holds.";
   // the warning above already says that no smallest difference is set
-  const weak = designBrief(design).weak.filter((line) => !warning || !line.startsWith("No smallest difference"));
+  const weak = signWeakness(design).filter((line) => !warning || !line.startsWith("No smallest difference"));
   const [reading, setReading] = useState(false);
   // the rows above already say what the plan's own sentence says
   const folded = offered.from === "plan" && !offered.outdated && rows.length > 0 && typed === null && !reading;

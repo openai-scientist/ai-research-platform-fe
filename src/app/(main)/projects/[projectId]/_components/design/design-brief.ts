@@ -1,9 +1,10 @@
 import type { CritiqueResolution, Design, StudyRecordItem } from "@/lib/api/services/fetch-design";
 
-import type { DecisionBrief } from "../../workspaces/_components/decision-summary";
+import { good, openLines, warn } from "../../workspaces/_components/data-studio/handoff-brief";
+import type { BriefAnswer, BriefLine, DecisionBrief } from "../../workspaces/_components/decision-summary";
 import { tooWeak, weakness } from "../execution/plan-words";
 import { answeredByAssistant, critiqueCounts, decisionLabel, PROMISE_ITEM, pointText, words } from "./design-labels";
-import { namesNumber } from "./design-sign";
+import { namesNumber, readOn, shortWhen, type Verdict, verdicts } from "./design-sign";
 
 const count = (n: number) => n.toLocaleString("en-US");
 
@@ -22,12 +23,29 @@ export function openedBefore(design: Design): boolean {
 
 /** What is weak in one plan, worst first. */
 export function designWeakness(design: Design): string[] {
+  const weak = testWeakness(design);
+  if (!design.protocol) return weak;
+  if (openedBefore(design))
+    weak.unshift("The rows kept aside were already opened by an earlier run, so the result can only be a lead.");
+  else if (design.protocol.level !== "confirmation")
+    weak.unshift("The result can only be a lead, not a confirmed result.");
+  return weak;
+}
+
+/** What the researcher weighs before signing: the plan's weak points and what the review still waits for. */
+export function signWeakness(design: Design): string[] {
+  const points = critiqueCounts(design.protocol?.critique?.items ?? []);
+  const left = points.optional - points.optionalAnswered;
+  const weak = designWeakness(design);
+  if (left > 0) weak.push(`${left} ${left === 1 ? "point" : "points"} of the review left without an answer.`);
+  return weak;
+}
+
+/** What is weak in the test itself, whatever rows it reads. */
+function testWeakness(design: Design): string[] {
   const protocol = design.protocol;
   if (!protocol) return [];
   const weak: string[] = [];
-  if (openedBefore(design))
-    weak.push("The rows kept aside were already opened by an earlier run, so the result can only be a lead.");
-  else if (protocol.level !== "confirmation") weak.push("The result can only be a lead, not a confirmed result.");
   weak.push(...weakness({ diagnosis: protocol.diagnosis, sample_size: protocol.sample_size }));
   if (!tooWeak(protocol.diagnosis) && protocol.analysis.rule.sesoi == null)
     weak.push(
@@ -84,6 +102,76 @@ export function sentAgain(
   return { reason: String(returned.payload.reason ?? ""), changes, answered: [...answered.values()] };
 }
 
+/** What a result of this plan is worth, before anything that is weak in the test itself. */
+function standing(design: Design): BriefLine {
+  if (openedBefore(design))
+    return warn("As a lead, not proof. The rows kept aside were already opened by an earlier run.");
+  if (design.protocol?.level !== "confirmation") return warn("As a lead, not proof.");
+  const sealed = design.data.sealed_rows;
+  return sealed
+    ? good(`It can confirm the answer once, on ${count(sealed)} rows nobody has looked at.`)
+    : good("It can confirm the answer once.");
+}
+
+/** How the plan starts a limit of each kind (`critique.py`); any other start is one of the other limits. */
+const LIMIT_KINDS = [
+  {
+    start: "Not told apart by this plan:",
+    one: "other explanation not ruled out",
+    more: "other explanations not ruled out",
+  },
+  { start: "The reviewer's opinion:", one: "reviewer point", more: "reviewer points" },
+  { start: "Asked for and not answered", one: "request not answered", more: "requests not answered" },
+] as const;
+
+/** What a plan leaves open, by kind: all of it is counted, none is picked, and a point it also carries is counted once. */
+export function openCounts(design: Design): BriefLine[] {
+  const carried = design.protocol?.limits ?? [];
+  const items = design.protocol?.critique?.items ?? [];
+  const unsaid = items.filter(
+    (i) => i.verdict !== "pass" && i.resolution === null && !carried.some((text) => text.includes(i.text)),
+  );
+  const limits = [
+    ...carried,
+    ...unsaid.map((i) => (i.source === "critic" ? `The reviewer's opinion: ${i.text}` : i.text)),
+  ];
+  const kinds = LIMIT_KINDS.map((kind) => ({
+    ...kind,
+    n: limits.filter((text) => text.startsWith(kind.start)).length,
+  }));
+  const other = limits.length - kinds.reduce((sum, kind) => sum + kind.n, 0);
+  const [rivals, points, requests] = kinds.map(({ n, one, more }) => (n > 0 ? `${n} ${n === 1 ? one : more}` : null));
+  return openLines(
+    [requests],
+    [rivals, points, other > 0 ? `${other} other ${other === 1 ? "limit" : "limits"}` : null],
+  );
+}
+
+/** The questions asked of one plan, each answered from the plan itself. */
+function planAnswers(design: Design): BriefAnswer[] {
+  const said = verdicts(design);
+  const of = (key: Verdict["key"]) => {
+    const when = said.find((v) => v.key === key)?.when;
+    return when ? shortWhen(when) : [];
+  };
+  const yes = of("fits").map((when) => `${when}.`);
+  const side = of("fits_side").map((when) => `Right direction only: ${when.charAt(0).toLowerCase()}${when.slice(1)}.`);
+  return [
+    { ask: "What will be tested?", says: [design.question.text || design.title] },
+    ...(said.length > 0
+      ? [
+          {
+            ask: "When is the answer yes?",
+            says: [...(yes.length > 0 ? yes : [warn("No result of this plan can show it.")]), ...side],
+            note: `Measured by ${readOn(design)}.`,
+          },
+        ]
+      : []),
+    { ask: "How far can we trust it?", says: [standing(design), ...testWeakness(design).map(warn)] },
+    { ask: "What is still open?", says: openCounts(design) },
+  ];
+}
+
 /** What the Project Manager reads before locking a plan. */
 export function designBrief(design: Design): DecisionBrief & {
   /** Changes of the approved question the researcher accepted, with the reason given. */
@@ -91,24 +179,10 @@ export function designBrief(design: Design): DecisionBrief & {
   /** Points of the review nobody answered. */
   open: string[];
 } {
-  const protocol = design.protocol;
-  const items = protocol?.critique?.items ?? [];
-  const points = critiqueCounts(items);
-  const unanswered = points.optional - points.optionalAnswered;
-  const weak = designWeakness(design);
-  if (unanswered > 0)
-    weak.push(`${unanswered} ${unanswered === 1 ? "point" : "points"} of the review left without an answer.`);
-  const facts: string[] = [];
-  if (protocol?.dry_run?.status === "passed") facts.push("The whole plan ran once on a practice copy of the data.");
-  const sealed = design.data.sealed_rows;
-  if (protocol?.level === "confirmation" && sealed && !openedBefore(design))
-    facts.push(`Tested once on ${count(sealed)} rows nobody has looked at.`);
+  const items = design.protocol?.critique?.items ?? [];
   return {
-    approves: design.question.text || design.title,
-    facts,
-    weak,
-    after:
-      "the plan is locked and Execution runs exactly this version, without asking you a second time. It cannot be unlocked: a later change is recorded as a change of the plan and approved again.",
+    answers: planAnswers(design),
+    after: "the plan is locked for good and Execution runs exactly this version. A later change needs a new approval.",
     accepted: items
       .filter((i) => i.id === PROMISE_ITEM && i.resolution === "limit")
       .map((i) => ({ text: pointText(i.text), reason: i.reason ?? "", drafted: answeredByAssistant(i) })),
@@ -119,15 +193,10 @@ export function designBrief(design: Design): DecisionBrief & {
   };
 }
 
-/** What is read before locked designs go to Execution. */
-export function handedBrief(designs: readonly Design[]): DecisionBrief {
-  const several = designs.length > 1;
+/** What is read of one locked design before it goes to Execution. */
+export function handedBrief(design: Design): DecisionBrief {
   return {
-    approves: several
-      ? `${designs.length} locked designs, to be run exactly as planned.`
-      : "One locked design, to be run exactly as planned.",
-    facts: [],
-    weak: designs.flatMap((d) => designWeakness(d).map((w) => (several ? `${d.title}: ${w}` : w))),
-    after: "Execution can start. Rows kept aside can be opened only once, and that run asks before it opens them.",
+    answers: planAnswers(design),
+    after: "Execution can start. It asks again before it opens the rows kept aside, which works only once.",
   };
 }
