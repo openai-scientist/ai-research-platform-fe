@@ -71,7 +71,7 @@ import { SplitBasis } from "./split-basis";
 import { dswTone } from "./studio-tone";
 import { useHandoffTargets, useHandoffViewer, useProjectLinks } from "./use-handoffs";
 import type { useWorkspaceDataset } from "./use-workspace-dataset";
-import { viewLimitations } from "./workflow/phase-7-verify/verify-model";
+import { limitsBesideVerification, viewLimitations } from "./workflow/phase-7-verify/verify-model";
 import { partitionConstraints } from "./workflow/phase-8-handoff/handoff-helpers";
 import { useSealCounts, useSetupNotes } from "./workspace-adapter";
 import { formatCount, runUrl, type WorkspaceSummary } from "./workspace-model";
@@ -671,13 +671,8 @@ export function HandoffDetailDialog({
       seen.add(title.toLowerCase());
       out.push({ key, title, tag });
     };
-    for (const lim of previewQuery.data?.limitations ?? []) {
-      // a published run replaced the data it read itself, so this says nothing about the package
-      if (lim.code === "parent_superseded" && selectedEntry?.publishedVersionId) continue;
-      const text = (lim.text || lim.code).trim();
-      add(`pub:${lim.code}:${text}`, text, "Publish");
-    }
-    for (const lim of viewLimitations((handoffDoc?.verification?.limitations ?? []) as Record<string, unknown>[])) {
+    const verified = (handoffDoc?.verification?.limitations ?? []) as Record<string, unknown>[];
+    for (const lim of viewLimitations(verified)) {
       // a recorded limit is told in its own words; a finding or a check not made by what it is about
       const where = lim.kind === "finding" ? /columns (.+?)(?: ·|$)/.exec(lim.detail ?? "")?.[1] : null;
       const text = (
@@ -685,6 +680,13 @@ export function HandoffDetailDialog({
         `${lim.title.replaceAll("_", " ")}${where ? ` in ${where}` : ""}`
       ).trim();
       add(`ver:${lim.key}`, text, "Limitation");
+    }
+    for (const lim of limitsBesideVerification(
+      previewQuery.data?.limitations ?? [],
+      verified,
+      Boolean(selectedEntry?.publishedVersionId),
+    )) {
+      add(lim.key, lim.text, "Publish");
     }
     return out;
   }, [handoffDoc?.verification?.limitations, previewQuery.data?.limitations, selectedEntry?.publishedVersionId]);
@@ -733,6 +735,8 @@ export function HandoffDetailDialog({
     keptAside: split && !noHoldout ? split.confirmation : null,
     keptIsClean: publishedSplit !== null,
     keptWasRead: publishedSplit?.opened,
+    splitsCases: allConditions.some((c) => c.name === "units_kept_together" && !c.holds),
+    confirms: readinessView.status !== "analysis" && readinessView.status !== "exploration",
     missing: (schemaQuery.data?.columns ?? []).flatMap((c) => (c.missing ? [{ name: c.name, cells: c.missing }] : [])),
     blocked: forbiddenColumns,
     gaps: allConditions.filter((c) => !c.holds).map((c) => readinessGap(c.name)),

@@ -861,6 +861,7 @@ export function QuestionStudio({
             view === "run" ? (
               <WorkspaceTimeline
                 reviewRound={critiqueRounds}
+                reviewSeq={agent.timeline.reviewSeq}
                 questionWorkflow
                 agentLabel="Hypothesis agent"
                 expandedGates

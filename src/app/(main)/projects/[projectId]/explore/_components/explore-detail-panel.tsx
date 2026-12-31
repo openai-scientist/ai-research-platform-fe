@@ -183,6 +183,8 @@ function SessionDataTableView({
   const showAlias = Boolean(table.table && table.table !== displayName);
   const hiddenColumns = useMemo(() => table.columns.filter((col) => col.hidden), [table.columns]);
   const personalColumns = table.columns.filter((col) => col.personal && !col.hidden);
+  const hiddenPersonal = hiddenColumns.filter((col) => col.personal).length;
+  const hiddenOutcomes = hiddenColumns.length - hiddenPersonal;
   const visibleColumns = useMemo<ExploreSessionDataColumn[]>(() => {
     const nonHidden = table.columns.filter((col) => !col.hidden);
     if (nonHidden.length > 0) return nonHidden;
@@ -287,7 +289,18 @@ function SessionDataTableView({
             {hiddenColumns.length > 0 && (
               <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                 <Lock className="size-3" aria-hidden="true" />
-                <span>{hiddenColumns.length} hidden outcome</span>
+                <span>
+                  {[
+                    hiddenOutcomes > 0
+                      ? `${hiddenOutcomes} hidden ${hiddenOutcomes === 1 ? "outcome" : "outcomes"}`
+                      : null,
+                    hiddenPersonal > 0
+                      ? `${hiddenPersonal} personal ${hiddenPersonal === 1 ? "column" : "columns"} hidden`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
               </span>
             )}
           </div>
@@ -298,14 +311,23 @@ function SessionDataTableView({
                   <Tooltip key={col.name}>
                     <TooltipTrigger asChild>
                       <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/70 px-2 py-1 text-muted-foreground text-xs ring-1 ring-border">
-                        <Lock className="size-3 shrink-0" aria-hidden="true" />
+                        {col.personal ? (
+                          <EyeOff className="size-3 shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Lock className="size-3 shrink-0" aria-hidden="true" />
+                        )}
                         <span className="font-mono">{col.name}</span>
-                        {col.dtype && <span className="text-[10px] opacity-80">{dtypeWords(col.dtype)}</span>}
-                        <span className="sr-only">(locked outcome column)</span>
+                        {col.personal && <span className="text-[10px]">personal</span>}
+                        {!col.personal && col.dtype && (
+                          <span className="text-[10px] opacity-80">{dtypeWords(col.dtype)}</span>
+                        )}
+                        {!col.personal && <span className="sr-only">(locked outcome column)</span>}
                       </span>
                     </TooltipTrigger>
                     <TooltipContent side="top">
-                      Locked outcome column (omitted from preview on sealed exploration data)
+                      {col.personal
+                        ? "Holds personal data, so neither the preview nor the assistant reads it"
+                        : "Locked outcome column (omitted from preview on sealed exploration data)"}
                     </TooltipContent>
                   </Tooltip>
                 ) : (
@@ -396,7 +418,7 @@ function SessionDataTableView({
             </span>
             {hiddenColumns.length > 0 && (
               <span>
-                {hiddenColumns.length} locked {hiddenColumns.length === 1 ? "column" : "columns"} hidden
+                {hiddenColumns.length} {hiddenColumns.length === 1 ? "column" : "columns"} hidden
               </span>
             )}
           </div>

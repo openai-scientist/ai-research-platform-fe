@@ -130,3 +130,20 @@ describe("hypothesisBrief", () => {
     expect(says(got, TRUST)?.says).toContain("The reviewer has not read the last changes.");
   });
 });
+
+describe("what the data can confirm", () => {
+  it("promises no confirmation on data that is not ready for one", () => {
+    const crossed = dataBrief({ ...base, confirms: false, splitsCases: true });
+    expect(says(crossed, TRUST)?.says).toEqual([
+      "For a first look only. Rows that belong together are on both sides of the split.",
+    ]);
+    expect(says(crossed, TRUST)?.note).toContain("keep whole cases aside");
+    expect(says(dataBrief({ ...base, confirms: false }), TRUST)?.says[0]).toEqual(
+      "For a first look only. The data does not pass every check a confirmation needs.",
+    );
+    // rows already read are the plainer reason
+    expect(says(dataBrief({ ...base, confirms: false, keptWasRead: true }), TRUST)?.says[0]).toEqual(
+      "For a first look only. The rows kept aside were already looked at.",
+    );
+  });
+});

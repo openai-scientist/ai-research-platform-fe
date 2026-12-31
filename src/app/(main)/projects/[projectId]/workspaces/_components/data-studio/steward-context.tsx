@@ -219,7 +219,7 @@ export function StewardContextTab({ context }: { context: StewardContext }) {
                 icon={<Users className="size-3.5" />}
                 label="Keep groups together"
                 value={rules.groupBy}
-                note="Same entity stays on one side of every split"
+                note="A rule for every split: one entity, one side"
               />
             )}
           </div>

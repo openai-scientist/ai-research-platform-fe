@@ -40,7 +40,12 @@ import { currentHandoffForVersion, deriveReadinessView, openReason } from "../..
 import { SplitBasis } from "../../split-basis";
 import { stripInternalIdsFromCopy } from "../../timeline-reducer";
 import { versionLabel } from "../../workflow/phase-5-treat/treat-model";
-import { UNIT_UNKNOWN_TITLE, unlistedNotes, viewLimitations } from "../../workflow/phase-7-verify/verify-model";
+import {
+  limitsBesideVerification,
+  UNIT_UNKNOWN_TITLE,
+  unlistedNotes,
+  viewLimitations,
+} from "../../workflow/phase-7-verify/verify-model";
 import { formatConstraintValue } from "../../workflow/phase-8-handoff/handoff-helpers";
 import { PurposeViewsCard } from "../../workflow/phase-8-handoff/purpose-views-card";
 import { useSealCounts } from "../../workspace-adapter";
@@ -493,7 +498,7 @@ export function HandoffScene({
     [columnRoles],
   );
 
-  const parsedLimitations = useMemo<ParsedLimitationRow[]>(() => {
+  const verifiedLimitations = useMemo<ParsedLimitationRow[]>(() => {
     const summaryItems = reviewSummary?.limitations.items ?? [];
     if (summaryItems.length > 0) {
       return summaryItems.map((item, idx) => parseLimitationEntry(item, idx));
@@ -515,7 +520,37 @@ export function HandoffScene({
     }));
   }, [reviewSummary?.limitations.items, verification?.limitations]);
 
-  const totalLimitations = reviewSummary?.limitations.total ?? parsedLimitations.length;
+  const parsedLimitations = useMemo<ParsedLimitationRow[]>(() => {
+    const items = reviewSummary?.limitations.items ?? [];
+    const told =
+      items.length > 0
+        ? items.map(({ detail }) =>
+            detail && typeof detail === "object" ? (detail as Record<string, unknown>) : { text: detail },
+          )
+        : (verification?.limitations ?? []);
+    const beside = limitsBesideVerification(previewQuery.data?.limitations ?? [], told, published);
+    return [
+      ...verifiedLimitations,
+      ...beside.map(({ key, text }) => ({
+        key,
+        source: "publish",
+        sourceLabel: "Publish",
+        title: findingWords(text).replace(/^\w/, (c) => c.toUpperCase()),
+        note: null,
+        columns: [],
+      })),
+    ];
+  }, [
+    reviewSummary?.limitations.items,
+    verification?.limitations,
+    verifiedLimitations,
+    previewQuery.data?.limitations,
+    published,
+  ]);
+
+  const totalLimitations =
+    (reviewSummary?.limitations.total ?? verifiedLimitations.length) +
+    (parsedLimitations.length - verifiedLimitations.length);
   const otherNotes = unlistedNotes(reviewSummary?.readiness.scoped ?? [], parsedLimitations);
 
   const approvedStepsCount =

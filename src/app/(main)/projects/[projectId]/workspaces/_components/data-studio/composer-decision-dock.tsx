@@ -507,6 +507,7 @@ export function ComposerDecisionDock({
   openApproval,
   approveSays,
   skepticNote,
+  gateNote,
   canWrite,
   submittingCallId,
   setupChat = false,
@@ -527,6 +528,8 @@ export function ComposerDecisionDock({
   /** What approving does, when it does more than apply the change. */
   approveSays?: string | null;
   skepticNote?: string | null;
+  /** Why this gate is here now, when it is not plain from the gate itself. */
+  gateNote?: string | null;
   canWrite: boolean;
   submittingCallId: string | null;
   setupChat?: boolean;
@@ -873,6 +876,11 @@ export function ComposerDecisionDock({
                   : "flex min-h-0 flex-col overflow-y-auto rounded-2xl border border-amber-500/55 bg-card shadow-sm ring-1 ring-amber-500/20 transition-[border-color,box-shadow] focus-within:border-amber-500/75 dark:border-amber-400/45 dark:ring-amber-400/20"
               }
             >
+              {gateNote && openApproval && (
+                <p className="border-amber-500/30 border-b bg-amber-500/10 px-4 py-2 text-foreground text-xs">
+                  {gateNote}
+                </p>
+              )}
               {skepticNote && (
                 <p className="border-b border-border/60 bg-muted/30 px-4 py-1.5 text-[11.5px] text-muted-foreground">
                   <strong className="font-semibold text-foreground">Skeptic · </strong>

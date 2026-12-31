@@ -33,7 +33,7 @@ export function reviewCopy(text: string): string {
         .replace(
           /^(\d+) objections are not answered$/i,
           (_, n: string) =>
-            `${n} of the reviewer's ${n === "1" ? "objection asks" : "objections ask"} for an answer first`,
+            `${n} of the open objections ${n === "1" ? "is serious and needs" : "are serious and need"} an answer`,
         )
         // an id in brackets only points at a record, the sentence reads without it
         .replace(/\s*\((?:[a-z]+-[a-f0-9]{8,}(?:@\d+)?(?:,\s*)?)+\)/gi, "")

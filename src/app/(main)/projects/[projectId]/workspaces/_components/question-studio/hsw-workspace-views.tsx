@@ -1131,6 +1131,7 @@ function HswHandoffDetailDialogBody({
     objections: critiqueObjections.map((o) => ({ outcome: o.answer?.outcome, dropped: Boolean(o.rejected_why) })),
     reviewStale: activeCritique?.state?.toLowerCase() === "stale",
     limitations: carriedLimits.length,
+    dataConfirms: !pinnedData?.readiness || pinnedData.readiness === "confirmation",
   });
   const rolesEntries = Object.entries(pinnedData?.roles ?? {});
   const visibleLimitations = showAllLimitations ? carriedLimits : carriedLimits.slice(0, 4);

@@ -22,6 +22,7 @@ import {
   fileSize,
   openConclusions,
   openPointsText,
+  openPointsThem,
   stoppedEarly,
 } from "../execution-model";
 import { HypothesisGroup } from "../hypothesis-group";
@@ -181,8 +182,8 @@ export function PackageStep({
           <span className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
             <span className="min-w-0 flex-1 basis-56">
               {finished
-                ? `${points} They are part of what limits this work.`
-                : `${points} Weigh them before you ${pack ? "finish the run" : "assemble the package"}: a point may change your conclusion.`}
+                ? `${points} ${openPointsThem(state) === "it" ? "It is" : "They are"} part of what limits this work.`
+                : `${points} Weigh ${openPointsThem(state)} before you ${pack ? "finish the run" : "assemble the package"}: a point may change your conclusion.`}
             </span>
             <Button size="xs" variant="outline" className="ml-auto" onClick={onRead}>
               Read the points

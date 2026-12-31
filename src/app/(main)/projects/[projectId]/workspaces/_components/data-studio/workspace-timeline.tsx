@@ -48,7 +48,7 @@ import { type ActivityRole, type ActivityRow, activityRows, isInternalWorkflowPr
 import { AgentLiveActivity } from "./agent-live-activity";
 import { type ComposerBridge, ComposerBridgeContext } from "./composer-bridge";
 import { ComposerDecisionDock } from "./composer-decision-dock";
-import { lastGateSays } from "./handoff-next";
+import { gateBesideReview, lastGateSays } from "./handoff-next";
 import { lastProgressAt, RunProgressLine } from "./run-progress-line";
 import type { RunResult } from "./run-result";
 import { RunResultPanel } from "./run-result-panel";
@@ -580,6 +580,7 @@ export function WorkspaceTimeline({
   turnStatus,
   pauseExplanation = null,
   reviewRound = null,
+  reviewSeq = null,
   activeActor,
   streamStatus,
   selection,
@@ -637,6 +638,8 @@ export function WorkspaceTimeline({
   pauseExplanation?: PauseExplanation | null;
   /** The independent review rounds used, of those the run allows. */
   reviewRound?: { used: number; max: number } | null;
+  /** Where in the record the last independent review ended. */
+  reviewSeq?: number | null;
   activeActor: TimelineActor | null;
   streamStatus: WorkspaceStreamStatus;
   selection: CanvasSelection | null;
@@ -1019,7 +1022,13 @@ export function WorkspaceTimeline({
     (!usingTutorChat && (isWorking || allPhasesDone));
 
   const entries = useMemo(() => activityRows(items, toolActionLabel), [items]);
-  const savedAnswers = items.filter((item) => item.kind === "ask_question" && item.state === "answered").length;
+  // putting a question off, handing it back or asking back is no answer
+  const savedAnswers = items.filter(
+    (item) =>
+      item.kind === "ask_question" &&
+      item.state === "answered" &&
+      !["defer", "delegate", "clarify"].includes(item.responseKind ?? ""),
+  ).length;
   const canStart = !isWorking && !criticRunning && studioPhase === "ready" && !allPhasesDone && !hasAgentActivity;
   function idleSummary() {
     if (allPhasesDone) return completedCopy ?? "All data steps are complete.";
@@ -1111,6 +1120,7 @@ export function WorkspaceTimeline({
         }),
       }
     : activeDecision;
+  const besideReview = gateBesideReview(items, openApproval, reviewSeq);
   const decisionDock = (
     <ComposerDecisionDock
       questionWorkflow={questionWorkflow}
@@ -1122,7 +1132,10 @@ export function WorkspaceTimeline({
       activeDecision={dockDecision}
       openAsk={openAsk}
       openApproval={openApproval}
-      approveSays={openApproval && !viewer.isPending ? lastGateSays(openApproval.tool, viewer) : null}
+      approveSays={
+        besideReview?.approve ?? (openApproval && !viewer.isPending ? lastGateSays(openApproval.tool, viewer) : null)
+      }
+      gateNote={besideReview?.note}
       skepticNote={skepticNote}
       canWrite={canWrite && (separateChat || !collapsed)}
       submittingCallId={submittingCallId}

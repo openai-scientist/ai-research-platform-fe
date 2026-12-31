@@ -1210,7 +1210,12 @@ function DatasetCheckboxRow({
       )}
 
       {unavailableReason && (
-        <div className="flex flex-wrap items-center gap-1.5 pl-9.5 text-[11px] text-muted-foreground leading-snug">
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground leading-snug",
+            viewMode === "grid" ? "px-3 pb-3" : "pl-9.5",
+          )}
+        >
           <span>{unavailableReason}</span>
           {showUploadLink && (
             <Link
@@ -1387,7 +1392,16 @@ function PaperCheckboxRow({
         {(Boolean(classification) || Boolean(onOpenPaper) || Boolean(canRemoveIndex)) && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon-xs" aria-label={`Actions for ${title}`}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={`Actions for ${title}`}
+                className={cn(
+                  viewMode === "grid" && "absolute top-2 bg-background hover:bg-background",
+                  viewMode === "grid" && (onPreviewPaper ? "right-10" : "right-2"),
+                )}
+              >
                 <MoreHorizontal />
               </Button>
             </DropdownMenuTrigger>
@@ -1422,7 +1436,7 @@ function PaperCheckboxRow({
       </div>
 
       {paper.status === "failed" && (
-        <div className="mt-0.5 flex flex-wrap items-center gap-2 pl-9.5">
+        <div className={cn("mt-0.5 flex flex-wrap items-center gap-2", viewMode === "grid" ? "px-3 pb-3" : "pl-9.5")}>
           <p className="min-w-0 flex-1 text-[11px] text-destructive leading-snug">{documentReadError(paper.error)}</p>
           {isTableReference(filename) && (
             <p className="basis-full text-[11px] text-muted-foreground">{TABLE_INDEX_FAILURE_GUIDANCE}</p>

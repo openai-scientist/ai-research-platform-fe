@@ -45,7 +45,7 @@ export function claimSentence(ceiling: string | null | undefined, readiness?: st
     case "Exploration only":
       return "What is found on this data is a lead, not a result.";
     case "Analysis":
-      return "A result on this data counts once the rows kept aside confirm it.";
+      return "This data can give a first answer, not a confirmed one.";
     case "Confirmatory":
     case "Confirmation":
       return "A result can be confirmed on the rows kept aside.";

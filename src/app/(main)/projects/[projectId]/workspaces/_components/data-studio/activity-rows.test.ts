@@ -120,3 +120,11 @@ describe("activityRows", () => {
     );
   });
 });
+
+describe("what the agent judged", () => {
+  it("says it without the code of the check", () => {
+    expect(plainActivity("The agent settled: end_code is error; you may change it.")).toBe(
+      "The agent settled: a number that may be a code, not an amount: an error in the data; you may change it.",
+    );
+  });
+});

@@ -409,8 +409,8 @@ export function DatasetLibrary({
             <TableHead>Name</TableHead>
             <TableHead className="hidden w-56 xl:table-cell">Uploaded by</TableHead>
             <TableHead className="hidden w-16 md:table-cell">Rows</TableHead>
-            <TableHead className="hidden w-20 md:table-cell">Size</TableHead>
-            <TableHead className="hidden w-16 sm:table-cell">Version</TableHead>
+            <TableHead className="hidden w-20 xl:table-cell">Size</TableHead>
+            <TableHead className="hidden w-16 xl:table-cell">Version</TableHead>
             <TableHead className="hidden w-28 sm:table-cell">Updated</TableHead>
             <TableHead className={cn("w-12 text-right", canWrite ? "sm:w-36" : "sm:w-32")}>
               <span className="sr-only">Actions</span>
@@ -512,7 +512,9 @@ export function DatasetLibrary({
                             displayDatasetName(dataset.name, dataset.latest_version?.original_filename)}
                         </Link>
                         {!dataset.name_edited && dataset.display_name && dataset.display_name !== dataset.name && (
-                          <span className="text-muted-foreground text-xs">{dataset.name} in runs</span>
+                          <span className="max-w-full truncate text-muted-foreground text-xs">
+                            {dataset.name} in runs
+                          </span>
                         )}
                         {version && isPackageVersion(version) && <PackageBadge count={getPackageFileCount(version)} />}
                       </div>
@@ -563,10 +565,10 @@ export function DatasetLibrary({
                   {version && !hasSeparateTables(version) && version.row_count.toLocaleString("en-US")}
                   {!version && "—"}
                 </TableCell>
-                <TableCell className="hidden text-muted-foreground tabular-nums md:table-cell">
+                <TableCell className="hidden text-muted-foreground tabular-nums xl:table-cell">
                   {version ? formatSize(versionDataBytes(version)) : "—"}
                 </TableCell>
-                <TableCell className="hidden text-muted-foreground tabular-nums sm:table-cell">
+                <TableCell className="hidden text-muted-foreground tabular-nums xl:table-cell">
                   {version ? `v${version.version_number}` : "—"}
                 </TableCell>
                 <TableCell

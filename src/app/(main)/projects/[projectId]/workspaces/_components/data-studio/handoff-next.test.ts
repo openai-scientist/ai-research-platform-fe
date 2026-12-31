@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { WorkspaceLinkRecord } from "@/lib/api/services/hsw";
 
-import { handedOnSays, handoffNext, handoffTurns, handoffVerb, lastGateSays } from "./handoff-next";
+import { gateBesideReview, handedOnSays, handoffNext, handoffTurns, handoffVerb, lastGateSays } from "./handoff-next";
 
 const researcher = { userId: "r", canManage: false, canWrite: true, otherManagers: true };
 const manager = { userId: "m", canManage: true, canWrite: true, otherManagers: false };
@@ -86,5 +86,21 @@ describe("the last gate of a run", () => {
     expect(to("accepted", "question")).toBe("Hypothesis has it now.");
     expect(to("submitted", "design")).toBe("Waiting for the Project Manager to approve it for Design.");
     expect(handedOnSays(null)).toBeNull();
+  });
+});
+
+describe("gateBesideReview", () => {
+  const tool = "question_request_handoff";
+  const card = (seq: number, state: string) => ({ kind: "approval_request", tool, seq, state });
+
+  it("says why the last gate is asked twice when the review ended in between", () => {
+    const first = card(10, "open");
+    expect(gateBesideReview([first], first, null)).toBeNull();
+    expect(gateBesideReview([first], first, 5)).toBeNull();
+    expect(gateBesideReview([first], first, 15)?.approve).toContain("Bring the review in");
+    const second = card(20, "open");
+    expect(gateBesideReview([card(10, "approved"), second], second, 15)?.note).toContain("Asked once more");
+    expect(gateBesideReview([card(10, "approved"), second], second, 5)).toBeNull();
+    expect(gateBesideReview([card(10, "rejected"), second], second, 15)).toBeNull();
   });
 });

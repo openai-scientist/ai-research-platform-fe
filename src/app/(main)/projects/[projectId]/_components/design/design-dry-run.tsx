@@ -203,7 +203,7 @@ export function DryRunStep({
       )}
       {dry && (
         <>
-          <p className="text-muted-foreground text-sm">{dry.note}</p>
+          <p className="text-muted-foreground text-sm">{dry.note.replace(/\b1 splits\b/, "1 split")}</p>
           {dry.problems.length > 0 && (
             <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
               {dry.problems.map((p) => (

@@ -255,6 +255,9 @@ export function openPointsText(state: ExecutionState): string {
   return `The reviewer raised ${n === 1 ? "1 point" : `${n} points`} nobody has answered.`;
 }
 
+/** "it" or "them", for the points `openPointsText` counts. */
+export const openPointsThem = (state: ExecutionState) => (openPoints(state).length === 1 ? "it" : "them");
+
 export const missingConclusions = (state: ExecutionState) =>
   state.family?.members.filter((m) => !state.conclusions[m.member]) ?? [];
 
@@ -518,7 +521,7 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
       "Your turn: package",
       [
         "Assemble the files of this run.",
-        points && `${points} Weigh them in Read the results first.`,
+        points && `${points} Weigh ${openPointsThem(state)} in Read the results first.`,
         round && "A second round is suggested in Read the results: decide on it first if you want one.",
       ]
         .filter(Boolean)
@@ -533,7 +536,7 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
       "The package is ready",
       [
         "Download it.",
-        points && `${points} Weigh them in Read the results before you finish.`,
+        points && `${points} Weigh ${openPointsThem(state)} in Read the results before you finish.`,
         round
           ? "A second round is suggested in Read the results: decide before you finish the run."
           : "Finish the run when nothing more is needed.",

@@ -102,3 +102,23 @@ describe("findingWords", () => {
     );
   });
 });
+
+describe("notes that used to show their codes", () => {
+  it("says what a question lacks without its id", () => {
+    expect(
+      findingWords(
+        "Question: define the questions: every question says why it matters (not met: not said yet: question-68b747f6464848c4: what answer settles it)",
+      ),
+    ).toBe("One question does not say yet: what answer settles it");
+    expect(findingWords("not said yet: question-68b747f6464848c4: a, b; question-78b747f6464848c4: b")).toBe(
+      "2 questions do not say yet: a, b",
+    );
+  });
+
+  it("counts one kind as one and leaves out the name of an option", () => {
+    expect(findingWords("1 kinds of error not checked (Label errors)")).toBe(
+      "1 kind of error not checked (Label errors)",
+    );
+    expect(findingWords("set whole cases aside (by_group)")).toBe("set whole cases aside");
+  });
+});

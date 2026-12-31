@@ -35,6 +35,8 @@ export function dataBrief({
   keptAside,
   keptIsClean = false,
   keptWasRead = false,
+  splitsCases = false,
+  confirms = true,
   missing = [],
   blocked,
   gaps,
@@ -54,6 +56,10 @@ export function dataBrief({
   keptIsClean?: boolean;
   /** Someone or something in the project read them already: they can confirm nothing new. */
   keptWasRead?: boolean;
+  /** Rows of one case are both among them and among the others. */
+  splitsCases?: boolean;
+  /** The data meets what a confirmation needs: Design refuses one on data that does not. */
+  confirms?: boolean;
   /** Columns with empty cells left in the table. */
   missing?: readonly { name: string; cells: number }[];
   /** Columns that may not be used as inputs. */
@@ -72,7 +78,14 @@ export function dataBrief({
   let note: string | undefined;
   if (noFinalCheck) trust = warn("For a first look only. No rows are kept aside for a final check.");
   else if (keptWasRead) trust = warn("For a first look only. The rows kept aside were already looked at.");
-  else if (keptAside) {
+  else if (!confirms) {
+    trust = warn(
+      splitsCases
+        ? "For a first look only. Rows that belong together are on both sides of the split."
+        : "For a first look only. The data does not pass every check a confirmation needs.",
+    );
+    if (splitsCases) note = "To confirm a result, prepare the data again and keep whole cases aside.";
+  } else if (keptAside) {
     trust = good(`A result can be confirmed once, on ${many(keptAside, "row")} kept aside.`);
     if (!keptIsClean && rowsBefore !== null && rowsBefore > rows) note = "Those rows were counted before cleaning.";
   }
@@ -113,6 +126,7 @@ export function hypothesisBrief({
   objections,
   reviewStale,
   limitations,
+  dataConfirms = true,
 }: {
   question: string | null;
   hypotheses: readonly { rival?: boolean | null; sesoi?: { value?: number; metric?: string } | null }[];
@@ -120,6 +134,8 @@ export function hypothesisBrief({
   /** The reviewer has not read the last changes. */
   reviewStale: boolean;
   limitations: number;
+  /** The data it rests on may confirm a result, not only suggest one. */
+  dataConfirms?: boolean;
 }): DecisionBrief {
   const named = (rival: boolean) => hypotheses.flatMap((h, i) => (Boolean(h.rival) === rival ? [`H${i + 1}`] : []));
   // a package whose only hypothesis is called a rival still tests that one
@@ -162,6 +178,7 @@ export function hypothesisBrief({
         ask: "How far can we trust it?",
         says: [
           "It is an idea, not a result. Nothing is tested yet.",
+          ...(dataConfirms ? [] : [warn("This data can give a first answer, not a confirmed one.")]),
           ...(reviewStale ? [warn("The reviewer has not read the last changes.")] : []),
         ],
       },

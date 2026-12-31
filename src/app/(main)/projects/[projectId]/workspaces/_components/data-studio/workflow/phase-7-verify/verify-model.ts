@@ -237,6 +237,40 @@ export function viewLimitations(limitations: readonly Record<string, unknown>[])
   });
 }
 
+/**
+ * The limits a publication names that the verification does not list already. Both lists tell some of the same
+ * limits, each in its own way: counted together, one limit was counted two or three times.
+ */
+export function limitsBesideVerification(
+  published: readonly { code: string; text: string; [field: string]: unknown }[],
+  verified: readonly Record<string, unknown>[],
+  handedOn = false,
+): { key: string; text: string }[] {
+  const told = verified.flatMap((raw) => [str(raw.text), str(raw.message)].filter((text): text is string => !!text));
+  const findings = new Set(verified.map((raw) => str(raw.id)));
+  const errors = new Set(verified.map((raw) => str(raw.error)));
+  const all = (names: unknown[], known: Set<string | null>) =>
+    names.length > 0 && names.every((n) => known.has(String(n)));
+  const others = [...told, ...published.filter((l) => l.code === "recorded_limitation").map((l) => l.text)];
+  const seen = new Set(told);
+  return published.flatMap((lim) => {
+    const text = (lim.text || lim.code).trim();
+    // a published run replaced the data it read itself, so this says nothing about the package
+    if (lim.code === "parent_superseded" && handedOn) return [];
+    if (seen.has(text)) return [];
+    if (lim.code === "unknown_findings" && all(list(lim.findings), findings)) return [];
+    if (lim.code === "unchecked_errors" && all(list(lim.kinds), errors)) return [];
+    if (lim.code === "phase_exit_unmet") {
+      const left = list(lim.conditions);
+      if (left.length > 0 && left.every((c) => others.some((other) => other.startsWith(String(c))))) return [];
+    }
+    // the level names the limit that holds it back
+    if (lim.code === "level_held_back" && others.some((other) => text.includes(other))) return [];
+    seen.add(text);
+    return [{ key: `pub:${lim.code}:${text}`, text }];
+  });
+}
+
 export function groupLimitations(items: readonly LimitationView[]): Record<LimitationView["kind"], number> {
   const out = { finding: 0, coverage: 0, limitation: 0, other: 0 };
   for (const item of items) out[item.kind] += 1;

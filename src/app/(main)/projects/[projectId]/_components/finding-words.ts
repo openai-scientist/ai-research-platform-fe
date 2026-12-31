@@ -66,34 +66,46 @@ const TOPICS: Record<string, string> = {
 
 /** Notes the platform writes to its agent (which call to make, which rule was not met), as the reader needs them. */
 function notesForAgents(text: string): string {
-  return text
-    .replace(/^not concluded on: ([a-z_, ]+)$/i, (_, topics: string) => {
-      const said = topics.split(/,\s*/).map((topic) => TOPICS[topic] ?? topic.replaceAll("_", " "));
-      return `Nobody has settled ${said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said.at(-1)}` : said[0]}`;
-    })
-    .replace(/: pattern-[a-f0-9]{8,}(?:@\d+)?(?:,? ?\([^()]*\))?$/i, "")
-    .replace(/\bagent:[a-z_]+/g, "An extra check")
-    .replace(
-      /^1 (error|pattern|objection)s (have|are)?/,
-      (_, what: string, verb?: string) => `1 ${what}${verb ? ` ${verb === "have" ? "has" : "is"}` : " "}`,
-    )
-    .replace(
-      /(?:\b(?:gap[ -]([\w-]+)|the gap|the record): )?\bwritten before ([^:]+): write it again with replaces if one of these changes it/gi,
-      (_, name: string | undefined, list: string) =>
-        `${name && /^\d{1,3}$/.test(name) ? `Gap ${name}` : "A gap in the literature"} was written before ${keptSince(list)}, and nobody checked whether that changes it`,
-    )
-    .replace(
-      /^(?:[A-Z][a-z]+: )?([^:]+): it added nothing to the study\.?$/i,
-      (_, step: string) => `The step "${upper(step.trim())}" changed nothing in the study`,
-    )
-    .replace(
-      /^(?:not clean|checks still open on) v\d+: not met [\w-]+ \(([\s\S]+?)\)(?:;\s*changed:[\s\S]*)?$/i,
-      (_, check: string) => `This check is not met yet: ${check}`,
-    )
-    .replace(/^not settled: ([^:]+)$/i, (_, columns: string) => `A decision about ${columns} is still open`)
-    .replace(/^(\d+) timing questions? open$/i, (_, n: string) =>
-      n === "1" ? "1 question about timing is still open" : `${n} questions about timing are still open`,
-    );
+  return (
+    text
+      // what each question or hypothesis still lacks, under its id
+      .replace(/^not said yet: ((?:question|hypothesis)-[a-f0-9]{8,}[\s\S]*)$/i, (_, list: string) => {
+        const lacking = list.split(/;\s*/).map((one) => /^([a-z]+)-[a-f0-9]{8,}(?:@\d+)?: ([\s\S]+)$/i.exec(one));
+        if (lacking.some((one) => !one)) return `Not said yet: ${list}`;
+        const what = [...new Set(lacking.flatMap((one) => one?.[2].split(/,\s*/) ?? []))].join(", ");
+        const kind = lacking[0]?.[1].toLowerCase();
+        if (lacking.length === 1) return `One ${kind} does not say yet: ${what}`;
+        return `${lacking.length} ${kind === "question" ? "questions" : "hypotheses"} do not say yet: ${what}`;
+      })
+      .replace(/^1 kinds of\b/, "1 kind of")
+      .replace(/^not concluded on: ([a-z_, ]+)$/i, (_, topics: string) => {
+        const said = topics.split(/,\s*/).map((topic) => TOPICS[topic] ?? topic.replaceAll("_", " "));
+        return `Nobody has settled ${said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said.at(-1)}` : said[0]}`;
+      })
+      .replace(/: pattern-[a-f0-9]{8,}(?:@\d+)?(?:,? ?\([^()]*\))?$/i, "")
+      .replace(/\bagent:[a-z_]+/g, "An extra check")
+      .replace(
+        /^1 (error|pattern|objection)s (have|are)?/,
+        (_, what: string, verb?: string) => `1 ${what}${verb ? ` ${verb === "have" ? "has" : "is"}` : " "}`,
+      )
+      .replace(
+        /(?:\b(?:gap[ -]([\w-]+)|the gap|the record): )?\bwritten before ([^:]+): write it again with replaces if one of these changes it/gi,
+        (_, name: string | undefined, list: string) =>
+          `${name && /^\d{1,3}$/.test(name) ? `Gap ${name}` : "A gap in the literature"} was written before ${keptSince(list)}, and nobody checked whether that changes it`,
+      )
+      .replace(
+        /^(?:[A-Z][a-z]+: )?([^:]+): it added nothing to the study\.?$/i,
+        (_, step: string) => `The step "${upper(step.trim())}" changed nothing in the study`,
+      )
+      .replace(
+        /^(?:not clean|checks still open on) v\d+: not met [\w-]+ \(([\s\S]+?)\)(?:;\s*changed:[\s\S]*)?$/i,
+        (_, check: string) => `This check is not met yet: ${check}`,
+      )
+      .replace(/^not settled: ([^:]+)$/i, (_, columns: string) => `A decision about ${columns} is still open`)
+      .replace(/^(\d+) timing questions? open$/i, (_, n: string) =>
+        n === "1" ? "1 question about timing is still open" : `${n} questions about timing are still open`,
+      )
+  );
 }
 
 const PHASES_LEFT = /^(\d+) phase conditions? not met when the study moved on: ([\s\S]+)$/i;
@@ -121,6 +133,8 @@ export function findingWords(raw: string): string {
         (_, unit: string) =>
           `rows with the same ${unit} are both in the rows kept aside and in the others; to confirm, keep aside every row of a ${unit} together`,
       )
+      // the option of the split names itself in the words before it
+      .replace(/ \(by_group\)/g, "")
       // a check of a step that was not met: what is missing says it, the rule itself does not
       .replace(
         /^(?!Open when|[A-Z][a-z]+: a seal over rows that change)[A-Z][^:]{2,60}: [\s\S]+ \((?:not met|not known yet|left open|unknown): ((?:[^()]|\((?:[^()]|\([^()]*\))*\))+)\)$/,

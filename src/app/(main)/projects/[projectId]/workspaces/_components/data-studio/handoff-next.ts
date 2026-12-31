@@ -70,6 +70,32 @@ export function lastGateSays(tool: string, viewer: HandoffViewer): string | null
     : `Finish this run and ask the Project Manager to hand it off to ${stage}`;
 }
 
+type GateItem = { kind: string; tool?: string; seq: number; state?: string };
+
+/**
+ * How the last gate of a Hypothesis run stands beside the independent review. A review that ends while the gate
+ * waits changes the package, so approving the old gate brings up an updated one: said on both.
+ */
+export function gateBesideReview(
+  items: readonly GateItem[],
+  open: { tool: string; seq: number } | null,
+  reviewSeq: number | null,
+): { note: string; approve: string | null } | null {
+  if (!open || open.tool !== "question_request_handoff" || reviewSeq === null) return null;
+  if (reviewSeq > open.seq)
+    return {
+      note: "The independent review ended after this was written. Approve to bring the review in, then confirm the updated handoff.",
+      approve: "Bring the review in. You confirm the updated handoff next",
+    };
+  const before = items.findLast((i) => i.kind === "approval_request" && i.tool === open.tool && i.seq < open.seq);
+  return before?.state === "approved" && reviewSeq > before.seq
+    ? {
+        note: "Asked once more because the review ended after your first card. This handoff includes it.",
+        approve: null,
+      }
+    : null;
+}
+
 /** Where a completed run went, for the toast that says it is completed. */
 export function handedOnSays(link: Pick<WorkspaceLinkRecord, "status" | "target"> | null | undefined): string | null {
   const stage = link?.target?.kind === "design" ? "Design" : "Hypothesis";

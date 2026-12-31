@@ -4,6 +4,7 @@ import type { CompareVersionsResult } from "@/lib/api/services/dsw";
 
 import {
   englishVerdict,
+  limitsBesideVerification,
   plainVerdict,
   splitLabel,
   unlistedNotes,
@@ -181,5 +182,36 @@ describe("englishVerdict", () => {
     expect(plainVerdict("Clean v3 by checks 1.2, 4 limitations left")).toBe(
       "Clean v3 by checks 1.2, 4 limitations left",
     );
+  });
+});
+
+describe("limitsBesideVerification", () => {
+  const exit = "Understand: where the data came from is settled (not known yet: not concluded on: domain)";
+  const crossed = "rows of one case are both among the rows set aside and among the others";
+  const verified = [
+    { kind: "finding", id: "finding-1", finding: "exact_duplicates" },
+    { kind: "coverage", error: "label_errors", name: "Label errors" },
+    { kind: "limitation", id: "l-1", text: `${exit} (not met when the study moved to Survey)` },
+    { kind: "limitation", id: "l-2", text: crossed },
+  ];
+  const published = [
+    { code: "unknown_findings", text: "The cause of 1 finding is still unknown", findings: ["finding-1"] },
+    { code: "phase_exit_unmet", text: `open when the study moved on (1): ${exit}`, conditions: [exit] },
+    { code: "unchecked_errors", text: "1 kinds of error not checked (Label errors)", kinds: ["label_errors"] },
+    { code: "recorded_limitation", text: crossed },
+    { code: "level_held_back", text: `ready for analysis, not for confirmation: ${crossed}` },
+    { code: "parent_superseded", text: "a newer version was published" },
+    { code: "recorded_limitation", text: "Nobody said for sure when this was measured: class" },
+  ];
+
+  it("counts a limit told by both lists once", () => {
+    expect(limitsBesideVerification(published, verified, true).map((l) => l.text)).toEqual([
+      "Nobody said for sure when this was measured: class",
+    ]);
+    expect(limitsBesideVerification(published, verified).map((l) => l.text)).toContain("a newer version was published");
+  });
+
+  it("keeps a limit the verification does not hold", () => {
+    expect(limitsBesideVerification(published, [], true)).toHaveLength(5);
   });
 });

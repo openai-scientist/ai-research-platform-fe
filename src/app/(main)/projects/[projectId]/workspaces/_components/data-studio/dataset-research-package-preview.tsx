@@ -923,7 +923,7 @@ export function DatasetResearchPackageContent({
                     <Users className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                     <div>
                       <p className="font-medium text-foreground">Keep groups together</p>
-                      <p className="text-[11px] text-muted-foreground">Same group stays on one split side</p>
+                      <p className="text-[11px] text-muted-foreground">A rule for every split: one group, one side</p>
                     </div>
                   </div>
                   <Badge variant="secondary" className="font-mono text-[11px]">

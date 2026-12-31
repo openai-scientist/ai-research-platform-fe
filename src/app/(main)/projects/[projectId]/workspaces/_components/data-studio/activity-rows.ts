@@ -1,3 +1,4 @@
+import { findingWords } from "../../../_components/finding-words";
 import { stripInternalIdsFromCopy, type TimelineItem, type ToolCardItem } from "./timeline-reducer";
 import type { WorkflowPhaseKey } from "./workflow/types";
 
@@ -103,10 +104,23 @@ const TOLD_BY_A_NOTE = new Set([
 const PLATFORM_NOTES =
   /^(Entered step \d|Entered phase |Context of \d+ sources? assembled|Outcome look recorded|Raw row output withheld)/i;
 
+const JUDGED: Record<string, (what: string) => string> = {
+  error: (what) => `${what}: an error in the data`,
+  signal: (what) => `${what}: real, not an error`,
+  unknown: (what) => `${what}: the cause is not known`,
+};
+
+/** "end_code is error", as the record keeps what was judged of a finding, in words. */
+const judged = (text: string) =>
+  text.replace(/^(The agent settled: )([a-z]+(?:_[a-z]+)*) is (error|signal|unknown)(?=;|$)/, (_, by, code, status) => {
+    const said = findingWords(code);
+    return `${by}${JUDGED[status](said === code ? code.replaceAll("_", " ") : said)}`;
+  });
+
 /** A sentence of the record without ids, timings and lists written as code. */
 export function plainActivity(text: string): string {
   return stripInternalIdsFromCopy(
-    text
+    judged(text)
       .replace(/\s·\s[\d.]+\s?(ms|s|min)\s*$/i, "")
       .replace(/\['?([^\]]*?)'?\]/g, (_, inner: string) => inner.replace(/'\s*,\s*'/g, ", "))
       .replace(/\bobject input:\S+|\brecord:\d+/g, ""),

@@ -361,6 +361,8 @@ export interface TimelineState {
   phaseEnteredKey: WorkflowPhaseKey | null;
   returnReason: string | null;
   deferredMoves: string[];
+  /** Where in the record the last independent review ended. */
+  reviewSeq?: number | null;
   /** Most recent non-baseline phase observed in Study Records (tool / phase / critic). */
   currentPhase: WorkflowPhaseKey | null;
   /** Catalogue searches & dataset choice records surfaced on Phase 01 (Choose). */
@@ -2850,7 +2852,8 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
     }
 
     case "skill.read": {
-      const skillName = asString(p.name) ?? asString(p.skill) ?? asString(p.summary);
+      // a guide is named as a file is: said in words
+      const skillName = (asString(p.name) ?? asString(p.skill) ?? asString(p.summary))?.replaceAll("-", " ");
       const lastStep = next.liveSteps.at(-1);
       if (lastStep && lastStep.kind === "skill") {
         const existingNames = (lastStep.detail ?? lastStep.label.replace(/^Loaded guide:\s*/i, ""))
@@ -2893,6 +2896,9 @@ function applyStudyRecord(state: TimelineState, record: StudyRecordItem): Timeli
       };
       return next;
     }
+
+    case "final_review.ended":
+      return p.state === "done" ? { ...next, reviewSeq: record.seq } : next;
 
     // High-frequency or object-lifecycle metadata records: consumed quietly without cluttering the rail.
     case "usage":

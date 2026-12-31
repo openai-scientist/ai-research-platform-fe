@@ -763,7 +763,9 @@ export function CritiqueScene({
     isStale ? checksText : null,
     objections.length > 0 ? `${settledCount} of ${objections.length} objections settled` : "No objections recorded yet",
     optionalLeft ? "the others do not block the handoff" : null,
-    (critique?.blockers.length ?? 0) > 0 ? `${critique?.blockers.length} open blockers` : null,
+    (critique?.blockers.length ?? 0) > 0
+      ? `${critique?.blockers.length} open ${critique?.blockers.length === 1 ? "blocker" : "blockers"}`
+      : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1225,7 +1227,9 @@ export function HandoffScene({
   const critiqueState = review?.critique.state ?? null;
   const critiqueStale = (critiqueState ?? "").toLowerCase() === "stale";
   const critiqueObjections = review?.critique.objections ?? [];
-  const critiqueAnswered = critiqueObjections.filter((o) => Boolean(o.resolution)).length;
+  const objectionStand = objectionCount(
+    critiqueObjections.map((o) => ({ outcome: o.resolution?.outcome, dropped: isHandled(o) && !o.resolution })),
+  ).text.replace(/^The reviewer raised |\.$/g, "");
 
   const latestHandoff = review?.handoff.latest ?? null;
   let handoffAge = latestHandoff?.current ? "Current" : "Outdated";
@@ -1283,11 +1287,13 @@ export function HandoffScene({
   const totalRows = ctx?.data.rows;
   const exploredRows = typeof totalRows === "number" && sealedRows !== null ? totalRows - sealedRows : null;
   const ceiling = formatClaimCeiling(ctx?.claim_ceiling, ctx?.data.readiness);
+  // Design refuses a confirmation on data that is not ready for one, whatever rows were kept aside
+  const dataConfirms = !ctx?.data.readiness || ctx.data.readiness === "confirmation";
   const ready = [
     main.length > 0
       ? `${main.join(" and ")} can be tested${rivals.length > 0 ? `, against ${rivals.join(" and ")} as the other explanation` : ""}.`
       : null,
-    sealedRows !== null && !ctx?.data.holdout.opened
+    sealedRows !== null && !ctx?.data.holdout.opened && dataConfirms
       ? `The test reads the ${formatMaybeInt(sealedRows)} rows kept aside${exploredRows !== null && exploredRows > 0 ? `. The other ${formatMaybeInt(exploredRows)} were used to form the hypotheses` : ""}.`
       : null,
     ceiling === "Shows links, not causes"
@@ -1305,6 +1311,9 @@ export function HandoffScene({
   );
   const otherLimits = limitations.filter((item) => !openTexts.has(sameText(item.text)));
   const careful = [
+    sealedRows !== null && !ctx?.data.holdout.opened && !dataConfirms
+      ? `The ${formatMaybeInt(sealedRows)} rows kept aside cannot confirm a result: the data does not pass every check a confirmation needs. Data preparation says which, under Limitations.`
+      : null,
     sealedRows !== null && ctx?.data.holdout.opened
       ? `The ${formatMaybeInt(sealedRows)} rows kept aside were already looked at, so they cannot count as a fresh test. To confirm something new, bring new rows.`
       : null,
@@ -1354,12 +1363,10 @@ export function HandoffScene({
     {
       key: "critique",
       label: "Review",
-      summary: critiqueObjections.length > 0 ? `${critiqueAnswered}/${critiqueObjections.length} answered` : "Not run",
+      summary: critiqueObjections.length > 0 ? objectionStand : "Not run",
       content: (
         <>
-          {critiqueObjections.length > 0
-            ? `${critiqueAnswered} of ${critiqueObjections.length} objections answered`
-            : "Not run"}
+          {critiqueObjections.length > 0 ? objectionStand : "Not run"}
           {critiqueStale ? (
             <span className="font-medium text-amber-800 dark:text-amber-300">
               {" · "}
