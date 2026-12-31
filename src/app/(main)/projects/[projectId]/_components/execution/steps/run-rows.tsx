@@ -25,6 +25,7 @@ import {
   keptAside,
   memberName,
   needsRetry,
+  neverStarted,
   partRuns,
   runState,
 } from "../execution-model";
@@ -178,6 +179,8 @@ export function RunRows({
   const kept = keptAside(state);
   const designOf = (id: string) => contents?.designs.find((d) => d.design === id);
   const keys = runs.map(({ member, run }) => resultKey(run, designOf(member.design_id)));
+  // nothing ran yet: there is no failed run to repeat
+  const fresh = neverStarted(state, part);
   const doneCount = runs.filter(({ run }) => runState(run) === "done").length;
 
   return (
@@ -212,10 +215,11 @@ export function RunRows({
               className="h-7 gap-1"
               disabled={retry.isPending}
               onClick={async () => {
-                if (await gate.confirm("a retry of the runs that did not finish")) retry.mutate();
+                if (await gate.confirm(fresh ? "the start of the runs" : "a retry of the runs that did not finish"))
+                  retry.mutate();
               }}
             >
-              <RotateCcw data-icon="inline-start" className="size-3" /> Retry
+              <RotateCcw data-icon="inline-start" className="size-3" /> {fresh ? "Start" : "Retry"}
             </Button>
           )}
           {runs.length > 0 && doneCount === runs.length && (

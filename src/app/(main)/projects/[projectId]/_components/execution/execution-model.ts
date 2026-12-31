@@ -242,6 +242,9 @@ export function needsRetry(state: ExecutionState, part: Part): boolean {
   return partRuns(state, part).some(({ run }) => runState(run) !== "done");
 }
 
+/** Nothing of `part` was started yet: there is no run that failed. */
+export const neverStarted = (state: ExecutionState, part: Part) => partRuns(state, part).every(({ run }) => !run);
+
 /** The points of the independent reviewer nobody took up: the person weighs them. */
 export const openPoints = (state: ExecutionState) => raised(state.reviews).filter(isOpen);
 
@@ -478,6 +481,8 @@ export function whatNow({ state, phases, finished, sessions, assembling, reviewi
     );
   if (drafting)
     return say("working", "The assistant is working", "It reads the results and writes to you when it is done.");
+  if (needsRetry(state, "development") && neverStarted(state, "development"))
+    return say("working", "Starting the run", "It begins in a few seconds. If it does not, start it in Run.", "run");
   if (needsRetry(state, "development")) return say("yours", "A run did not finish", "See why, then retry it.", "run");
   if (needsRetry(state, "sealed"))
     return say("yours", "A confirmation run did not finish", "See why, then retry it.", "confirm");

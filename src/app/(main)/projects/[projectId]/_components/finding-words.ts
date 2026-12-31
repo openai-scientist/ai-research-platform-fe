@@ -56,9 +56,27 @@ function keptSince(list: string): string {
     .join(" and ");
 }
 
+/** What the study should know of its data, as the platform names it. */
+const TOPICS: Record<string, string> = {
+  environment: "where the data comes from",
+  entity: "what one row stands for",
+  data_generation: "how the data was collected",
+  attribute_semantics: "what each column means",
+};
+
 /** Notes the platform writes to its agent (which call to make, which rule was not met), as the reader needs them. */
 function notesForAgents(text: string): string {
   return text
+    .replace(/^not concluded on: ([a-z_, ]+)$/i, (_, topics: string) => {
+      const said = topics.split(/,\s*/).map((topic) => TOPICS[topic] ?? topic.replaceAll("_", " "));
+      return `Nobody has settled ${said.length > 1 ? `${said.slice(0, -1).join(", ")} and ${said.at(-1)}` : said[0]}`;
+    })
+    .replace(/: pattern-[a-f0-9]{8,}(?:@\d+)?(?:,? ?\([^()]*\))?$/i, "")
+    .replace(/\bagent:[a-z_]+/g, "An extra check")
+    .replace(
+      /^1 (error|pattern|objection)s (have|are)?/,
+      (_, what: string, verb?: string) => `1 ${what}${verb ? ` ${verb === "have" ? "has" : "is"}` : " "}`,
+    )
     .replace(
       /(?:\b(?:gap[ -]([\w-]+)|the gap|the record): )?\bwritten before ([^:]+): write it again with replaces if one of these changes it/gi,
       (_, name: string | undefined, list: string) =>
@@ -88,7 +106,8 @@ export function findingWords(raw: string): string {
     return left[1] === "1" ? first : `${left[1]} points were left open when the run moved on. The first: ${first}`;
   }
   return (
-    notesForAgents(raw)
+    // which step the study was at when it moved on hides what is missing, so it goes first
+    notesForAgents(raw.replace(/ \(not met when the study moved to [^()]+\)?$/, ""))
       // what the assistant settled in the researcher's place, under the name of the field
       .replace(
         /\b(?!Chosen\b)([a-z]+(?:_[a-z]+)*)(?: \([^)]*\))?: decided by the assistant, not by the researcher: (['"])([\s\S]+?)\2, because /gi,
@@ -104,10 +123,9 @@ export function findingWords(raw: string): string {
       )
       // a check of a step that was not met: what is missing says it, the rule itself does not
       .replace(
-        /^(?!Open when)[A-Z][^:]{2,60}: [\s\S]+ \((?:not met|not known yet|unknown): ([^()]+)\)$/,
+        /^(?!Open when|[A-Z][a-z]+: a seal over rows that change)[A-Z][^:]{2,60}: [\s\S]+ \((?:not met|not known yet|left open|unknown): ((?:[^()]|\((?:[^()]|\([^()]*\))*\))+)\)$/,
         (_, missing: string) => upper(notesForAgents(missing)),
       )
-      .replace(/ \(not met when the study moved to [^()]+\)?$/, "")
       // what a confirmed point of the review still needs, in a sentence of its own
       .replace(
         /[. ]*\(it takes ([\s\S]+)\)\s*$/,

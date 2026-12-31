@@ -27,6 +27,7 @@ import {
   keptAsideText,
   metricOf,
   needsRetry,
+  neverStarted,
   openRunState,
   plain,
   readyLinks,
@@ -145,6 +146,11 @@ describe("runs", () => {
     // the sealed part cannot be retried before it was opened
     expect(needsRetry(state, "sealed")).toBe(false);
     expect(needsRetry(samples["05"].state, "sealed")).toBe(false);
+    // before the first run exists nothing has failed
+    expect(neverStarted(state, "development")).toBe(false);
+    state.runs = [];
+    expect(neverStarted(state, "development")).toBe(true);
+    expect(whatNow({ state, phases: undefined, finished: false, sessions: [] }).title).toBe("Starting the run");
   });
 });
 

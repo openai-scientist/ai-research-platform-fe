@@ -53,7 +53,7 @@ const NEXT = {
     kind: "design",
     name: "Design",
     start: "Start a design run",
-    about: "Choose how to test the hypothesis on the rows kept aside.",
+    about: "Choose how the hypothesis will be tested.",
     works: "A design run already plans how to test it.",
   },
 } as const;

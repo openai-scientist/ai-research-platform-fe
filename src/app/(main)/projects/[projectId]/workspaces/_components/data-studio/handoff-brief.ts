@@ -52,7 +52,7 @@ export function dataBrief({
   keptAside: number | null;
   /** They are counted on the cleaned table rather than before it. */
   keptIsClean?: boolean;
-  /** A test of the project read them already: they serve only once. */
+  /** Someone or something in the project read them already: they can confirm nothing new. */
   keptWasRead?: boolean;
   /** Columns with empty cells left in the table. */
   missing?: readonly { name: string; cells: number }[];
@@ -71,7 +71,7 @@ export function dataBrief({
   let trust: BriefLine = good("A result can be confirmed once, on rows kept aside.");
   let note: string | undefined;
   if (noFinalCheck) trust = warn("For a first look only. No rows are kept aside for a final check.");
-  else if (keptWasRead) trust = warn("For a first look only. A test already read the rows kept aside.");
+  else if (keptWasRead) trust = warn("For a first look only. The rows kept aside were already looked at.");
   else if (keptAside) {
     trust = good(`A result can be confirmed once, on ${many(keptAside, "row")} kept aside.`);
     if (!keptIsClean && rowsBefore !== null && rowsBefore > rows) note = "Those rows were counted before cleaning.";
@@ -122,12 +122,14 @@ export function hypothesisBrief({
   limitations: number;
 }): DecisionBrief {
   const named = (rival: boolean) => hypotheses.flatMap((h, i) => (Boolean(h.rival) === rival ? [`H${i + 1}`] : []));
-  const main = named(false);
-  const rivals = named(true);
+  // a package whose only hypothesis is called a rival still tests that one
+  const onlyRivals = named(false).length === 0;
+  const main = named(onlyRivals);
+  const rivals = onlyRivals ? [] : named(true);
   const against =
     rivals.length > 0 ? `, against ${list(rivals)} as the other explanation${rivals.length > 1 ? "s" : ""}` : "";
   const sizes = hypotheses.flatMap((h, i) =>
-    !h.rival && typeof h.sesoi?.value === "number"
+    (onlyRivals || !h.rival) && typeof h.sesoi?.value === "number"
       ? [
           `${main.length > 1 ? `H${i + 1}: a` : "A"}n effect of at least ${h.sesoi.value}${
             h.sesoi.metric ? ` ${unitAfter(h.sesoi.value, h.sesoi.metric)}` : ""

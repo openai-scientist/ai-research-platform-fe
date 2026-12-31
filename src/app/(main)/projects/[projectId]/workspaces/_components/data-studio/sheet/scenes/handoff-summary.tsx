@@ -40,7 +40,7 @@ export function handoffSummary(input: HandoffSummaryInput): { can: string[]; car
     if (level === "confirmation" && split?.opened) {
       can.push(`Look for patterns in ${rowsText(open)}. What you find is an idea to test, not a conclusion.`);
       careful.push(
-        `The ${rowsText(split.confirmation)} kept aside were already read by a test, and they count only once. To confirm something new, bring new rows.`,
+        `The ${rowsText(split.confirmation)} kept aside were already looked at, so they cannot count as a fresh test. To confirm something new, bring new rows.`,
       );
     } else if (level === "confirmation" && split) {
       can.push(

@@ -663,14 +663,19 @@ export function HandoffDetailDialog({
 
   const combinedLimitations = useMemo(() => {
     const out: { key: string; title: string; tag: string }[] = [];
+    // told the same way, a limit both lists hold is one limit
     const seen = new Set<string>();
+    const add = (key: string, text: string, tag: string) => {
+      const title = sentenceStart(findingWords(text));
+      if (!title || seen.has(title.toLowerCase())) return;
+      seen.add(title.toLowerCase());
+      out.push({ key, title, tag });
+    };
     for (const lim of previewQuery.data?.limitations ?? []) {
       // a published run replaced the data it read itself, so this says nothing about the package
       if (lim.code === "parent_superseded" && selectedEntry?.publishedVersionId) continue;
       const text = (lim.text || lim.code).trim();
-      if (!text || seen.has(text)) continue;
-      seen.add(text);
-      out.push({ key: `pub:${lim.code}:${text}`, title: sentenceStart(findingWords(text)), tag: "Publish" });
+      add(`pub:${lim.code}:${text}`, text, "Publish");
     }
     for (const lim of viewLimitations((handoffDoc?.verification?.limitations ?? []) as Record<string, unknown>[])) {
       // a recorded limit is told in its own words; a finding or a check not made by what it is about
@@ -679,9 +684,7 @@ export function HandoffDetailDialog({
         (lim.kind === "limitation" ? lim.detail : null) ??
         `${lim.title.replaceAll("_", " ")}${where ? ` in ${where}` : ""}`
       ).trim();
-      if (!text || seen.has(text)) continue;
-      seen.add(text);
-      out.push({ key: `ver:${lim.key}`, title: sentenceStart(findingWords(text)), tag: "Limitation" });
+      add(`ver:${lim.key}`, text, "Limitation");
     }
     return out;
   }, [handoffDoc?.verification?.limitations, previewQuery.data?.limitations, selectedEntry?.publishedVersionId]);
@@ -719,6 +722,7 @@ export function HandoffDetailDialog({
     blueprintColumns.find((c) => c.role === "target") ??
     blueprintColumns[0] ??
     null;
+  const unmetConditions = allConditions.length - metConditions;
   const brief = dataBrief({
     name: datasetName,
     rows: totalRows,
@@ -842,17 +846,21 @@ export function HandoffDetailDialog({
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <span
                   className={
-                    verification?.clean === false
+                    verification?.clean === false || unmetConditions > 0
                       ? "font-medium text-amber-800 dark:text-amber-300"
                       : "font-medium text-teal-800 dark:text-teal-300"
                   }
                 >
-                  {verification?.clean === false ? "Usable, with checks still open" : "Checked and clean"}
+                  {verification?.clean === false || unmetConditions > 0
+                    ? "Usable, with checks still open"
+                    : "Checked and clean"}
                 </span>
                 <span className="min-w-0 text-muted-foreground">
                   {verification?.clean === false
                     ? sentenceStart(findingWords(verificationDetail))
-                    : "The cleaned data passed every check."}
+                    : unmetConditions > 0
+                      ? `The cleaning was verified. ${unmetConditions} readiness ${unmetConditions === 1 ? "check is" : "checks are"} not met.`
+                      : "The cleaned data passed every check."}
                 </span>
               </div>
               {allConditions.length > 0 && (
@@ -945,7 +953,12 @@ export function HandoffDetailDialog({
                   ) : split ? (
                     <>
                       {formatCount(split.exploration)} <GlossaryTerm term="exploration">exploration</GlossaryTerm> ·{" "}
-                      {formatCount(split.confirmation)} <GlossaryTerm term="sealed">sealed</GlossaryTerm>
+                      {formatCount(split.confirmation)}{" "}
+                      {publishedSplit?.opened ? (
+                        "kept aside, already looked at"
+                      ) : (
+                        <GlossaryTerm term="sealed">sealed</GlossaryTerm>
+                      )}
                       <SplitBasis split={split} rows={totalRows} />
                     </>
                   ) : (

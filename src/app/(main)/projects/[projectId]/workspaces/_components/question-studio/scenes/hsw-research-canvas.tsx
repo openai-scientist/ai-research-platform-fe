@@ -162,7 +162,8 @@ export function adaptHswCanvasToMapContent(canvas: QuestionCanvasResponse | null
         if (!entry || typeof entry !== "object") return null;
         const rec = entry as Record<string, unknown>;
         const text = asCopy(rec.text);
-        if (!text) return null;
+        // counted when the review ran, so it can be out of date: the ethics list shows where they stand now
+        if (!text || text.startsWith("Ethics questions without an answer")) return null;
         const refs = Array.isArray(rec.refs)
           ? Array.from(
               new Set(

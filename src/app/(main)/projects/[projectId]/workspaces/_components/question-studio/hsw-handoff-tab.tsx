@@ -39,7 +39,7 @@ import {
   useProgressiveCount,
 } from "./hsw-live-effects";
 import { ReadinessRingSvg } from "./hsw-visuals";
-import { unitAfter } from "./plain-copy";
+import { reviewCopy, unitAfter } from "./plain-copy";
 
 const CRITIQUE_GATE_COPY: Record<string, { title: string; detail: string }> = {
   critique: {
@@ -216,7 +216,7 @@ export function parseCarriedLimitation(rawText: string, source: string, detail?:
     }
     const kindMatch = tail.match(/^(fail|left\s+open)\s*:\s*([\s\S]+)$/i);
     const kind: "fail" | "open" = kindMatch && /^fail/i.test(kindMatch[1] ?? "") ? "fail" : "open";
-    const reason = capitalizeFirst((kindMatch?.[2] ?? tail).replace(/\.$/, ""));
+    const reason = capitalizeFirst(reviewCopy((kindMatch?.[2] ?? tail).replace(/\.$/, "")));
     // Drop redundant phase tagline like `put the evidence together: ` from requirement rule.
     const ruleParts = before.split(/:\s+/);
     const requirement =
@@ -236,7 +236,7 @@ export function parseCarriedLimitation(rawText: string, source: string, detail?:
   return {
     stage,
     kind: "note",
-    headline: capitalizeFirst(body),
+    headline: capitalizeFirst(reviewCopy(body)),
     requirement: cleanDetail,
     source,
   };

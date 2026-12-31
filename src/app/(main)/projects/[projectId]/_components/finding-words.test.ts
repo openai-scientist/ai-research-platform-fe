@@ -35,6 +35,24 @@ describe("findingWords", () => {
     ).toBe("Some kept studies are not appraised or confirmed");
   });
 
+  it("says what is missing in words, whatever step it was left at", () => {
+    expect(
+      findingWords(
+        "Understand: where the data came from and what it covers is settled (not known yet: not concluded on: environment, attribute_semantics) (not met when the study moved to Survey)",
+      ),
+    ).toBe("Nobody has settled where the data comes from and what each column means");
+    expect(
+      findingWords(
+        "Treat: every error has a decision (left open: 1 errors have no decision) (not met when the study moved to Explore)",
+      ),
+    ).toBe("1 error has no decision");
+    expect(
+      findingWords(
+        "Explore: every pattern rests on a run checked against chance or corrected (not known yet: 1 patterns not checked against chance: pattern-6ece3147c292257e (data_pattern with a run that gives p values)) (not met when the study moved to Verify)",
+      ),
+    ).toBe("1 pattern not checked against chance");
+  });
+
   it("leaves out the step a check was left at, and counts a repeated finding", () => {
     expect(
       findingWords(

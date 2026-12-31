@@ -245,7 +245,7 @@ export function ContextScene({
                 </strong>
                 :{" "}
                 {sealedRows !== null && sealedRows > 0 ? (
-                  `${formatMaybeInt(sealedRows)} kept aside${sealedPct !== null ? ` (${sealedPct}%)` : ""}${data?.holdout.opened ? ", already read by a test" : ""}`
+                  `${formatMaybeInt(sealedRows)} kept aside${sealedPct !== null ? ` (${sealedPct}%)` : ""}${data?.holdout.opened ? ", already looked at" : ""}`
                 ) : (
                   <GlossaryTerm term="explorationOnly">Exploration only</GlossaryTerm>
                 )}

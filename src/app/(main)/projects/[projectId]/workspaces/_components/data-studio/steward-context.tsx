@@ -1,4 +1,4 @@
-import { Ban, CalendarClock, Lock, ShieldCheck, Target, Users } from "lucide-react";
+import { Ban, CalendarClock, Lock, ShieldCheck, Target, TriangleAlert, Users } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import type { HandedConstraint } from "@/lib/api/services/dsw";
@@ -26,7 +26,7 @@ export interface StewardContext {
   /** Dataset version the run reads, "name · vN". */
   version: string | null;
   sealed: boolean;
-  /** A test already read the rows kept aside. */
+  /** The rows kept aside were already looked at. */
   keptWasRead?: boolean;
   /** Locked constraints the run cannot change (fallback when structured `rules` isn't provided). */
   locks: readonly string[];
@@ -162,14 +162,15 @@ export function StewardContextTab({ context }: { context: StewardContext }) {
 
         <div className="flex flex-col gap-1 rounded-xl border border-border/70 bg-muted/35 px-3 py-2">
           <div className="flex items-center gap-1.5 font-medium text-xs">
-            {context.sealed ? (
+            {context.sealed && context.keptWasRead ? (
+              <>
+                <TriangleAlert aria-hidden className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span className="text-amber-800 dark:text-amber-300">Rows kept aside, already looked at</span>
+              </>
+            ) : context.sealed ? (
               <>
                 <ShieldCheck aria-hidden className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <span className="text-emerald-800 dark:text-emerald-300">
-                  {context.keptWasRead
-                    ? "Rows kept aside, already read by a test"
-                    : "Rows kept aside for the final test"}
-                </span>
+                <span className="text-emerald-800 dark:text-emerald-300">Rows kept aside for the final test</span>
               </>
             ) : (
               <>
@@ -180,7 +181,7 @@ export function StewardContextTab({ context }: { context: StewardContext }) {
           </div>
           <p className="text-[11px] text-muted-foreground leading-snug">
             {context.sealed && context.keptWasRead
-              ? "They were read once and can confirm nothing new. Another test needs new rows."
+              ? "They can confirm nothing new. A test that confirms needs new rows."
               : context.sealed
                 ? "Confirmation rows stay hidden during exploration and are read once for final checks."
                 : "All rows are currently visible during exploration."}

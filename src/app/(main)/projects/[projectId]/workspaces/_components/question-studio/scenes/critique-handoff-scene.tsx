@@ -1242,7 +1242,11 @@ export function HandoffScene({
     [review?.limitations.readiness_notes],
   );
   const limitations = useMemo(
-    () => Array.from(new Set([...carriedLimits, ...readinessNotes])).map(plainLimitation),
+    // the ethics questions are counted once, from their list, as they stand now
+    () =>
+      Array.from(new Set([...carriedLimits, ...readinessNotes]))
+        .map(plainLimitation)
+        .filter((item) => !item.text.startsWith("Ethics questions without an answer")),
     [carriedLimits, readinessNotes],
   );
 
@@ -1258,7 +1262,7 @@ export function HandoffScene({
     `${questions.length} ${questions.length === 1 ? "question" : "questions"}`,
     `${hypotheses.length} ${hypotheses.length === 1 ? "hypothesis" : "hypotheses"}`,
     sealedRows !== null
-      ? `${formatMaybeInt(sealedRows)} rows kept aside${ctx?.data.holdout.opened ? ", already read by a test" : ""}`
+      ? `${formatMaybeInt(sealedRows)} rows kept aside${ctx?.data.holdout.opened ? ", already looked at" : ""}`
       : null,
   ]
     .filter(Boolean)
@@ -1302,7 +1306,7 @@ export function HandoffScene({
   const otherLimits = limitations.filter((item) => !openTexts.has(sameText(item.text)));
   const careful = [
     sealedRows !== null && ctx?.data.holdout.opened
-      ? `A test already read the ${formatMaybeInt(sealedRows)} rows kept aside, and they count only once. To confirm something new, bring new rows.`
+      ? `The ${formatMaybeInt(sealedRows)} rows kept aside were already looked at, so they cannot count as a fresh test. To confirm something new, bring new rows.`
       : null,
     critiqueStale && !publishedWithRepairs
       ? "The hypotheses changed after the last review, and the reviewer has not read those changes."

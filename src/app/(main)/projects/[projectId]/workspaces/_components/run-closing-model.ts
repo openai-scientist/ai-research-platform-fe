@@ -42,7 +42,8 @@ export interface ClosingView {
 const sentence = (text: string) => say(text.replace(/^The check \w+ found /, "")).replace(/([^.!?])$/, "$1.");
 
 /** "Question: ..." as the screens say it: "Hypothesis: ...". */
-function renamed(text: string): string {
+function renamed(raw: string): string {
+  const text = raw.replace(/\bagent:[a-z_]+/g, "an extra check");
   const stage = STAGES.find((s) => text.startsWith(`${s.said}: `));
   if (!stage) return sentence(text);
   return `${STAGE_NAME[stage.kind]}: ${sentence(text.slice(stage.said.length + 2))}`;

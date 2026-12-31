@@ -30,6 +30,11 @@ export function reviewCopy(text: string): string {
       // first: how many papers a note names is lost once their ids are words
       findingWords(text)
         .replace(/\b(\d+) of five items unanswered\b/i, "Ethics questions without an answer: $1 of 5")
+        .replace(
+          /^(\d+) objections are not answered$/i,
+          (_, n: string) =>
+            `${n} of the reviewer's ${n === "1" ? "objection asks" : "objections ask"} for an answer first`,
+        )
         // an id in brackets only points at a record, the sentence reads without it
         .replace(/\s*\((?:[a-z]+-[a-f0-9]{8,}(?:@\d+)?(?:,\s*)?)+\)/gi, "")
         .replace(

@@ -1216,13 +1216,18 @@ function HswHandoffDetailDialogBody({
                 <ShieldCheck className="size-3" aria-hidden />
                 {formatClaimCeiling(pinnedData?.readiness ?? "exploration")}
               </span>
-              <span>{(progress?.questions ?? []).length} questions</span>
+              <span>
+                {(progress?.questions ?? []).length}{" "}
+                {(progress?.questions ?? []).length === 1 ? "question" : "questions"}
+              </span>
               <span aria-hidden>·</span>
               <span>
                 {hypotheses.length} {hypotheses.length === 1 ? "hypothesis" : "hypotheses"}
               </span>
               <span aria-hidden>·</span>
-              <span>{verifiedSourcesCount} verified sources</span>
+              <span>
+                {verifiedSourcesCount} verified {verifiedSourcesCount === 1 ? "source" : "sources"}
+              </span>
               {sealedRows !== null && sealedRows > 0 && (
                 <>
                   <span aria-hidden>·</span>

@@ -892,7 +892,7 @@ export function DataCardDocument({
             </div>
             <p className="font-mono text-[11px] text-muted-foreground tabular-nums">
               {holdoutSplit
-                ? `${numFmt.format(holdoutSplit.exploration)} exploration rows · ${numFmt.format(holdoutSplit.confirmation)} ${controller.publishedSplit?.opened ? "rows kept aside, already read by a test" : "sealed confirmatory rows"}`
+                ? `${numFmt.format(holdoutSplit.exploration)} exploration rows · ${numFmt.format(holdoutSplit.confirmation)} ${controller.publishedSplit?.opened ? "rows kept aside, already looked at" : "sealed confirmatory rows"}`
                 : controller.exploratoryOnly
                   ? `All ${numFmt.format(cleanRows)} rows available for exploration (no holdout)`
                   : controller.sealed

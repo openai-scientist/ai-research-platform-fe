@@ -168,7 +168,7 @@ export function HswHeaderStrip({
         ? `${formatMaybeInt(totalRows)} rows`
         : null,
     sealedRows !== null && sealedRows > 0
-      ? `${formatMaybeInt(sealedRows)} kept aside${data?.holdout?.opened ? ", already read by a test" : " for the final test"}`
+      ? `${formatMaybeInt(sealedRows)} kept aside${data?.holdout?.opened ? ", already looked at" : " for the final test"}`
       : null,
   ]
     .filter(Boolean)
@@ -681,7 +681,7 @@ export function HswDataCardDialog({
                 </div>
                 <p className="font-mono text-[10.5px] text-muted-foreground tabular-nums">
                   {explorationRows !== null && sealedRows !== null
-                    ? `${formatMaybeInt(explorationRows)} exploration · ${formatMaybeInt(sealedRows)} kept aside${data?.holdout?.late_seal ? " · set aside late" : ""}${data?.holdout?.opened ? " · already read by a test" : ""}`
+                    ? `${formatMaybeInt(explorationRows)} exploration · ${formatMaybeInt(sealedRows)} kept aside${data?.holdout?.late_seal ? " · set aside late" : ""}${data?.holdout?.opened ? " · already looked at" : ""}`
                     : sealedRows !== null && sealedRows > 0
                       ? `${formatMaybeInt(sealedRows)} rows kept aside`
                       : "Rows kept aside: not recorded"}

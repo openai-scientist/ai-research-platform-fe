@@ -6,6 +6,7 @@ import { cn } from "cn";
 
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ProjectItem, ProjectProgress } from "@/lib/api/services/fetch-project";
+import { PROJECT_STATUS_LABELS } from "@/lib/projects/project-status";
 import { projectUrl } from "@/lib/projects/project-url";
 import { ProjectStatus } from "@/types/enums";
 
@@ -79,7 +80,11 @@ function Waiting({
 /** Where the project stands in words: its furthest stage, or that it is put away. */
 function standingOf(project: ProjectItem, progress: ProjectProgress | null | undefined) {
   if (project.status === ProjectStatus.Archived) return "Archived";
-  return progress ? standing(reachedStages(progress)) : null;
+  if (!progress) return null;
+  const reached = reachedStages(progress);
+  // no run yet, and the data is in place: the project says the same inside
+  if (reached.length === 0 && project.status === ProjectStatus.DataReady) return PROJECT_STATUS_LABELS[project.status];
+  return standing(reached);
 }
 
 /** A project as a folder with its name under it. */

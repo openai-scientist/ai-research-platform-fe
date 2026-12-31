@@ -209,13 +209,21 @@ export interface OtherAnalyses {
 /** The main result of each comparison with the same comparison under every other choice that was run. */
 export function otherAnalyses(figure: ExecutionFigure, design: ExecutionDesign | undefined): OtherAnalyses[] {
   const groups = new Map<string, OtherAnalyses>();
+  // the relation read in two parts comes as two lines of one name: the lower amounts, then the higher ones
+  const parts = new Map<string, number>();
   for (const r of figure.rows ?? []) {
     const estimate = num(r.estimate);
     if (estimate === null || !r.result) continue;
     const { key, compared, reference } = comparisonOf(r.result, design);
     const group = groups.get(key) ?? { key, label: comparisonName({ compared, reference }), rows: [] };
     const main = r.analysis === "main";
-    const name = main ? "Main analysis" : plain(String(r.name ?? r.analysis).replaceAll("_", " "));
+    let name = main ? "Main analysis" : plain(String(r.name ?? r.analysis).replaceAll("_", " "));
+    if (r.analysis === "straight_line") {
+      const at = `${key}/${r.part}`;
+      const nth = parts.get(at) ?? 0;
+      parts.set(at, nth + 1);
+      name = nth === 0 ? "Lower amounts only" : "Higher amounts only";
+    }
     const row = {
       label: `${name.replace(/^\w/, (c) => c.toUpperCase())} · ${r.part === "sealed" ? "rows kept aside" : "development rows"}`,
       estimate,

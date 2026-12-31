@@ -27,7 +27,7 @@ const OPEN = "What is still open?";
 describe("dataBrief", () => {
   it("does not promise a final check on rows a test read already", () => {
     const got = dataBrief({ ...base, keptAside: 96, keptIsClean: true, keptWasRead: true });
-    expect(says(got, TRUST)?.says).toEqual(["For a first look only. A test already read the rows kept aside."]);
+    expect(says(got, TRUST)?.says).toEqual(["For a first look only. The rows kept aside were already looked at."]);
   });
 
   it("says what is handed over, what it explains and what is kept aside", () => {
@@ -91,6 +91,18 @@ describe("hypothesisBrief", () => {
       says: ["Does sleep help?"],
       note: "H1, against H2 as the other explanation.",
     });
+    expect(got.answers[1].says).toEqual(["An effect of at least 1 point."]);
+  });
+
+  it("still tests the only hypothesis when it is called a rival", () => {
+    const got = hypothesisBrief({
+      question: "Does study time help?",
+      hypotheses: [{ rival: true, sesoi: { value: 1, metric: "points" } }],
+      objections: [],
+      reviewStale: false,
+      limitations: 0,
+    });
+    expect(got.answers[0].note).toBe("H1.");
     expect(got.answers[1].says).toEqual(["An effect of at least 1 point."]);
   });
 

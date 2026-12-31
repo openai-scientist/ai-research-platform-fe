@@ -289,7 +289,7 @@ export function isActionableDiagnoseFinding(finding: Pick<StudioSummaryDiagnoseF
   return !NON_PROBLEM_KINDS.has(finding.kind ?? "") && finding.source !== "rejected";
 }
 
-/** `keptWasRead`: a test already read the rows kept aside, so they can confirm nothing new. */
+/** `keptWasRead`: the rows kept aside were already looked at, so they can confirm nothing new. */
 export function formatReadinessLevelLabel(
   level: string | null | undefined,
   assessed: boolean,

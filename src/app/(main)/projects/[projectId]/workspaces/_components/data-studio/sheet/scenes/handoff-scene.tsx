@@ -610,10 +610,10 @@ export function HandoffScene({
       .map((item) => stripInternalIdsFromCopy(item.title)),
   });
 
-  // the rule is about rows still unread: once a test read them, it says what is left of them
+  // the rule is about rows still unread: once they were read, it says what is left of them
   const ruleText = (c: { kind: string; rule: string }) =>
     c.kind === "sealed_part" && holdoutSplit?.opened
-      ? "A test already read these rows. They cannot confirm anything new."
+      ? "These rows were already looked at. They cannot confirm anything new."
       : c.rule;
 
   const effectiveTab: HandoffTab = tabs.some((t) => t.id === activeTab) ? activeTab : "guardrails";
