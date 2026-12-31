@@ -155,14 +155,14 @@ export function ColumnTypeIcon({ column }: { column: ProfileColumn | undefined }
  * a distribution for numbers and dates, the common values with their share for categories, the
  * count for identifiers, the value for a constant, and nothing but a lock for hidden data.
  */
-export function ColumnSummary({ column }: { column: ProfileColumn }) {
+export function ColumnSummary({ column, revealed = false }: { column: ProfileColumn; revealed?: boolean }) {
   const total = column.valid + column.missing + column.mismatched + column.coded;
   let body: ReactNode;
   if (column.masked) {
     body = (
       <div className="flex h-full flex-col items-center justify-center gap-1 text-muted-foreground">
         <Lock className="size-4" aria-hidden />
-        <span className="text-[11px]">Values hidden</span>
+        <span className="text-[11px]">{revealed ? "Personal data, no chart" : "Values hidden"}</span>
       </div>
     );
   } else if (column.valid > 0 && column.unique === 1) {

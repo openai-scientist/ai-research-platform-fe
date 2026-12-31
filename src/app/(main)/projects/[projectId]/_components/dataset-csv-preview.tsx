@@ -236,7 +236,7 @@ export function DatasetCsvPreview({
                 title={`Open the details of ${name}`}
                 className="-m-1 block w-[calc(100%+0.5rem)] cursor-pointer rounded-md p-1 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <ColumnSummary column={column} />
+                <ColumnSummary column={column} revealed={revealed} />
               </button>
             );
           } else if (statsFailed) {
@@ -253,7 +253,7 @@ export function DatasetCsvPreview({
         })}
       </TableRow>
     );
-  }, [preview, profileTable, profiled, showColumn]);
+  }, [preview, profileTable, profiled, showColumn, revealed]);
   if (!canRead || isPackage) return null;
   const cellWidth = CELL_WIDTH;
 

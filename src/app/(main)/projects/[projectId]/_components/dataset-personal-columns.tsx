@@ -17,10 +17,16 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { usePersonalColumnsQuery, useSavePersonalColumnsMutation } from "@/hooks/use-datasets-query";
-import type { DatasetItem } from "@/lib/api/services/fetch-datasets";
+import type { DatasetItem, PersonalColumn } from "@/lib/api/services/fetch-datasets";
 
-import { pendingChanges, unconfirmedCount } from "./personal-columns";
+import { columnsToSave, pendingChanges, unconfirmedCount } from "./personal-columns";
 import { perform } from "./workspace-ui";
+
+const SOURCE_WORDS: Record<PersonalColumn["source"], string> = {
+  confirmed: "Confirmed",
+  detected: "Detected",
+  unread: "Not checked",
+};
 
 /**
  * Which columns hold personal data. The preview hides a column marked personal and shows one marked
@@ -31,12 +37,14 @@ export function PersonalColumnsButton({
   projectId,
   open: controlledOpen,
   onOpenChange,
+  onSaved,
 }: {
-  dataset: DatasetItem;
+  dataset: Pick<DatasetItem, "id" | "name">;
   projectId: string;
   /** Opened from elsewhere, such as a menu item: the dialog is then shown without a button of its own. */
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  onSaved?: () => void;
 }) {
   const [ownOpen, setOwnOpen] = useState(false);
   const controlled = controlledOpen !== undefined;
@@ -98,7 +106,7 @@ export function PersonalColumnsButton({
                       {column.column}
                     </label>
                     <Badge variant="outline" className="shrink-0 font-normal text-muted-foreground">
-                      {changed ? "Changed" : column.source === "confirmed" ? "Confirmed" : "Detected"}
+                      {changed ? "Changed" : SOURCE_WORDS[column.source]}
                     </Badge>
                     <Switch
                       id={id}
@@ -113,7 +121,8 @@ export function PersonalColumnsButton({
             </ul>
             {unconfirmed > 0 && (
               <p className="pt-3 text-muted-foreground text-xs">
-                {unconfirmed} of {columns.length} columns are still guessed from their names.
+                {unconfirmed} of {columns.length} columns wait for you to confirm. Until then the assistant may not read
+                them.
               </p>
             )}
           </div>
@@ -122,15 +131,14 @@ export function PersonalColumnsButton({
               <Button
                 disabled={save.isPending || (changes.length === 0 && unconfirmed === 0)}
                 onClick={async () => {
-                  // Saving with no edit confirms the guesses as they stand.
-                  const body = changes.length ? changes : columns.map(({ column, personal }) => ({ column, personal }));
                   const done = await perform(
-                    () => save.mutateAsync(body),
+                    () => save.mutateAsync(columnsToSave(columns, edits)),
                     `Personal data columns saved for "${dataset.name}".`,
                   );
                   if (done) {
                     setEdits({});
                     setOpen(false);
+                    onSaved?.();
                   }
                 }}
               >

@@ -22,6 +22,7 @@ import {
   Layers,
   PanelRightOpen,
   RotateCw,
+  ShieldAlert,
   Square,
   Table2,
 } from "lucide-react";
@@ -77,6 +78,7 @@ import {
   summarizeReportBlocks,
 } from "./explore-report";
 import { ReportMarkdownBlock } from "./explore-report-view";
+import { personalDataNotice, plainStepError, waitsForPersonalData } from "./explore-step-words";
 import { formatStepTime, formatWorkedLabel } from "./explore-timer";
 import { isAuthorizedMetricSelection } from "./explore-verification";
 import { WorkingNode } from "./working-node";
@@ -925,6 +927,7 @@ export function ExploreChat({
   onConfirmClarification,
   onExplainStep,
   onRetryStep,
+  onCheckPersonalData,
   onEditStep,
   onAskErrorAction,
   onDismissAskFailure,
@@ -978,6 +981,8 @@ export function ExploreChat({
   onConfirmClarification?: (step: ExploreStep, source: string, column: string) => void;
   onExplainStep?: (step: ExploreStep) => void;
   onRetryStep: (step: ExploreStep) => void;
+  /** Opens the list of columns the answer could not read, then asks again. */
+  onCheckPersonalData?: (step: ExploreStep) => void;
   onEditStep: (step: ExploreStep) => void;
   onAskErrorAction?: (action: StudioErrorAction) => void;
   onDismissAskFailure?: () => void;
@@ -1158,10 +1163,26 @@ export function ExploreChat({
                     <AlertTitle>
                       {step.outcome === "permission_denied" ? "Access denied" : "Insufficient evidence"}
                     </AlertTitle>
-                    <AlertDescription>
-                      {step.message ||
-                        step.verification?.reasons.join(" ") ||
-                        "This result cannot be published with the available evidence."}
+                    <AlertDescription className="flex flex-col items-start gap-2.5">
+                      <span>
+                        {waitsForPersonalData(step.message)
+                          ? personalDataNotice(step.message)
+                          : step.message ||
+                            step.verification?.reasons.join(" ") ||
+                            "This result cannot be published with the available evidence."}
+                      </span>
+                      {waitsForPersonalData(step.message) && canAsk && onCheckPersonalData && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={askDisabled || hasBrokenSource}
+                          onClick={() => onCheckPersonalData(step)}
+                        >
+                          <ShieldAlert data-icon="inline-start" />
+                          Check the columns
+                        </Button>
+                      )}
                     </AlertDescription>
                   </Alert>
                 );
@@ -1209,7 +1230,7 @@ export function ExploreChat({
                 } else if (paperAnswerStep) {
                   fallbackErrorMessage = "Could not answer this question from the selected documents.";
                 }
-                let errorMessage = step.message || fallbackErrorMessage;
+                let errorMessage = plainStepError(step.message) || fallbackErrorMessage;
                 if (step.error_code === "REPORT_TIMEOUT") errorMessage = "The report timed out. Please try again.";
                 assistantBody = (
                   <div className="flex min-w-0 flex-col gap-2">

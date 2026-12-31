@@ -275,7 +275,8 @@ export interface DatasetPreviewData {
 export interface PersonalColumn {
   column: string;
   personal: boolean;
-  source: "detected" | "confirmed";
+  /** `unread`: neither the assistant nor a person has read the column, so no answer may use it yet. */
+  source: "unread" | "detected" | "confirmed";
   decided_by_user_id: string | null;
   decided_at: string | null;
 }

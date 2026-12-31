@@ -98,6 +98,7 @@ import { datasetFileAccept, datasetFileRejection, describeDatasetFileTypes } fro
 import { ApiError } from "@/types/api";
 
 import { DatasetConnectionImport } from "../../_components/dataset-connection-import";
+import { PersonalColumnsButton } from "../../_components/dataset-personal-columns";
 import { datasetNameFor } from "../../_components/dataset-upload";
 import { formatDocumentUploadToast } from "../../_components/document-classification-control";
 import { useDocumentReviewQueue } from "../../_components/use-document-review-queue";
@@ -1624,6 +1625,18 @@ export function ExploreStudio({
     setPanel((current) => closeExplorePanel(current));
     setPanelExpanded(false);
   }, []);
+
+  // the datasets whose columns wait for a person, one after another; then the question is asked again
+  const [personalCheck, setPersonalCheck] = useState<{
+    step: ExploreStep;
+    datasets: { id: string; name: string }[];
+  } | null>(null);
+  const handleCheckPersonalData = (step: ExploreStep) => {
+    const read = new Set(step.tables?.map((table) => table.dataset_version_id));
+    const asked = activeSources.filter((src) => read.has(src.version_id));
+    const datasets = new Map((asked.length > 0 ? asked : activeSources).map((s) => [s.dataset_id, s.dataset_name]));
+    if (datasets.size > 0) setPersonalCheck({ step, datasets: [...datasets].map(([id, name]) => ({ id, name })) });
+  };
 
   const errorDatasetId = useMemo(() => {
     const missingSource = activeSources.find(
@@ -4138,6 +4151,7 @@ export function ExploreStudio({
                 else void ask(step.question, { ...options, scope: "data" });
               }}
               onExplainStep={(step) => handleExplainStep(step.id)}
+              onCheckPersonalData={handleCheckPersonalData}
               onRetryStep={(failedStep) =>
                 submitPrompt(failedStep.question, {
                   mode: isReportStep(failedStep) ? "report" : "answer",
@@ -4303,6 +4317,28 @@ export function ExploreStudio({
             <EmptyDescription>{acceptedTypesLabel} files · Up to 50 MiB per file.</EmptyDescription>
           </EmptyHeader>
         </Empty>
+      )}
+
+      {personalCheck?.datasets[0] && (
+        <PersonalColumnsButton
+          key={personalCheck.datasets[0].id}
+          dataset={personalCheck.datasets[0]}
+          projectId={projectId}
+          open
+          onOpenChange={(open) => {
+            if (!open) setPersonalCheck(null);
+          }}
+          onSaved={() => {
+            const { step, datasets } = personalCheck;
+            const left = datasets.slice(1);
+            if (left.length > 0) return setPersonalCheck({ step, datasets: left });
+            submitPrompt(step.question, {
+              mode: isReportStep(step) ? "report" : "answer",
+              parentId: step.parent_step_id,
+              scope: "data",
+            });
+          }}
+        />
       )}
 
       {canAsk && (
