@@ -592,6 +592,7 @@ export function WorkspaceTimeline({
   allPhasesDone,
   hasAgentActivity,
   runTerminalStatus = null,
+  closing = null,
   activeDecision = null,
   onHoverPreview,
   onStartAgent,
@@ -652,6 +653,8 @@ export function WorkspaceTimeline({
   hasAgentActivity: boolean;
   /** Terminal run status from the server (`failed` or `stopped`) to suppress misleading "Next for you" prompts. */
   runTerminalStatus?: "failed" | "stopped" | null;
+  /** What an ended run leaves of the question, under its state in the Now tab. */
+  closing?: ReactNode;
   /** Active decision card docked onto the expanding composer tray. */
   activeDecision?: DockedDecisionSpec | null;
   /** Independent side-channel Tutor Q&A stream (`POST /workspaces/{id}/ask`, `role="tutor"`). */
@@ -1336,6 +1339,7 @@ export function WorkspaceTimeline({
                       </span>
                     </button>
                   )}
+                  {closing}
                   {pauseExplanation &&
                     runTerminalStatus !== "stopped" &&
                     !isWorking &&

@@ -1,5 +1,7 @@
 "use client";
 
+import type { ReactNode } from "react";
+
 import { cn } from "cn";
 import { ArrowRight, Check, ChevronDown, Clock, Info } from "lucide-react";
 
@@ -171,6 +173,7 @@ export function DesignNow({
   onSign,
   onView,
   onTab,
+  closing,
 }: {
   design: Design;
   viewer: Viewer;
@@ -192,6 +195,7 @@ export function DesignNow({
   onSign(): void;
   onView(view: DesignView): void;
   onTab(tab: string): void;
+  closing: ReactNode;
 }) {
   const next = nextStop(design, viewer);
   const turn = next ? stepTurn(design, next.view, viewer) : null;
@@ -290,6 +294,7 @@ export function DesignNow({
   return (
     <div className="flex flex-col gap-3 p-3">
       {status}
+      {closing}
       <div className="grid grid-cols-3 gap-2">
         <div className={cn(TILE, "flex flex-col justify-between gap-1.5")}>
           <div className="flex flex-col">{count(`${done}/${steps.length}`, "Steps done")}</div>

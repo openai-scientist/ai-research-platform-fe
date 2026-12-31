@@ -20,6 +20,7 @@ import { affectTheme } from "../../workspaces/_components/data-studio/affect-the
 import { DataStudioSkeleton } from "../../workspaces/_components/data-studio/data-studio";
 import { RunBar } from "../../workspaces/_components/data-studio/run-bar";
 import type { RunDisplay } from "../../workspaces/_components/data-studio/workspace-model";
+import { RunClosingCard } from "../../workspaces/_components/run-closing";
 import { StudioAside, StudioLayout } from "../../workspaces/_components/studio-layout";
 import { StudioStepPage, StudioSteps } from "../../workspaces/_components/studio-steps";
 import {
@@ -328,6 +329,17 @@ export function ExecutionStudio({
                   personOf={personOf}
                   now={canWrite || now.tone !== "yours" ? now : waitsFor(personOf(run.started_by ?? null), now)}
                   reportHref={reportHref}
+                  closing={
+                    !open && (
+                      <RunClosingCard
+                        kind="execution"
+                        projectId={project.id}
+                        workspaceId={workspaceId}
+                        runId={run.id}
+                        early={run.status !== "completed"}
+                      />
+                    )
+                  }
                   onStep={decide}
                   doneCount={doneCount}
                   stepCount={stepCount}

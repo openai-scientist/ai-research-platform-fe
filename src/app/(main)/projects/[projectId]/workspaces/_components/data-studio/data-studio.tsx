@@ -41,6 +41,7 @@ import { RunStarter } from "../../../_components/run-starter";
 import { exploreUrl } from "../../../explore/_components/explore-url";
 import { EndRunButton } from "../end-run-dialog";
 import { useNextHandoff } from "../next-handoff";
+import { RunClosingCard } from "../run-closing";
 import { StudioLayout } from "../studio-layout";
 import { useEndedRun } from "../use-ended-run";
 import { useStudioLoading } from "../use-studio-loading";
@@ -1316,6 +1317,18 @@ export function DataStudio({
             doneCount={donePhaseCount}
             stepCount={phaseStates.length}
             runTerminalStatus={runTerminalStatus}
+            closing={
+              // prepared data answers no question yet: only a run that ended early leaves something to say
+              runTerminalStatus && dswActiveRunId ? (
+                <RunClosingCard
+                  kind="data"
+                  projectId={projectId}
+                  workspaceId={workspace.id}
+                  runId={dswActiveRunId}
+                  early
+                />
+              ) : null
+            }
             onCurrentStep={() => handleSelectPhase(meta.key)}
             userTextOverrides={agent.userTextOverrides}
             projectId={projectId}

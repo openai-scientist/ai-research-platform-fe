@@ -59,6 +59,7 @@ import { ProjectRole } from "@/types/enums";
 import { DataStudioSkeleton } from "../../workspaces/_components/data-studio/data-studio";
 import { useProjectLinks } from "../../workspaces/_components/data-studio/use-handoffs";
 import { DecisionGateFrame } from "../../workspaces/_components/decision-gate-frame";
+import { RunClosingCard } from "../../workspaces/_components/run-closing";
 import { StudioAside, StudioLayout, StudioStepHeader } from "../../workspaces/_components/studio-layout";
 import { allRead, handedRecords, requestOf } from "../execution/hand-on-model";
 import { HAND_ON_ID, HandOnPanel, useRunOutputs } from "../execution/hand-on-panel";
@@ -755,6 +756,18 @@ function DesignWorkspace({
   const aside = (
     <DesignAside
       projectId={projectId}
+      closing={
+        run &&
+        run.status !== "running" && (
+          <RunClosingCard
+            kind="design"
+            projectId={projectId}
+            workspaceId={workspaceId}
+            runId={run.id}
+            early={run.status !== "completed"}
+          />
+        )
+      }
       source={source}
       design={design}
       onView={(v) => {

@@ -164,6 +164,7 @@ export function DesignAside({
   onReviewAsk,
   onHandOn,
   onSign,
+  closing,
 }: {
   projectId: string;
   source: AssistantSource;
@@ -199,6 +200,8 @@ export function DesignAside({
   onReviewAsk(): void;
   onHandOn(): void;
   onSign(): void;
+  /** What the run leaves of the question, once it has ended. */
+  closing: ReactNode;
 }) {
   const count = designActivity(records).length;
   const personOf = usePersonOf(projectId);
@@ -224,6 +227,7 @@ export function DesignAside({
             onSign={onSign}
             onView={onView}
             onTab={onTab}
+            closing={closing}
           />
         </TabsContent>
         <TabsContent value="activity" className="min-h-0 flex-1 overflow-y-auto px-3 py-1">

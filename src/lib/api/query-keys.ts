@@ -16,6 +16,8 @@ export const studyKeys = {
   report: (projectId: string, study: string, line: string) => ["project-research", projectId, study, line] as const,
   comments: (projectId: string, study: string) => ["report-comments", projectId, study] as const,
   approvals: (projectId: string) => ["report-approvals", projectId] as const,
+  closing: (projectId: string, workspaceId: string, runId: string) =>
+    ["run-closing", projectId, workspaceId, runId] as const,
 };
 export const inboxKeys = { all: ["inbox"] as const };
 export const invitationKeys = {

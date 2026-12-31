@@ -1,6 +1,6 @@
 "use client";
 
-import { type RefObject, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef } from "react";
 
 import Link from "next/link";
 
@@ -204,6 +204,7 @@ export function ExecutionAside({
   personOf,
   now,
   reportHref,
+  closing,
   onStep,
   doneCount,
   stepCount,
@@ -230,6 +231,8 @@ export function ExecutionAside({
   now: Now;
   /** Where the finished study is read; null while its page is not known. */
   reportHref: string | null;
+  /** What the run leaves of the question, once it has ended. */
+  closing: ReactNode;
   onStep(step: PhaseKey): void;
   doneCount: number;
   stepCount: number;
@@ -286,6 +289,8 @@ export function ExecutionAside({
                 </Link>
               </Button>
             )}
+
+            {closing}
 
             {now.tone === "waiting" && (
               <div className="flex items-start gap-2.5 rounded-xl border border-border/80 bg-background px-3.5 py-2.5 text-xs">

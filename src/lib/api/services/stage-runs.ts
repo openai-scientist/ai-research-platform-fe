@@ -74,6 +74,37 @@ export interface RunStart {
   question_intake?: QuestionRunIntakeInput;
 }
 
+/** One estimate behind an answer, and where it was read from. */
+export interface ClosingNumber {
+  what: string | null;
+  estimate: number;
+  low: number | null;
+  high: number | null;
+  interval_level?: number | null;
+  unit: string | null;
+  in_words?: string | null;
+  size_that_matters: number | null;
+  source: { stage: string; analysis: string; where: Record<string, unknown>; run?: string };
+}
+
+/** The page a study ends with at one run (`logos.closing/1`): the answer so far and what it lacks. */
+export interface RunClosing {
+  run: { id: string; number: number; title: string | null; status: string; finished_at: string | null };
+  question: string | null;
+  answered: boolean;
+  answer: string;
+  why_not_answered: string | null;
+  /** Null when there is no answer, or several that each have their own. */
+  level: string | null;
+  numbers: ClosingNumber[];
+  person_says: Array<{ what: string; text: string }>;
+  other_looks: Array<{ run: string; stage: string; what: string | null; output: Record<string, unknown> }>;
+  not_done: string[];
+  could_change_it: string[];
+  /** Frozen when the run ended early; any other run is read as it is now. */
+  kept: boolean;
+}
+
 export interface RunDetail extends StageRun {
   goal_review?: { seq: number; reason: string; suggestion: string | null } | null;
   records: Array<Record<string, unknown>>;
@@ -110,6 +141,15 @@ export const stageRuns = {
         `${workspacePath(projectId, workspaceId)}/runs/${encodeURIComponent(runId)}`,
         limit !== undefined ? { after, limit } : { after },
         { signal },
+      )
+    ).data,
+  /** Read live for a run nobody ended early, which gathers what every stage holds: it can take a minute. */
+  closing: async (projectId: string, workspaceId: string, runId: string, signal?: AbortSignal) =>
+    (
+      await apiService.get<ApiResult<RunClosing>>(
+        `${workspacePath(projectId, workspaceId)}/runs/${encodeURIComponent(runId)}/closing`,
+        undefined,
+        { signal, timeout: 120_000 },
       )
     ).data,
   preview: async (projectId: string, workspaceId: string, body: RunStart) =>

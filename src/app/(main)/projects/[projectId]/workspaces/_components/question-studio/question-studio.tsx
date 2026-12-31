@@ -51,6 +51,7 @@ import { useFinishRun, useProjectLinks } from "../data-studio/use-handoffs";
 import { useOpenDecisions, WorkspaceTimeline } from "../data-studio/workspace-timeline";
 import { EndRunButton } from "../end-run-dialog";
 import { useNextHandoff } from "../next-handoff";
+import { RunClosingCard } from "../run-closing";
 import { StudioLayout } from "../studio-layout";
 import { type StudioStep, StudioStepPage, StudioSteps } from "../studio-steps";
 import { useRunRights } from "../use-can-write";
@@ -867,6 +868,17 @@ export function QuestionStudio({
                 doneCount={doneCount}
                 stepCount={steps.length}
                 runTerminalStatus={runTerminalStatus}
+                closing={
+                  currentRun.status !== "running" && (
+                    <RunClosingCard
+                      kind="question"
+                      projectId={project.id}
+                      workspaceId={workspace.id}
+                      runId={currentRun.id}
+                      early={runTerminalStatus !== null}
+                    />
+                  )
+                }
                 onCurrentStep={handleFollowAgent}
                 currentStep={steps.find((step) => step.key === serverCurrentPhase)?.label ?? "Hypothesis workflow"}
                 userTextOverrides={agent.userTextOverrides}
