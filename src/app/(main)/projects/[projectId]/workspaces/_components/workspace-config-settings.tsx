@@ -82,6 +82,8 @@ const LITERATURE_SOURCES: readonly { id: string; label: string; detail: string }
   { id: "crossref", label: "Crossref", detail: "DOI registry & publisher records" },
   { id: "arxiv", label: "arXiv", detail: "Preprints in CS, stats, physics & bio" },
   { id: "semantic_scholar", label: "Semantic Scholar", detail: "Citation graph & paper abstracts" },
+  { id: "europepmc", label: "Europe PMC", detail: "Biomedical & life science papers" },
+  { id: "web", label: "Web", detail: "Trade reports, theses & pages no index holds" },
 ];
 
 const RECENCY_PRESETS: readonly { label: string; value: number | null }[] = [

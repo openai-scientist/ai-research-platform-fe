@@ -96,6 +96,21 @@ describe("notification content", () => {
     });
   });
 
+  it.each([
+    ["Sleep data, due 2027-01-10", "Ada gave you the workspace “Sleep data” in Study, due Jan 10, 2027."],
+    ["Sleep data", "Ada gave you the workspace “Sleep data” in Study."],
+    [null, "Ada gave you a workspace in Study."],
+  ])("says which workspace was given and by when: %s", (note, text) => {
+    const given = { ...notice(NotificationKind.WorkspaceAssigned, note), workspace_id: "w" };
+    expect(getNotificationContent(given)).toMatchObject({ text, href: "/projects/p/workspaces/w" });
+  });
+
+  it("still words and routes a kind this app does not know yet", () => {
+    const later = notice("something_new" as NotificationKind);
+    expect(getNotificationContent(later)).toMatchObject({ text: "There is news in Study.", href: "/projects/p" });
+    expect(getNotificationQueryFilters(later).length).toBeGreaterThan(0);
+  });
+
   it("says who asks for more tokens and why", () => {
     expect(getNotificationContent(notice(NotificationKind.TokensRequested, "Two designs left"))).toMatchObject({
       text: "Ada asks for more tokens in Study: Two designs left",

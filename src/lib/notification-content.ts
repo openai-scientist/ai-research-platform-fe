@@ -1,5 +1,6 @@
 import {
   ArrowRightLeft,
+  Bell,
   CircleDollarSign,
   FileCheck2,
   FileX2,
@@ -16,7 +17,7 @@ import {
 
 import type { NotificationItem } from "@/lib/api/services/fetch-notifications";
 import { projectRefOf } from "@/lib/projects/project-ref";
-import { projectUrl, runUrl, withStageQuery } from "@/lib/projects/project-url";
+import { projectUrl, runUrl, withStageQuery, workspaceUrl } from "@/lib/projects/project-url";
 import { NotificationKind } from "@/types/enums";
 
 /** The note reads "approved", "changes requested: why" or "rejected: why". */
@@ -250,6 +251,20 @@ export function getNotificationContent(notification: NotificationItem) {
         text: `${actor ?? "A Project Manager"} gave you a question to design in ${project}${notification.note ? `: ${notification.note}` : "."}`,
         href: needsYouHref,
       };
+    case NotificationKind.WorkspaceAssigned: {
+      // the note reads "name" or "name, due 2027-01-10"
+      const [, name, due] = /^([\s\S]*?)(?:, due (\d{4}-\d{2}-\d{2}))?$/.exec(notification.note ?? "") ?? [];
+      const by = due
+        ? `, due ${new Date(`${due}T00:00:00Z`).toLocaleDateString("en-US", { dateStyle: "medium", timeZone: "UTC" })}`
+        : "";
+      return {
+        icon: Workflow,
+        text: `${actor ?? "A Project Manager"} gave you ${name ? `the workspace “${name}”` : "a workspace"} in ${project}${by}.`,
+        href: notification.workspace_id
+          ? workspaceUrl(projectRefOf(notification.project_id), notification.workspace_id)
+          : projectHref,
+      };
+    }
     case NotificationKind.ApprovalRequested:
       return { icon: ShieldCheck, text: `A request in ${project} waits for your approval.`, href: projectHref };
     case NotificationKind.ReleaseShared:
@@ -269,5 +284,8 @@ export function getNotificationContent(notification: NotificationItem) {
           ? `${projectHref}/report/${encodeURIComponent(notification.subject_id)}#comments`
           : `${projectHref}/report`,
       };
+    // a kind the backend added later: the list still opens, and the notice leads to its project
+    default:
+      return { icon: Bell, text: `There is news in ${project}.`, href: projectHref };
   }
 }

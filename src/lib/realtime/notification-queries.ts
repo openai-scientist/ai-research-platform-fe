@@ -101,6 +101,7 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
     case NotificationKind.DesignSubmitted:
     case NotificationKind.DesignDecided:
     case NotificationKind.DesignAssigned:
+    case NotificationKind.WorkspaceAssigned:
       return [...getProjectWorkFilters(projectId), ...audit];
     case NotificationKind.ApprovalRequested:
       return audit;
@@ -108,6 +109,8 @@ export function getNotificationQueryFilters(notification: NotificationItem): Que
       return [];
     case NotificationKind.RunCommented:
       return [{ queryKey: ["report-comments", projectId] }, ...audit];
+    default:
+      return [...getProjectWorkFilters(projectId), ...audit];
   }
 }
 
