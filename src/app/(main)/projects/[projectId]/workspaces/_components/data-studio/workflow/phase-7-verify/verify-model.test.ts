@@ -50,7 +50,7 @@ describe("viewCondition", () => {
       recipe_matches: true,
       tier1_matches: true,
     });
-    expect(rebuild.facts.find((f) => f.label === "Recorded hash")?.value).toHaveLength(16);
+    expect(rebuild.facts.find((f) => f.label === "Output checksum matches record")?.value).toBe("Yes");
 
     const rerun = viewCondition({
       name: "rerun",

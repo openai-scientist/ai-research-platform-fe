@@ -754,7 +754,7 @@ export function WorkspaceTimeline({
   const focusedDecision = useRef<string | null>(null);
 
   const { openAsk, openApproval, openApprovals } = useOpenDecisions(items);
-  const hasCanvasDecision = separateChat && Boolean(activeDecision || openAsk || openApproval);
+  const hasCanvasDecision = separateChat && Boolean(activeDecision ?? openAsk ?? openApproval);
   const pendingId = activeDecision?.id ?? openAsk?.callId ?? openApproval?.callId ?? null;
   const gate = useRunAnswerGate();
   const [hiddenGate, setHiddenGate] = useState<string | null>(null);
@@ -1100,7 +1100,7 @@ export function WorkspaceTimeline({
   const pendingCount = separateChat
     ? Math.max(
         context.pending,
-        Number(Boolean(activeDecision || openAsk)) +
+        Number(Boolean(activeDecision ?? openAsk)) +
           openApprovals.filter((item) => item.callId !== activeDecision?.id).length,
       )
     : context.pending;

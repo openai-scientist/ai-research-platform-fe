@@ -236,7 +236,7 @@ describe("DatasetResearchPackagePreview", () => {
     expect(html).toContain("Readiness: analysis");
     expect(html).toContain("differs from the handoff snapshot");
     expect(html).toContain("Does contact month interact with previous campaign outcome?");
-    expect(html).toContain("Source: pattern-42");
+    expect(html).toContain("Generated after looking");
     expect(html).toContain("Claim: exploratory_uncorrected");
     expect(html).toContain("2 looks");
     expect(html).toContain("Version: v1");

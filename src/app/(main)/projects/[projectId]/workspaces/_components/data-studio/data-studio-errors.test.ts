@@ -290,32 +290,34 @@ describe("Data studio UI rendering", () => {
     expect(html).toContain("Review decision");
   });
 
-  it.each([false, true])("routes AI approvals to Ask with a concurrent canvas gate: %s", (gate) => {
-    const approval: ApprovalRequestItem = {
-      kind: "approval_request",
-      actor: "agent",
-      id: "approval-a",
-      seq: 1,
-      createdAt: "2026-01-01",
-      callId: "call-a",
-      tool: "apply_change",
-      title: "Apply proposed change?",
-      why: null,
-      reason: "approval",
-      preview: null,
-      doneList: [],
-      nextTitle: null,
-      state: "open",
-    };
-    const html = renderComposer(createElement("div", null, "Action input"), "Synthesis", true, [approval], gate);
-    expect(html).toContain(gate ? "Review decision" : "Review approval");
-    expect(html).not.toContain("Confirm missing values?");
-    expect(html).not.toContain("Action input");
-    expect(html.match(/id="decision-call-a"/g)).toHaveLength(1);
-    expect(html.indexOf('id="decision-call-a"')).toBeLessThan(html.indexOf("Tutor input"));
-    expect(html).toContain("Approve");
-    expect(html).toContain("Reject");
-  });
+  it.each([false, true])(
+    "keeps an AI approval on the canvas and points to it from Now, with a canvas gate: %s",
+    (gate) => {
+      const approval: ApprovalRequestItem = {
+        kind: "approval_request",
+        actor: "agent",
+        id: "approval-a",
+        seq: 1,
+        createdAt: "2026-01-01",
+        callId: "call-a",
+        tool: "apply_change",
+        title: "Apply proposed change?",
+        why: null,
+        reason: "approval",
+        preview: null,
+        doneList: [],
+        nextTitle: null,
+        state: "open",
+      };
+      const html = renderComposer(createElement("div", null, "Action input"), "Synthesis", true, [approval], gate);
+      expect(html).toContain("Review decision");
+      expect(html).toContain("Waiting for your review.");
+      expect(html).not.toContain("Confirm missing values?");
+      expect(html).not.toContain("Action input");
+      expect(html).not.toContain('id="decision-call-a"');
+      expect(html).not.toContain("Approve");
+    },
+  );
 
   it("keeps the assistant input read-only even with a pending question", () => {
     const html = renderComposer(
@@ -334,7 +336,6 @@ describe("Data studio UI rendering", () => {
         onStop: () => undefined,
       }),
     );
-    expect(html).toContain("the assistant explains, it changes nothing in the run");
     expect(html).toContain('aria-label="Send"');
     expect(html).not.toContain("Add context or actions");
     expect(html).not.toContain("Ask · read only");
@@ -420,7 +421,7 @@ describe("Data studio UI rendering", () => {
     expect(errorHtml).toContain("Check again");
   });
 
-  it("renders PhaseChipPopover with n/9 progress and 9 dots, SystemJobItem under Steward (not You), and ChoosePhase catalogue candidates", () => {
+  it("renders PhaseChipPopover with n/9 progress and 9 dots, SystemJobItem under Steward (not You), and the ways ChoosePhase offers to add a dataset", () => {
     const nineStates = deriveAllPhaseStatuses({
       phases: [
         {
@@ -581,9 +582,9 @@ describe("Data studio UI rendering", () => {
     expect(chooseHtml).toContain("Step 1 of 9");
     expect(chooseHtml).toContain("Step before and after");
     expect(chooseHtml).toContain("Intake");
-    expect(chooseHtml).toContain("What do you want to study?");
-    expect(chooseHtml).toContain("credit-g");
-    expect(chooseHtml).toContain("OPENML · id 31");
-    expect(chooseHtml).toContain("The data agent is waiting for your choice");
+    expect(chooseHtml).toContain("Select project dataset");
+    expect(chooseHtml).toContain("Already in this project");
+    expect(chooseHtml).toContain("Upload file");
+    expect(chooseHtml).toContain("Connect");
   });
 });

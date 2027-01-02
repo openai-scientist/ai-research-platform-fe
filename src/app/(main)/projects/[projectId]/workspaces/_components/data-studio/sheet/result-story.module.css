@@ -8,7 +8,7 @@
     animation-delay: 120ms;
   }
 
-  .story [data-story-row="current"] > td:nth-child(n+3),
+  .story [data-story-row="current"] > td:nth-child(n + 3),
   .story [data-story-cell="current"] {
     animation-delay: 300ms;
   }
@@ -31,16 +31,22 @@
     transition: opacity 350ms ease;
   }
 
-  .story [data-story-row="shown"]:nth-child(3n+1) > td {
+  .story [data-story-row="shown"]:nth-child(3n + 1) > td {
     transition-delay: 120ms;
   }
 
-  .story [data-story-row="shown"]:nth-child(3n+2) > td {
+  .story [data-story-row="shown"]:nth-child(3n + 2) > td {
     transition-delay: 240ms;
   }
 }
 
 @keyframes explain {
-  from { opacity: 0; transform: translateY(4px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }

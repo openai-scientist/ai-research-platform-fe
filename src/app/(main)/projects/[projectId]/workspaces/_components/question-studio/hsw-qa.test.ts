@@ -93,10 +93,10 @@ describe("HSW QA regressions", () => {
           composer: createElement("textarea", { "aria-label": "Other: your answer" }),
         }),
       );
-    expect(render(true)).toContain("Other: your answer");
+    expect(render(true)).toContain('aria-label="Your answer"');
     expect(render(true)).toContain("The topic is not yet decided");
-    expect(render(false)).not.toContain("Other: your answer");
-    expect(render(true, ["choose", "defer"])).not.toContain("Other: your answer");
+    expect(render(false)).not.toContain('aria-label="Your answer"');
+    expect(render(true, ["choose", "defer"])).not.toContain('aria-label="Your answer"');
   });
 
   it("maps readiness from Daniel level and reached fields independently of workflow check counts", () => {

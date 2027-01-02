@@ -77,26 +77,28 @@ describe("Workspace evidence", () => {
         evidence: { entries: [{ verification: "verified" }, { verification: "verified" }] },
       }),
     );
-    expect(html).toContain("1 included · 0 excluded · 1 pending");
-    expect(html).toContain("1 unclassified");
-    expect(html).toContain("2 of 2 evidence entries verified");
+    const text = html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+    expect(text).toContain("|1 pending review|");
+    expect(text).toContain("|A|Pending|Unchecked|");
+    expect(text).toContain("|B|Included|support|Unchecked|");
+    expect(text).toContain("|0/1 lit|");
     expect(html).not.toContain("Keep zone");
   });
 
-  it("shows limitations and separates outdated evidence in Synthesis", () => {
+  it("does not count outdated evidence as a verified source in Synthesis", () => {
     const html = renderToStaticMarkup(
       createElement(HswSynthesis, {
         evidence: {
           entries: [
-            { id: "a", verification: "verified", limitation: "Short follow-up" },
-            { id: "b", verification: "verified", stale: true },
+            { id: "a", type: "literature", verification: "verified", limitation: "Short follow-up" },
+            { id: "b", type: "literature", verification: "verified", stale: true },
           ],
         },
       }),
     );
-    expect(html).toContain("1 of 2 evidence entries verified and current");
-    expect(html).toContain("Short follow-up");
-    expect(html).toContain("Outdated");
+    expect(html.match(/Covered · Verified source/g)).toHaveLength(1);
+    expect(html.match(/Partially addressed · Verified source/g)).toHaveLength(1);
+    expect(html.match(/Covered · Limits noted/g)).toHaveLength(1);
     expect(renderToStaticMarkup(createElement(HswSynthesis, { evidence: undefined }))).toContain(
       "No evidence to synthesize yet",
     );
@@ -116,7 +118,7 @@ describe("Workspace evidence", () => {
         },
       }),
     );
-    expect(html).toContain("AUC below 0.8");
+    expect(html.replace(/<[^>]+>/g, "")).toContain("AUC below 0.8");
     expect(html).not.toContain("must not touch");
     expect(html).not.toContain("95%");
   });
